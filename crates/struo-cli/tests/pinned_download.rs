@@ -221,14 +221,72 @@ fn bytes_that_do_not_match_the_pin_fail_the_build() {
     assert!(workspace.runs().is_empty());
 }
 
+#[test]
+fn nested_archives_are_independent_content_keyed_graph_actions() {
+    let workspace = Workspace::new();
+    let module = MODULE.replace(
+        "extract = \"tar.gz\",\n        strip_components = 1,",
+        "extract = \"tar\",",
+    ).replace(
+        "return {\"package_root\": out}",
+        "sources = declare_output(\"sources\")\n    extract_archive(source = out + \"/contents.tar.gz\", destination = sources, format = \"tar.gz\", strip_components = 1)\n    return {\"package_root\": sources}",
+    );
+    std::fs::write(workspace.path().join("modules/kinds.star"), module).unwrap();
+    for contents in ["first locked source", "changed locked source"] {
+        let (inner, _) = workspace.publish(contents);
+        std::fs::copy(inner, workspace.mirror.path().join("contents.tar.gz")).unwrap();
+        let outer = workspace.mirror.path().join("outer.tar");
+        assert!(Command::new("tar")
+            .arg("cf")
+            .arg(&outer)
+            .arg("-C")
+            .arg(workspace.mirror.path())
+            .arg("contents.tar.gz")
+            .status()
+            .unwrap()
+            .success());
+        let pin = hex::encode(sha2::Sha256::digest(std::fs::read(&outer).unwrap()));
+        workspace.configure(&[format!("file://{}", outer.display())], &pin);
+        workspace.build_succeeds();
+        assert_eq!(workspace.app(), contents);
+        std::fs::remove_file(outer).unwrap();
+        std::fs::remove_dir_all(workspace.path().join(".struo/out")).unwrap();
+        workspace.build_succeeds();
+        assert_eq!(workspace.app(), contents);
+    }
+    assert_eq!(workspace.runs(), "consumeconsume");
+}
+
+#[test]
+fn rejected_extraction_does_not_replace_its_source_with_an_output_parent() {
+    let workspace = Workspace::new();
+    let module = MODULE.replace("extract = \"tar.gz\",\n        strip_components = 1,", "")
+        .replace("return {\"package_root\": out}", "extract_archive(source = out, destination = out + \"/expanded\", format = \"tar.gz\")\n    return {\"package_root\": out}");
+    std::fs::write(workspace.path().join("modules/kinds.star"), module).unwrap();
+    let (archive, pin) = workspace.publish("preserve source");
+    let bytes = std::fs::read(&archive).unwrap();
+    workspace.configure(&[format!("file://{archive}")], &pin);
+    assert!(!workspace.build().status.success());
+    assert_eq!(
+        std::fs::read(workspace.path().join(".struo/out/demo/pkg")).unwrap(),
+        bytes
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pinned_sources_restore_from_remote_cache_in_a_fresh_checkout_without_the_origin() {
+async fn pinned_archives_and_extracted_sources_restore_from_remote_cache_without_the_origin() {
     let server = remote_cache::start().await;
     let first = Workspace::new();
     let (archive, sha256) = first.publish("locked source");
     first.configure(&[format!("file://{archive}")], &sha256);
+    let use_extraction = |workspace: &Workspace| {
+        let module = MODULE.replace("extract = \"tar.gz\",\n        strip_components = 1,", "")
+            .replace("return {\"package_root\": out}", "sources = declare_output(\"sources\")\n    extract_archive(source = out, destination = sources, format = \"tar.gz\", strip_components = 1)\n    return {\"package_root\": sources}");
+        std::fs::write(workspace.path().join("modules/kinds.star"), module).unwrap();
+    };
     let use_remote = |workspace: &Workspace| {
         use std::io::Write as _;
+        use_extraction(workspace);
         let mut manifest = std::fs::OpenOptions::new()
             .append(true)
             .open(workspace.path().join("struo.toml"))
@@ -263,8 +321,40 @@ async fn pinned_sources_restore_from_remote_cache_in_a_fresh_checkout_without_th
 
     let control = Workspace::new();
     control.configure(&[format!("file://{archive}")], &sha256);
+    use_extraction(&control);
     assert!(
         !control.build().status.success(),
         "missing source succeeded without the remote cache"
+    );
+}
+
+#[test]
+fn cached_extraction_checks_current_path_aliases_before_restoring() {
+    let workspace = Workspace::new();
+    let package_impl = MODULE.split("def _consumer_impl").next().unwrap();
+    let module = MODULE.replacen(package_impl, r#"
+def _package_impl(ctx):
+    extract_archive(source = "src/expanded/archive.tgz", destination = "out/expanded", format = "tar.gz", strip_components = 1)
+    return {"package_root": "out/expanded"}
+
+"#, 1);
+    std::fs::write(workspace.path().join("modules/kinds.star"), module).unwrap();
+    let (archive, pin) = workspace.publish("preserve aliased source");
+    let bytes = std::fs::read(&archive).unwrap();
+    std::fs::create_dir_all(workspace.path().join("src/expanded")).unwrap();
+    std::fs::write(workspace.path().join("src/expanded/archive.tgz"), &bytes).unwrap();
+    workspace.configure(&[], &pin);
+    workspace.build_succeeds();
+    assert_eq!(workspace.app(), "preserve aliased source");
+    std::fs::remove_dir_all(workspace.path().join("out")).unwrap();
+    std::os::unix::fs::symlink("src", workspace.path().join("out")).unwrap();
+    let output = workspace.build();
+    assert!(
+        !output.status.success(),
+        "cache restore accepted an overlapping alias"
+    );
+    assert_eq!(
+        std::fs::read(workspace.path().join("src/expanded/archive.tgz")).unwrap(),
+        bytes
     );
 }

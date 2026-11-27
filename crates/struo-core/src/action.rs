@@ -290,6 +290,15 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_digest: Option<Digest>,
     },
+    ExtractArchive {
+        source: WorkspacePath,
+        destination: WorkspacePath,
+        format: ExtractFormat,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        strip_components: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
     /// Downloads a checksum-pinned file from the first of `urls` that serves
     /// it, and keeps it as a file or expands it as an archive into a
     /// directory.
@@ -659,6 +668,7 @@ impl Action {
             | Action::WriteTreeDigest { .. }
             | Action::MergeTestCoverage { .. }
             | Action::WriteArchive { .. }
+            | Action::ExtractArchive { .. }
             | Action::Download { .. } => &DEFAULT_RESOURCE_REQUEST,
         }
     }
@@ -675,6 +685,7 @@ impl Action {
             | Action::WriteTreeDigest { input_digest, .. }
             | Action::MergeTestCoverage { input_digest, .. }
             | Action::WriteArchive { input_digest, .. }
+            | Action::ExtractArchive { input_digest, .. }
             | Action::Download { input_digest, .. } => *input_digest,
         }
     }

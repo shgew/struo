@@ -20,6 +20,7 @@ use super::values::{json_to_value, unpack_byte_list, unpack_string_list};
 mod actions;
 mod codecs;
 mod expansion;
+mod extract;
 mod file_actions;
 mod host;
 mod observation;
@@ -52,6 +53,7 @@ pub fn globals_for_prelude() -> Globals {
         .with(paths::path_globals)
         .with(actions::action_globals)
         .with(file_actions::file_action_globals)
+        .with(extract::extract_globals)
         .with(test_actions::test_action_globals)
         .with(codecs::codec_globals)
         .build()
@@ -707,6 +709,7 @@ mod observation_completeness_tests {
         "execution_context",
         "execution_path",
         "expand_actions",
+        "extract_archive",
         "json_decode",
         "link_path",
         "merge_test_coverage",

@@ -67,6 +67,13 @@ pub enum DeclaredActionOperation {
         uncompressed_sha256_output: Option<String>,
         format: DeclaredArchiveFormat,
     },
+    ExtractArchive {
+        source: String,
+        destination: String,
+        format: struo_core::ExtractFormat,
+        #[serde(default)]
+        strip_components: u32,
+    },
     /// A content-pinned fetch. `urls` and `authorization_env` choose where
     /// the bytes come from, not what they are, so they stay out of the
     /// action's cache key.

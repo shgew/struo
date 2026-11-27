@@ -336,6 +336,18 @@ pub(super) fn operation_to_action(
             format,
             input_digest,
         )?,
+        DeclaredActionOperation::ExtractArchive {
+            source,
+            destination,
+            format,
+            strip_components,
+        } => Action::ExtractArchive {
+            source: workspace_path(&source, "extract_archive source")?,
+            destination: workspace_path(&destination, "extract_archive destination")?,
+            format,
+            strip_components,
+            input_digest: Some(input_digest),
+        },
         DeclaredActionOperation::Download {
             urls,
             integrity,

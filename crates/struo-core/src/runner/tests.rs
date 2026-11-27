@@ -2036,3 +2036,163 @@ async fn timeout_does_not_pollute_the_cache() {
         .unwrap()
         .is_none());
 }
+
+#[tokio::test]
+async fn extract_archive_preserves_existing_outputs_on_invalid_input_and_budget_failure() {
+    let (tmp, cas) = fresh_cas();
+    std::fs::create_dir(tmp.path().join("out")).unwrap();
+    std::fs::write(tmp.path().join("out/previous"), b"keep").unwrap();
+    std::fs::write(tmp.path().join("source.zip"), b"invalid zip").unwrap();
+    let action = Action::ExtractArchive {
+        source: WorkspacePath::try_from("source.zip").unwrap(),
+        destination: WorkspacePath::try_from("out").unwrap(),
+        format: crate::ExtractFormat::Zip,
+        strip_components: 0,
+        input_digest: None,
+    };
+    let runner = Runner::new(cas.clone(), tmp.path(), RunOpts::default());
+    assert!(runner.run(&action).await.is_err());
+    assert_eq!(
+        std::fs::read(tmp.path().join("out/previous")).unwrap(),
+        b"keep"
+    );
+    std::fs::write(tmp.path().join("source.zip"), archive_bytes()).unwrap();
+    for limits in [
+        crate::RemoteIoLimits {
+            max_archive_bytes: 1,
+            ..Default::default()
+        },
+        crate::RemoteIoLimits {
+            max_staging_bytes: 0,
+            ..Default::default()
+        },
+        crate::RemoteIoLimits {
+            max_archive_entries: 0,
+            ..Default::default()
+        },
+        crate::RemoteIoLimits {
+            max_archive_expansion_ratio: 0,
+            ..Default::default()
+        },
+    ] {
+        let resources =
+            ExecutorResources::new(Arc::new(ResourcePool::new(ResourceLimits::new(1, 1 << 30))))
+                .with_remote_io_limits(limits);
+        let runner = Runner::new(cas.clone(), tmp.path(), RunOpts::default())
+            .with_executor_resources(resources);
+        assert!(runner.run(&action).await.is_err());
+        assert_eq!(
+            std::fs::read(tmp.path().join("out/previous")).unwrap(),
+            b"keep"
+        );
+        assert!(cas
+            .get_action_result(&action.digest())
+            .await
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[tokio::test]
+async fn extract_archive_rejects_input_overlap_including_aliases() {
+    let (tmp, cas) = fresh_cas();
+    std::fs::create_dir(tmp.path().join("data")).unwrap();
+    let bytes = archive_bytes();
+    std::fs::write(tmp.path().join("data/source.zip"), &bytes).unwrap();
+    std::fs::hard_link(
+        tmp.path().join("data/source.zip"),
+        tmp.path().join("hardlink"),
+    )
+    .unwrap();
+    let destinations = vec![
+        "data",
+        "data/source.zip",
+        "hardlink",
+        "data/source.zip/nested",
+    ];
+    #[cfg(unix)]
+    let destinations = {
+        std::os::unix::fs::symlink("data", tmp.path().join("alias")).unwrap();
+        std::os::unix::fs::symlink("missing", tmp.path().join("dangling")).unwrap();
+        [destinations, vec!["alias", "alias/source.zip", "dangling"]].concat()
+    };
+    let runner = Runner::new(cas, tmp.path(), RunOpts::default());
+    for destination in destinations {
+        let action = Action::ExtractArchive {
+            source: WorkspacePath::try_from("data/source.zip").unwrap(),
+            destination: WorkspacePath::try_from(destination).unwrap(),
+            format: crate::ExtractFormat::Zip,
+            strip_components: 0,
+            input_digest: None,
+        };
+        assert!(runner.run(&action).await.is_err(), "accepted {destination}");
+        assert_eq!(
+            std::fs::read(tmp.path().join("data/source.zip")).unwrap(),
+            bytes
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn extract_archive_rejects_symlink_sources_whose_referent_is_not_hashed() {
+    let (tmp, cas) = fresh_cas();
+    std::fs::write(tmp.path().join("actual.zip"), archive_bytes()).unwrap();
+    std::os::unix::fs::symlink("actual.zip", tmp.path().join("source.zip")).unwrap();
+    let action = Action::ExtractArchive {
+        source: WorkspacePath::try_from("source.zip").unwrap(),
+        destination: WorkspacePath::try_from("out").unwrap(),
+        format: crate::ExtractFormat::Zip,
+        strip_components: 0,
+        input_digest: None,
+    };
+    let runner = Runner::new(cas, tmp.path(), RunOpts::default());
+    assert!(runner.run(&action).await.is_err());
+    assert!(!tmp.path().join("out").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn extract_archive_checks_aliases_on_cache_hits_and_keeps_its_logical_source() {
+    let (tmp, cas) = fresh_cas();
+    let bytes = archive_bytes();
+    std::fs::create_dir_all(tmp.path().join("src/expanded")).unwrap();
+    std::fs::write(tmp.path().join("src/expanded/archive.zip"), &bytes).unwrap();
+    let action = Action::ExtractArchive {
+        source: WorkspacePath::try_from("src/expanded/archive.zip").unwrap(),
+        destination: WorkspacePath::try_from("out/expanded").unwrap(),
+        format: crate::ExtractFormat::Zip,
+        strip_components: 0,
+        input_digest: None,
+    };
+    let runner = Runner::new(cas, tmp.path(), RunOpts::default());
+    runner.run(&action).await.unwrap();
+    std::fs::remove_dir_all(tmp.path().join("out")).unwrap();
+    std::os::unix::fs::symlink("src", tmp.path().join("out")).unwrap();
+    assert!(
+        runner.run(&action).await.is_err(),
+        "cache restore accepted an overlapping alias"
+    );
+    assert_eq!(
+        std::fs::read(tmp.path().join("src/expanded/archive.zip")).unwrap(),
+        bytes
+    );
+
+    std::fs::create_dir(tmp.path().join("data")).unwrap();
+    std::os::unix::fs::symlink("../src", tmp.path().join("data/link")).unwrap();
+    let action = Action::ExtractArchive {
+        source: WorkspacePath::try_from("data/link/expanded/archive.zip").unwrap(),
+        destination: WorkspacePath::try_from("data").unwrap(),
+        format: crate::ExtractFormat::Zip,
+        strip_components: 0,
+        input_digest: None,
+    };
+    assert!(
+        runner.run(&action).await.is_err(),
+        "accepted lexical overlap through a symlink ancestor"
+    );
+    assert_eq!(
+        std::fs::read(tmp.path().join("data/link/expanded/archive.zip")).unwrap(),
+        bytes
+    );
+}

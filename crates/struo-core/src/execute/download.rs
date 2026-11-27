@@ -450,7 +450,7 @@ struct DownloadedArchive {
 /// `declared` bytes on the wire: `max_archive_expansion_ratio` times that,
 /// capped by the archive limit. A download that declares no length may
 /// expand to the whole archive limit.
-fn expansion_bound(declared: Option<u64>, limits: RemoteIoLimits) -> u64 {
+pub(super) fn expansion_bound(declared: Option<u64>, limits: RemoteIoLimits) -> u64 {
     declared.map_or(limits.max_archive_bytes, |declared| {
         declared
             .saturating_mul(limits.max_archive_expansion_ratio)

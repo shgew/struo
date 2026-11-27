@@ -963,6 +963,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
             }
         }
     }
+    action.validate_workspace_paths(workspace)?;
     struo_core::Executor::resolve(&action)?;
     let context = DeclaredActionContext {
         workspace,
@@ -1269,6 +1270,7 @@ async fn resolve_cacheable_declared_action(
             // Another task or process may have produced the result since the
             // probe above, and may have released the lock before this one
             // tried it while this one waited for capacity.
+            action.validate_workspace_paths(context.workspace)?;
             if reusable {
                 if let Some(outcome) = probe_cached_action(context, action_digest).await? {
                     context.claim_worker().await;

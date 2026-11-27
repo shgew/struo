@@ -432,6 +432,7 @@ async fn lookup_cached(
     if !action_uses_cache(action) {
         return Ok(None);
     }
+    action.validate_workspace_paths(workspace_root)?;
     match lookup_cached_available(cache, workspace_root, key, resources).await {
         Err(crate::Error::Cas(error)) if error.is_unavailable() => {
             warn!(action_digest = %key, error = %error, "cache unavailable; executing the action instead of reusing it");

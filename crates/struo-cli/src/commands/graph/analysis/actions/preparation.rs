@@ -68,7 +68,9 @@ pub(super) async fn setup(
         )
         .await?;
     }
-    output_parents(context.workspace, &declared.outputs, lease).await?;
+    if !matches!(action, struo_core::Action::ExtractArchive { .. }) {
+        output_parents(context.workspace, &declared.outputs, lease).await?;
+    }
     write_args(context.workspace, &declared.arg_files, lease).await
 }
 

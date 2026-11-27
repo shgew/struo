@@ -8,6 +8,7 @@ use std::io::Write as _;
 use struo_cas::{ActionResult, CacheProvider};
 
 mod download;
+mod extract;
 mod fs;
 mod sandbox;
 
@@ -417,6 +418,30 @@ async fn execute_portable_action(
                 outputs.push(path.clone());
             }
             capture_file_action_outputs(&outputs, workspace_root, cache, lease).await
+        }
+        Action::ExtractArchive {
+            source,
+            destination,
+            format,
+            strip_components,
+            ..
+        } => {
+            extract::extract_archive(
+                source,
+                destination,
+                *format,
+                *strip_components,
+                workspace_root,
+                lease,
+            )
+            .await?;
+            capture_file_action_outputs(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await
         }
         Action::Download {
             urls,
