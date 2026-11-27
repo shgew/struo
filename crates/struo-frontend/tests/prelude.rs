@@ -14,6 +14,9 @@ use struo_frontend::analysis::{
 use struo_frontend::{built_in_target_kind_schema, graph_from_targets, Target};
 use tempfile::TempDir;
 
+#[path = "prelude/text_codecs.rs"]
+mod text_codecs;
+
 #[path = "prelude/swift_package_traits.rs"]
 mod swift_package_traits;
 
@@ -16809,9 +16812,15 @@ result = repr("ok")
     assert_eq!(store.actions.len(), 1);
     assert_eq!(
         store.actions[0].operation,
-        Some(DeclaredActionOperation::DownloadAndExtract {
-            url: "https://downloads.example.test/Vendor.zip".to_string(),
-            sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        Some(DeclaredActionOperation::Download {
+            urls: vec!["https://downloads.example.test/Vendor.zip".to_string()],
+            integrity: struo_core::Integrity::new(
+                "sha256",
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            )
+            .unwrap(),
+            extract: Some(struo_core::ExtractFormat::Zip),
+            strip_components: 0,
             destination: ".struo/out/downloads/Vendor/archive".to_string(),
             authorization_env: None,
         })

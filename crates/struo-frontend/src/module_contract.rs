@@ -423,6 +423,18 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Decode structured TOML data for a resolver.",
             ),
             entry(
+                "percent_decode(text)",
+                "Decode percent escapes as UTF-8, preserving literal plus signs and malformed escapes; invalid decoded UTF-8 fails.",
+            ),
+            entry(
+                "unicode_normalize(text, form = \"NFC\")",
+                "Normalize text with NFC, NFD, NFKC, or NFKD; unknown forms fail.",
+            ),
+            entry(
+                "content_digest(text, algorithm)",
+                "Hash the exact UTF-8 bytes as lowercase hex using sha1, sha256, sha384, sha512, or blake3; unknown algorithms fail.",
+            ),
+            entry(
                 "plist_decode(source)",
                 "Decode an XML property list for a resolver.",
             ),
@@ -495,6 +507,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "write_archive(entries, output, sha256_output = None, format = \"tar\", inputs = [], identifier = None, cacheable = True, uncompressed_sha256_output = None, *, display_name = None, source_files = [], presentation = None)",
                 "Declare a deterministic archive from explicit file, directory, tree, and symlink entries with fixed metadata. Format tar.gz compresses with a fixed gzip header; sha256_output then digests the compressed bytes and uncompressed_sha256_output the tar.",
+            ),
+            entry(
+                "download(*, urls, destination, integrity, extract = None, strip_components = 0, authorization_env = None, identifier = None, display_name = None, source_files = [], presentation = None)",
+                "Fetch content pinned by integrity from the first of an ordered list of http(s) or file:// mirrors, keeping it as a file or expanding a zip, tar, or tar.gz archive into a directory output. The cache key is the pin, extraction, and destination, never the URLs or credentials.",
             ),
             entry(
                 "download_and_extract(url, sha256, destination, authorization_env = None, identifier = None, cacheable = True, *, display_name = None, source_files = [], presentation = None)",

@@ -3047,3 +3047,44 @@ fn remote_actions_are_labelled_by_the_identifier_kind() {
     );
     assert_eq!(action_mnemonic("atlas/app", "atlas/app:", "test"), "test");
 }
+
+#[test]
+fn download_input_digest_follows_the_pin_not_the_mirrors_or_credentials() {
+    let workspace = tempfile::tempdir().unwrap();
+    let declared = |urls: &[&str], authorization_env: Option<&str>, hex: &str| -> DeclaredAction {
+        serde_json::from_value(serde_json::json!({
+            "operation": {
+                "kind": "download",
+                "urls": urls,
+                "integrity": {"algorithm": "sha256", "hex": hex},
+                "extract": "tar_gz",
+                "strip_components": 1,
+                "destination": ".struo/out/pkg",
+                "authorization_env": authorization_env,
+            },
+            "outputs": [".struo/out/pkg"],
+        }))
+        .unwrap()
+    };
+    let digest = |action: &DeclaredAction| {
+        compose_input_digest(workspace.path(), action, module_digest(), &[]).unwrap()
+    };
+    let pin = "ab".repeat(32);
+    let base = digest(&declared(&["https://a.test/pkg.tgz"], None, &pin));
+    assert_eq!(
+        base,
+        digest(&declared(
+            &["file:///home/me/.cache/pkg.tgz", "https://b.test/pkg.tgz"],
+            Some("REGISTRY_AUTH"),
+            &pin,
+        ))
+    );
+    assert_ne!(
+        base,
+        digest(&declared(
+            &["https://a.test/pkg.tgz"],
+            None,
+            &"cd".repeat(32)
+        ))
+    );
+}

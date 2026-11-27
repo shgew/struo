@@ -37,6 +37,7 @@ fn extract_fixture_within(
     let result = extract_zip_archive(
         &archive,
         &tmp.path().join("output"),
+        0,
         limits,
         limits.max_archive_bytes,
     );

@@ -290,20 +290,154 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_digest: Option<Digest>,
     },
-    /// Downloads a checksum-pinned ZIP archive and expands it into a directory.
+    /// Downloads a checksum-pinned file from the first of `urls` that serves
+    /// it, and keeps it as a file or expands it as an archive into a
+    /// directory.
     ///
-    /// Authentication is deliberately an environment variable name, never a
-    /// header value, so action declarations, cache keys, logs, and evidence do
-    /// not contain credentials.
-    DownloadAndExtract {
-        url: String,
-        sha256: String,
+    /// The cache key leaves out `urls` and `authorization_env`: `integrity`
+    /// pins the content, so mirrors can be added, reordered, or be host-local
+    /// `file://` paths without losing cache hits across machines.
+    /// Authentication is an environment variable name, never a header value,
+    /// so action declarations, cache keys, logs, and evidence do not contain
+    /// credentials.
+    Download {
+        urls: Vec<String>,
+        integrity: Integrity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extract: Option<ExtractFormat>,
+        /// Leading path components removed from every archive entry, like
+        /// `tar --strip-components`. Entries with no more components than
+        /// this are skipped.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        strip_components: u32,
         destination: WorkspacePath,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         authorization_env: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_digest: Option<Digest>,
     },
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip predicates take a reference"
+)]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// Hash algorithm of a download's [`Integrity`].
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrityAlgorithm {
+    Sha1,
+    Sha256,
+    Sha384,
+    Sha512,
+}
+
+impl IntegrityAlgorithm {
+    fn hex_len(self) -> usize {
+        match self {
+            Self::Sha1 => 40,
+            Self::Sha256 => 64,
+            Self::Sha384 => 96,
+            Self::Sha512 => 128,
+        }
+    }
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sha1 => "sha1",
+            Self::Sha256 => "sha256",
+            Self::Sha384 => "sha384",
+            Self::Sha512 => "sha512",
+        }
+    }
+}
+
+/// The digest a downloaded file must have, as lowercase hex.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Integrity {
+    pub algorithm: IntegrityAlgorithm,
+    pub hex: String,
+}
+
+impl Integrity {
+    /// An integrity from an algorithm name and a hexadecimal digest.
+    pub fn new(algorithm: &str, hex: &str) -> std::result::Result<Self, String> {
+        let algorithm = match algorithm {
+            "sha1" => IntegrityAlgorithm::Sha1,
+            "sha256" => IntegrityAlgorithm::Sha256,
+            "sha384" => IntegrityAlgorithm::Sha384,
+            "sha512" => IntegrityAlgorithm::Sha512,
+            other => {
+                return Err(format!(
+                    "unsupported integrity algorithm `{other}`; expected sha1, sha256, sha384, or sha512"
+                ))
+            }
+        };
+        if hex.len() != algorithm.hex_len() || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(format!(
+                "{} integrity must be exactly {} hexadecimal characters",
+                algorithm.name(),
+                algorithm.hex_len()
+            ));
+        }
+        Ok(Self {
+            algorithm,
+            hex: hex.to_ascii_lowercase(),
+        })
+    }
+
+    /// An integrity from a Subresource Integrity string such as
+    /// `sha512-<base64>`. When it lists several hashes, the strongest one
+    /// Struo supports is used. Distinct alternatives for that algorithm
+    /// are rejected until the action can represent them.
+    pub fn from_sri(sri: &str) -> std::result::Result<Self, String> {
+        use base64::Engine as _;
+        let mut strongest: Option<Self> = None;
+        let mut candidates = Vec::new();
+        for token in sri.split_whitespace() {
+            let (algorithm, encoded) = token
+                .split_once('-')
+                .ok_or_else(|| format!("integrity `{sri}` is not `<algorithm>-<base64>`"))?;
+            if !matches!(algorithm, "sha1" | "sha256" | "sha384" | "sha512") {
+                continue;
+            }
+            let encoded = encoded.split('?').next().unwrap_or_default();
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|error| format!("integrity `{sri}` is not valid base64: {error}"))?;
+            let candidate = Self::new(algorithm, &hex::encode(bytes))?;
+            candidates.push(candidate.clone());
+            if strongest
+                .as_ref()
+                .is_none_or(|current| candidate.algorithm.hex_len() > current.algorithm.hex_len())
+            {
+                strongest = Some(candidate);
+            }
+        }
+        let strongest = strongest.ok_or_else(|| {
+            format!("integrity `{sri}` names no sha1, sha256, sha384, or sha512 hash")
+        })?;
+        if candidates.iter().any(|candidate| {
+            candidate.algorithm == strongest.algorithm && candidate.hex != strongest.hex
+        }) {
+            return Err("integrity alternatives for the strongest algorithm are not supported; use one content pin".into());
+        }
+        Ok(strongest)
+    }
+}
+
+/// Archive format a download expands.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtractFormat {
+    Zip,
+    Tar,
+    TarGz,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -465,6 +599,19 @@ impl Action {
     /// domain partitions old and new cache entries cleanly instead of
     /// silently colliding.
     pub fn digest(&self) -> Digest {
+        if let Action::Download { .. } = self {
+            let mut keyed = self.clone();
+            if let Action::Download {
+                urls,
+                authorization_env,
+                ..
+            } = &mut keyed
+            {
+                urls.clear();
+                *authorization_env = None;
+            }
+            return keyed.digest_in(b"struo.action.download.v1\0");
+        }
         let domain = match self {
             Action::CopyPath { .. } => b"struo.action.copy_path.v2\0".as_slice(),
             // Zip entries below 4 GiB no longer carry ZIP64 extras.
@@ -486,6 +633,10 @@ impl Action {
             }
             _ => ACTION_DIGEST_DOMAIN,
         };
+        self.digest_in(domain)
+    }
+
+    fn digest_in(&self, domain: &[u8]) -> Digest {
         let mut hasher = blake3::Hasher::new();
         hasher.update(domain);
         {
@@ -508,7 +659,7 @@ impl Action {
             | Action::WriteTreeDigest { .. }
             | Action::MergeTestCoverage { .. }
             | Action::WriteArchive { .. }
-            | Action::DownloadAndExtract { .. } => &DEFAULT_RESOURCE_REQUEST,
+            | Action::Download { .. } => &DEFAULT_RESOURCE_REQUEST,
         }
     }
 
@@ -524,7 +675,7 @@ impl Action {
             | Action::WriteTreeDigest { input_digest, .. }
             | Action::MergeTestCoverage { input_digest, .. }
             | Action::WriteArchive { input_digest, .. }
-            | Action::DownloadAndExtract { input_digest, .. } => *input_digest,
+            | Action::Download { input_digest, .. } => *input_digest,
         }
     }
 }
@@ -570,6 +721,80 @@ impl RemoteExecution {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn download(urls: &[&str], authorization_env: Option<&str>, strip_components: u32) -> Action {
+        Action::Download {
+            urls: urls.iter().map(ToString::to_string).collect(),
+            integrity: Integrity::new("sha256", &"ab".repeat(32)).unwrap(),
+            extract: Some(ExtractFormat::TarGz),
+            strip_components,
+            destination: WorkspacePath::try_from("out").unwrap(),
+            authorization_env: authorization_env.map(ToString::to_string),
+            input_digest: None,
+        }
+    }
+
+    #[test]
+    fn download_cache_key_follows_the_pin_not_the_mirrors() {
+        let base = download(&["https://a.example/x.tgz"], None, 1);
+        let mirrored = download(
+            &["file:///home/me/cache/x.tgz", "https://b.example/x.tgz"],
+            Some("TOKEN"),
+            1,
+        );
+        assert_eq!(base.digest(), mirrored.digest());
+        assert_ne!(
+            base.digest(),
+            download(&["https://a.example/x.tgz"], None, 0).digest()
+        );
+    }
+
+    #[test]
+    fn integrity_accepts_hex_and_sri_and_rejects_wrong_lengths() {
+        use base64::Engine as _;
+
+        let sri = Integrity::from_sri("sha1-qUqP5cyxm6YcTAhz05Hph5gvu9M=").unwrap();
+        assert_eq!(sri.algorithm, IntegrityAlgorithm::Sha1);
+        assert_eq!(sri.hex, "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3");
+        assert_eq!(
+            Integrity::new("sha256", &"AB".repeat(32)).unwrap().hex,
+            "ab".repeat(32)
+        );
+        assert!(Integrity::new("sha256", &"ab".repeat(20)).is_err());
+        assert!(Integrity::new("md5", &"ab".repeat(16)).is_err());
+        assert!(Integrity::from_sri("sha512").is_err());
+        let strongest = Integrity::from_sri(&format!(
+            "sha1-qUqP5cyxm6YcTAhz05Hph5gvu9M= sha512-{}",
+            "A".repeat(86) + "=="
+        ))
+        .unwrap();
+        assert_eq!(strongest.algorithm, IntegrityAlgorithm::Sha512);
+        let encode = |byte| base64::engine::general_purpose::STANDARD.encode([byte; 32]);
+        let a = encode(1);
+        let b = encode(2);
+        for sri in [
+            format!("sha256-{a} sha256-{b}"),
+            format!("sha256-{b} sha256-{a}"),
+        ] {
+            assert!(Integrity::from_sri(&sri)
+                .unwrap_err()
+                .contains("alternatives"));
+        }
+        assert!(Integrity::from_sri(&format!("sha256-{a} sha256-{a}")).is_ok());
+        let stronger = format!(
+            "sha512-{}",
+            base64::engine::general_purpose::STANDARD.encode([3; 64])
+        );
+        for sri in [
+            format!("sha256-{a} sha256-{b} {stronger}"),
+            format!("{stronger} sha256-{a} sha256-{b}"),
+        ] {
+            assert_eq!(
+                Integrity::from_sri(&sri).unwrap(),
+                Integrity::new("sha512", &"03".repeat(64)).unwrap()
+            );
+        }
+    }
 
     fn action(output_symlink_mode: OutputSymlinkMode) -> Action {
         Action::RunCommand {

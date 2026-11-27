@@ -16,7 +16,6 @@ mod admission_tests;
 #[cfg(test)]
 mod tests;
 
-use download::download_and_extract;
 use fs::{
     copy_directory_contents_blocking, copy_file_blocking, copy_symlink_blocking,
     copy_tree_contents_blocking, create_symlink_blocking, remove_path_blocking, tree_digest_bytes,
@@ -419,18 +418,24 @@ async fn execute_portable_action(
             }
             capture_file_action_outputs(&outputs, workspace_root, cache, lease).await
         }
-        Action::DownloadAndExtract {
-            url,
-            sha256,
+        Action::Download {
+            urls,
+            integrity,
+            extract,
+            strip_components,
             destination,
             authorization_env,
             ..
         } => {
-            download_and_extract(
-                url,
-                sha256,
-                destination,
-                authorization_env.as_deref(),
+            download::download(
+                download::DownloadRequest {
+                    urls,
+                    integrity,
+                    extract: *extract,
+                    strip_components: *strip_components,
+                    destination,
+                    authorization_env: authorization_env.as_deref(),
+                },
                 workspace_root,
                 lease,
             )

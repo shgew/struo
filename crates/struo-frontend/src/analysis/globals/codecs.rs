@@ -5,11 +5,52 @@ use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
 use starlark::values::Value;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::analysis::values::{json_to_value, toml_value_to_starlark};
 
 #[starlark_module]
 pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
+    fn percent_decode(text: &str) -> anyhow::Result<String> {
+        Ok(percent_encoding::percent_decode_str(text)
+            .decode_utf8()?
+            .into_owned())
+    }
+
+    fn unicode_normalize(
+        text: &str,
+        #[starlark(require = named, default = "NFC")] form: &str,
+    ) -> anyhow::Result<String> {
+        match form {
+            "NFC" => Ok(text.nfc().collect()),
+            "NFD" => Ok(text.nfd().collect()),
+            "NFKC" => Ok(text.nfkc().collect()),
+            "NFKD" => Ok(text.nfkd().collect()),
+            _ => anyhow::bail!("unicode_normalize form must be NFC, NFD, NFKC, or NFKD"),
+        }
+    }
+
+    fn content_digest(text: &str, algorithm: &str) -> anyhow::Result<String> {
+        match algorithm {
+            "sha1" => Ok(hex::encode(<sha1::Sha1 as sha1::Digest>::digest(
+                text.as_bytes(),
+            ))),
+            "sha256" => Ok(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(
+                text.as_bytes(),
+            ))),
+            "sha384" => Ok(hex::encode(<sha2::Sha384 as sha2::Digest>::digest(
+                text.as_bytes(),
+            ))),
+            "sha512" => Ok(hex::encode(<sha2::Sha512 as sha2::Digest>::digest(
+                text.as_bytes(),
+            ))),
+            "blake3" => Ok(blake3::hash(text.as_bytes()).to_hex().to_string()),
+            _ => anyhow::bail!(
+                "content_digest algorithm must be sha1, sha256, sha384, sha512, or blake3"
+            ),
+        }
+    }
+
     /// Decode TOML into Starlark dictionaries/lists/scalars. This is a
     /// generic data-format primitive used by dependency resolvers; the
     /// ecosystem-specific interpretation stays in Starlark.

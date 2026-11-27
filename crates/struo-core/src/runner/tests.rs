@@ -518,9 +518,11 @@ async fn download_and_extract_restores_a_cached_archive_directory() {
         write!(&mut checksum, "{byte:02x}").unwrap();
     }
     let url = serve_archive_once(archive).await;
-    let action = Action::DownloadAndExtract {
-        url,
-        sha256: checksum,
+    let action = Action::Download {
+        urls: vec![url],
+        integrity: crate::Integrity::new("sha256", &checksum).unwrap(),
+        extract: Some(crate::ExtractFormat::Zip),
+        strip_components: 0,
         destination: WorkspacePath::try_from("out/Vendor").unwrap(),
         authorization_env: Some("VENDOR_AUTHORIZATION".to_string()),
         input_digest: Some(Digest::of_bytes(b"vendor-archive")),

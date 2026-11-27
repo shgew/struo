@@ -31,6 +31,7 @@ same-file.workspace = true
 rusqlite.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
+sha1.workspace = true
 sha2.workspace = true
 subtle = "2"
 sysinfo.workspace = true

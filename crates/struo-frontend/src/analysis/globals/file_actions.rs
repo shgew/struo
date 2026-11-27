@@ -22,7 +22,7 @@ use crate::analysis::store::{
     analysis_active, observe, DeclaredAction, DeclaredActionOperation, DeclaredArchiveFormat,
     DeclaredPreparePathMode, Observation,
 };
-use crate::analysis::values::unpack_string_list;
+use crate::analysis::values::{unpack_string_dict, unpack_string_list};
 
 #[starlark_module]
 pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
@@ -588,10 +588,62 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
+    /// Download content pinned by `integrity` from the first of `urls` that
+    /// serves it. `urls` are `http(s)://` or absolute `file://` mirrors,
+    /// tried in order. `integrity` is an SRI string such as `sha512-<base64>`
+    /// or a one-entry dict `{"sha256": hex}` (also sha1, sha384, sha512).
+    /// `extract` is `None` to keep the file, or `"zip"`, `"tar"`, or
+    /// `"tar.gz"`; `strip_components` drops leading entry path components.
+    /// `authorization_env` names an environment variable holding the whole
+    /// Authorization header value, read only when the action executes. The
+    /// cache key covers integrity, extract, `strip_components`, and
+    /// destination, never the URLs or the credential.
+    #[allow(clippy::too_many_arguments)]
+    fn download<'v>(
+        #[starlark(require = named)] urls: Value<'v>,
+        #[starlark(require = named)] destination: &str,
+        #[starlark(require = named)] integrity: Value<'v>,
+        #[starlark(require = named)] extract: Option<Value<'v>>,
+        #[starlark(require = named)] strip_components: Option<i32>,
+        #[starlark(require = named)] authorization_env: Option<String>,
+        #[starlark(require = named)] identifier: Option<String>,
+        #[starlark(require = named)] presentation: Option<Value<'v>>,
+        #[starlark(require = named)] display_name: Option<String>,
+        #[starlark(require = named)] source_files: Option<Value<'v>>,
+    ) -> anyhow::Result<NoneType> {
+        if !analysis_active() {
+            return Ok(NoneType);
+        }
+        let urls = unpack_string_list(urls, "urls")?;
+        let integrity = unpack_integrity(integrity)?;
+        let extract = match extract.filter(|value| !value.is_none()) {
+            None => None,
+            Some(value) => Some(parse_extract_format(value.unpack_str().ok_or_else(
+                || anyhow!("download extract must be None, \"zip\", \"tar\", or \"tar.gz\""),
+            )?)?),
+        };
+        let strip_components = u32::try_from(strip_components.unwrap_or(0))
+            .map_err(|_| anyhow!("download strip_components must not be negative"))?;
+        record_download(
+            DownloadDeclaration {
+                urls,
+                integrity,
+                extract,
+                strip_components,
+                destination,
+                authorization_env,
+                identifier,
+                cacheable: true,
+            },
+            presentation,
+            display_name,
+            source_files,
+        )
+    }
+
     /// Download a checksum-pinned ZIP archive and expand it into a declared
-    /// directory output. `authorization_env` is the name of an environment
-    /// variable read only when the action executes; its value is never stored
-    /// in the action declaration, action digest, or evidence.
+    /// directory output: `download` with one URL, a sha256, and
+    /// `extract = "zip"`.
     #[allow(clippy::too_many_arguments)]
     fn download_and_extract<'v>(
         url: &str,
@@ -607,63 +659,136 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         if !analysis_active() {
             return Ok(NoneType);
         }
-        if url.trim().is_empty() {
-            return Err(anyhow!("download_and_extract url must not be empty"));
-        }
-        if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(anyhow!(
-                "download_and_extract sha256 must be exactly 64 hexadecimal characters"
-            ));
-        }
-        if authorization_env
-            .as_deref()
-            .is_some_and(|name| name.trim().is_empty())
-        {
-            return Err(anyhow!(
-                "download_and_extract authorization_env must not be empty"
-            ));
-        }
-        let action = DeclaredAction {
-            input_discovery: None,
-            presentation: unpack_presentation(presentation),
-            history: None,
-            resources: struo_core::ResourceRequest::default(),
-            operation: Some(DeclaredActionOperation::DownloadAndExtract {
-                url: url.to_string(),
-                sha256: sha256.to_string(),
-                destination: destination.to_string(),
+        let integrity = struo_core::Integrity::new("sha256", sha256).map_err(|_| {
+            anyhow!("download_and_extract sha256 must be exactly 64 hexadecimal characters")
+        })?;
+        record_download(
+            DownloadDeclaration {
+                urls: vec![url.to_string()],
+                integrity,
+                extract: Some(struo_core::ExtractFormat::Zip),
+                strip_components: 0,
+                destination,
                 authorization_env,
-            }),
-            argv: Vec::new().into(),
-            arg_files: Vec::new(),
-            inputs: Vec::new().into(),
-            outputs: vec![destination.to_string()],
-            stdout: None,
-            stderr: None,
-            clean_paths: Vec::new(),
-            create_dirs: Vec::new(),
-            cwd: None,
-            env: BTreeMap::new(),
-            sandbox: None,
-            network: None,
-            success_exit_codes: vec![0],
-            cacheable: cacheable.unwrap_or(true),
-            inherit_parent_env: false,
-            depends_on_prior_actions: false,
-            intermediate: false,
-            toolchain_identity: None,
-            identifier: Some(
-                identifier.unwrap_or_else(|| format!("download_and_extract:{destination}")),
-            ),
-            display_name: display_name.or_else(|| {
-                Some(format!(
-                    "Fetch and extract {}",
-                    destination.rsplit('/').next().unwrap_or(destination)
-                ))
-            }),
-            source_files: unpack_source_files(source_files)?,
-        };
-        record_action(action);
-        Ok(NoneType)
+                identifier,
+                cacheable: cacheable.unwrap_or(true),
+            },
+            presentation,
+            display_name,
+            source_files,
+        )
+    }
+}
+
+struct DownloadDeclaration<'a> {
+    urls: Vec<String>,
+    integrity: struo_core::Integrity,
+    extract: Option<struo_core::ExtractFormat>,
+    strip_components: u32,
+    destination: &'a str,
+    authorization_env: Option<String>,
+    identifier: Option<String>,
+    cacheable: bool,
+}
+
+fn record_download(
+    declaration: DownloadDeclaration<'_>,
+    presentation: Option<Value<'_>>,
+    display_name: Option<String>,
+    source_files: Option<Value<'_>>,
+) -> anyhow::Result<NoneType> {
+    let DownloadDeclaration {
+        urls,
+        integrity,
+        extract,
+        strip_components,
+        destination,
+        authorization_env,
+        identifier,
+        cacheable,
+    } = declaration;
+    if urls.is_empty() || urls.iter().any(|url| url.trim().is_empty()) {
+        return Err(anyhow!(
+            "download urls must be a non-empty list of non-empty URLs"
+        ));
+    }
+    if extract.is_none() && strip_components > 0 {
+        return Err(anyhow!(
+            "download strip_components needs an archive to extract"
+        ));
+    }
+    if authorization_env
+        .as_deref()
+        .is_some_and(|name| name.trim().is_empty())
+    {
+        return Err(anyhow!("download authorization_env must not be empty"));
+    }
+    let action = DeclaredAction {
+        input_discovery: None,
+        presentation: unpack_presentation(presentation),
+        history: None,
+        resources: struo_core::ResourceRequest::default(),
+        operation: Some(DeclaredActionOperation::Download {
+            urls,
+            integrity,
+            extract,
+            strip_components,
+            destination: destination.to_string(),
+            authorization_env,
+        }),
+        argv: Vec::new().into(),
+        arg_files: Vec::new(),
+        inputs: Vec::new().into(),
+        outputs: vec![destination.to_string()],
+        stdout: None,
+        stderr: None,
+        clean_paths: Vec::new(),
+        create_dirs: Vec::new(),
+        cwd: None,
+        env: BTreeMap::new(),
+        sandbox: None,
+        network: None,
+        success_exit_codes: vec![0],
+        cacheable,
+        inherit_parent_env: false,
+        depends_on_prior_actions: false,
+        intermediate: false,
+        toolchain_identity: None,
+        identifier: Some(identifier.unwrap_or_else(|| format!("download:{destination}"))),
+        display_name: display_name.or_else(|| {
+            Some(format!(
+                "Fetch {}",
+                destination.rsplit('/').next().unwrap_or(destination)
+            ))
+        }),
+        source_files: unpack_source_files(source_files)?,
+    };
+    record_action(action);
+    Ok(NoneType)
+}
+
+fn unpack_integrity(value: Value<'_>) -> anyhow::Result<struo_core::Integrity> {
+    if let Some(sri) = value.unpack_str() {
+        return struo_core::Integrity::from_sri(sri).map_err(|error| anyhow!("download {error}"));
+    }
+    let entries = unpack_string_dict(value, "integrity")?;
+    let mut entries = entries.into_iter();
+    match (entries.next(), entries.next()) {
+        (Some((algorithm, hex)), None) => struo_core::Integrity::new(&algorithm, &hex)
+            .map_err(|error| anyhow!("download {error}")),
+        _ => Err(anyhow!(
+            "download integrity must be an SRI string or a one-entry dict such as {{\"sha256\": hex}}"
+        )),
+    }
+}
+
+fn parse_extract_format(value: &str) -> anyhow::Result<struo_core::ExtractFormat> {
+    match value {
+        "zip" => Ok(struo_core::ExtractFormat::Zip),
+        "tar" => Ok(struo_core::ExtractFormat::Tar),
+        "tar.gz" => Ok(struo_core::ExtractFormat::TarGz),
+        other => Err(anyhow!(
+            "download extract must be None, \"zip\", \"tar\", or \"tar.gz\", got `{other}`"
+        )),
     }
 }

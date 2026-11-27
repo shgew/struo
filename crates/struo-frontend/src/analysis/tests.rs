@@ -1590,13 +1590,72 @@ fn download_and_extract_records_a_checksum_pinned_operation() {
     assert!(!action.depends_on_prior_actions);
     assert_eq!(
         action.operation,
-        Some(DeclaredActionOperation::DownloadAndExtract {
-            url: "https://downloads.example.test/Vendor.zip".to_string(),
-            sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        Some(DeclaredActionOperation::Download {
+            urls: vec!["https://downloads.example.test/Vendor.zip".to_string()],
+            integrity: struo_core::Integrity::new(
+                "sha256",
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            )
+            .unwrap(),
+            extract: Some(struo_core::ExtractFormat::Zip),
+            strip_components: 0,
             destination: ".struo/out/p/archive".to_string(),
             authorization_env: Some("VENDOR_AUTHORIZATION".to_string()),
         })
     );
+}
+
+#[test]
+fn download_records_mirrors_and_an_sri_pin() {
+    let tmp = TempDir::new().unwrap();
+    let store = store_for(tmp.path(), "p");
+    let (store, ()) = with_active_store(store, || {
+        run(r#"download(
+    urls = ["file:///cache/left-pad-1.3.0.tgz", "https://registry.example.test/left-pad.tgz"],
+    destination = ".struo/out/p/left-pad",
+    integrity = "sha1-qUqP5cyxm6YcTAhz05Hph5gvu9M=",
+    extract = "tar.gz",
+    strip_components = 1,
+)"#)
+        .unwrap();
+    });
+    let action = &store.actions[0];
+    assert_eq!(action.outputs, vec![".struo/out/p/left-pad".to_string()]);
+    assert!(!action.depends_on_prior_actions);
+    assert_eq!(
+        action.operation,
+        Some(DeclaredActionOperation::Download {
+            urls: vec![
+                "file:///cache/left-pad-1.3.0.tgz".to_string(),
+                "https://registry.example.test/left-pad.tgz".to_string(),
+            ],
+            integrity: struo_core::Integrity::new(
+                "sha1",
+                "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"
+            )
+            .unwrap(),
+            extract: Some(struo_core::ExtractFormat::TarGz),
+            strip_components: 1,
+            destination: ".struo/out/p/left-pad".to_string(),
+            authorization_env: None,
+        })
+    );
+}
+
+#[test]
+fn download_rejects_ambiguous_pins_and_unknown_formats() {
+    let tmp = TempDir::new().unwrap();
+    for script in [
+        r#"download(urls = ["https://x.test/a"], destination = "a", integrity = {"sha256": "ab" * 32, "sha1": "ab" * 20})"#,
+        r#"download(urls = ["https://x.test/a"], destination = "a", integrity = {"md5": "ab" * 16})"#,
+        r#"download(urls = ["https://x.test/a"], destination = "a", integrity = {"sha256": "ab" * 32}, extract = "rar")"#,
+        r#"download(urls = ["https://x.test/a"], destination = "a", integrity = {"sha256": "ab" * 32}, strip_components = 1)"#,
+        r#"download(urls = [], destination = "a", integrity = {"sha256": "ab" * 32})"#,
+    ] {
+        let store = store_for(tmp.path(), "p");
+        let (_, result) = with_active_store(store, || run(script));
+        assert!(result.is_err(), "accepted {script}");
+    }
 }
 
 #[test]

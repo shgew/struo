@@ -51,7 +51,8 @@ mod xdg;
 
 pub use action::{
     copy_files_destinations, Action, ArchiveEntry, ArchiveEntryKind, ArchiveFormat, CopyPathMode,
-    NetworkPolicy, OutputSymlinkMode, PreparePathMode, RemoteExecution, SandboxMode,
+    ExtractFormat, Integrity, IntegrityAlgorithm, NetworkPolicy, OutputSymlinkMode,
+    PreparePathMode, RemoteExecution, SandboxMode,
 };
 pub use contract::{
     validate_action_contract, validate_action_contract_with_options, ActionContractDiagnostic,

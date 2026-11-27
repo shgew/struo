@@ -176,9 +176,7 @@ pub(super) async fn run_uncached_action_admitted(
         | Action::WriteTreeDigest { .. }
         | Action::MergeTestCoverage { .. }
         | Action::WriteArchive { .. }
-        | Action::DownloadAndExtract { .. } => {
-            run_core_admitted(action, workspace, cache, lease).await
-        }
+        | Action::Download { .. } => run_core_admitted(action, workspace, cache, lease).await,
     }
 }
 

@@ -1094,7 +1094,34 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   is supported only for `tar.gz`. Archive and digest outputs must not overlap
   any source file, source tree, or each other, including through aliases.
   Output files must not be symbolic links.
+- `download(*, urls, destination, integrity, extract = None, strip_components = 0, authorization_env = None)`
+  fetches content pinned by `integrity` into a declared output. `urls` is an
+  ordered list of `http://`, `https://`, or absolute `file://` mirrors; a
+  missing, unreachable, or mismatching mirror moves on to the next one, and the
+  error names every mirror when none serves the pinned bytes. `integrity` is a
+  [Subresource Integrity](https://www.w3.org/TR/SRI/) string such as
+  `"sha512-<base64>"`, checked against its strongest hash when it lists
+  several, or a one-entry dict such as `{"sha256": "<hex>"}`. Distinct
+  alternatives for the strongest algorithm are rejected rather than silently
+  selecting one. `sha1`,
+  `sha256`, `sha384`, and `sha512` are supported. With `extract = None` the
+  file is kept byte for byte; `"zip"`, `"tar"`, and `"tar.gz"` expand it into
+  a directory, dropping the first `strip_components` path components of every
+  entry and skipping entries left empty. Tar extraction skips hard links,
+  keeps symbolic links only inside the destination, and normalizes file modes
+  to 0755 or 0644 by their execute bit. The cache key covers the integrity,
+  extraction, and destination, never the URLs or the credential, so a pinned
+  fetch hits the cache across machines whatever mirrors each one lists.
+  `authorization_env` names an environment variable holding the whole
+  Authorization header value, read only while the action executes.
+  File mirrors must be regular files. Tar headers, extension data, and padding
+  share a bounded metadata allowance separate from expanded contents. Archives
+  that exceed either allowance fail rather than publishing a partial tree.
+  Tar paths, link targets, and GNU long-name extensions are limited to 4096
+  bytes before text conversion. HTTP redirects do not send a Referer header,
+  so signed URL query parameters do not leak through it.
 - `download_and_extract(url, sha256, destination, authorization_env = None)`
+  is `download` with one URL, a sha256 pin, and `extract = "zip"`. It
   streams a checksum-pinned [ZIP archive](https://www.loc.gov/preservation/digital/formats/fdd/fdd000354.shtml)
   into a declared directory output. An optional environment-variable name
   provides a web Authorization header only while the action executes, so its
@@ -1117,6 +1144,15 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   also be refused to prevent decoder fallback from bypassing the limits.
 - `toml_decode(src)` and `json_decode(src)` decode data into Starlark
   values.
+- `percent_decode(text)` decodes percent-encoded UTF-8 once. Literal `+`
+  characters and malformed percent escapes stay unchanged; invalid decoded
+  UTF-8 fails instead of inserting replacement characters.
+- `unicode_normalize(text, form = "NFC")` normalizes Unicode using `NFC`,
+  `NFD`, `NFKC`, or `NFKD`. Other forms fail.
+- `content_digest(text, algorithm)` hashes the text's UTF-8 bytes and returns
+  lowercase hexadecimal. Supported algorithms are `sha1`, `sha256`, `sha384`,
+  `sha512`, and `blake3`. This pure function performs no file reads or Unicode
+  normalization. Use `unicode_normalize` first when a format requires it.
 - `plist_decode(src)` decodes an XML property list into Starlark values. Dates
   become RFC 3339 strings and data becomes base64 strings.
   Documents nested more than 256 levels deep fail.

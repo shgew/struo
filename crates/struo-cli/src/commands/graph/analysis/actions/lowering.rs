@@ -336,15 +336,19 @@ pub(super) fn operation_to_action(
             format,
             input_digest,
         )?,
-        DeclaredActionOperation::DownloadAndExtract {
-            url,
-            sha256,
+        DeclaredActionOperation::Download {
+            urls,
+            integrity,
+            extract,
+            strip_components,
             destination,
             authorization_env,
-        } => Action::DownloadAndExtract {
-            url,
-            sha256,
-            destination: workspace_path(&destination, "download_and_extract destination")?,
+        } => Action::Download {
+            urls,
+            integrity,
+            extract,
+            strip_components,
+            destination: workspace_path(&destination, "download destination")?,
             authorization_env,
             input_digest: Some(input_digest),
         },
@@ -679,8 +683,20 @@ pub(super) fn push_declared_action_metadata(
         builder.record_bytes("action", "identifier", identifier.as_bytes());
     }
     if let Some(operation) = &declared.operation {
+        // Where a download comes from is not what it is: mirrors and
+        // credentials stay out of the key so the pin alone decides a hit.
+        let mut keyed = operation.clone();
+        if let DeclaredActionOperation::Download {
+            urls,
+            authorization_env,
+            ..
+        } = &mut keyed
+        {
+            urls.clear();
+            *authorization_env = None;
+        }
         let encoded =
-            serde_json::to_vec(operation).context("serializing declared action operation")?;
+            serde_json::to_vec(&keyed).context("serializing declared action operation")?;
         builder.push_bytes_component("command", "operation", &encoded);
     }
     let encoded_argv =
