@@ -247,6 +247,98 @@ PY
     "$SPEC_PYTHON3" -c 'import json, sys; assert json.load(open(sys.argv[1]))["cache"] == "hit"' "$WORKSPACE/restored.json"
   }
 
+  check_rebar_source_location() {
+    beam="$WORKSPACE/.struo/out/mix-locked-greeting/mix/prod/lib/locked_greeting/ebin/locked_greeting.beam"
+    checkout="$(cd "$WORKSPACE" && pwd -P)" || return
+    CHECKOUT="$checkout" BEAM="$beam" elixir -e '
+      {:ok, {_, [compile_info: info]}} =
+        :beam_lib.chunks(String.to_charlist(System.fetch_env!("BEAM")), [:compile_info])
+      expected = Path.join(System.fetch_env!("CHECKOUT"), ".struo/tmp/analysis/mix-locked-greeting/rebar/source/src/locked_greeting.erl")
+      actual = to_string(info[:source])
+      unless actual == expected, do: raise("expected #{expected}, got #{actual}")
+    '
+  }
+
+  copy_rebar_checkout() {
+    second="$SPEC_ROOT/deep/other-checkout"
+    mkdir -p "$second"
+    cp -R "$WORKSPACE/deps" "$WORKSPACE/mix.exs" "$WORKSPACE/mix.lock" \
+      "$WORKSPACE/mix-dependencies.json" "$WORKSPACE/struo.toml" "$WORKSPACE/lib" \
+      "$WORKSPACE/local_helper" "$second/" || return
+    WORKSPACE="$second"
+  }
+
+  check_rebar_config_cache() {
+    "$SPEC_PYTHON3" - "$(struo_log_dir)" "$1" <<'PY'
+import json, pathlib, sys
+for log in sorted(pathlib.Path(sys.argv[1]).glob("*.log"), reverse=True):
+    for line in log.read_text().splitlines():
+        fields = json.loads(line)["fields"]
+        if fields.get("identifier") == "mix-locked-greeting:rebar-config" and "cache" in fields:
+            assert fields["cache"] == sys.argv[2], fields
+            raise SystemExit(0)
+raise SystemExit("missing Rebar configuration cache result")
+PY
+  }
+
+  rebuild_rebar_in_another_checkout() {
+    struo --format json build mix-locked-greeting > "$SPEC_ROOT/rebar-first.json" || return
+    check_rebar_source_location || return
+    copy_rebar_checkout || return
+    rm -rf "$(struo_log_dir)"
+    struo --format json build mix-locked-greeting > "$SPEC_ROOT/rebar-second.json" || return
+    check_rebar_source_location || return
+    check_rebar_config_cache hit || return
+    rm -rf "$WORKSPACE/.struo"
+    struo --format json build mix-locked-greeting > "$SPEC_ROOT/rebar-warm.json" || return
+    check_rebar_source_location || return
+    "$SPEC_PYTHON3" -c 'import json, sys; assert json.load(open(sys.argv[1]))["cache"] == "hit"' "$SPEC_ROOT/rebar-warm.json"
+  }
+
+  It 'does not restore Rebar bytecode containing another checkout source path'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    prepare_rebar_hook_dependency generated-only
+    Skip if 'Rebar 3 unavailable on this host' rebar_unavailable
+
+    When call rebuild_rebar_in_another_checkout
+    The status should be success
+  End
+
+  check_rebar_script_location() {
+    checkout="$(cd "$WORKSPACE" && pwd -P)" || return
+    CHECKOUT="$checkout" elixir -pa "$WORKSPACE/.struo/out/mix-locked-greeting/mix/prod/lib/locked_greeting/ebin" -e '
+      expected = Path.join(System.fetch_env!("CHECKOUT"), "deps/locked_greeting")
+      actual = to_string(:locked_greeting.checkout())
+      unless actual == expected, do: raise("expected #{expected}, got #{actual}")
+    '
+  }
+
+  rebuild_rebar_script_in_another_checkout() {
+    package="$WORKSPACE/deps/locked_greeting"
+    cat > "$package/rebar.config.script" <<'ERL'
+{ok, Cwd} = file:get_cwd(),
+[{erl_opts, [{d, checkout, Cwd}]} | CONFIG].
+ERL
+    printf -- '-module(locked_greeting).\n-export([checkout/0]).\ncheckout() -> ?checkout.\n' > "$package/src/locked_greeting.erl"
+    struo --format json build mix-locked-greeting > "$SPEC_ROOT/script-first.json" || return
+    check_rebar_script_location || return
+    copy_rebar_checkout || return
+    struo --format json build mix-locked-greeting > "$SPEC_ROOT/script-second.json" || return
+    check_rebar_script_location || return
+    rm -rf "$WORKSPACE/.struo" "$(struo_log_dir)"
+    struo --format json build mix-locked-greeting > "$SPEC_ROOT/script-warm.json" || return
+    check_rebar_config_cache hit
+  }
+
+  It 'evaluates path-sensitive Rebar config scripts in the current checkout'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    prepare_rebar_hook_dependency generated-only
+    Skip if 'Rebar 3 unavailable on this host' rebar_unavailable
+
+    When call rebuild_rebar_script_in_another_checkout
+    The status should be success
+  End
+
   consumer_compile_digest() {
     rm -rf "$WORKSPACE/.struo" "$XDG_CACHE_HOME" "$(struo_log_dir)"
     struo --format json build greeting > "$WORKSPACE/greeting.json" || return

@@ -2578,6 +2578,10 @@ def _mix_rebar_package_action(ctx, source_root, app_name, mix_env, apps, app_dir
     package_inputs = glob(ctx["srcs"])
     # Rebar config scripts may read helpers or data anywhere in the package.
     config_inputs = _unique(package_inputs + [config_script])
+    config_identity = toolchain["identity"] + "\x00mix-rebar-config.v1\x00" + identity
+    # Mix evaluates a config script from the dependency's own directory.
+    if host_file_exists(_mix_workspace_path(ctx, source_root + "/rebar.config.script")):
+        config_identity += "\x00" + content_sha256(_mix_workspace_path(ctx, source_root))
     write_path(config_script, _mix_rebar_config_source())
     run_action(
         display_name = "Configure Rebar dependency · " + ctx["label"]["name"],
@@ -2598,7 +2602,7 @@ def _mix_rebar_package_action(ctx, source_root, app_name, mix_env, apps, app_dir
             "MIX_HOME": _elixir_from_package(ctx, config_home + "/mix"),
             "HEX_HOME": _elixir_from_package(ctx, config_home + "/hex"),
         }),
-        toolchain_identity = toolchain["identity"] + "\x00mix-rebar-config.v1\x00" + identity,
+        toolchain_identity = config_identity,
         identifier = ctx["label"]["id"] + ":rebar-config",
     )
     copy_path(
@@ -2690,7 +2694,8 @@ def _mix_rebar_package_action(ctx, source_root, app_name, mix_env, apps, app_dir
         }),
         stdout = compile_log,
         stderr = compile_warnings,
-        toolchain_identity = toolchain["identity"] + "\x00mix-rebar-package.v8\x00" + identity,
+        # Erlang bytecode records the absolute path of the staged source.
+        toolchain_identity = toolchain["identity"] + "\x00mix-rebar-package.v9\x00" + identity + "\x00" + content_sha256(_elixir_abs_workspace_path(source_stage)),
         identifier = ctx["label"]["id"] + ":rebar-compile",
     )
     app_sources = []

@@ -18,7 +18,10 @@ are kept beside the package's own `priv` files. Dependency application outputs
 are declared inputs in both modes. Hex runs offline, and the package writes
 bytecode, private files, and include files into target-owned outputs.
 Source-provided Rebar application metadata is staged before compilation and
-validated afterward.
+validated afterward. Rebar compilation is cached per checkout because Erlang
+bytecode can record the absolute staged source path. Rebar configuration is
+also cached per checkout when `rebar.config.script` is present, since Mix
+evaluates the script from the dependency's directory.
 
 When the owning dependency set declares root configuration, Mix-managed
 packages read it before compilation with the root graph environment and
