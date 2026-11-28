@@ -33,8 +33,11 @@ The resolved package name becomes the display label in generic run reporting.
 The reporting layer reads resolver metadata and does not identify this target
 kind by name.
 
-Executable products are linked into Apple application bundles, so their
-compiled executable is a declared build output alongside the bundle metadata.
+Swift executable products, including implicit products with Swift sources, are
+linked into Apple application bundles. The executable is a declared build
+output alongside the bundle metadata. C-only implicit executables are not
+build roots. Exported plugin products are not standalone build roots;
+build-tool plugins still run for the targets that use them.
 First-party package executables are also built and staged beside test bundles
 as runtime tools, matching SwiftPM tests that locate example commands there.
 

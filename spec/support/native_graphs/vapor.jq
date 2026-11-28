@@ -1,4 +1,4 @@
-(.swift_package.deps | sort) == (["SwiftPackage_VaporGraph_Vapor", "SwiftPackage_VaporGraph_XCTVapor", "SwiftPackage_VaporGraph_VaporTesting"] | sort)
+(.swift_package.deps | sort) == (["SwiftPackage_VaporGraph_Development", "SwiftPackage_VaporGraph_Vapor", "SwiftPackage_VaporGraph_XCTVapor", "SwiftPackage_VaporGraph_VaporTesting"] | sort)
 and .swift_package.attrs._default_test_roots == ["SwiftPackage_VaporGraph_VaporTests"]
 and (.SwiftPackage_VaporGraph_Vapor.deps | sort) == (["SwiftPackage_VaporGraph_CVaporBcrypt", "SwiftPackage_swift-nio_NIO", "SwiftPackage_swift-nio_NIOCore", "SwiftPackage_swift-log_Logging"] | sort)
 and .SwiftPackage_VaporGraph_Vapor.srcs == ["Sources/Vapor/Vapor.swift"]

@@ -396,6 +396,99 @@ SWIFT
     The path "$WORKSPACE/.struo/out/SwiftPackage_DefaultIsolationRepro_DefaultIsolation/DefaultIsolation.swiftmodule" should be exist
   End
 
+  build_with_command_plugin() {
+    mkdir -p "$WORKSPACE/Sources/Library" "$WORKSPACE/Sources/Generator" \
+      "$WORKSPACE/Plugins/Generate" "$WORKSPACE/Plugins/GenerateSource"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "CommandPluginPackage", products: [
+    .library(name: "Library", targets: ["Library"]),
+    .plugin(name: "Generate", targets: ["Generate"]),
+    .plugin(name: "GenerateSource", targets: ["GenerateSource"]),
+], targets: [
+    .target(name: "Library", plugins: [.plugin(name: "GenerateSource")]),
+    .plugin(name: "Generate", capability: .command(intent: .custom(verb: "generate", description: "Generate"))),
+    .plugin(name: "GenerateSource", capability: .buildTool(), dependencies: ["Generator"]),
+    .executableTarget(name: "Generator"),
+])
+SWIFT
+    printf 'public let value = generatedValue\n' > "$WORKSPACE/Sources/Library/Library.swift"
+    cat > "$WORKSPACE/Plugins/Generate/Generate.swift" <<'SWIFT'
+import PackagePlugin
+@main struct Generate: CommandPlugin {
+    func performCommand(context: PluginContext, arguments: [String]) throws {}
+}
+SWIFT
+    cat > "$WORKSPACE/Plugins/GenerateSource/GenerateSource.swift" <<'SWIFT'
+import Foundation
+import PackagePlugin
+@main struct GenerateSource: BuildToolPlugin {
+    func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
+        let output = context.pluginWorkDirectoryURL.appending(path: "Generated.swift")
+        return [.buildCommand(displayName: "Generate source", executable: try context.tool(named: "Generator").url,
+                              arguments: [output.path], outputFiles: [output])]
+    }
+}
+SWIFT
+    cat > "$WORKSPACE/Sources/Generator/main.swift" <<'SWIFT'
+import Foundation
+try "let generatedValue = 42\n".write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
+SWIFT
+    struo build swift_package --quiet
+  }
+
+  It 'builds a native Swift package with exported command and build-tool plugins'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call build_with_command_plugin
+    The status should be success
+    The stdout should include 'struo: build swift_package (swift_package_workspace)'
+    The path "$WORKSPACE/.struo/out/SwiftPackage_CommandPluginPackage_Library/Library.a" should be file
+  End
+
+  build_implicit_executables() {
+    mkdir -p "$WORKSPACE/Sources/Library" "$WORKSPACE/Sources/Implicit" "$WORKSPACE/Sources/Hidden" \
+      "$WORKSPACE/Sources/Empty" "$WORKSPACE/Sources/ImplicitExecutablesPackageTests" \
+      "$WORKSPACE/Sources/CTool" "$WORKSPACE/Tests/LibraryTests"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "ImplicitExecutables", products: [
+    .library(name: "Hidden", targets: ["Library"]),
+], targets: [
+    .target(name: "Library"),
+    .executableTarget(name: "Implicit"),
+    .executableTarget(name: "Hidden"),
+    .executableTarget(name: "Empty"),
+    .executableTarget(name: "ImplicitExecutablesPackageTests"),
+    .executableTarget(name: "CTool"),
+    .testTarget(name: "LibraryTests", dependencies: ["Library"]),
+])
+SWIFT
+    printf 'public let value = 42\n' > "$WORKSPACE/Sources/Library/Library.swift"
+    printf 'print("implicit product")\n' > "$WORKSPACE/Sources/Implicit/main.swift"
+    printf 'print("shadowed by a named product")\n' > "$WORKSPACE/Sources/Hidden/main.swift"
+    printf 'print("shadowed by the test product")\n' > "$WORKSPACE/Sources/ImplicitExecutablesPackageTests/main.swift"
+    printf 'int main(void) { return 0; }\n' > "$WORKSPACE/Sources/CTool/main.c"
+    printf 'import XCTest\nfinal class LibraryTests: XCTestCase { func testValue() {} }\n' > "$WORKSPACE/Tests/LibraryTests/LibraryTests.swift"
+    xcrun swift build --package-path "$WORKSPACE" --scratch-path "$SPEC_ROOT/swiftpm" > "$SPEC_ROOT/native.log" 2>&1 || { cat "$SPEC_ROOT/native.log" >&2; return 1; }
+    [ -f "$SPEC_ROOT/swiftpm/debug/Implicit" ] &&
+      [ -f "$SPEC_ROOT/swiftpm/debug/CTool" ] &&
+      [ ! -e "$SPEC_ROOT/swiftpm/debug/Hidden" ] &&
+      [ ! -e "$SPEC_ROOT/swiftpm/debug/ImplicitExecutablesPackageTests" ] || return 1
+    struo build swift_package --quiet
+  }
+
+  It 'builds implicit Swift executable products unless a named product shadows them'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call build_implicit_executables
+    The status should be success
+    The stdout should include 'struo: build swift_package (swift_package_workspace)'
+    The path "$WORKSPACE/.struo/out/SwiftPackage_ImplicitExecutables_Implicit/Implicit.app/Contents/MacOS/Implicit" should be file
+    The path "$WORKSPACE/.struo/out/SwiftPackage_ImplicitExecutables_Hidden/Hidden.app/Contents/MacOS/Hidden" should not be exist
+    The path "$WORKSPACE/.struo/out/SwiftPackage_ImplicitExecutables_ImplicitExecutablesPackageTests/ImplicitExecutablesPackageTests.app/Contents/MacOS/ImplicitExecutablesPackageTests" should not be exist
+  End
+
   It 'builds and tests a discovered Swift package without a Struo manifest'
     Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
     copy_native_package

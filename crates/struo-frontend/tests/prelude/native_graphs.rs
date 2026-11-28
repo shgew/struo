@@ -191,7 +191,7 @@ def host_command(argv, env = None):
 def _swift_package_metadata(argv, absolute, env = {}, check = True):
     return host_command(argv, env = env)
 def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None):
-    return {"specs": [{"kind": "apple_library", "attrs": {}, "deps": ["./Declared"]}, {"kind": "archive_download", "attrs": {}}], "products": {}, "modules": {}}
+    return {"specs": [{"name": "Library", "kind": "apple_library", "attrs": {}, "deps": ["./Declared"]}, {"name": "Download", "kind": "archive_download", "attrs": {}}], "products": {}, "modules": {}}
 graph = _swift_package_workspace_resolver({
     "attrs": {"explicit_modules": True, "dependency_check": "error"},
     "files": {"Package.swift": "manifest"}, "label": {"id": "root", "name": "root", "package": ""},
@@ -202,6 +202,33 @@ result = repr([[spec["attrs"], spec.get("deps")] for spec in graph["targets"]])
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"[[{"explicit_modules": True, "dependency_check": "error"}, ["./Declared"]], [{}, None]]"#
+    );
+}
+
+#[test]
+fn native_package_roots_skip_plugins_and_unsupported_implicit_executables() {
+    let source = package_source(
+        r#"
+def _resolve_swiftc(platform, variant, developer):
+    return {"swiftc_path": "/swiftc", "env": {}}
+def _swiftpm_absolute_package_path(ctx, path):
+    return "/workspace"
+def _swift_package_metadata(argv, absolute, env = {}, check = True):
+    return '{"name":"Root","products":[{"name":"Plugin","type":{"plugin":null}},{"name":"Library","type":{"library":["automatic"]}}],"targets":[{"name":"SwiftTool","type":"executable"},{"name":"CTool","type":"executable"}]}'
+def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None):
+    return {"specs": [
+        {"name": "SwiftPackage_Root_SwiftTool", "kind": "apple_application", "srcs": ["main.swift"], "attrs": {}},
+        {"name": "SwiftPackage_Root_CTool", "kind": "apple_application", "srcs": ["main.c"], "attrs": {}},
+    ], "products": {"Root\x1fPlugin": "Plugin", "Root\x1fLibrary": "Library"}}
+graph = _swift_package_workspace_resolver({
+    "attrs": {}, "files": {"Package.swift": "manifest"}, "label": {"id": "root", "name": "root", "package": ""},
+})
+result = repr(graph["roots"])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["SwiftPackage_Root_SwiftTool", "Library"]"#
     );
 }
 

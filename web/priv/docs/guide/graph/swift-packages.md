@@ -58,7 +58,9 @@ targets, or
 targets when their path or download URL names a static library
 `.artifactbundle`.
 
-Executable products are built as `apple_application` targets, so `struo build`
+Swift executable products, including those Swift Package Manager infers from an
+`executableTarget` with Swift sources, are built as `apple_application` targets.
+C-only implicit executable products are not built. `struo build`
 produces `<Name>.app/Contents/MacOS/<Name>` rather than the bare `<Name>`
 binary that `swift build` writes to `.build/debug`. The bundle lets a test
 target `@testable import` the executable by running hosted in it, and it
@@ -179,6 +181,9 @@ Manager may also evaluate plugins on other targets in the package while
 planning, including test targets. See
 [`swift_package_build_tools`](/reference/prelude/swift_package_build_tools) for
 its contract.
+
+Exported command plugins do not block building the rest of the package. Run
+them through Swift Package Manager; Struo does not invoke them.
 
 ## Limitations
 
