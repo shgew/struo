@@ -136,9 +136,11 @@ pub(super) fn expand_observed_paths(
     patterns: &[String],
     excludes: &[String],
 ) -> Result<Vec<String>> {
-    match kind {
-        "glob" => expand_globs_with_excludes(workspace_root, package, patterns, excludes),
-        "glob_ignoring" => {
+    let mut paths = match kind {
+        "glob" | "glob_regular_files" => {
+            expand_globs_with_excludes(workspace_root, package, patterns, excludes)
+        }
+        "glob_ignoring" | "glob_regular_files_ignoring" => {
             let (names, globs) = split_ignore_files(patterns);
             let matches = expand_globs_with_excludes(workspace_root, package, &globs, excludes)?;
             Ok(retain_unignored(workspace_root, matches, &names))
@@ -168,7 +170,14 @@ pub(super) fn expand_observed_paths(
             )
         }
         other => Err(anyhow!("unknown path expansion `{other}`")),
+    }?;
+    if matches!(kind, "glob_regular_files" | "glob_regular_files_ignoring") {
+        paths.retain(|path| {
+            std::fs::symlink_metadata(workspace_root.join(path))
+                .is_ok_and(|metadata| metadata.is_file())
+        });
     }
+    Ok(paths)
 }
 
 /// What a caller already knows about which workspace paths cannot have moved.
@@ -480,6 +489,8 @@ pub(super) fn path_expansion_kind(kind: &str) -> &'static str {
     match kind {
         "glob" => "glob",
         "glob_ignoring" => "glob_ignoring",
+        "glob_regular_files" => "glob_regular_files",
+        "glob_regular_files_ignoring" => "glob_regular_files_ignoring",
         "walk_files" => "walk_files",
         "walk_workspace_files" => "walk_workspace_files",
         "walk_symlinks" => "walk_symlinks",

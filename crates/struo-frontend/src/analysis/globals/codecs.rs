@@ -1,4 +1,4 @@
-//! Data-format codecs for TOML, property lists, and JSON.
+//! Data-format codecs for TOML, property lists, JSON, and YAML.
 
 use serde_json::Value as JsonValue;
 use starlark::environment::GlobalsBuilder;
@@ -36,6 +36,12 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
     /// resolution commands.
     fn json_decode<'v>(src: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
         let value: JsonValue = serde_json::from_str(src)?;
+        Ok(json_to_value(eval.heap(), &value))
+    }
+
+    fn yaml_decode<'v>(src: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
+        let value: JsonValue = serde_saphyr::from_str(src)
+            .map_err(|_| anyhow::anyhow!("could not decode YAML as JSON-compatible data"))?;
         Ok(json_to_value(eval.heap(), &value))
     }
 }

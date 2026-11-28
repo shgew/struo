@@ -44,8 +44,16 @@ def _javascript_stage_project(ctx, dependency, files):
     )
     package = dependency["javascript_source_root"]
     prefix = package + "/" if package else ""
+    tools = dependency.get("javascript_tools") or {}
+    launcher = tools.get("staged_launcher")
     for source in files:
         relative = source[len(prefix):] if prefix and source.startswith(prefix) else source
+        if relative == ".yarn/install-state.gz" and tools.get("name") == "yarn" and tools.get("version") and not tools["version"].startswith("1."):
+            continue
+        if launcher and relative == launcher:
+            if workspace_root() + "/" + source != tools["executable"]:
+                fail(ctx["label"]["id"] + ": " + source + " would overwrite the staged package manager executable")
+            continue
         copy_path(
             source,
             stage + "/" + relative,
@@ -91,9 +99,29 @@ def _javascript_build_impl(ctx):
             fail(ctx["label"]["id"] + ": package_dir and outputs must be relative paths inside the staged workspace")
     if not outputs or [path for path in outputs if "." in path.split("/") or "" in path.split("/")]:
         fail(ctx["label"]["id"] + ": outputs must name build products, not the workspace root")
-    files = glob(ctx["srcs"])
-    stage = _javascript_stage_project(ctx, dependency, files)
     tools = dependency["javascript_tools"]
+    yarn_berry = tools["name"] == "yarn" and tools.get("version") and not tools["version"].startswith("1.")
+    launcher = tools.get("staged_launcher")
+    if launcher:
+        for output in outputs:
+            if output == launcher or launcher.startswith(output + "/") or output.startswith(launcher + "/"):
+                fail(ctx["label"]["id"] + ": output `" + output + "` overlaps the staged package manager executable")
+    excludes = _javascript_attr(ctx, "srcs_exclude", [])
+    ignore_symlinks = _javascript_attr(ctx, "ignore_source_symlinks", False)
+    sources = glob(ctx["srcs"], exclude = excludes, ignore_symlinks = True) if ignore_symlinks else glob(ctx["srcs"], exclude = excludes)
+    files = _unique(sources + _file_globs(_javascript_attr(ctx, "data", []), exclude = excludes, ignore_symlinks = ignore_symlinks))
+    stage = _javascript_stage_project(ctx, dependency, files)
+    staged_products = {}
+    for dep in ctx["deps"]:
+        for relative, product in (dep.get("workspace_products") or {}).items():
+            if dep.get("installation") != dependency["label_id"]:
+                fail(ctx["label"]["id"] + ": dependency products must use the same workspace installation")
+            protected = outputs + list(staged_products.keys()) + ([launcher] if launcher else [])
+            if any([relative == path or relative.startswith(path + "/") or path.startswith(relative + "/") for path in protected]):
+                fail(ctx["label"]["id"] + ": overlapping dependency product: " + relative)
+            staged_products[relative] = product
+            copy_path(product, stage + "/" + relative, identifier = ctx["label"]["id"] + ":stage-product:" + relative)
+    executable = execution_path(stage + "/" + launcher) if launcher else tools["executable"]
     node = _javascript_node(ctx)
     node_version = host_command([node, "--version"], cwd = workspace_root() + "/" + ctx["label"]["package"]).strip()
     home = ctx["scratch_dir"] + "/home"
@@ -101,7 +129,7 @@ def _javascript_build_impl(ctx):
     env = {
         "CI": "1",
         "HOME": execution_path(home),
-        "PATH": _parent_dir(node) + ":" + _parent_dir(tools["executable"]) + ":/usr/bin:/bin",
+        "PATH": _parent_dir(node) + ":" + _parent_dir(executable) + ":/usr/bin:/bin",
     }
     if tools["name"] == "pnpm":
         # The dependency target already installed this tree and leaves out
@@ -111,12 +139,18 @@ def _javascript_build_impl(ctx):
         env["npm_config_verify_deps_before_run"] = "false"
         env["pnpm_config_verify_deps_before_run"] = "false"
     env.update(_javascript_attr(ctx, "env", {}))
+    yarn_state = home + "/install-state.gz"
+    if yarn_berry:
+        # Berry can reconstruct project state from its lockfile. The separate
+        # node_modules linker map must stay in the installed tree.
+        env["YARN_INSTALL_STATE_PATH"] = execution_path(yarn_state)
+        env["YARN_NODE_LINKER"] = "node-modules"
     args = _javascript_attr(ctx, "args", [])
     script = _javascript_attr(ctx, "script", "")
     command = _javascript_attr(ctx, "command", "")
     if bool(script) == bool(command):
         fail(ctx["label"]["id"] + ": set exactly one of `script`, a package.json script, or `command`, an installed package binary such as `expo`")
-    argv = [tools["executable"]]
+    argv = [executable]
     if tools["name"] == "pnpm" and tools.get("ignore_workspace", False):
         argv.append("--ignore-workspace")
     if script:
@@ -148,14 +182,15 @@ def _javascript_build_impl(ctx):
         argv = argv,
         inputs = inputs,
         outputs = products,
-        clean_paths = products,
+        clean_paths = products + ([yarn_state] if yarn_berry else []),
         create_dirs = [home],
         cwd = stage + "/" + package_dir,
         env = env,
         toolchain_identity = tools["identity"] + "\x00build-node\x00" + node + "\x00" + node_version,
         identifier = ctx["label"]["id"] + ":javascript-build",
     )
-    return {"label_id": ctx["label"]["id"], "target_kind": "javascript_build", "products": products}
+    export_products = _javascript_attr(ctx, "export_products", False)
+    return {"label_id": ctx["label"]["id"], "target_kind": "javascript_build", "products": products, "installation": dependency["label_id"], "workspace_products": {output: products[index] for index, output in enumerate(outputs)} if export_products else {}}
 
 javascript_build = target_kind(
     docs = "Runs a package manager script in a private copy of a locked JavaScript workspace and caches its declared build products.",
@@ -164,11 +199,16 @@ javascript_build = target_kind(
         attr("command", "string", default = "\"\"", docs = "Installed package binary, such as `expo`, run through the package manager: `npm exec --no --`, `pnpm exec`, or `run` for Yarn and Bun. Set exactly one of `script` and `command`.", configurable = False),
         attr("package_dir", "string", default = "\".\"", docs = "Workspace-relative package directory used as the working directory.", configurable = False),
         attr("outputs", "list<string>", required = True, docs = "Build product paths relative to the staged workspace root, not package_dir.", configurable = False),
+        attr("export_products", "bool", default = "false", docs = "Export declared products for staging by builds sharing this installation.", configurable = False),
+        attr("data", "list<string>", default = "[]", docs = "Optional source overlays such as configuration files and build scripts.", configurable = False),
+        attr("srcs_exclude", "list<string>", default = "[]", docs = "Package-relative exclusions for source and data overlays.", configurable = False),
+        attr("ignore_source_symlinks", "bool", default = "false", docs = "Skip symbolic links from source and data overlays rather than copying their targets.", configurable = False),
         attr("args", "list<string>", default = "[]", docs = "Additional script or command arguments.", configurable = True),
         attr("env", "map<string,string>", default = "{}", docs = "Explicit non-secret build environment.", configurable = True),
         attr("node", "string", default = "\"node\"", docs = "Node.js executable.", configurable = False),
     ],
-    deps = [dep("deps", ["javascript_dependency_set"], "Locked workspace installation.", min_count = 1, max_count = 1)],
+    deps = [dep("deps", ["javascript_dependency_set", "javascript_build"], "One locked workspace installation, optionally followed by builds in that workspace whose products are staged.", min_count = 1)],
+    providers = ["javascript_build"],
     capabilities = [capability("build", ["default", "products"])],
     tools = [_JAVASCRIPT_TOOL],
     examples = [
@@ -229,7 +269,9 @@ def _javascript_runner(ctx, runner_type, default):
     fail(ctx["label"]["id"] + ": " + runner_type + " runner was not found; install it in the workspace or make `" + runner_type + "` available on PATH")
 
 def _javascript_discovery_inputs(ctx):
-    return _unique(glob(ctx["srcs"]) + _file_globs(_javascript_attr(ctx, "config", _JAVASCRIPT_TEST_CONFIG)) + _file_globs(_javascript_attr(ctx, "data", [])))
+    excludes = _javascript_attr(ctx, "srcs_exclude", [])
+    config_excludes = excludes if _javascript_attr(ctx, "_native_discovery", False) else []
+    return _unique(glob(ctx["srcs"], exclude = excludes) + _file_globs(_javascript_attr(ctx, "config", _JAVASCRIPT_TEST_CONFIG), exclude = config_excludes) + _file_globs(_javascript_attr(ctx, "data", []), exclude = excludes))
 
 def _javascript_test_inputs(ctx, runner, runner_is_workspace_input, discovery_inputs):
     runner_inputs = glob([runner]) if runner_is_workspace_input else []
@@ -345,6 +387,7 @@ async function main() {
       if (options[key]) options[key] = path.resolve(options[key])
     }
     options.sources = options.sources.map(file => path.resolve(file))
+    if (options.runner_via_node === "true") options.runner = path.resolve(options.runner)
     const sources = options.coverage_sources.map(file => path.resolve(file))
     process.chdir(options.cwd)
     options.coverage_sources = sources.map(file => path.relative(process.cwd(), file))
@@ -533,8 +576,9 @@ def _javascript_test_impl(ctx, runner_type, display_name, default_runner, cwd = 
     base = [node, adapter, "--struo-runner-type", runner_type, "--struo-runner", runner, "--struo-runner-via-node", "true" if runner_via_node else "false", "--struo-unit", _javascript_attr(ctx, "unit", "case"), "--struo-target", ctx["label"]["id"]]
     if cwd != ".":
         base.extend(["--struo-cwd", cwd])
-    for source in glob(ctx["srcs"]):
-        base.extend(["--struo-source", source])
+    if not _javascript_attr(ctx, "_native_discovery", False):
+        for source in glob(ctx["srcs"], exclude = _javascript_attr(ctx, "srcs_exclude", [])):
+            base.extend(["--struo-source", source])
     argv = base + ["--struo-results", inventory if discovery or measured else results, "--struo-native-results", native_results]
     filters = (ctx.get("test") or {}).get("filters") or []
     for unit in ([] if discovery or measured else filters):
@@ -582,7 +626,8 @@ def _vitest_impl(ctx):
     return _javascript_test_impl(ctx, "vitest", "Vitest", "node_modules/vitest/vitest.mjs")
 
 def _jest_impl(ctx):
-    return _javascript_test_impl(ctx, "jest", "Jest", "node_modules/jest/bin/jest.js")
+    cwd = (ctx["label"]["package"] or ".") if _javascript_attr(ctx, "_native_discovery", False) else "."
+    return _javascript_test_impl(ctx, "jest", "Jest", "node_modules/jest/bin/jest.js", cwd = cwd)
 
 def _javascript_test_attrs(runner, display_name):
     return [
@@ -615,7 +660,11 @@ vitest_test = target_kind(
 
 jest_test = target_kind(
     docs = "Runs Jest suites through Struo with exact file and case filtering, normalized results, and automatic batching.",
-    attrs = _javascript_test_attrs("node_modules/jest/bin/jest.js", "Jest"),
+    attrs = _javascript_test_attrs("node_modules/jest/bin/jest.js", "Jest") + [
+        attr("_native_discovery", "bool", default = "false", docs = "Resolver-owned mode: run Jest's native file discovery from the owning package and treat sources as inputs, not a test allowlist.", configurable = False),
+        attr("_affected_srcs", "list<string>", docs = "Resolver-owned affected input patterns used even when Jest is not installed.", configurable = False),
+        attr("srcs_exclude", "list<string>", default = "[]", docs = "Package-relative paths to exclude from source and test data overlays and affected-test matching.", configurable = False),
+    ],
     deps = [dep("deps", [], "Targets whose inputs should affect this test suite.")],
     providers = ["struo_test_info"],
     capabilities = [capability("test", ["default", "test_results", "logs"]), capability("test-discovery", ["test_inventory"])],

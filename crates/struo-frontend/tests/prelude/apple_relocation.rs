@@ -1,5 +1,60 @@
 use super::*;
 
+#[test]
+fn nested_xcode_library_compiles_with_its_module_map() {
+    let workspace = TempDir::new().unwrap();
+    std::fs::create_dir_all(workspace.path().join("Pkg/Headers")).unwrap();
+    std::fs::write(
+        workspace.path().join("Pkg/Value.swift"),
+        "import Native\npublic func value() {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        workspace.path().join("Pkg/Headers/Native.modulemap"),
+        "module Native { header \"Value.h\" export * }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        workspace.path().join("Pkg/Headers/Value.h"),
+        "#define VALUE 1\n",
+    )
+    .unwrap();
+    let source = format!(
+        r#"{}
+def host_arch():
+    return "arm64"
+def host_command(argv, env = None, merge_stderr = None):
+    return "Swift version 6.0\n"
+ctx = {{
+    "label": {{"package": "Pkg", "name": "Native", "id": "Pkg/Native"}},
+    "attr": {{"platform": "ios", "sdk_variant": "simulator", "xcode_developer_dir": "/opt/Xcode/Developer"}},
+    "deps": [], "srcs": ["Value.swift"], "build_dir": ".struo/out/Pkg/Native", "capability": "build",
+}}
+ctx["attr"].update(_xcode_lowered_attrs(ctx, {{"modulemap": "Pkg/Headers/Native.modulemap"}}, "apple_library"))
+native = _apple_library_impl(ctx)
+consumer = dict(ctx)
+consumer.update({{"label": {{"package": "Pkg", "name": "Consumer", "id": "Pkg/Consumer"}}, "deps": [native], "build_dir": ".struo/out/Pkg/Consumer"}})
+consumer["attr"] = {{"platform": "ios", "sdk_variant": "simulator", "xcode_developer_dir": "/opt/Xcode/Developer"}}
+result = repr(_apple_library_impl(consumer))
+"#,
+        xcode_prelude_source(),
+    );
+    let (store, result) = with_active_store(store_for(workspace.path(), "Pkg"), || {
+        eval_prelude_source_to_repr(source)
+    });
+    result.unwrap();
+    let compile = action_by_identifier(&store, "swift_module_compile_Native");
+    assert!(compile
+        .inputs
+        .contains(&"Pkg/Headers/Native.modulemap".into()));
+    assert!(compile.inputs.contains(&"Pkg/Headers/Value.h".into()));
+    assert!(compile
+        .argv
+        .contains(&"-fmodule-map-file=Pkg/Headers/Native.modulemap".into()));
+    let consumer = action_by_identifier(&store, "swift_module_compile_Consumer");
+    assert!(consumer.inputs.contains(&"Pkg/Headers/Value.h".into()));
+}
+
 fn library_hmap(umbrella: bool) -> (TempDir, Vec<u8>, String, Vec<String>, Option<Vec<u8>>) {
     let workspace = TempDir::new().unwrap();
     for (path, contents) in [

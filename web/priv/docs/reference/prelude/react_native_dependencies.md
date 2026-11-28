@@ -45,13 +45,20 @@ Configuration must not contain authentication tokens or passwords because
 declared inputs may be uploaded to a shared cache. Include binary manager files
 such as an offline package archive in `srcs`, not `resolver_inputs`.
 
+For a checked-in package manager, set `package_manager_executable` to its
+workspace-relative path, for example `./.yarn/releases/yarn.cjs`. Struo stages
+that file automatically and runs it from the private install tree and each
+private `javascript_build` tree. The launcher must be a regular file outside
+`node_modules`, and its path cannot contain `..`. Add any other files the
+launcher loads to `srcs`.
+
 ## Attributes
 
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `package_json` | string | no | `package.json` | JavaScript package manifest; in a monorepo, the root one that declares `workspaces` |
 | `package_manager` | string | no | `auto` | `auto`, `npm`, `pnpm`, `yarn`, or `bun` |
-| `package_manager_executable` | string | no |  | Package manager executable override |
+| `package_manager_executable` | string | no |  | Package manager executable override; explicit workspace-relative paths are staged |
 | `lockfile` | string | no |  | Lockfile path, detected when omitted |
 | `npmrc` | string | no |  | Optional npm configuration without credentials |
 | `package_manager_files` | list&lt;string&gt; | no | `[]` | Additional text configuration without credentials |

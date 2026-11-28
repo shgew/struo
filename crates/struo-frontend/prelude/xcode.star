@@ -2109,8 +2109,12 @@ def _xcode_target_input_path(ctx, path):
         common = index + 1
     return "/".join([".."] * (len(package_parts) - common) + path_parts[common:])
 
-def _xcode_lowered_attrs(ctx, attrs):
-    for key in ["bridging_header", "prefix_header", "modulemap", "info_plist", "entitlements"]:
+def _xcode_lowered_attrs(ctx, attrs, kind):
+    # Apple libraries and frameworks consume their authored map relative to
+    # the workspace; system modules consume it relative to the target package.
+    if kind == "apple_system_module" and attrs.get("modulemap"):
+        attrs["modulemap"] = _xcode_target_input_path(ctx, attrs["modulemap"])
+    for key in ["bridging_header", "prefix_header", "info_plist", "entitlements"]:
         if attrs.get(key):
             attrs[key] = _xcode_target_input_path(ctx, attrs[key])
     for key in [
@@ -4048,7 +4052,7 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                 })
     for spec in specs:
         spec["srcs"] = [_xcode_target_input_path(ctx, path) for path in spec["srcs"]]
-        spec["attrs"] = _xcode_lowered_attrs(ctx, spec["attrs"])
+        spec["attrs"] = _xcode_lowered_attrs(ctx, spec["attrs"], spec["kind"])
     return {"specs": specs, "products": product_ids, "modules": module_ids}
 
 def _xcode_version_key(version):
@@ -5053,8 +5057,14 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files):
     linkopts = _apple_unique_linkopts(linkopts + [_xcode_workspace_input_path(path) for path in files.get("vendored_archives") or []])
     if linkopts:
         attrs["linkopts"] = linkopts
-    bridging_header = _xcode_workspace_input_path(_xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_OBJC_BRIDGING_HEADER")), subs))
-    if bridging_header and not bridging_header.startswith("$("):
+    project_dir = subs.get("PROJECT_DIR") or "."
+    header_subs = {name: _xcode_abs(value) if name in ["PROJECT_DIR", "SRCROOT"] or value.startswith(".struo/out/") else value for name, value in subs.items()}
+    bridging_header = _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_OBJC_BRIDGING_HEADER")), header_subs).replace('"', "")
+    if bridging_header and "$(" not in bridging_header and "${" not in bridging_header:
+        bridging_header = _xcode_workspace_input_path(_xcode_join(project_dir, bridging_header))
+    else:
+        bridging_header = ""
+    if bridging_header:
         attrs["bridging_header"] = bridging_header
         bridging_header_dirs = []
         for header_dir in files["project_header_dirs"]:
@@ -6271,7 +6281,7 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         # whose only input is JavaScript.
         return None
 
-    attrs = _xcode_lowered_attrs(ctx, attrs)
+    attrs = _xcode_lowered_attrs(ctx, attrs, spec_kind)
 
     return {
         "name": sanitized,

@@ -156,17 +156,29 @@ including nested workspace dependencies and lifecycle outputs. Only
 `react_native_dependencies` provides React Native and Hermes identities.
 `javascript_dependencies` sets `javascript_tools.ignore_workspace` for a
 standalone pnpm install so its consumer skips ancestor workspace discovery.
+When nonempty, `javascript_tools.staged_launcher` names the executable relative
+to the installation tree. Consumers resolve it from their own copy of that
+tree. The `version` field selects version-specific invocation and install-state
+handling.
 
-The build copies the complete installation and overlays `srcs` before invoking
+The build copies the complete installation and overlays `srcs` and optional `data` before invoking
 the package manager with `run`, the required `script`, and optional `args`.
 `package_dir` defaults to `.`. Required `outputs` are workspace-relative build
 products, exposed as `products`; they must not name the workspace root or
-escape it. `env` declares non-secret environment values and `node` selects
+escape it. If `export_products` is set, builds that share the same installation
+can depend on the build to stage its products at the same relative paths.
+`srcs_exclude` prunes source and data overlays; `ignore_source_symlinks`
+keeps those overlays from copying symbolic link targets. `env` declares
+non-secret environment values and `node` selects
 Node.js. Sources, installed dependencies, arguments, environment, Node.js
 version, and package-manager identity participate in the action cache key.
 The provider's installation remains immutable while scripts run in private
 staging directories. See [React Native](/guide/graph/react-native) for library
 and Expo boundaries.
+
+The React Native library resolver uses Jest's native discovery for its suite
+instead of passing declared paths as an allowlist. Its declared inputs still
+control cache invalidation and affected selection, even before Jest is installed.
 
 ## Loading Project Modules
 
@@ -297,6 +309,9 @@ native = native_project(
   `*.native` or `project.*`, which matches at least one character.
 - `marker_exclude` lists file name patterns, in the same one-`*` form, that the
   first marker never matches, such as `*.bak` copies beside `project.*` files.
+- `primary_json_pointer` optionally requires an RFC 6901 pointer beginning
+  with `/` to resolve to a non-null value in a single-segment primary marker.
+  Only regular JSON files up to 1 MiB are read for this check.
 - `inputs` adds optional text globs to the seed's resolver inputs. Markers are
   always included.
 - `target_name` names the ephemeral seed target. When the first marker is a
@@ -1046,7 +1061,7 @@ separate update workflow.
   digest as lowercase hexadecimal text.
 - `host_file_contains(path, needle)` checks host file text content and applies
   the same 16 mebibyte file limit.
-- `glob(patterns, exclude = [], *, ignore_files = [])` expands patterns under
+- `glob(patterns, exclude = [], *, ignore_files = [], ignore_symlinks = False)` expands patterns under
   the active package, omits matches selected by package-relative exclude
   patterns, and returns sorted workspace-relative file paths. `ignore_files`
   names ignore files, such as `.gitignore`, whose rules also remove matches the
@@ -1054,7 +1069,8 @@ separate update workflow.
   file overrides a farther one, and nothing under an excluded directory is
   included again. Only files inside the workspace count, never global or
   per-clone excludes, so two checkouts agree. Editing one of those files
-  invalidates the analysis that used the glob.
+  invalidates the analysis that used the glob. `ignore_symlinks` additionally
+  omits symbolic-link matches rather than returning their logical paths.
 - `glob_matches(pattern, path)` checks one path using the same glob matching
   rules as `glob`, without requiring the path to exist.
 - `walk_files(root, excluded_paths = [], excluded_names = [], include_empty_directories = False)`
@@ -1218,6 +1234,8 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   also be refused to prevent decoder fallback from bypassing the limits.
 - `toml_decode(src)` and `json_decode(src)` decode data into Starlark
   values.
+- `yaml_decode(src)` decodes JSON-compatible YAML into Starlark values.
+  Parse errors do not include the source text.
 - `plist_decode(src)` decodes an XML property list into Starlark values. Dates
   become RFC 3339 strings and data becomes base64 strings.
   Documents nested more than 256 levels deep fail.

@@ -160,6 +160,41 @@ def _react_native_configuration_contains_credentials(value):
     ]
     return any([marker in lowered for marker in markers])
 
+def _react_native_url_contains_credentials(url):
+    if type(url) != "string":
+        return False
+    authority = url.replace("\\", "/").split("://", 1)[-1].lstrip("/").split("/", 1)[0]
+    return "@" in authority
+
+def _react_native_validate_configuration(ctx, path, contents):
+    credentials = False
+    config = {}
+    if _basename(path) == ".yarnrc.yml":
+        config = yaml_decode(contents) or {}
+        auth_keys = ["npmAuthToken", "npmAuthIdent"]
+        url_keys = ["httpProxy", "httpsProxy", "npmRegistryServer", "npmPublishRegistry", "npmAuditRegistry"]
+        for raw_line in contents.split("\n"):
+            line = raw_line.lstrip()
+            if line.startswith("#"):
+                assignment = line[1:].strip().split(":", 1)
+                if len(assignment) == 2:
+                    key = assignment[0].strip().strip("\"'")
+                    value = assignment[1].strip().strip("\"'")
+                    credentials = credentials or (key in auth_keys and bool(value)) or (key in url_keys and _react_native_url_contains_credentials(value))
+        settings = [config]
+        for section in ["npmRegistries", "npmScopes", "networkSettings"]:
+            entries = config.get(section)
+            if type(entries) == "dict":
+                settings.extend([entry for entry in entries.values() if type(entry) == "dict"])
+        for entry in settings:
+            credentials = credentials or any([key in entry for key in auth_keys])
+            credentials = credentials or any([_react_native_url_contains_credentials(entry.get(key)) for key in url_keys])
+    else:
+        credentials = _react_native_configuration_contains_credentials(contents)
+    if credentials:
+        fail(ctx["label"]["id"] + ": " + path + " must not contain authentication tokens or passwords because dependency inputs may be stored in a shared cache")
+    return config
+
 def _react_native_module_target_name(name, version):
     return "react-native-module-" + _react_native_safe_name(name + "@" + (version or "local"))
 
@@ -201,8 +236,7 @@ def _javascript_locked_package(ctx):
     lockfile = _react_native_resolver_file(ctx, lockfile_path, manager + " lockfile")
     for path in package_manager_files + ([npmrc_path] if npmrc_path else []):
         configuration = _react_native_resolver_file(ctx, path, "package manager configuration")
-        if _react_native_configuration_contains_credentials(configuration):
-            fail(ctx["label"]["id"] + ": package manager configuration must not contain authentication tokens or passwords because dependency inputs may be stored in a shared cache")
+        _react_native_validate_configuration(ctx, path, configuration)
     return package_json, manager, lockfile_path, lockfile
 
 def _javascript_dependencies_resolver(ctx):
@@ -280,17 +314,26 @@ def _react_native_tools(ctx, include_package_manager = False, standalone_pnpm = 
     if include_package_manager:
         manager = _react_native_attr(ctx, "_package_manager", "npm")
         executable_name = _react_native_attr(ctx, "package_manager_executable", "") or manager
-        executable = _resolve_host_executable(executable_name)
+        path = executable_name.replace("\\", "/")
+        relative = ""
+        if "/" in path and not path.startswith("/") and ":" not in path:
+            if ".." in path.split("/"):
+                fail(ctx["label"]["id"] + ": a workspace-relative package_manager_executable cannot contain `..`")
+            relative = "/".join([part for part in path.split("/") if part and part != "."])
+        executable = _resolve_host_executable(workspace_root() + "/" + relative if relative else executable_name)
         if not executable:
             fail(ctx["label"]["id"] + ": " + manager + " executable `" + executable_name + "` was not found")
+        if relative and (host_symlink_target(executable) or not host_path_is_within(executable, workspace_root())):
+            fail(ctx["label"]["id"] + ": a workspace-relative package_manager_executable must be a regular file inside the workspace, not a symlink")
         version_args = [executable, "--version"]
         if manager == "pnpm" and standalone_pnpm:
             version_args.append("--ignore-workspace")
         version = host_command(version_args, cwd = project_root).strip()
         tools["package_manager"] = executable
+        tools["package_manager_source"] = relative
         tools["package_manager_name"] = manager
         tools["package_manager_version"] = version
-        tools["identity"] = tools["identity"] + "\x00" + manager + "\x00" + executable + "\x00" + version
+        tools["identity"] = tools["identity"] + "\x00" + manager + "\x00" + (relative or executable) + "\x00" + version
     return tools
 
 def _react_native_path_env(tools, extra = []):
@@ -335,6 +378,7 @@ def _javascript_install_plan(tools, allow_network, action_cache, react_native):
         else:
             argv = [executable, "install", "--immutable"]
             env["YARN_CACHE_FOLDER"] = execution_path(action_cache)
+            env["YARN_INSTALL_STATE_PATH"] = execution_path(action_cache + "/install-state.gz")
             env["YARN_ENABLE_GLOBAL_CACHE"] = "0"
             env["YARN_NODE_LINKER"] = "node-modules"
             if not allow_network:
@@ -386,25 +430,34 @@ def _javascript_install_dependencies(ctx, kind, react_native):
     copy_path(lockfile, installed_lockfile, inputs = [lockfile], identifier = ctx["label"]["id"] + ":package-lock", source_files = _action_source_files([lockfile]))
     install_inputs = [installed_package_json, installed_lockfile]
     configuration_sources = []
+    yarn_berry = tools["package_manager_name"] == "yarn" and not tools["package_manager_version"].startswith("1.")
+    manager_source = tools["package_manager_source"]
+    manager_launcher = _react_native_relative_path(ctx, manager_source) if manager_source else ""
+    if manager_launcher == "node_modules" or manager_launcher.startswith("node_modules/"):
+        fail(ctx["label"]["id"] + ": a staged package_manager_executable cannot be inside node_modules")
+    manager_executable = tools["package_manager"]
+    package = ctx["label"]["package"]
     for configured in configuration_files:
-        source = _package_relative(ctx, configured)
+        source = package + "/" + configured.removeprefix("./") if package and configured.startswith(".") and not configured.startswith("../") else _package_relative(ctx, configured)
         if source in configuration_sources:
             continue
         configuration_sources.append(source)
         relative = _react_native_relative_path(ctx, source)
+        if relative == manager_launcher and source != manager_source:
+            fail(ctx["label"]["id"] + ": " + source + " would overwrite the staged package manager executable")
         installed_configuration = install_root + "/" + relative
-        copy_path(
-            source,
-            installed_configuration,
-            inputs = [source],
-            identifier = ctx["label"]["id"] + ":package-manager-config:" + relative,
-            source_files = _action_source_files([source]),
-        )
+        contents = host_file_read(workspace_root() + "/" + source)
+        _react_native_validate_configuration(ctx, configured, contents)
+        write_path(installed_configuration, contents, source_files = _action_source_files([source]))
         install_inputs.append(installed_configuration)
-    for source in sources:
+    for source in _unique(sources + ([manager_source] if manager_source else [])):
         if source in [package_json, lockfile, snapshot] + configuration_sources:
             continue
         relative = _react_native_relative_path(ctx, source)
+        if yarn_berry and relative == ".yarn/install-state.gz" and source != manager_source:
+            continue
+        if relative == manager_launcher and source != manager_source:
+            fail(ctx["label"]["id"] + ": " + source + " would overwrite the staged package manager executable")
         installed_source = install_root + "/" + relative
         copy_path(
             source,
@@ -416,6 +469,8 @@ def _javascript_install_dependencies(ctx, kind, react_native):
         install_inputs.append(installed_source)
     action_home = ctx["scratch_dir"] + "/home"
     action_cache = ctx["scratch_dir"] + "/" + tools["package_manager_name"] + "-cache"
+    if manager_launcher:
+        tools["package_manager"] = execution_path(install_root + "/" + manager_launcher)
     install = _javascript_install_plan(tools, _react_native_attr(ctx, "allow_network", False), action_cache, react_native)
     argv = install["argv"]
     if tools["package_manager_name"] == "pnpm" and standalone_pnpm:
@@ -445,7 +500,7 @@ def _javascript_install_dependencies(ctx, kind, react_native):
         argv = argv,
         inputs = install_inputs,
         outputs = [install_root],
-        clean_paths = [node_modules],
+        clean_paths = [node_modules] + ([action_cache + "/install-state.gz"] if yarn_berry else []),
         create_dirs = [action_home] + install["create_dirs"],
         cwd = install_root,
         env = env,
@@ -461,7 +516,7 @@ def _javascript_install_dependencies(ctx, kind, react_native):
         "package_json": package_json,
         "lockfile": lockfile,
         "package_manager": _react_native_attr(ctx, "_package_manager", "npm"),
-        "javascript_tools": {"name": tools["package_manager_name"], "executable": tools["package_manager"], "version": tools["package_manager_version"], "identity": tools["identity"]},
+        "javascript_tools": {"name": tools["package_manager_name"], "executable": manager_executable, "staged_launcher": manager_launcher, "version": tools["package_manager_version"], "identity": tools["identity"]},
         "javascript_dependency_set": True,
     }
     if standalone_pnpm and tools["package_manager_name"] == "pnpm":
@@ -1468,6 +1523,131 @@ javascript_dependencies = target_kind(
     examples = [example("javascript-locked-package", name = "Locked JavaScript package", use_when = "Build a CLI or library from a package script without React Native.")],
     resolver = _javascript_dependencies_resolver,
     impl = _javascript_dependencies_impl,
+)
+
+_REACT_NATIVE_WORKSPACE_EXCLUDES = _native_project_generated_dirs() + ["node_modules", "dist", "lib", "Pods", "build", ".expo", ".git", ".struo"]
+_REACT_NATIVE_WORKSPACE_PRUNING = ["**/" + directory + "/**" for directory in _REACT_NATIVE_WORKSPACE_EXCLUDES]
+
+def _react_native_workspace_resolver(ctx):
+    files = ctx["files"]
+    manifest = json_decode(files["package.json"])
+    bob = manifest.get("react-native-builder-bob") or {}
+    scripts = manifest.get("scripts") or {}
+    if type(bob) != "dict" or not bob or (scripts.get("prepack") or "").strip() != "bob build":
+        return []
+    source = bob.get("source") or "src"
+    output = bob.get("output") or "lib"
+    source_files = [source + "/**/*"]
+    root_config = [".babelrc*", "babel.config.*", "babel.js", "tsconfig*.json", "metro.config.*", "react-native.config.*"]
+    targets = []
+    roots = []
+    tests = []
+    if (scripts.get("test") or "").strip() == "jest" and type(manifest.get("jest")) == "dict" and not any([key in manifest["jest"] for key in ["projects", "rootDir", "roots", "testMatch", "testRegex"]]):
+        jest = manifest["jest"]
+        test_sources = ["tests/**/*", "**/__tests__/**/*", "**/__snapshots__/**/*.snap"] + ["**/" + suffix + "." + ext for suffix in ["*.test", "*.spec", "test", "spec"] for ext in ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"]]
+        excludes = ["**/node_modules/**", "**/.git/**", "**/.struo/**", output.rstrip("/") + "/**", "coverage/**"]
+        for key in ["setupFiles", "setupFilesAfterEnv", "snapshotSerializers"]:
+            test_sources.extend([path[len("<rootDir>/"):] for path in (jest.get(key) or []) if path.startswith("<rootDir>/")])
+        config = ["package.json"] + root_config + list(_REACT_NATIVE_LOCKFILES.values())
+        targets.append({"name": "jest", "kind": "jest_test", "srcs": source_files, "attrs": {"unit": "suite", "_native_discovery": True, "config": config, "data": test_sources, "srcs_exclude": excludes, "_affected_srcs": source_files + test_sources + config}})
+        tests.append("jest")
+
+    lockfiles = [path for path in _REACT_NATIVE_LOCKFILES.values() if path in files]
+    if lockfiles:
+        package_manager = _react_native_package_manager(ctx, {}, manifest)
+        manager = package_manager["manager"]
+        lockfile = package_manager["lockfile"]
+        if lockfile not in files:
+            return {"targets": targets, "roots": roots, "attrs": {"_default_test_roots": tests, "_affected_srcs": ["**/*"]}} if tests else []
+        config = []
+        yarn_config = {}
+        if manager == "yarn" and ".yarnrc.yml" in files:
+            config.append(".yarnrc.yml")
+            yarn_config = _react_native_validate_configuration(ctx, ".yarnrc.yml", files[".yarnrc.yml"])
+        launcher = yarn_config.get("yarnPath") or ""
+        package = ctx["label"]["package"]
+        prefix = package + "/" if package else ""
+        root = workspace_root() + "/" + prefix
+        workspaces = manifest.get("workspaces") or []
+        workspaces = (workspaces.get("packages") or []) if type(workspaces) == "dict" else workspaces
+        if manager == "pnpm" and "pnpm-workspace.yaml" in files:
+            config.append("pnpm-workspace.yaml")
+            workspaces = (yaml_decode(files["pnpm-workspace.yaml"]) or {}).get("packages") or []
+        if any([any([character in pattern for character in ["{", "}", "(", ")"]]) for pattern in workspaces]):
+            return {"targets": targets, "roots": roots, "attrs": {"_default_test_roots": tests, "_affected_srcs": ["**/*"]}} if tests else []
+        excluded_patterns = [path[1:].removeprefix("./").rstrip("/") + "/package.json" for path in workspaces if path.startswith("!") and len(path) > 1]
+        excluded = {path[len(prefix):]: True for path in glob(excluded_patterns, exclude = _REACT_NATIVE_WORKSPACE_PRUNING) if path.startswith(prefix)}
+        patterns = [path.removeprefix("./").rstrip("/") + "/package.json" for path in workspaces if path and not path.startswith("/") and not path.startswith("!") and ".." not in path.split("/") and "\\" not in path]
+        manifests = []
+        for pattern in patterns:
+            if any([wildcard in pattern for wildcard in ["*", "?", "["]]):
+                manifests.extend([path[len(prefix):] for path in glob([pattern], exclude = _REACT_NATIVE_WORKSPACE_PRUNING) if path.startswith(prefix)])
+            elif host_file_exists(root + pattern):
+                manifests.append(pattern)
+        manifests = sorted(_unique([path for path in manifests if path != "package.json" and path not in excluded and host_path_is_within(root + path, root)]))
+        targets.append({"name": "react-native-dependencies", "kind": "javascript_dependencies", "srcs": manifests, "attrs": {
+            "lockfile": lockfile,
+            "resolver_inputs": ["package.json", lockfile] + config,
+            "package_manager_executable": ((package + "/") if package else "./") + launcher if launcher else "",
+            "package_manager_files": config,
+            "allow_network": True,
+        }})
+        targets.append({"name": "library", "kind": "javascript_build", "deps": ["./react-native-dependencies"], "srcs": source_files, "attrs": {"script": "prepack", "outputs": [output], "export_products": True, "data": root_config + ["scripts/**/*"], "srcs_exclude": ["**/node_modules/**", "**/.git/**", "**/.struo/**"], "ignore_source_symlinks": True}})
+        roots.append("library")
+        for path in manifests:
+            directory = _parent_dir(path)
+            app_root = root + directory + "/"
+            if not host_file_exists(app_root + "app.json") or any([host_file_exists(app_root + name) for name in ["app.config.js", "app.config.ts"]]):
+                continue
+            app = json_decode(host_file_read(root + path))
+            if not (app.get("dependencies") or {}).get("expo"):
+                continue
+            app_files = [directory + "/**/*"]
+            app_excludes = [directory + "/" + generated + "/**" for generated in ["android", "ios", "dist", ".expo", "coverage"]]
+            app_excludes.extend(["**/" + generated + "/**" for generated in ["node_modules", ".git", ".struo"]])
+            app_excludes.extend([directory + "/**/" + config for config in [".env*", ".npmrc", ".yarnrc", ".yarnrc.yml", ".netrc"]])
+            app_deps = ["./react-native-dependencies"]
+            if manifest.get("name") in (app.get("dependencies") or {}) or manifest.get("name") in (app.get("devDependencies") or {}):
+                app_deps.append("./library")
+            name = "expo-" + _react_native_safe_name(directory)
+            targets.append({"name": name, "kind": "javascript_build", "deps": app_deps, "srcs": source_files + app_files, "attrs": {
+                "command": "expo", "args": ["export", "--platform", "all", "--no-bytecode"], "package_dir": directory, "outputs": [directory + "/dist"], "data": root_config, "srcs_exclude": app_excludes, "ignore_source_symlinks": True,
+            }})
+            roots.append(name)
+    return {"targets": targets, "roots": roots, "attrs": {"_default_test_roots": tests, "_affected_srcs": ["**/*"]} if tests else {}}
+
+def _react_native_workspace_impl(ctx):
+    return {"label_id": ctx["label"]["id"], "target_kind": "react_native_workspace", "targets": ctx["deps"]}
+
+react_native_workspace = target_kind(
+    docs = "Discovers Bob library builds, embedded Jest suites, and Expo exports declared by a React Native library workspace.",
+    attrs = [
+        attr("resolver_inputs", "list<string>", default = "[]", docs = "Native package manifests, lockfiles, and application configuration read during discovery.", configurable = False),
+        attr("_default_test_roots", "list<string>", default = "[]", docs = "First-party test targets reported by the resolver.", configurable = False),
+        attr("_affected_srcs", "list<string>", default = "[]", docs = "Claims workspace paths no generated target reads so they do not fall back to this workspace's tests.", configurable = False),
+    ],
+    deps = [dep("deps", ["javascript_build"], "Native workspace build entry points.")],
+    capabilities = [capability("build", [])],
+    examples = [example("react-native-library-minimal", name = "React Native library", use_when = "Build a Bob library from its native package.json without authoring Struo targets.")],
+    source_references = [
+        source_reference("Bob", "Build configuration", "https://callstack.github.io/react-native-builder-bob/build", "Read package.json source, output, and build script settings."),
+        source_reference("Expo", "Export", "https://docs.expo.dev/more/expo-cli/#export", "Export an Expo application's JavaScript and assets."),
+        source_reference("Jest", "Configuration", "https://jestjs.io/docs/configuration", "Run a suite configured in package.json."),
+    ],
+    resolver = _react_native_workspace_resolver,
+    impl = _react_native_workspace_impl,
+)
+
+react_native_library = native_project(
+    target_kind = "react_native_workspace",
+    target_name = "react-native",
+    markers = ["package.json"],
+    primary_json_pointer = "/react-native-builder-bob",
+    inputs = list(_REACT_NATIVE_LOCKFILES.values()) + [".yarnrc.yml", "pnpm-workspace.yaml"],
+    manifests = list(_REACT_NATIVE_LOCKFILES.values()) + ["pnpm-workspace.yaml", "**/package.json", "**/app.json"],
+    exclude = _REACT_NATIVE_WORKSPACE_EXCLUDES,
+    input_exclude = _REACT_NATIVE_WORKSPACE_EXCLUDES,
+    claimed_by = ["react_native_dependencies"],
 )
 
 react_native_dependencies = target_kind(

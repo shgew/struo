@@ -22,6 +22,7 @@ quick-xml = "0.42"
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
 sha2.workspace = true
 starlark.workspace = true
 tempfile.workspace = true

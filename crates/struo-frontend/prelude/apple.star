@@ -2302,7 +2302,13 @@ def _apple_library_impl(ctx):
     generated_framework_search_dir = ""
     generated_framework_root = ""
     generated_framework_overlay = ""
-    authored_modulemap_headers = _unique((glob([_parent_dir(authored_modulemap) + "/*.h"]) if authored_modulemap else []) + declared_modulemap_headers)
+    authored_modulemap_headers = declared_modulemap_headers
+    if authored_modulemap and not authored_modulemap.startswith("/"):
+        package = ctx["label"]["package"]
+        prefix = package + "/" if package else ""
+        relative = authored_modulemap[len(prefix):] if authored_modulemap.startswith(prefix) else "../" * len(package.split("/")) + authored_modulemap
+        modulemap_dir = _parent_dir(relative)
+        authored_modulemap_headers = _unique(glob([(modulemap_dir + "/" if modulemap_dir else "") + "*.h"]) + declared_modulemap_headers)
     if authored_modulemap:
         authored_modulemap_path = authored_modulemap if authored_modulemap.startswith("/") else workspace_root() + "/" + authored_modulemap
         authored_modulemap_contents = host_file_read(authored_modulemap_path)
@@ -2488,7 +2494,7 @@ def _apple_library_impl(ctx):
     transitive_exported_headers = _collect_transitive(
         exported_deps_records,
         "transitive_exported_headers",
-        own_exported_headers,
+        _unique(own_exported_headers + ([] if generated_framework_module else authored_modulemap_headers)),
     )
     own_modulemaps = ([] if generated_framework_module else (([swift_submodulemap] if swift_submodule_replaces_modulemap else ([modulemap_path] + ([swift_submodulemap] if swift_submodulemap else []))) if modulemap_path else ([swift_interop_modulemap] if swift_interop_modulemap else []))) + auxiliary_modulemaps
     transitive_modulemaps = _collect_transitive(

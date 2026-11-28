@@ -793,6 +793,7 @@ def _react_native_tools(ctx, include_package_manager = False, standalone_pnpm = 
         "node": "/tools/node",
         "node_version": "v24.0.0",
         "package_manager": "/tools/npm",
+        "package_manager_source": "",
         "package_manager_name": "npm",
         "package_manager_version": "11.0.0",
         "identity": "node-v24-npm-v11",

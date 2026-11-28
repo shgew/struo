@@ -16,7 +16,8 @@ contains several projects. Products using it retain their native module names.
 When resolving compiler settings such as `HEADER_SEARCH_PATHS`, `$(SRCROOT)`
 defaults to the directory containing the `.xcodeproj`. A relative `SRCROOT`
 override is resolved from that directory, while `$(PROJECT_DIR)` still names
-the project directory.
+the project directory. Relative Objective-C bridging header paths resolve
+from the project directory as well.
 
 `SWIFT_ACTIVE_COMPILATION_CONDITIONS` accepts strings and arrays whose entries
 can contain multiple conditions. Struo keeps quoted text together and resolves

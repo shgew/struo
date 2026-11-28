@@ -33,6 +33,19 @@ fn host_lock_returns_callback_value_and_releases_on_failure() {
 }
 
 #[test]
+fn yaml_decode_reads_structured_values_without_echoing_invalid_input() {
+    let source = r#"result = repr(yaml_decode("choice: ['item # literal', false] # comment"))"#;
+    assert_eq!(
+        eval_prelude_source_to_repr(source.into()).unwrap(),
+        r#"{"choice": ["item # literal", False]}"#,
+    );
+    let source = "source = 'do-not-echo: ['\nresult = repr(yaml_decode(source))";
+    let error = eval_prelude_source_to_repr(source.into()).unwrap_err();
+    assert!(error.contains("could not decode YAML"), "{error}");
+    assert!(!error.contains("do-not-echo"), "{error}");
+}
+
+#[test]
 fn bazel_test_query_selects_roots_without_removing_build_targets() {
     let source = format!(
         r#"{}
@@ -1034,6 +1047,7 @@ fn xcode_paths_outside_the_project_package_resolve_against_the_project_directory
                 "PRODUCT_NAME": "$(TARGET_NAME)",
                 "PRODUCT_BUNDLE_IDENTIFIER": "dev.example.repro",
                 "INFOPLIST_FILE": "../shared/Info.plist",
+                "SWIFT_OBJC_BRIDGING_HEADER": "Sources/Bridge.h",
             }},
             "APP": {"isa": "PBXNativeTarget", "name": "ReproApp", "productType": "com.apple.product-type.application", "buildConfigurationList": "CONFIGS", "buildPhases": ["SOURCES"], "dependencies": []},
         },
@@ -1044,7 +1058,7 @@ fn xcode_paths_outside_the_project_package_resolve_against_the_project_directory
 def workspace_root():
     return "/repo"
 def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
-    return {pbxproj:?}
+    return {pbxproj:?}.replace("Sources/Bridge.h", bridge[0])
 def host_file_exists(path):
     return path == "/repo/shared/Info.plist"
 def host_file_read(path):
@@ -1052,15 +1066,22 @@ def host_file_read(path):
         fail("read unexpected host file " + path)
     return "<plist><dict/></plist>"
 ctx = {{"label": {{"package": "app", "name": "xcode", "id": "app/xcode"}}, "attr": {{"project": "Repro.xcodeproj"}}}}
-app = [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "ReproApp"][0]
 target = {{"label": {{"package": "app", "name": "ReproApp", "id": "app/ReproApp"}}}}
-result = repr([app["srcs"], _package_relative(target, app["attrs"]["info_plist"])])
+bridge = ["Sources/Bridge.h"]
+def resolve():
+    return [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "ReproApp"][0]
+app = resolve()
+def header(path):
+    bridge[0] = path
+    return _package_relative(target, resolve()["attrs"]["bridging_header"])
+bridging_headers = [header(path) for path in ["Sources/Bridge.h", "$(PROJECT_DIR)/Sources/Bridge.h", "$(DERIVED_FILE_DIR)/Bridge.h"]]
+result = repr([app["srcs"], _package_relative(target, app["attrs"]["info_plist"]), bridging_headers])
 "#,
         xcode_prelude_source()
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["Sources/App.swift", "../shared/Shared.swift"], "shared/Info.plist"]"#
+        r#"[["Sources/App.swift", "../shared/Shared.swift"], "shared/Info.plist", ["app/Sources/Bridge.h", "app/Sources/Bridge.h", ".struo/out/app/ReproApp/Bridge.h"]]"#
     );
 }
 

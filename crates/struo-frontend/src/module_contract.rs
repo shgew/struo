@@ -203,7 +203,7 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
         ],
         native_project_contract: vec![
             entry(
-                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [])",
+                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = \"\")",
                 "Declare how Struo recognizes native project roots and maps each match to one ordinary seed target.",
             ),
             entry(
@@ -217,6 +217,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "marker_exclude",
                 "File name patterns, in the same one-`*` grammar, that the first marker never matches, such as `*.bak` copies beside `project.*` files.",
+            ),
+            entry(
+                "primary_json_pointer",
+                "Optional RFC 6901 pointer starting with `/`. The single-segment primary marker must be a regular JSON file at most 1 MiB and contain a non-null value at that pointer.",
             ),
             entry(
                 "claimed_by",
@@ -333,7 +337,7 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Selected execution binding dictionary or None outside analysis or without a binding. Contains provider and optional executor, environment, account, project, and generic properties. Properties are target-kind-owned JSON data and participate in analysis and action identity. Available during deferred action expansion; host_os() and host_arch() still describe the coordinator.",
             ),
             entry(
-                "glob(patterns, exclude = [], *, ignore_files = [])",
+                "glob(patterns, exclude = [], *, ignore_files = [], ignore_symlinks = False)",
                 "Expand package source patterns into sorted workspace paths, omitting matches selected by package-relative exclude patterns and, with ignore_files such as [\".gitignore\"], matches those files exclude by Git's rules.",
             ),
             entry(
@@ -437,6 +441,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "toml_decode(source)",
                 "Decode structured TOML data for a resolver.",
+            ),
+            entry(
+                "yaml_decode(source)",
+                "Decode JSON-compatible YAML data for a resolver without including source text in errors.",
             ),
             entry(
                 "plist_decode(source)",

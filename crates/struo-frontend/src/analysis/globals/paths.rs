@@ -29,6 +29,7 @@ pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
         patterns: Value<'v>,
         exclude: Option<Value<'v>>,
         #[starlark(require = named)] ignore_files: Option<Value<'v>>,
+        #[starlark(require = named)] ignore_symlinks: Option<bool>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let heap = eval.heap();
@@ -45,7 +46,12 @@ pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
             .transpose()?
             .unwrap_or_default();
         if ignore_files.is_empty() {
-            let resolved = observed_paths("glob", &patterns, &excludes)?;
+            let kind = if ignore_symlinks.unwrap_or(false) {
+                "glob_regular_files"
+            } else {
+                "glob"
+            };
+            let resolved = observed_paths(kind, &patterns, &excludes)?;
             return Ok(heap.alloc(resolved.as_ref().clone()));
         }
         if let Some(name) = ignore_files
@@ -62,7 +68,12 @@ pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
             .map(|name| format!("{IGNORE_FILE_TAG}{name}"))
             .chain(patterns)
             .collect::<Vec<_>>();
-        let resolved = observed_paths("glob_ignoring", &tagged, &excludes)?;
+        let kind = if ignore_symlinks.unwrap_or(false) {
+            "glob_regular_files_ignoring"
+        } else {
+            "glob_ignoring"
+        };
+        let resolved = observed_paths(kind, &tagged, &excludes)?;
         Ok(heap.alloc(resolved.as_ref().clone()))
     }
 

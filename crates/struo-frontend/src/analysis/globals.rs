@@ -724,6 +724,7 @@ mod observation_completeness_tests {
         "write_archive",
         "write_path",
         "write_tree_digest",
+        "yaml_decode",
     ];
 
     /// Globals whose answer comes from the host and is written into the

@@ -255,6 +255,7 @@ mod tests {
             docs: String::new(),
             markers: vec!["native.project".to_string()],
             marker_exclude: Vec::new(),
+            primary_json_pointer: String::new(),
             target_name: "native".to_string(),
             target_kind: "native_workspace".to_string(),
             inputs: Vec::new(),

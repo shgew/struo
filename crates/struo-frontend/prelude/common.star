@@ -77,7 +77,7 @@ def source_reference(system, symbol, url, use_when, content_digest = None):
         "content_digest": content_digest,
     }
 
-def native_project(target_kind, markers, name = None, target_name = None, docs = "", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = "descend", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = []):
+def native_project(target_kind, markers, name = None, target_name = None, docs = "", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = "descend", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = ""):
     return {
         "_struo_native_project": True,
         "target_kind": target_kind,
@@ -86,6 +86,7 @@ def native_project(target_kind, markers, name = None, target_name = None, docs =
         "docs": docs,
         "markers": markers,
         "marker_exclude": marker_exclude,
+        "primary_json_pointer": primary_json_pointer,
         "inputs": inputs,
         "exclude": exclude,
         "input_exclude": input_exclude,
@@ -185,13 +186,13 @@ def _filter_by_extensions(paths, extensions):
                 break
     return out
 
-def _file_globs(patterns, exclude = []):
+def _file_globs(patterns, exclude = [], ignore_symlinks = False):
     expanded = []
     for pattern in patterns:
         expanded.append(pattern)
         if _ends_with(pattern, "/**"):
             expanded.append(pattern + "/*")
-    return glob(expanded, exclude = exclude)
+    return glob(expanded, exclude = exclude, ignore_symlinks = ignore_symlinks) if ignore_symlinks else glob(expanded, exclude = exclude)
 
 def _package_relative(ctx, path):
     if not path:

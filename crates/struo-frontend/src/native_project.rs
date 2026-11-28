@@ -23,6 +23,8 @@ pub(crate) struct NativeProjectSchema {
     /// File-name patterns, in the marker segment grammar, that the primary
     /// marker never matches, such as companion files that share its prefix.
     pub(crate) marker_exclude: Vec<String>,
+    #[serde(default)]
+    pub(crate) primary_json_pointer: String,
     /// Seed target name. A `*` stands for the text the primary marker's
     /// wildcard matched, so each matching file seeds its own target.
     pub(crate) target_name: String,
@@ -280,6 +282,16 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
     for marker in &markers {
         validate_marker(&name, marker)?;
     }
+    let primary_json_pointer = optional_string(dict, "primary_json_pointer")?.unwrap_or_default();
+    if !primary_json_pointer.is_empty()
+        && (!primary_json_pointer.starts_with('/') || markers[0].contains('/'))
+    {
+        return Err(native_project_error(
+            &name,
+            "primary_json_pointer must start with `/` and requires a single-segment primary marker"
+                .to_string(),
+        ));
+    }
     let marker_exclude = string_list(dict, "marker_exclude")?;
     for pattern in &marker_exclude {
         if pattern.contains('/') {
@@ -329,6 +341,7 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         docs: required_string(dict, "docs")?,
         markers,
         marker_exclude,
+        primary_json_pointer,
         target_name,
         target_kind,
         inputs,
