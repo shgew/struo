@@ -87,13 +87,7 @@ impl ResolutionRecord {
     }
 }
 
-#[derive(Debug)]
-enum ResolverOutput {
-    Targets(Vec<ResolvedTargetSpec>),
-    Expanded(ResolvedTargetSet),
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResolvedTargetSet {
     #[serde(default)]
@@ -226,16 +220,12 @@ where
                     continue;
                 }
             };
-            let output = parse_resolver_output(&target.id(), raw)?;
-            let (specs, roots, attrs, owner_srcs) = match output {
-                ResolverOutput::Targets(specs) => (specs, None, BTreeMap::new(), Vec::new()),
-                ResolverOutput::Expanded(expanded) => (
-                    expanded.targets,
-                    expanded.roots,
-                    expanded.attrs,
-                    expanded.owner_srcs,
-                ),
-            };
+            let ResolvedTargetSet {
+                targets: specs,
+                roots,
+                attrs,
+                owner_srcs,
+            } = parse_resolver_output(&target.id(), raw)?;
             if specs.len() > MAX_EXPANDED_TARGETS - targets.len() {
                 return Err(resolution_error(
                     &target.id(),
@@ -395,10 +385,13 @@ fn validate_resolver_owner(
     Ok(diagnostics)
 }
 
-fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<ResolverOutput> {
+fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<ResolvedTargetSet> {
     if raw.is_array() {
         serde_json::from_value::<Vec<ResolvedTargetSpec>>(raw)
-            .map(ResolverOutput::Targets)
+            .map(|targets| ResolvedTargetSet {
+                targets,
+                ..ResolvedTargetSet::default()
+            })
             .map_err(|source| {
                 resolution_error(
                     target,
@@ -406,14 +399,12 @@ fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<Resolve
                 )
             })
     } else if raw.is_object() {
-        serde_json::from_value::<ResolvedTargetSet>(raw)
-            .map(ResolverOutput::Expanded)
-            .map_err(|source| {
-                resolution_error(
-                    target,
-                    format!("resolver returned an invalid target set: {source}"),
-                )
-            })
+        serde_json::from_value::<ResolvedTargetSet>(raw).map_err(|source| {
+            resolution_error(
+                target,
+                format!("resolver returned an invalid target set: {source}"),
+            )
+        })
     } else {
         Err(resolution_error(
             target,

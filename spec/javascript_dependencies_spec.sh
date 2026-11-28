@@ -8,6 +8,8 @@ Describe 'locked JavaScript dependencies'
   AfterEach 'cleanup_workspace'
 
   build_locked_package() {
+    ln -s "$WORKSPACE" "$SPEC_ROOT/linked-workspace"
+    WORKSPACE="$SPEC_ROOT/linked-workspace"
     cat > "$WORKSPACE/package.json" <<'EOF'
 {"name":"tiny-cli","version":"1.0.0","scripts":{"build":"node build.js"},"dependencies":{"local":"file:./local"}}
 EOF
@@ -15,7 +17,7 @@ EOF
     printf '%s\n' '{"name":"local","version":"1.0.0"}' > "$WORKSPACE/local/package.json"
     printf '%s\n' 'module.exports = "installed from the lock"' > "$WORKSPACE/local/index.js"
     printf '%s\n' 'require("fs").writeFileSync("product.txt", require("local"))' > "$WORKSPACE/build.js"
-    "$NODE_EXE" "$NPM_ROOT/npm/bin/npm-cli.js" --prefix "$WORKSPACE" install --package-lock-only --offline --no-audit --no-fund >/dev/null || return
+    (cd "$WORKSPACE" && "$NODE_EXE" "$NPM_ROOT/npm/bin/npm-cli.js" install --package-lock-only --offline --no-audit --no-fund >/dev/null) || return
     cat > "$WORKSPACE/struo.toml" <<EOF
 [[target]]
 name = "deps"
@@ -87,7 +89,7 @@ EOF
       cat "$path/.struo/out/cli/project/product.txt" || return
     done
     rm -rf "$SPEC_ROOT/second/.struo"
-    XDG_CACHE_HOME="$SPEC_ROOT/workspace-cache" "$STRUO_BIN" -C "$SPEC_ROOT/second" -vv --format json build cli > "$SPEC_ROOT/restored.json" 2> "$SPEC_ROOT/restored.log" || return
+    NO_COLOR=1 XDG_CACHE_HOME="$SPEC_ROOT/workspace-cache" "$STRUO_BIN" -C "$SPEC_ROOT/second" -vv --format json build cli > "$SPEC_ROOT/restored.json" 2> "$SPEC_ROOT/restored.log" || return
     jq -e '.cache == "hit"' "$SPEC_ROOT/restored.json" >/dev/null || return
     grep -q 'identifier=deps:package-install cache="hit"' "$SPEC_ROOT/restored.log" || return
     XDG_CACHE_HOME="$SPEC_ROOT/workspace-cache" "$STRUO_BIN" -C "$SPEC_ROOT/second" --format json build deps >/dev/null || return
