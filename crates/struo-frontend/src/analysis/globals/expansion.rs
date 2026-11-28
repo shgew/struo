@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -467,18 +467,7 @@ pub(super) fn walk_package_entries(
         .follow_links(false)
         .into_iter()
         .filter_entry(|entry| {
-            let relative = entry
-                .path()
-                .strip_prefix(&canonical_root)
-                .unwrap_or(entry.path());
-            relative.as_os_str().is_empty()
-                || (!is_disposable_scratch(entry.file_name())
-                    && !excluded_names
-                        .iter()
-                        .any(|excluded| entry.file_name() == excluded)
-                    && !exclusions
-                        .iter()
-                        .any(|excluded| relative == excluded || relative.starts_with(excluded)))
+            include_walk_entry(entry, &canonical_root, &exclusions, &excluded_names)
         });
     let mut out = Vec::new();
     let mut empty_directories = EmptyDirectories::default();
@@ -520,6 +509,23 @@ pub(super) fn walk_package_entries(
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+fn include_walk_entry(
+    entry: &walkdir::DirEntry,
+    root: &Path,
+    exclusions: &[PathBuf],
+    excluded_names: &[OsString],
+) -> bool {
+    let relative = entry.path().strip_prefix(root).unwrap_or(entry.path());
+    relative.as_os_str().is_empty()
+        || (!is_disposable_scratch(entry.file_name())
+            && !excluded_names
+                .iter()
+                .any(|excluded| entry.file_name() == excluded)
+            && !exclusions
+                .iter()
+                .any(|excluded| relative == excluded || relative.starts_with(excluded)))
 }
 
 /// Directories seen during a walk, and which of them have an entry inside.
