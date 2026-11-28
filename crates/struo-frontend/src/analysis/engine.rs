@@ -805,6 +805,7 @@ fn resolve_targets_in_starlark<T>(
         eval.eval_module(ast, &globals)
             .map_err(|error| anyhow!("prelude eval failed: {error:?}"))?;
         let target_kinds = crate::modules::exported_target_kind_values(&module);
+        let mut fallback_budget = 64 * 1024 * 1024;
         let mut resolve = |target: &GraphTarget,
                            files: &BTreeMap<String, String>|
          -> Result<Option<JsonValue>> {
@@ -826,7 +827,10 @@ fn resolve_targets_in_starlark<T>(
                 let graph_data = eval
                     .eval_function(resolver, &[ctx], &[])
                     .map_err(|error| analysis_failure(target, "resolver", &error.to_string()))?;
-                Ok(Some(value_to_json(graph_data)))
+                Ok(Some(super::values::resolver_output_to_json(
+                    graph_data,
+                    &mut fallback_budget,
+                )))
             });
             let value = result?;
             if !store.actions.is_empty() || !store.declared_outputs.is_empty() {

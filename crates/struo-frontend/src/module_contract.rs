@@ -273,8 +273,12 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Compact resolver return form containing synthetic targets.",
             ),
             entry(
-                "{targets, roots, attrs}",
+                "{targets, fallback_targets, roots, attrs}",
                 "Detailed resolver return form with owner dependency roots and typed owner metadata. Resolver attributes cannot replace values declared by the owner target.",
+            ),
+            entry(
+                "fallback_targets",
+                "Optional leaf target records without dependency edges or resolver kinds. They are not implicit owner roots and fill otherwise unused IDs after ordinary resolution, in resolution order and within the workspace target limit.",
             ),
         ],
         context_fields: vec![
@@ -811,7 +815,7 @@ mod tests {
         assert!(contract
             .resolver_contract
             .iter()
-            .any(|entry| entry.signature == "{targets, roots, attrs}"));
+            .any(|entry| entry.signature == "{targets, fallback_targets, roots, attrs}"));
         assert!(contract
             .native_project_contract
             .iter()

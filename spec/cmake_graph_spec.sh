@@ -371,6 +371,67 @@ PY
     The stdout should include 'discovered, built, consumed, and tested'
   End
 
+  discover_cmake_interface() {
+    cat > "$WORKSPACE/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 4.5)
+project(Interface C)
+add_library(api INTERFACE)
+add_library(listed INTERFACE api.h)
+add_library(authored INTERFACE)
+add_library(generated INTERFACE)
+add_library(ctest_build INTERFACE)
+add_library(. INTERFACE)
+add_library(imported_api INTERFACE IMPORTED)
+add_library(symbolic_api INTERFACE SYMBOLIC)
+add_library(vendor::archive STATIC IMPORTED)
+set_target_properties(vendor::archive PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/libvendor.a")
+add_executable(consumer main.c)
+target_link_libraries(consumer PRIVATE api)
+CMAKE
+    printf 'int main(void) { return 0; }\n' > "$WORKSPACE/main.c"
+    touch "$WORKSPACE/api.h"
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[modules]
+paths = ["extra.star"]
+[[target]]
+name = "cmake"
+kind = "cmake_native_workspace"
+srcs = ["CMakeLists.txt"]
+[[target]]
+name = "authored"
+kind = "c_library"
+srcs = ["main.c"]
+[[target]]
+name = "extra"
+kind = "extra_resolver"
+TOML
+    cat > "$WORKSPACE/extra.star" <<'STAR'
+def _resolve(ctx):
+    return {"targets": [{"name": "generated", "kind": "c_library", "srcs": ["main.c"]}], "roots": []}
+
+extra_resolver = target_kind(resolver = _resolve)
+STAR
+    struo --format json query targets > "$SPEC_ROOT/targets.json" || return
+    "$SPEC_PYTHON3" - "$SPEC_ROOT/targets.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as graph:
+    targets = json.load(graph)
+    kinds = {target['id']: target['kind'] for target in targets}
+assert len(kinds) == len(targets), targets
+assert kinds['api'] == kinds['listed'] == kinds['ctest_build'] == 'cmake_target', kinds
+assert kinds['authored'] == 'c_library' and kinds['consumer'] == 'cmake_project', kinds
+assert kinds['generated'] == 'c_library', kinds
+assert not {'.', 'vendor::archive', 'imported_api', 'symbolic_api'}.intersection(kinds), kinds
+PY
+  }
+
+  It 'discovers CMake interface libraries as logical targets without importing external targets'
+    Skip if 'CMake native toolchain unavailable' cmake_tools_unavailable
+    Skip if 'CMake 4.5 codemodel required' [ "$(cmake --version | awk 'NR==1 {split($3,v,"."); print (v[1] > 4 || (v[1] == 4 && v[2] >= 5))}')" != 1 ]
+    When call discover_cmake_interface
+    The status should be success
+  End
+
   discovered_cmake_identity() {
     write_discovered_cmake_project
     struo --format json query graph-fingerprint > "$WORKSPACE/first.json" || return

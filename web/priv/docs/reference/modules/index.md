@@ -513,6 +513,13 @@ Each target record accepts only `name`, `kind`, `deps`, `dependencies`, `srcs`,
 use the same syntax as a manifest, including `./name` for a target in the owner
 package. A bare root name that matches an emitted target is also package-local.
 When `roots` is omitted, every emitted target becomes an owner dependency.
+The target-set object can return `fallback_targets` with the same target-record
+format, but without dependencies or resolver kinds. These are never implicit
+owner roots. They are added after ordinary resolution only where no declared
+or normally emitted target has the same ID and the graph has capacity. If
+multiple fallbacks share an ID, the first in resolution order wins.
+Fallback output also has a shared conversion budget. Candidates beyond it are
+omitted without blocking ordinary target resolution.
 The target-set object can also return `owner_srcs`, literal package-relative paths
 to append to the owner after resolution. Use it for inputs discovered during
 resolution that should appear in graph fingerprints and changed-path ownership.
@@ -2235,6 +2242,11 @@ bounds the suite and retains normalized failure on timeout. Case listing,
 filtering, and sharding are unsupported. Its
 declared job count also bounds nested CMake builds and reserves the corresponding
 action resources.
+
+Native CMake discovery lists project-defined interface libraries reported by the
+File API as logical `cmake_target` nodes. They expose names and types, not link
+providers or source ownership. CMake 4.5 or later is needed to discover interface
+libraries without sources.
 
 The provider may also return `test_discovery_inputs`, a list of
 workspace-relative files whose contents can change discovered unit

@@ -920,7 +920,7 @@ def _cmake_workspace_impl(ctx):
 
 def _cmake_target_impl(ctx):
     if not _cmake_attr(ctx, "_cmake_resolved", False):
-        fail(ctx["label"]["id"] + ": cmake_target is resolver-owned and must come from cmake_workspace")
+        fail(ctx["label"]["id"] + ": cmake_target is resolver-owned and must come from CMake discovery or a CMake snapshot")
     return {
         "cmake_target": True,
         "label_id": ctx["label"]["id"],
@@ -1081,6 +1081,7 @@ def _cmake_native_target(reply, record, source, build, name):
         "dependencies": [dependency.get("id") for dependency in target.get("dependencies") or [] if dependency.get("id")],
         "cmake_name": target.get("name") or name,
         "type": target.get("type") or "",
+        "interface": _cmake_native_is_interface(target),
         "products": products,
         "sources": sources,
         "listed": listed,
@@ -1436,14 +1437,29 @@ def _cmake_native_resolve_locked(ctx, build):
                     test_attrs["ctest"] = attrs["ctest"]
                 specs.append({"name": name, "kind": "cmake_test", "deps": ["./ctest_build"], "srcs": inputs, "attrs": test_attrs})
                 test_roots.append(name)
+    interfaces = [target["name"] for target in every if target["interface"]]
+    for record in configurations[0].get("abstractTargets") or []:
+        name = record["name"]
+        if not _cmake_native_interface_name(name):
+            continue
+        target = json_decode(host_file_read(reply + "/" + record["jsonFile"]))
+        if _cmake_native_is_interface(target):
+            interfaces.append(name)
     return {
         "targets": specs,
+        "fallback_targets": [_cmake_target_spec({"struo_name": name, "type": "INTERFACE_LIBRARY"}) for name in sorted(_unique(interfaces)) if _cmake_native_interface_name(name)],
         "roots": roots,
         "attrs": {
             "_cmake_resolved": True,
             "_default_test_roots": test_roots,
         },
     }
+
+def _cmake_native_is_interface(target):
+    return target.get("type") == "INTERFACE_LIBRARY" and not target.get("imported") and not target.get("symbolic")
+
+def _cmake_native_interface_name(name):
+    return name not in ["", ".", ".."] and ":" not in name and "/" not in name and "\\" not in name
 
 def _cmake_native_impl(ctx):
     if not _cmake_attr(ctx, "_cmake_resolved", False):

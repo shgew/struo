@@ -92,6 +92,8 @@ impl ResolutionRecord {
 struct ResolvedTargetSet {
     #[serde(default)]
     targets: Vec<ResolvedTargetSpec>,
+    #[serde(default)]
+    fallback_targets: Vec<ResolvedTargetSpec>,
     roots: Option<Vec<String>>,
     #[serde(default)]
     owner_srcs: Vec<String>,
@@ -182,6 +184,7 @@ where
     let mut ids = targets.iter().map(Target::id).collect::<BTreeSet<_>>();
     let mut diagnostics = BTreeMap::<String, Vec<crate::Diagnostic>>::new();
     let mut loaded_on_demand = BTreeSet::new();
+    let mut fallbacks = FallbackTargets::default();
     let mut index = 0;
     loop {
         if index == targets.len()
@@ -222,11 +225,12 @@ where
             };
             let ResolvedTargetSet {
                 targets: specs,
+                fallback_targets,
                 roots,
                 attrs,
                 owner_srcs,
             } = parse_resolver_output(&target.id(), raw)?;
-            if specs.len() > MAX_EXPANDED_TARGETS - targets.len() {
+            if specs.len() > MAX_EXPANDED_TARGETS.saturating_sub(targets.len()) {
                 return Err(resolution_error(
                     &target.id(),
                     format!(
@@ -238,18 +242,8 @@ where
                 .iter()
                 .map(|spec| spec.name.clone())
                 .collect::<BTreeSet<_>>();
-            let emitted_ids = specs
-                .into_iter()
-                .map(|spec| resolved_target(&target, spec))
-                .collect::<Result<Vec<_>>>()?;
-            for emitted in &emitted_ids {
-                if !ids.insert(emitted.id()) {
-                    return Err(resolution_error(
-                        &target.id(),
-                        format!("resolver emitted duplicate target `{}`", emitted.id()),
-                    ));
-                }
-            }
+            let emitted = resolve_emitted_targets(&target, specs, &mut ids)?;
+            fallbacks.collect(&target, fallback_targets, &ids, &deferred, schemas)?;
             let roots = roots.unwrap_or_else(|| emitted_names.iter().cloned().collect());
             for root_ref in roots {
                 let dependency = resolve_root(&target.package, &root_ref, &emitted_names)
@@ -269,15 +263,98 @@ where
                 attrs,
                 loaded_on_demand.contains(&target.id()),
             )?;
-            targets.extend(emitted_ids);
+            targets.extend(emitted);
         }
         index += 1;
     }
+    fallbacks.append(&mut targets, &ids);
     Ok(ExpandedWorkspaceTargets {
         targets,
         diagnostics,
         record: ResolutionRecord::default(),
     })
+}
+
+fn resolve_emitted_targets(
+    owner: &Target,
+    specs: Vec<ResolvedTargetSpec>,
+    ids: &mut BTreeSet<String>,
+) -> Result<Vec<Target>> {
+    specs
+        .into_iter()
+        .map(|spec| {
+            let target = resolved_target(owner, spec)?;
+            if !ids.insert(target.id()) {
+                return Err(resolution_error(
+                    &owner.id(),
+                    format!("resolver emitted duplicate target `{}`", target.id()),
+                ));
+            }
+            Ok(target)
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct FallbackTargets {
+    ids: BTreeSet<String>,
+    deferred_ids: Option<BTreeSet<String>>,
+    candidates: Vec<Target>,
+}
+
+impl FallbackTargets {
+    fn collect(
+        &mut self,
+        owner: &Target,
+        specs: Vec<ResolvedTargetSpec>,
+        ids: &BTreeSet<String>,
+        deferred: &[Target],
+        schemas: &[TargetKindSchema],
+    ) -> Result<()> {
+        if specs.is_empty() {
+            return Ok(());
+        }
+        let deferred_ids = self
+            .deferred_ids
+            .get_or_insert_with(|| deferred.iter().map(Target::id).collect());
+        for spec in specs {
+            if !spec.deps.is_empty()
+                || !spec.dependencies.is_empty()
+                || spec.attrs.contains_key("_affected_deps")
+                || target_kind_has_resolver(schemas, &spec.kind)
+            {
+                return Err(resolution_error(
+                    &owner.id(),
+                    format!(
+                        "fallback target `{}` must be a leaf without a resolver",
+                        spec.name
+                    ),
+                ));
+            }
+            let candidate = resolved_target(owner, spec)?;
+            let id = candidate.id();
+            if self.candidates.len() < MAX_EXPANDED_TARGETS
+                && !ids.contains(&id)
+                && !deferred_ids.contains(&id)
+                && self.ids.insert(id)
+            {
+                self.candidates.push(candidate);
+            }
+        }
+        Ok(())
+    }
+
+    fn append(self, targets: &mut Vec<Target>, ids: &BTreeSet<String>) {
+        let remaining = MAX_EXPANDED_TARGETS.saturating_sub(targets.len());
+        if remaining != 0 && !self.candidates.is_empty() {
+            targets.extend(
+                self.candidates
+                    .into_iter()
+                    .filter(|target| !ids.contains(&target.id()))
+                    .take(remaining),
+            );
+        }
+    }
 }
 
 /// Add a resolver's attributes to its owner, which must not declare them
@@ -716,6 +793,36 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn fallback_targets_reject_affected_dependency_edges() {
+        let temp = tempfile::tempdir().unwrap();
+        write(
+            temp.path().join("struo.toml"),
+            r#"[modules]
+paths = ["defs.star"]
+[[target]]
+name = "owner"
+kind = "resolved_set"
+"#,
+        );
+        write(
+            temp.path().join("defs.star"),
+            r#"def _resolve(ctx):
+    return {"fallback_targets": [{"name": "leaf", "kind": "resolved_leaf", "attrs": {"_affected_deps": ["owner"]}}]}
+
+resolved_set = target_kind(resolver = _resolve)
+resolved_leaf = target_kind(attrs = [attr("_affected_deps", "list<string>")])
+"#,
+        );
+        let error = crate::graph::load_graph_workspace(temp.path()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("fallback target `leaf` must be a leaf without a resolver"),
+            "{error}"
+        );
     }
 
     #[test]

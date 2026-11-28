@@ -13,6 +13,8 @@ then emits:
 - one [`cmake_project`](/reference/prelude/cmake_project) for each configured
   static library, shared library, module library, and executable, named after
   the CMake target;
+- one queryable [`cmake_target`](/reference/prelude/cmake_target) for each
+  project-defined interface library reported by the File API;
 - one [`cmake_test`](/reference/prelude/cmake_test) per registered CTest test,
   named `ctest__` followed by the test name, which runs in the shared build
   tree of a `cmake_project` named `ctest_build`. A project whose tests use
