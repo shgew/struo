@@ -81,6 +81,7 @@ Generated Vite caches under `node_modules/.vite` are not source inputs.
 | `config` | list&lt;string&gt; | no | `["nx.json", "package.json", "pnpm-lock.yaml", "yarn.lock", "package-lock.json"]` | Workspace-level configuration inputs |
 | `env` | map&lt;string, string&gt; | no | `{}` | User-supplied environment variables applied after `command_env` |
 | `env_inherit` | list&lt;string&gt; | no | `[]` | Host environment variables inherited by name |
+| `_affected_srcs` | list&lt;string&gt; | no | `srcs` | Resolver-owned project sources and workspace file patterns named by Nx task inputs for affected test selection |
 
 ## Providers
 

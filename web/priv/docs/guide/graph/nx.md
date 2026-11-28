@@ -66,9 +66,14 @@ struo query affected-tests --changed-path libs/core/src/index.ts
 ```
 
 Like `nx affected`, a change to a project selects its own tests and the tests
-of every project that depends on it, directly or through other projects. A
-project rooted at the workspace root does not pass its changes on to the
-projects that depend on it, because it would otherwise claim every file.
+of every project that depends on it, directly or through other projects.
+Workspace-relative file patterns in a project's task inputs, including named
+inputs, also select that project's tests and its dependents. A file no project
+owns or names does not select Nx tests in a live graph. Lockfiles, workspace
+definitions, and root TypeScript configs still select all suites. Patterns
+Struo cannot match precisely select conservatively. A project rooted at the workspace root
+does not pass its ordinary source changes on to the projects that depend on
+it, because it would otherwise claim every file.
 
 ## Choose which tasks to include
 
@@ -126,7 +131,8 @@ task runner. How it runs depends on the task's executor:
 - `nx:run-script` runs the package-manager command Nx resolved in
   `metadata.runCommand`, from the project directory.
 - Other executors, including plugins, run through the installed Nx
-  `runExecutor` API with the task's default configuration.
+  `runExecutor` API with the task's default configuration. A direct workspace
+  dependency on `@nx/devkit` is not required.
 
 Nx `outputs` are treated as possible outputs. Struo caches the paths that exist
 after a run and restores them to the same place; a missing match, such as a
@@ -135,9 +141,9 @@ coverage directory when coverage is off, is not an error.
 ## Inputs and environment
 
 Struo hashes the workspace sources and installed dependencies, excluding
-declared outputs, install records and tool caches inside `node_modules`,
-and files that
-`.nxignore` or `.gitignore` exclude, as Nx's file map does. A test that writes
+declared outputs (including exact output paths under `node_modules`), install
+records and tool caches inside `node_modules`, and files that `.nxignore` or
+`.gitignore` exclude, as Nx's file map does. A test that writes
 gitignored fixtures into the source tree therefore stays cached. Installed
 dependencies at the workspace root, the task's project and command working
 directory, and their ancestors are tracked separately, even when ignored.

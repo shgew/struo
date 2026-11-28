@@ -83,7 +83,8 @@ if (fs.existsSync(dotenvLoader)) {
 }
 nxRequire('../src/project-graph/project-graph').createProjectGraphAsync({ exitOnError: true }).then(graph => {
   fs.mkdirSync(path.dirname(process.argv[2]), { recursive: true });
-  fs.writeFileSync(process.argv[2], JSON.stringify({ graph }));
+  const { readNxJson } = nxRequire('../src/config/nx-json');
+  fs.writeFileSync(process.argv[2], JSON.stringify({ graph, namedInputs: readNxJson(process.cwd())?.namedInputs ?? {} }));
   // Nx plugin workers can keep the graph process alive after it completes.
   process.exit(0);
 }).catch(error => { console.error(error); process.exit(1); });
@@ -164,10 +165,41 @@ def _nx_project_dependencies(graph_root):
         out[source] = _unique(upstream)
     return out
 
-def _nx_affected_deps(project_name, nodes, project_dependencies, emitted):
+def _nx_workspace_input_patterns(data, workspace_inputs):
+    named = dict(workspace_inputs)
+    named.update(data.get("namedInputs") or {})
+    pending = [entry for task in (data.get("targets") or {}).values() for entry in task.get("inputs") or []]
+    seen = {}
+    patterns = []
+    for _ in range(len(named) + 1):
+        if not pending:
+            break
+        next_entries = []
+        for entry in pending:
+            if type(entry) == type("") and entry in named:
+                if entry not in seen:
+                    seen[entry] = True
+                    next_entries.extend(named[entry])
+                continue
+            pattern = entry.get("fileset", "") if type(entry) == type({}) else entry
+            if type(pattern) == type("") and pattern.startswith("{workspaceRoot}/"):
+                relative = pattern.removeprefix("{workspaceRoot}/")
+                if any([token in relative for token in ["{", "(", "[", "\\"]]) or any(["**" in part and part != "**" for part in relative.split("/")]):
+                    prefix = []
+                    for part in relative.split("/"):
+                        if any([token in part for token in ["*", "?", "{", "(", "[", "\\"]]):
+                            break
+                        prefix.append(part)
+                    relative = "/".join(prefix + ["**/*"])
+                patterns.append(relative)
+        pending = next_entries
+    return sorted(_unique(patterns))
+
+def _nx_affected_deps(project_name, nodes, project_dependencies, emitted, project_inputs):
     pending = project_dependencies.get(project_name) or []
     seen = {project_name: True}
     out = []
+    inherited_inputs = []
     for _ in range(len(nodes)):
         if not pending:
             break
@@ -180,9 +212,12 @@ def _nx_affected_deps(project_name, nodes, project_dependencies, emitted):
             if project in emitted and root not in ["", "."]:
                 out.append("./" + emitted[project])
             else:
+                inherited_inputs.extend(project_inputs.get(project) or [])
+                if root not in ["", "."]:
+                    inherited_inputs.append(root + "/**/*")
                 next_projects.extend(project_dependencies.get(project) or [])
         pending = next_projects
-    return sorted(out)
+    return sorted(out), sorted(_unique(inherited_inputs))
 
 # Upstream tasks for a task's `^` dependsOn entries, as Nx's task graph
 # resolves them. A dependency project that lacks one of the targets stands in
@@ -319,6 +354,12 @@ def _nx_workspace_resolver(ctx):
     graph = graph_root.get("graph") or graph_root
     nodes = graph.get("nodes") or {}
     project_dependencies = _nx_project_dependencies(graph_root)
+    graph_file = _nx_attr(ctx, "graph_file", "")
+    global_inputs = ["nx.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb", "tsconfig.json", "tsconfig.base.json", "struo.toml", "**/package.json", "**/project.json"] + ([graph_file] if graph_file else [])
+    project_inputs = {
+        project: _nx_workspace_input_patterns(node.get("data") or {}, graph_root.get("namedInputs") or {})
+        for project, node in nodes.items()
+    }
     task_filter = _nx_attr(ctx, "targets", _NX_DEFAULT_TASKS)
     test_tasks = {name: True for name in _nx_attr(ctx, "test_targets", ["test"])}
     task_filter_set = {}
@@ -362,6 +403,7 @@ def _nx_workspace_resolver(ctx):
                 "command_cwd": "",
                 "command_env": {},
                 "executor_graph": "",
+                "_affected_srcs": srcs + project_inputs[project_name] + global_inputs,
                 "env_inherit": [entry["env"] for entry in task_config.get("inputs") or [] if type(entry) == type({}) and entry.get("env")],
             }
             if _NX_RUN_COMMANDS_EXECUTORS.get(executor):
@@ -433,13 +475,18 @@ def _nx_workspace_resolver(ctx):
     for target in targets:
         project = target["attrs"]["project"]
         if project not in affected_deps:
-            affected_deps[project] = _nx_affected_deps(project, nodes, project_dependencies, emitted)
-        target["attrs"]["_affected_deps"] = affected_deps[project]
+            affected_deps[project] = _nx_affected_deps(project, nodes, project_dependencies, emitted, project_inputs)
+        dependencies, inherited_inputs = affected_deps[project]
+        target["attrs"]["_affected_deps"] = dependencies
+        target["attrs"]["_affected_srcs"] = _unique(target["attrs"]["_affected_srcs"] + inherited_inputs)
 
     return {
         "targets": targets,
         "roots": _unique(roots),
-        "attrs": {"_default_test_roots": [target["name"] for target in targets if target["kind"] == "nx_test"]},
+        "attrs": {
+            "_affected_srcs": ["**/*"] if "namedInputs" in graph_root else [],
+            "_default_test_roots": [target["name"] for target in targets if target["kind"] == "nx_test"],
+        },
     }
 
 def _nx_workspace_impl(ctx):
@@ -471,7 +518,13 @@ let status = 1;
 const started = performance.now();
 try {
   if (spec.graph) {
-    const { runExecutor, readJsonFile } = require('@nx/devkit');
+    let devkit;
+    try { devkit = require.resolve('@nx/devkit'); }
+    catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
+    const { runExecutor, readJsonFile } = devkit ? require(devkit) : {
+      ...require('nx/src/command-line/run/run'),
+      ...require('nx/src/utils/fileutils'),
+    };
     const graph = JSON.parse(fs.readFileSync(spec.graph, 'utf8'));
     const projects = Object.fromEntries(Object.entries(graph.nodes).map(([name, node]) => [name, node.data]));
     const context = {
@@ -570,6 +623,18 @@ def _nx_node_modules_state(path):
                 return True
     return "/node_modules/" in "/" + path and path.endswith(".tsbuildinfo")
 
+def _nx_output_has_pattern(path):
+    return any([token in path for token in ["*", "?", "{", "}", "[", "\\", "!"]])
+
+def _nx_install_output_excludes(outputs, installs):
+    roots = [pattern.removeprefix("./").removesuffix("/**/*") for pattern in installs]
+    if any([_nx_output_has_pattern(root) for root in roots]):
+        return sorted(outputs)
+    return sorted([output for output in outputs if any([
+        root == output or root.startswith(output + "/") or output.startswith(root + "/")
+        for root in roots
+    ])])
+
 def _nx_task_impl(ctx, is_test = False):
     project = _nx_attr(ctx, "project", "")
     task = _nx_attr(ctx, "task", "")
@@ -606,6 +671,12 @@ def _nx_task_impl(ctx, is_test = False):
         parts = [part for part in directory.split("/") if part and part != "."]
         if not directory.startswith("/") and ".." not in parts:
             install_patterns = install_patterns + ["/".join(parts[:end]) + "/node_modules/**/*" for end in range(1, len(parts) + 1)]
+    dependency_outputs = _unique([path for dep in ctx["deps"] for path in dep.get("nx_artifact_outputs", [])])
+    # Nx's native glob walker can skip install trees. Only unambiguously
+    # captured paths may replace files in the installed inputs.
+    captured_outputs = [] if any([_nx_output_has_pattern(output) for output in outputs]) else outputs
+    artifact_outputs = _unique(dependency_outputs + captured_outputs)
+    install_excludes = _nx_install_output_excludes(artifact_outputs, install_patterns)
     inputs = _unique(
         # Nx's file map skips what `.nxignore` and `.gitignore` exclude, such
         # as fixtures a test writes into the source tree, and `.nxignore`
@@ -617,7 +688,10 @@ def _nx_task_impl(ctx, is_test = False):
         ) +
         _file_globs([output[1:] for output in all_outputs if output.startswith("!")]) +
         _file_globs(_nx_attr(ctx, "config", ["nx.json", "package.json", "pnpm-lock.yaml", "yarn.lock", "package-lock.json"])) +
-        _file_globs(_unique(install_patterns)),
+        _file_globs(
+            _unique(install_patterns),
+            exclude = install_excludes + [output + "/**/*" for output in install_excludes],
+        ),
     )
     # Nx identifies installed packages by their lockfile version, so state
     # that package managers and tools write into node_modules never reaches
@@ -643,6 +717,7 @@ def _nx_task_impl(ctx, is_test = False):
             fail("Nx coverage requires one native Jest or Vitest command without plugin execution or task outputs")
         provider.update(_javascript_task_coverage(ctx, commands[0], cwd, inputs, env, "nx_test"))
         provider["artifact_inputs"] = dependency_artifacts
+        provider["nx_artifact_outputs"] = dependency_outputs
         return provider
 
     node_version = host_command([node, "--version"]).strip()
@@ -654,6 +729,7 @@ def _nx_task_impl(ctx, is_test = False):
         snapshot = declare_output("nx-outputs")
         action_outputs = [snapshot]
     provider["artifact_inputs"] = dependency_artifacts + ([snapshot] if snapshot else [])
+    provider["nx_artifact_outputs"] = artifact_outputs
     # A file rather than `node -e`: workers forked with a copy of
     # `process.execArgv`, such as jest-worker's, would rerun an `-e` script.
     runner = declare_output("nx-run.cjs")
@@ -733,6 +809,7 @@ nx_workspace = target_kind(
         attr("graph_file", "string", default = "\"\"", docs = "Optional workspace-relative path to a checked-in Nx project-graph JSON snapshot. Include external package nodes for plugin execution. Struo reads it directly instead of invoking Nx, allowing graph inspection without Node.js or node_modules/nx.", configurable = False),
         attr("coverage_per_test", "bool", default = "false", docs = "Forward isolated coverage opt-in to generated native Jest or Vitest test command targets.", configurable = False),
         attr("coverage_sources", "list<string>", default = "[]", docs = "Product source globs forwarded to generated coverage-enabled test targets.", configurable = False),
+        attr("_affected_srcs", "list<string>", default = "[]", docs = "Resolver-owned catch-all that prevents files no Nx project reads from selecting this workspace's tests.", configurable = False),
         attr("_default_test_roots", "list<string>", default = "[]", docs = "Resolver-owned first-party test target names, including library suites, for targetless test selection.", configurable = False),
     ],
     resolver = _nx_workspace_resolver,
@@ -770,6 +847,7 @@ def _nx_task_attrs():
         attr("config", "list<string>", default = "[\"nx.json\", \"package.json\", \"pnpm-lock.yaml\", \"yarn.lock\", \"package-lock.json\"]", docs = "Workspace-level configuration inputs.", configurable = False),
         attr("env", "map<string, string>", default = "{}", docs = "User-supplied environment variables applied last.", configurable = True),
         attr("env_inherit", "list<string>", default = "[]", docs = "Host environment variables inherited by name.", configurable = False),
+        attr("_affected_srcs", "list<string>", docs = "Resolver-owned project sources and workspace file patterns named by Nx task inputs for affected test selection.", configurable = False),
         attr("_affected_deps", "list<string>", default = "[]", docs = "Resolver-owned names of one task per upstream Nx project. `struo query affected-tests` selects this target's tests when one of those targets' inputs changes, as `nx affected` does. Builds do not wait for them.", configurable = False),
     ]
 

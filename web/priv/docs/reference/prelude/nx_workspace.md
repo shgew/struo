@@ -33,9 +33,10 @@ the empty list to include every task Nx reports.
 | `targets` | list&lt;string&gt; | no | `["build", "test", "lint"]` | Nx task names to emit with their transitive task dependencies; empty list includes every task |
 | `test_targets` | list&lt;string&gt; | no | `["test"]` | Nx task names that run test suites, such as `test:lib`; emitted as `nx_test` targets even when `targets` leaves them out. Replaces the default, so include `test` to keep tasks named `test` as suites |
 | `resolver_inputs` | list&lt;string&gt; | no | `srcs` | Text inputs available while deriving the graph |
-| `graph_file` | string | no |  | Optional workspace-relative Nx project-graph JSON snapshot; include external package nodes for plugin execution. Struo reads it directly instead of invoking Nx |
+| `graph_file` | string | no |  | Optional workspace-relative Nx project-graph JSON snapshot. Include external package nodes for plugin execution and top-level `namedInputs` beside `graph` for workspace-wide named input definitions. Struo reads it directly instead of invoking Nx |
 | `coverage_per_test` | bool | no | `false` | Forward isolated coverage opt-in to generated test targets running one native Jest or Vitest command |
 | `coverage_sources` | list&lt;string&gt; | no | `[]` | Product source globs forwarded to coverage-enabled test targets |
+| `_affected_srcs` | list&lt;string&gt; | no | `[]` | Resolver-owned catch-all that prevents files no Nx project reads from selecting this workspace's tests |
 | `_default_test_roots` | list&lt;string&gt; | no | `[]` | Resolver-owned application and library test names selected by targetless `struo test` |
 
 ## Providers

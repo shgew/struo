@@ -101,6 +101,74 @@ TOML
     The contents of file "$WORKSPACE/packages/app/result.txt" should equal 'package'
   End
 
+  It 'keeps a generated package under node_modules out of action inputs'
+    Skip if 'node is required' missing_command node
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "probe"
+kind = "nx_task"
+[target.attrs]
+project = "app"
+project_root = "packages/app"
+task = "build"
+runnable = true
+commands = ["mkdir -p node_modules/generated && printf generated > node_modules/generated/index.js"]
+outputs = ["node_modules/generated"]
+workspace_outputs = ["node_modules/generated", "packages/app/node_modules/installed"]
+TOML
+    mkdir -p "$WORKSPACE/packages/app/node_modules/installed"
+    printf original > "$WORKSPACE/packages/app/node_modules/installed/index.js"
+
+    fresh_package_key() {
+      log_dir=$(struo_log_dir)
+      struo --format json build probe >/dev/null || return
+      test -f "$WORKSPACE/node_modules/generated/index.js" || return
+      jq -r 'select(.fields.identifier == "probe:nx-run-commands" and .fields.action_digest).fields.action_digest' \
+        "$log_dir"/*.log || return
+      mv "$WORKSPACE/.struo" "$SPEC_ROOT/struo-$1" || return
+      mv "$log_dir" "$SPEC_ROOT/logs-$1"
+    }
+
+    compare_generated_package_keys() {
+      first=$(fresh_package_key first) && test -n "$first" || return
+      second=$(fresh_package_key second) && test "$first" = "$second" || return
+      printf changed > "$WORKSPACE/packages/app/node_modules/installed/index.js"
+      third=$(fresh_package_key third) && test -n "$third" && test "$second" != "$third"
+    }
+    When call compare_generated_package_keys
+    The status should be success
+  End
+
+  It 'tracks installed files not captured by Nx output globs'
+    Skip if 'node is required' missing_command node
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "probe"
+kind = "nx_task"
+[target.attrs]
+project = "app"
+project_root = "packages/app"
+task = "build"
+runnable = true
+commands = ["cat packages/app/node_modules/generated/index.js > result.txt"]
+outputs = ["result.txt", "packages/app/node_modules/generated/**/*.js"]
+TOML
+    mkdir -p "$WORKSPACE/node_modules/nx/src" "$WORKSPACE/packages/app/node_modules/generated"
+    # Nx's native output walker skips node_modules, but captures the explicit result.
+    printf '%s\n' 'exports.expandOutputs = () => ["result.txt"];' > "$WORKSPACE/node_modules/nx/src/native.js"
+    printf first > "$WORKSPACE/packages/app/node_modules/generated/index.js"
+
+    rebuild_from_installed_file() {
+      struo --format json build probe >/dev/null || return
+      printf second > "$WORKSPACE/packages/app/node_modules/generated/index.js"
+      struo --format json build probe >/dev/null || return
+      cat "$WORKSPACE/result.txt"
+    }
+    When call rebuild_from_installed_file
+    The status should be success
+    The stdout should equal second
+  End
+
   It 'caches absent Nx outputs and restores existing output trees without hiding failures'
     Skip if 'node is required' missing_command node
     mkdir -p "$WORKSPACE/packages/app"
@@ -248,34 +316,31 @@ TOML
     The path "$WORKSPACE/result.txt" should not be exist
   End
 
-  It 'runs plugin executors with native JSONC workspace configuration'
+  It 'passes native JSONC configuration to plugin executors without a direct Devkit install'
     Skip if 'node and npm are required' nx_toolchain_unavailable
-    printf '%s\n' '{"private":true,"devDependencies":{"nx":"^23.0.0","@nx/devkit":"^23.0.0"}}' > "$WORKSPACE/package.json"
+    printf '%s\n' '{"private":true,"devDependencies":{"nx":"23.1.0"}}' > "$WORKSPACE/package.json"
     Skip if 'npm install failed; skipping (offline?)' fixture_install_failed
     printf '%s\n' '{/* native Nx accepts comments */ "parallel":1,}' > "$WORKSPACE/nx.json"
-    cat > "$WORKSPACE/struo.toml" <<'TOML'
-[[target]]
-name = "probe"
-kind = "nx_task"
-[target.attrs]
-project = "app"
-task = "build"
-runnable = true
-executor = "nx:noop"
-executor_graph = '{"nodes":{"app":{"name":"app","type":"app","data":{"root":".","targets":{"build":{"executor":"nx:noop"}}}}},"dependencies":{}}'
-TOML
+    mkdir -p "$WORKSPACE/node_modules/probe-plugin" "$WORKSPACE/app"
+    printf '%s\n' '{"name":"probe-plugin","executors":"./executors.json"}' > "$WORKSPACE/node_modules/probe-plugin/package.json"
+    printf '%s\n' '{"executors":{"probe":{"implementation":"./probe.cjs","schema":"./schema.json"}}}' > "$WORKSPACE/node_modules/probe-plugin/executors.json"
+    printf '%s\n' '{"type":"object","properties":{}}' > "$WORKSPACE/node_modules/probe-plugin/schema.json"
+    printf '%s\n' 'module.exports = async (_, context) => ({ success: context.nxJsonConfiguration.parallel === 1 });' > "$WORKSPACE/node_modules/probe-plugin/probe.cjs"
+    printf '%s\n' '{"name":"app","targets":{"build":{"executor":"probe-plugin:probe"}}}' > "$WORKSPACE/app/project.json"
 
-    When call struo --format json build probe
+    When call struo --format json build app__build
     The status should be success
     The stderr should be blank
     The stdout should include '"status":"completed"'
+    The path "$WORKSPACE/node_modules/@nx/devkit" should not be exist
   End
 
   It 'loads the graph from the binary Nx declares when node_modules/.bin holds shell shims'
     Skip if 'node is required' missing_command node
     nx="$WORKSPACE/node_modules/nx"
-    mkdir -p "$nx/dist/bin" "$nx/dist/src/project-graph" "$nx/dist/src/utils" "$WORKSPACE/node_modules/.bin"
+    mkdir -p "$nx/dist/bin" "$nx/dist/src/project-graph" "$nx/dist/src/utils" "$nx/dist/src/config" "$WORKSPACE/node_modules/.bin"
     printf '%s\n' 'exports.loadRootEnvFiles = () => {};' > "$nx/dist/src/utils/dotenv.js"
+    printf '%s\n' 'exports.readNxJson = () => ({});' > "$nx/dist/src/config/nx-json.js"
     printf '%s\n' '{}' > "$WORKSPACE/nx.json"
     printf '%s\n' '{"name":"nx","version":"23.0.0","bin":{"nx":"./dist/bin/nx.js"}}' > "$nx/package.json"
     printf '%s\n' '' > "$nx/dist/bin/nx.js"
@@ -329,6 +394,49 @@ TOML
   affected_by() {
     struo --format json query affected-tests --changed-path "$1" | jq -r '.[].id' | sort | tr '\n' ' '
   }
+
+  It 'selects tests for named workspace inputs but not unowned files'
+    mkdir -p "$WORKSPACE/libs/core" "$WORKSPACE/libs/other" "$WORKSPACE/config" "$WORKSPACE/settings"
+    touch "$WORKSPACE/libs/core/index.ts" "$WORKSPACE/libs/other/index.ts" "$WORKSPACE/config/shared.ts" "$WORKSPACE/settings/extra.json" "$WORKSPACE/README.md" "$WORKSPACE/pnpm-lock.yaml" "$WORKSPACE/tsconfig.base.json"
+    printf '%s\n' '{}' > "$WORKSPACE/nx.json"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"namedInputs":{"default":["{projectRoot}/**/*"],"shared":["{workspaceRoot}/config/*.{ts,mts}","{workspaceRoot}/settings/**.json","{workspaceRoot}/nx.json"]},"graph":{"nodes":{
+  "core":{"name":"core","type":"lib","data":{"root":"libs/core","targets":{"test":{"executor":"nx:run-commands","options":{"command":"true"},"inputs":["default","shared"]}}}},
+  "other":{"name":"other","type":"lib","data":{"root":"libs/other","targets":{"test":{"executor":"nx:run-commands","options":{"command":"true"}}}}}
+},"dependencies":{}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+srcs = ["nx.json"]
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    selections() {
+      printf 'shared: '; affected_by config/shared.ts && echo
+      printf 'readme: '; affected_by README.md && echo
+      printf 'source: '; affected_by libs/other/index.ts && echo
+      printf 'manifest: '; affected_by nx.json && echo
+      printf 'lock: '; affected_by pnpm-lock.yaml && echo
+      printf 'snapshot: '; affected_by graph.json && echo
+      printf 'tsconfig: '; affected_by tsconfig.base.json && echo
+      printf 'settings: '; affected_by settings/extra.json && echo
+      printf 'removed package: '; affected_by libs/removed/package.json
+    }
+    When call selections
+    The status should be success
+    The line 1 of stdout should equal 'shared: core__test '
+    The line 2 of stdout should equal 'readme: '
+    The line 3 of stdout should equal 'source: other__test '
+    The line 4 of stdout should equal 'manifest: core__test other__test '
+    The line 5 of stdout should equal 'lock: core__test other__test '
+    The line 6 of stdout should equal 'snapshot: core__test other__test '
+    The line 7 of stdout should equal 'tsconfig: core__test other__test '
+    The line 8 of stdout should equal 'settings: core__test '
+    The line 9 of stdout should equal 'removed package: core__test other__test '
+  End
 
   It 'selects the tests of projects that depend on a changed project, like nx affected'
     mkdir -p "$WORKSPACE/apps/app" "$WORKSPACE/libs/core" "$WORKSPACE/libs/ui" "$WORKSPACE/libs/other"

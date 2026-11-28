@@ -561,7 +561,7 @@ directory above that one. A search does not enter a directory that
 answering the query, so graph loading reads none of them. A path no target
 claims this way selects no tests. A seed may set `_affected_srcs = ["**/*"]`
 to say that a file none of its generated targets claims, such as a README,
-changes none of its tests, as Turborepo's root package does. Such a seed
+changes none of its tests, as the Nx and Turborepo resolvers do. Such a seed
 selects nothing for a file outside its own `srcs` and leaves those files to
 other owners, and the nearest-package fallback then skips targets that set
 `_affected_srcs`. Use these when `srcs` must cover a whole
