@@ -24,7 +24,10 @@ are discovered for Swift tools 5.9 and later. These resources generate
 `Bundle.module` accessors and are processed into the package resource bundle.
 Explicit resource rules, source declarations, and exclusions take precedence.
 Asset catalogs under `process` rules compile into `Assets.car`; directories
-under `copy` rules retain their original contents.
+under `copy` rules retain their original contents. Relative resource paths are
+normalized before processing or copying and must stay inside the package. With
+Swift tools 6.0 or later, declarations can name resources outside the target's
+directory but inside the package.
 Ordinary files under `process` directories are flattened into the resource
 bundle, matching Swift Package Manager. Localized files retain their language
 directory and compiled resource bundles retain their own structure.

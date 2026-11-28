@@ -1715,7 +1715,7 @@ def _xcode_filter_excluded_sources(sources, settings):
 
 _XCODE_SOURCE_EXTS = [".swift", ".m", ".mm", ".c", ".cc", ".cpp", ".cxx", ".c++", ".S"]
 _XCODE_HEADER_EXTS = [".h", ".hh", ".hpp", ".ipp", ".hxx"]
-_XCODE_RESOURCE_EXTS = [".storyboard", ".xib", ".strings", ".xcstrings", ".plist", ".json", ".css", ".html", ".js", ".applescript", ".scpt", ".sdef", ".xcdatamodeld", ".xcdatamodel", ".xcmappingmodel", ".entitlements"]
+_XCODE_RESOURCE_EXTS = [".storyboard", ".xib", ".strings", ".xcstrings", ".plist", ".json", ".css", ".html", ".js", ".applescript", ".scpt", ".sdef", ".xcdatamodeld", ".xcdatamodel", ".xcmappingmodel", ".entitlements", ".wav", ".caf", ".otf", ".ttf"]
 
 def _xcode_is_source(path):
     for ext in _XCODE_SOURCE_EXTS:
@@ -2687,14 +2687,15 @@ def _xcode_swift_package_with_implicit_resources(package_dir, absolute, info):
         relative_target = _xcode_swift_package_target_path(target)
         target_path = _xcode_join(package_dir, relative_target)
         resources = list(target.get("resources") or [])
-        declared = [resource.get("path") for resource in resources if resource.get("path")]
-        excluded = (target.get("exclude") or []) + (target.get("sources") or [])
+        declared = [_xcode_join(target_path, resource["path"]) for resource in resources if resource.get("path")]
+        excluded = [_xcode_join(target_path, path) for path in (target.get("exclude") or []) + (target.get("sources") or [])]
         for root in _xcode_swift_package_implicit_resource_roots(target_path, _xcode_join(absolute, relative_target)):
             if root.endswith(".xcstrings") and tools_version < _xcode_version_key("5.9"):
                 continue
-            if not _xcode_path_is_within(root, declared + excluded):
+            candidate = _xcode_join(target_path, root)
+            if not _xcode_path_is_within(candidate, declared + excluded):
                 resources.append({"path": root, "rule": {"process": {}}})
-                declared.append(root)
+                declared.append(candidate)
         if len(resources) != len(target.get("resources") or []):
             target = dict(target)
             target["resources"] = resources
@@ -3374,39 +3375,38 @@ def _xcode_swift_package_resource_bundle_name(package, target):
     target_name = _xcode_sanitized_target_name(target.get("name") or "Resources")
     return package_name + "_" + target_name + ".bundle"
 
-def _xcode_swift_package_resource_paths(package_path, target):
-    target_path = _xcode_swift_package_target_path(target)
-    root = package_path + "/" if package_path else ""
+def _xcode_swift_package_resource_paths(package_path, target, allows_sibling_resources):
+    target_root = _xcode_join(package_path, _xcode_swift_package_target_path(target))
+    prefix = target_root + "/" if target_root else ""
     paths = []
+    structured = []
     for resource in target.get("resources") or []:
         path = resource.get("path") or ""
-        if path:
-            candidate = root + target_path + "/" + path
-            if "process" in (resource.get("rule") or {}) and _xcode_host_directory_exists(_xcode_abs(candidate)):
-                for file in _xcode_package_files(candidate):
-                    prefix = root + target_path + "/"
-                    resource_root = _xcode_implicit_resource_root(file[len(prefix):])
-                    paths.append(prefix + resource_root if resource_root else file)
-            else:
-                paths.append(candidate)
-    return _unique(paths)
+        if not path:
+            continue
+        candidate = _xcode_join(target_root, path)
+        if not candidate or candidate.startswith("/") or candidate == ".." or candidate.startswith("../") or not _xcode_path_is_within(candidate, [package_path]):
+            _diagnostic_fail(
+                "swift_package_resource_outside_package",
+                "resources",
+                "Swift package resource `" + path + "` in target `" + target["name"] + "` must name a path inside its package",
+                "Move the resource into the package and declare its path relative to the target directory",
+            )
+        within_target = _xcode_path_is_within(candidate, [target_root])
+        if not within_target and not allows_sibling_resources:
+            continue
+        rule = resource.get("rule") or {}
+        if "process" in rule and within_target and _xcode_host_directory_exists(_xcode_abs(candidate)):
+            for file in _xcode_package_files(candidate):
+                resource_root = _xcode_implicit_resource_root(file[len(prefix):]) if file.startswith(prefix) else ""
+                paths.append(prefix + resource_root if resource_root else file)
+        else:
+            paths.append(candidate)
+            if "copy" in rule and _xcode_host_directory_exists(_xcode_abs(candidate)):
+                structured.append(candidate)
+    return _unique(paths), _unique(structured)
 
-def _xcode_swift_package_structured_resource_paths(package_path, target):
-    target_path = _xcode_swift_package_target_path(target)
-    root = package_path + "/" if package_path else ""
-    paths = []
-    for resource in target.get("resources") or []:
-        path = resource.get("path") or ""
-        if path and "copy" in (resource.get("rule") or {}):
-            candidate = root + target_path + "/" + path
-            if _xcode_host_directory_exists(_xcode_abs(candidate)):
-                paths.append(candidate)
-    return _unique(paths)
-
-def _xcode_swift_package_resource_accessor(package, target, target_id, has_swift_sources, fallback_to_containing_bundle = False):
-    if not has_swift_sources or not (target.get("resources") or target.get("pluginUsages")):
-        return None
-    bundle_name = _xcode_swift_package_resource_bundle_name(package, target)
+def _xcode_swift_package_resource_accessor(bundle_name, target_id, fallback_to_containing_bundle = False):
     output = ".struo/out/" + target_id + "/resource_bundle_accessor.swift"
     contents = """import Foundation
 
@@ -3435,13 +3435,10 @@ extension Bundle {
         "outputs": [output],
     })
 
-def _xcode_swift_package_objc_resource_accessor(package, target, target_id, has_objc_sources):
+def _xcode_swift_package_objc_resource_accessor(bundle_name, target_id):
     # Like Xcode, Objective-C sources of a package target with resources get a
     # generated header, included into each of their compilations, that imports
     # Foundation and defines `SWIFTPM_MODULE_BUNDLE`.
-    if not has_objc_sources or not (target.get("resources") or target.get("pluginUsages")):
-        return [], ""
-    bundle_name = _xcode_swift_package_resource_bundle_name(package, target)
     bundle_name = bundle_name[:-len(".bundle")]
     function = _xcode_c_identifier(bundle_name) + "_SWIFTPM_MODULE_BUNDLE"
     header = ".struo/out/" + target_id + "/resource_bundle_accessor.h"
@@ -3837,6 +3834,7 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
         package_path = package["path"]
         package_traits = resolved_traits[identity.lower()]
         package_aliases = _xcode_swift_package_dependency_aliases(package["info"])
+        allows_sibling_resources = _xcode_version_key((package["info"].get("toolsVersion") or {}).get("_version") or "5.3") >= _xcode_version_key("6.0")
         package_minimum_os = _xcode_swift_package_minimum_os(package, platform, minimum_os)
         package_host_minimum_os = _xcode_swift_package_minimum_os(package, "macos", "13.0")
         for target in package["info"].get("targets") or []:
@@ -3958,6 +3956,7 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                     "target_ids": host_target_ids,
                     "product_ids": host_product_ids,
                 })
+            resource_paths, structured_resource_paths = _xcode_swift_package_resource_paths(package_path, target, allows_sibling_resources)
             for variant in variants:
                 variant_id = variant["id"]
                 variant_platform = variant["platform"]
@@ -3970,16 +3969,15 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                 prebuild_actions = []
                 core_data = _xcode_datamodel_sources(ctx, _xcode_swift_package_target_datamodels(package_path, target), name, "", variant_id)
                 prebuild_actions.extend(core_data["actions"])
-                resource_accessor = _xcode_swift_package_resource_accessor(package, target, variant_id, any([source.endswith(".swift") for source in sources]) or (not sources and bool(build_tools)), target_type in ["test", "executable"])
-                if resource_accessor:
-                    prebuild_actions.append(resource_accessor)
-                objc_sources = [source for source in sources if _filter_objc_sources([source])]
-                objc_accessor_actions, objc_accessor_header = _xcode_swift_package_objc_resource_accessor(package, target, variant_id, bool(objc_sources))
-                prebuild_actions.extend(objc_accessor_actions)
-                dependencies = _xcode_swift_package_dependencies(target, identity, variant["target_ids"], variant["product_ids"], variant_platform, package_traits, lazy_products, lazy_dependency, package_aliases) + build_tools
-                resource_paths = _xcode_swift_package_resource_paths(package_path, target)
-                structured_resource_paths = _xcode_swift_package_structured_resource_paths(package_path, target)
                 resource_bundle_name = _xcode_swift_package_resource_bundle_name(package, target) if resource_paths or build_tools else ""
+                if resource_bundle_name and (any([source.endswith(".swift") for source in sources]) or (not sources and build_tools)):
+                    prebuild_actions.append(_xcode_swift_package_resource_accessor(resource_bundle_name, variant_id, target_type in ["test", "executable"]))
+                objc_sources = [source for source in sources if _filter_objc_sources([source])]
+                objc_accessor_header = ""
+                if resource_bundle_name and objc_sources:
+                    objc_accessor_actions, objc_accessor_header = _xcode_swift_package_objc_resource_accessor(resource_bundle_name, variant_id)
+                    prebuild_actions.extend(objc_accessor_actions)
+                dependencies = _xcode_swift_package_dependencies(target, identity, variant["target_ids"], variant["product_ids"], variant_platform, package_traits, lazy_products, lazy_dependency, package_aliases) + build_tools
                 attrs = {
                     "platform": variant_platform,
                     "minimum_os": variant["minimum_os"],
@@ -4664,13 +4662,30 @@ def _xcode_swift_feature_name(setting_suffix):
             out += character.lower()
     return out
 
+_XCODE_SWIFT_6_UPCOMING_FEATURES = [
+    "CONCISE_MAGIC_FILE",
+    "DEPRECATE_APPLICATION_MAIN",
+    "DISABLE_OUTWARD_ACTOR_ISOLATION",
+    "DYNAMIC_ACTOR_ISOLATION",
+    "FORWARD_TRAILING_CLOSURES",
+    "GLOBAL_ACTOR_ISOLATED_TYPES_USABILITY",
+    "GLOBAL_CONCURRENCY",
+    "IMPLICIT_OPEN_EXISTENTIALS",
+    "IMPORT_OBJC_FORWARD_DECLS",
+    "INFER_SENDABLE_FROM_CAPTURES",
+    "ISOLATED_DEFAULT_VALUES",
+    "NONFROZEN_ENUM_EXHAUSTIVITY",
+    "REGION_BASED_ISOLATION",
+]
+
 def _xcode_swift_feature_flags(settings):
     settings = dict(settings)
+    swift_major = (_xcode_scalar(settings.get("SWIFT_VERSION")) or "5").split(".")[0]
     if "SWIFT_EXPERIMENTAL_FEATURE_DEBUG_DESCRIPTION_MACRO" not in settings:
         settings["SWIFT_EXPERIMENTAL_FEATURE_DEBUG_DESCRIPTION_MACRO"] = "YES"
     if _xcode_scalar(settings.get("SWIFT_APPROACHABLE_CONCURRENCY")).upper() == "YES":
         defaults = ["INFER_ISOLATED_CONFORMANCES", "NONISOLATED_NONSENDING_BY_DEFAULT"]
-        if (_xcode_scalar(settings.get("SWIFT_VERSION")) or "5").split(".")[0] in ["4", "5"]:
+        if swift_major in ["4", "5"]:
             defaults.extend(["DISABLE_OUTWARD_ACTOR_ISOLATION", "GLOBAL_ACTOR_ISOLATED_TYPES_USABILITY", "INFER_SENDABLE_FROM_CAPTURES"])
         for suffix in defaults:
             key = "SWIFT_UPCOMING_FEATURE_" + suffix
@@ -4685,10 +4700,13 @@ def _xcode_swift_feature_flags(settings):
         for prefix, compiler_flag in families:
             if not key.startswith(prefix):
                 continue
+            suffix = key[len(prefix):]
+            if swift_major == "6" and prefix == "SWIFT_UPCOMING_FEATURE_" and suffix in _XCODE_SWIFT_6_UPCOMING_FEATURES:
+                continue
             mode = _xcode_scalar(settings.get(key)).upper()
             if mode not in ["YES", "MIGRATE"]:
                 continue
-            feature = _xcode_swift_feature_name(key[len(prefix):])
+            feature = _xcode_swift_feature_name(suffix)
             if mode == "MIGRATE":
                 feature += ":migrate"
             flags.extend([compiler_flag, feature])

@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
@@ -10,7 +10,7 @@ let package = Package(
         .target(name: "ImplicitAssets", exclude: ["Excluded"]),
         .target(name: "ImplicitStrings"),
         .target(name: "ObjCResources", resources: [.process("Resources")]),
-        .target(name: "DeclaredAssets", resources: [.process("Resources"), .copy("Copied")]),
+        .target(name: "DeclaredAssets", resources: [.process("../DeclaredAssets/Resources"), .copy("../DeclaredAssets/Copied"), .process("../Shared/sibling.txt")]),
         .executableTarget(name: "ResourceProbe", dependencies: ["ImplicitAssets", "ImplicitStrings", "ObjCResources", "DeclaredAssets"]),
     ]
 )

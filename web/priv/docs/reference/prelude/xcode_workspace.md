@@ -32,6 +32,10 @@ Each `OTHER_SWIFT_FLAGS` list entry can contain multiple compiler arguments.
 Whitespace inside double quotes stays in a single argument, and Struo removes
 the grouping quotes before passing the argument to the compiler.
 
+For Swift 6 targets, Struo omits `SWIFT_UPCOMING_FEATURE_*` flags for features
+that Xcode considers part of the language mode. Features that still require
+opt-in are passed through.
+
 Shared schemes contribute their `SkippedTests` exclusions to lowered test
 bundles. When several schemes reference the same bundle, only exclusions common
 to every reference are applied, so one scheme cannot silently suppress another
@@ -43,6 +47,8 @@ file references from both classic build phases and Xcode 16 file-system
 synchronized groups, reads schemes to identify testable targets, replays shell
 script phases as prebuild actions, and lowers Swift package dependencies into
 Apple libraries.
+Synchronized groups include WAV and CAF audio and OpenType and TrueType fonts
+as bundle resources unless target membership excludes them.
 
 Pointing `project` at an `.xcworkspace` resolves every `.xcodeproj` the
 workspace references and merges their targets into one graph, so dependencies

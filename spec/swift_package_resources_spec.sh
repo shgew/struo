@@ -37,4 +37,22 @@ Describe 'Swift package resource catalogs'
     The status should be success
     The output should equal ''
   End
+
+  legacy_resource_paths() {
+    cp -R "$REPO_ROOT/fixtures/swift_package_resources/." "$WORKSPACE/" || return
+    sed -i '' -e '1s/6\.0/5.9/' \
+      -e 's|\.process("Resources")|.process("../Shared/sibling.txt")|' "$WORKSPACE/Package.swift" || return
+    struo query target SwiftPackage_ResourceFixtures_DeclaredAssets --format json |
+      jq -cer '.attrs.resources | map(select(endswith("sibling.txt") or endswith("Declared.xcassets")))' || return
+    struo query target SwiftPackage_ResourceFixtures_ObjCResources --format json |
+      jq -cer '[.attrs.resources[]?, (.attrs.prebuild_actions[]? | fromjson | .name | select(contains("resource-accessor")))]'
+  }
+
+  It 'omits resources outside the target for Swift tools 5.9'
+    Skip if 'requires Xcode' package_asset_toolchain_unavailable
+    When call legacy_resource_paths
+    The status should be success
+    The output should equal '["Sources/DeclaredAssets/Resources/Declared.xcassets"]
+[]'
+  End
 End
