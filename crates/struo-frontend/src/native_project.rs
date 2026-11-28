@@ -270,14 +270,7 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
     }
     let max_depth = positive_usize(required_i32(dict, "max_depth")?, &name, "max_depth")?;
     let requires_tools = string_list(dict, "requires_tools")?;
-    let owned_descendant_dirs = if dict.get_str("owned_descendant_dirs").is_some() {
-        string_list(dict, "owned_descendant_dirs")?
-    } else {
-        Vec::new()
-    };
-    for dir in &owned_descendant_dirs {
-        validate_relative_literal(&name, "owned descendant directory", dir)?;
-    }
+    let owned_descendant_dirs = owned_descendant_dirs(&name, dict)?;
     let workspace_markers = string_list(dict, "workspace_markers")?;
     for marker in &workspace_markers {
         validate_relative_literal(&name, "workspace marker", marker)?;
@@ -348,6 +341,17 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         enclosing_on_demand: required_bool(dict, "enclosing_on_demand")?,
         claimed_by: string_list(dict, "claimed_by")?,
     })
+}
+
+fn owned_descendant_dirs(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {
+    if dict.get_str("owned_descendant_dirs").is_none() {
+        return Ok(Vec::new());
+    }
+    let dirs = string_list(dict, "owned_descendant_dirs")?;
+    for dir in &dirs {
+        validate_relative_literal(name, "owned descendant directory", dir)?;
+    }
+    Ok(dirs)
 }
 
 fn validate_relative_literal(native_project: &str, field: &str, value: &str) -> Result<()> {
