@@ -4815,6 +4815,92 @@ def _xcode_modulemap_headers(modulemap, headers):
                 resolved.append(header)
     return resolved
 
+def _xcode_modulemap_tokens(contents):
+    cleaned = []
+    comment = ""
+    quoted = False
+    escaped = False
+    skip = -1
+    for index in range(len(contents)):
+        if index == skip:
+            continue
+        ch = contents[index]
+        pair = contents[index:index + 2]
+        if comment == "line":
+            if ch == "\n":
+                comment = ""
+        elif comment == "block":
+            if pair == "*/":
+                comment = ""
+                skip = index + 1
+        elif quoted:
+            cleaned.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                quoted = False
+        elif pair in ["//", "/*"]:
+            cleaned.append(" ")
+            comment = "line" if pair == "//" else "block"
+            skip = index + 1
+        else:
+            cleaned.append(" " if ch in ["\n", "\r"] else ch)
+            quoted = ch == '"'
+    return _xcode_split_setting("".join(cleaned))
+
+def _xcode_flag_extern_modulemaps(attrs):
+    modules = {}
+    for flag in (attrs.get("clang_flags") or []) + (attrs.get("swift_flags") or []):
+        if not flag.startswith("-fmodule-map-file="):
+            continue
+        modulemap = _xcode_workspace_input_path(_xcode_normalize_path(flag[len("-fmodule-map-file="):]))
+        if not modulemap or not host_file_exists(_xcode_abs(modulemap)):
+            continue
+        tokens = _xcode_modulemap_tokens(host_file_read(_xcode_abs(modulemap)))
+        for index in range(len(tokens) - 3):
+            parts = tokens[index:index + 4]
+            if parts[:2] != ["extern", "module"]:
+                continue
+            path = parts[3]
+            if not path.startswith("/"):
+                path = _xcode_join(_parent_dir(modulemap), path)
+            path = _xcode_workspace_input_path(_xcode_normalize_path(path))
+            if host_file_exists(_xcode_abs(path)):
+                modules[parts[2]] = path
+    return modules
+
+def _xcode_reuse_dependency_modulemaps(ctx, specs):
+    by_name = {spec["name"]: spec for spec in specs}
+    for consumer in specs:
+        modules = _xcode_flag_extern_modulemaps(consumer.get("attrs") or {})
+        if not modules:
+            continue
+        seen = {}
+        frontier = consumer.get("deps") or []
+        for _ in range(len(specs)):
+            next_frontier = []
+            for label in frontier:
+                name = label[2:] if label.startswith("./") else label
+                if name in seen or name not in by_name:
+                    continue
+                seen[name] = True
+                dependency = by_name[name]
+                next_frontier.extend(dependency.get("deps") or [])
+                attrs = dependency.get("attrs") or {}
+                module_name = _apple_swift_module_name(attrs.get("module_name") or name)
+                modulemap = modules.get(module_name)
+                if dependency["kind"] not in ["apple_library", "apple_framework"] or attrs.get("modulemap") or not modulemap:
+                    continue
+                attrs["modulemap"] = modulemap
+                headers = _xcode_modulemap_headers(modulemap, attrs.get("private_headers") or [])
+                if headers:
+                    attrs["modulemap_headers"] = [_xcode_target_input_path(ctx, header) for header in headers]
+            frontier = next_frontier
+            if not frontier:
+                break
+
 def _xcode_linkopts(settings, subs):
     resolved_flags = []
     for flag in _xcode_setting_to_list(settings.get("OTHER_LDFLAGS")):
@@ -5804,6 +5890,8 @@ def _xcode_workspace_resolver(ctx):
         spec["deps"] = [dep for dep in spec["deps"] if dep[2:] in emitted and dep not in foreign]
         if foreign and "exported_deps" in (spec.get("attrs") or {}):
             spec["attrs"]["exported_deps"] = [dep for dep in spec["attrs"]["exported_deps"] if dep not in foreign]
+
+    _xcode_reuse_dependency_modulemaps(ctx, specs)
 
     if ctx["attr"].get("coverage_per_test"):
         _apple_coverage_native_specs(specs)

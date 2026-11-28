@@ -535,6 +535,182 @@ result = repr(sorted(configurations.items()))
     );
 }
 
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the native fixture covers map selection and action lowering together"
+)]
+fn xcode_reuses_extern_module_maps_only_for_the_consumers_dependencies() {
+    for flag_setting in ["OTHER_CFLAGS", "OTHER_SWIFT_FLAGS", "NONE", "COMMENTED"] {
+        let workspace = TempDir::new().unwrap();
+        std::fs::create_dir_all(workspace.path().join("app/Headers")).unwrap();
+        std::fs::write(
+            workspace.path().join("LOW.c"),
+            "int low_value(void) { return 41; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.path().join("app/Headers/Low.h"),
+            "int low_value(void);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.path().join("MID.swift"),
+            "import third_party_Low\n",
+        )
+        .unwrap();
+        let mut objects = native_target(
+            "LOW",
+            "third-party-Low",
+            "com.apple.product-type.library.static",
+            &[],
+            &[],
+        );
+        objects.extend(native_target(
+            "MID",
+            "Mid",
+            "com.apple.product-type.library.static",
+            &["LOW"],
+            &[],
+        ));
+        objects.extend(native_target(
+            "OTHER",
+            "Unrelated",
+            "com.apple.product-type.library.static",
+            &[],
+            &[],
+        ));
+        objects["OTHER_DEBUG"]["buildSettings"]["PRODUCT_NAME"] = "third_party_Low".into();
+        objects["OTHER_DEBUG"]["buildSettings"]["SDKROOT"] = "iphonesimulator".into();
+        objects.insert("LOW_HEADER".into(), serde_json::json!({"isa": "PBXFileReference", "sourceTree": "<group>", "path": "app/Headers/Low.h"}));
+        objects.insert("LOW_HEADER_BUILD".into(), serde_json::json!({"isa": "PBXBuildFile", "fileRef": "LOW_HEADER", "settings": {"ATTRIBUTES": ["Public"]}}));
+        objects.insert(
+            "LOW_HEADERS".into(),
+            serde_json::json!({"isa": "PBXHeadersBuildPhase", "files": ["LOW_HEADER_BUILD"]}),
+        );
+        objects["LOW"]["buildPhases"] = serde_json::json!(["LOW_SOURCES", "LOW_HEADERS"]);
+        for id in ["LOW", "MID", "OTHER"] {
+            objects[&format!("{id}_FILE")]["path"] = format!("{id}.c").into();
+        }
+        objects["MID_FILE"]["path"] = "MID.swift".into();
+        if flag_setting != "NONE" {
+            let flag = r#"-fmodule-map-file="$(PROJECT_DIR)/ModuleMaps/Mid-deps.modulemap""#;
+            let setting = if flag_setting == "COMMENTED" {
+                "OTHER_CFLAGS"
+            } else {
+                flag_setting
+            };
+            objects["MID_DEBUG"]["buildSettings"][setting] = if flag_setting == "OTHER_SWIFT_FLAGS"
+            {
+                serde_json::json!(["$(inherited)", "-Xcc", flag])
+            } else {
+                serde_json::json!(["$(inherited)", flag])
+            };
+        }
+        objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["LOW", "MID", "OTHER"]}));
+        objects.insert("PROJECT_CONFIGS".into(), serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG"]}));
+        objects.insert("PROJECT_DEBUG".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {"SDKROOT": "macosx"}}));
+        let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+        let source = format!(
+            r#"{}
+def workspace_root():
+    return "/repo"
+def host_which(name):
+    return "/tools/" + name
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return {pbxproj:?} if argv[0] == "plutil" else "/sdk"
+def host_file_exists(path):
+    return path.endswith(".c") or path.endswith(".swift") or path.endswith(".h") or path.endswith(".modulemap")
+def host_file_read(path):
+    if path.endswith("MID.swift"):
+        return "import Unrelated\n"
+    if path.endswith("/Mid-deps.modulemap"):
+        declaration = 'extern /* gap */ module\nthird_party_Low "Low Maps/Low.modulemap"\n'
+        return '/* extern module third_party_Low "obsolete.modulemap" */\n// extern module third_party_Low "obsolete.modulemap"\n' if {commented} else declaration
+    if path.endswith("/Low Maps/Low.modulemap"):
+        return 'module third_party_Low {{\nheader "../../Headers/Low.h"\nexport *\n}}\n'
+    fail("unexpected read: " + path)
+ctx = {{"label": {{"package": "app", "name": "xcode", "id": "app/xcode"}}, "attr": {{"project": "Repro.xcodeproj"}}}}
+specs = _xcode_workspace_resolver(ctx)["targets"]
+selected = {{spec["name"]: [spec["attrs"].get("modulemap"), spec["attrs"].get("modulemap_headers")] for spec in specs}}
+selected["consumer_deps"] = [spec["deps"] for spec in specs if spec["name"] == "Mid"][0]
+low = [spec for spec in specs if spec["name"] == "third-party-Low"][0]
+low["attrs"]["xcode_developer_dir"] = "/opt/Xcode/Developer"
+provider = _apple_library_impl({{"label": {{"package": "app", "name": low["name"], "id": "app/" + low["name"]}}, "attr": low["attrs"], "srcs": low["srcs"], "deps": [], "build_dir": ".struo/out/app", "capability": "build"}})
+selected["compiled_map"] = provider["modulemap"]
+mid = [spec for spec in specs if spec["name"] == "Mid"][0]
+mid["attrs"]["xcode_developer_dir"] = "/opt/Xcode/Developer"
+_apple_library_impl({{"label": {{"package": "app", "name": "Mid", "id": "app/Mid"}}, "attr": mid["attrs"], "srcs": mid["srcs"], "deps": [provider], "build_dir": ".struo/out/app/Mid", "capability": "build"}})
+result = _json_encode(selected)
+"#,
+            xcode_prelude_source(),
+            commented = if flag_setting == "COMMENTED" {
+                "True"
+            } else {
+                "False"
+            },
+        );
+        let (store, result) = with_active_store(store_for(workspace.path(), "app"), || {
+            eval_prelude_source_to_repr(source)
+        });
+        let result = result.unwrap();
+        let result: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(
+            result["consumer_deps"],
+            serde_json::json!(["./third-party-Low"])
+        );
+        assert_eq!(
+            result["third-party-Low"],
+            if ["NONE", "COMMENTED"].contains(&flag_setting) {
+                serde_json::json!([null, null])
+            } else {
+                serde_json::json!(["app/ModuleMaps/Low Maps/Low.modulemap", ["Headers/Low.h"]])
+            },
+            "{flag_setting}: {result}"
+        );
+        assert!(
+            result["Unrelated"] == serde_json::json!([null, null]),
+            "unrelated same-name module: {result}"
+        );
+        assert!(
+            result["Mid"] == serde_json::json!([null, null]),
+            "consumer must retain its own module: {result}"
+        );
+        let expected_map = if ["NONE", "COMMENTED"].contains(&flag_setting) {
+            ".struo/out/app/module.modulemap"
+        } else {
+            "app/ModuleMaps/Low Maps/Low.modulemap"
+        };
+        assert_eq!(result["compiled_map"], expected_map);
+        let compiler = store
+            .actions
+            .iter()
+            .find(|action| action.argv.iter().any(|arg| arg == "-c"))
+            .expect("Clang action");
+        assert!(compiler.inputs.contains(&"app/Headers/Low.h".to_string()));
+        assert!(compiler.inputs.contains(&expected_map.to_string()));
+        assert!(compiler
+            .argv
+            .contains(&format!("-fmodule-map-file={expected_map}")));
+        assert!(!compiler
+            .inputs
+            .iter()
+            .any(|path| path.starts_with("app/app/")));
+        let swift = action_by_identifier(&store, "swift_module_compile_Mid");
+        assert!(swift.inputs.contains(&expected_map.to_string()));
+        assert!(swift
+            .argv
+            .windows(2)
+            .any(|args| args == ["-Xcc", &format!("-fmodule-map-file={expected_map}")]));
+        if !["NONE", "COMMENTED"].contains(&flag_setting) {
+            assert!(!swift
+                .argv
+                .iter()
+                .any(|arg| arg == "-fmodule-map-file=.struo/out/app/module.modulemap"));
+        }
+    }
+}
+
 fn native_target(
     id: &str,
     name: &str,
