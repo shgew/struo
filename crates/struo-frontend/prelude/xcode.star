@@ -4133,21 +4133,22 @@ def _xcode_xcframework_name_map(specs):
             names[resolved] = name
     return names
 
-def _xcode_framework_product_dependencies(objects, target, name_to_id):
+def _xcode_framework_product_dependencies(objects, target, name_to_id, platform):
     # Package and pod integration commonly link a target only through a
-    # BUILT_PRODUCTS_DIR framework reference. Recover the target edge from the
-    # produced module name so compiler modules and archives flow to the native
-    # consumer without relying on an integration-specific configuration file.
+    # BUILT_PRODUCTS_DIR product reference in a link or copy phase. Recover the
+    # target edge so compiler modules and archives flow to the native consumer.
     available = {}
     for name in name_to_id.keys():
         available[_xcode_product_dependency_key(name)] = name
     names = []
     for phase_id in target.get("buildPhases") or []:
         phase = objects.get(phase_id) or {}
-        if phase.get("isa") != "PBXFrameworksBuildPhase":
+        if phase.get("isa") not in ["PBXFrameworksBuildPhase", "PBXCopyFilesBuildPhase"]:
             continue
         for build_file_id in phase.get("files") or []:
             build_file = objects.get(build_file_id) or {}
+            if not _xcode_build_file_matches_platform(build_file, platform):
+                continue
             file_ref = objects.get(build_file.get("fileRef")) or {}
             if file_ref.get("sourceTree") != "BUILT_PRODUCTS_DIR":
                 continue
@@ -5639,13 +5640,6 @@ def _xcode_workspace_resolver(ctx):
         project_dir = project["project_dir"]
         project_path = project["project_path"]
 
-        # Transitive closure of native target dependencies, so a test bundle that
-        # imports a framework reached only through its host application still sees
-        # that framework's module on its compile path.
-        dep_closure = {}
-        for target in native_targets:
-            dep_closure[target.get("name") or ""] = _xcode_transitive_deps(objects, target, name_to_id, native_by_name)
-
         # Reconcile local Swift package products into Struo Apple libraries. The
         # package manifest supplies graph metadata only; Struo compiles every
         # source target directly rather than delegating package builds.
@@ -5743,7 +5737,7 @@ def _xcode_workspace_resolver(ctx):
         def lower(target, target_configuration, output_name = ""):
             if target_configuration not in settings_by_configuration:
                 settings_by_configuration[target_configuration] = _xcode_project_settings(ctx, objects, project["root"], target_configuration, path_maps)
-            return _xcode_lower_target(ctx, objects, target, settings_by_configuration[target_configuration], name_to_id, dep_closure, target_configuration, file_paths, project_dir, path_maps, test_plan_settings, group_walk_cache = group_walk_cache, project_name = project_name, output_name = output_name)
+            return _xcode_lower_target(ctx, objects, target, settings_by_configuration[target_configuration], name_to_id, native_by_name, target_configuration, file_paths, project_dir, path_maps, test_plan_settings, group_walk_cache = group_walk_cache, project_name = project_name, output_name = output_name)
 
         base_specs = {}
         for target in native_targets:
@@ -6031,10 +6025,10 @@ def _xcode_register_absolute_xcframework_refs(objects, xcframework_specs, xcfram
         if resolved not in xcframework_names:
             xcframework_names[resolved] = name
 
-def _xcode_transitive_deps(objects, target, name_to_id, native_by_name, seen = None):
+def _xcode_transitive_deps(objects, target, name_to_id, native_by_name, platform, seen = None):
     seen = seen or {}
     out = []
-    for name in _unique(_xcode_target_dependencies(objects, target) + _xcode_framework_product_dependencies(objects, target, name_to_id)):
+    for name in _unique(_xcode_target_dependencies(objects, target) + _xcode_framework_product_dependencies(objects, target, name_to_id, platform)):
         dep_id = name_to_id.get(name) or _xcode_sanitized_target_name(name)
         if not dep_id or dep_id in seen:
             continue
@@ -6042,7 +6036,7 @@ def _xcode_transitive_deps(objects, target, name_to_id, native_by_name, seen = N
         out.append(dep_id)
         dep_target = native_by_name.get(name)
         if dep_target != None:
-            for transitive in _xcode_transitive_deps(objects, dep_target, name_to_id, native_by_name, seen):
+            for transitive in _xcode_transitive_deps(objects, dep_target, name_to_id, native_by_name, platform, seen):
                 if transitive not in out:
                     out.append(transitive)
     return out
@@ -6065,7 +6059,7 @@ def _xcode_roots(specs):
         return products
     return [spec["name"] for spec in specs]
 
-def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, dep_closure, configuration, file_paths, project_dir, path_maps, test_plan_settings = {}, group_walk_cache = None, project_name = "", output_name = ""):
+def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, native_by_name, configuration, file_paths, project_dir, path_maps, test_plan_settings = {}, group_walk_cache = None, project_name = "", output_name = ""):
     product_type = target.get("productType") or ""
     kind = _xcode_product_kind(product_type)
     if not kind:
@@ -6154,10 +6148,9 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, dep_
     intents = _xcode_intent_sources(ctx, files["intent_definitions"], output_name)
     string_symbols = _xcode_string_catalog_sources(ctx, files["resources"], files["sources"] if kind != "bundle" else [], settings, output_name)
     files["sources"] = _unique(files["sources"] + data_models["sources"] + intents["sources"] + string_symbols["sources"])
-    direct_deps = _unique(_xcode_target_dependencies(objects, target) + _xcode_framework_product_dependencies(objects, target, name_to_id))
+    direct_deps = _unique(_xcode_target_dependencies(objects, target) + _xcode_framework_product_dependencies(objects, target, name_to_id, platform))
     is_test = kind == "test"
-    closure = dep_closure.get(target_name) or []
-    dep_names = closure if is_test else direct_deps
+    dep_names = _xcode_transitive_deps(objects, target, name_to_id, native_by_name, platform) if is_test else direct_deps
     deps = [_xcode_dep_ref(name_to_id, name) for name in dep_names]
     deps = [dep for dep in deps if dep]
 
@@ -6328,6 +6321,7 @@ xcode = native_project(
     manifests = ["**/*.xcodeproj/project.pbxproj", "**/*.xcodeproj/project.xcproj", "**/*.xcscheme", "**/*.xctestplan", "**/*.xcworkspace/contents.xcworkspacedata", "**/Package.resolved", "**/Package.swift", "**/*.xcconfig", "**/*.xcdatamodeld/.xccurrentversion", "**/*.modulemap", "**/*.entitlements", "**/*.xcfilelist"],
     exclude = _native_project_generated_dirs() + ["Pods", "Carthage", "DerivedData", "node_modules"],
     input_exclude = ["DerivedData", ".build", ".git"],
+    export_roots = ["Tuist/.build/tuist-derived", "Tuist/.build/checkouts"],
     on_match = "all",
     max_depth = 16,
     requires_tools = ["plutil", "xcrun"],
@@ -6348,6 +6342,7 @@ xcode_workspace_file = native_project(
     manifests = ["**/*.xcodeproj/project.pbxproj", "**/*.xcodeproj/project.xcproj", "**/*.xcscheme", "**/*.xctestplan", "**/*.xcworkspace/contents.xcworkspacedata", "**/Package.resolved", "**/Package.swift", "**/*.xcconfig", "**/*.xcdatamodeld/.xccurrentversion", "**/*.modulemap", "**/*.entitlements", "**/*.xcfilelist"],
     exclude = _native_project_generated_dirs() + ["Pods", "Carthage", "DerivedData", "node_modules"],
     input_exclude = ["DerivedData", ".build", ".git"],
+    export_roots = ["Tuist/.build/tuist-derived", "Tuist/.build/checkouts"],
     on_match = "all",
     max_depth = 16,
     requires_tools = ["plutil", "xcrun"],
@@ -6364,6 +6359,7 @@ xcode_new_format = native_project(
     manifests = ["**/*.xcodeproj/project.pbxproj", "**/*.xcodeproj/project.xcproj", "**/*.xcscheme", "**/*.xctestplan", "**/*.xcworkspace/contents.xcworkspacedata", "**/Package.resolved", "**/Package.swift", "**/*.xcconfig", "**/*.xcdatamodeld/.xccurrentversion", "**/*.modulemap", "**/*.entitlements", "**/*.xcfilelist"],
     exclude = _native_project_generated_dirs() + ["Pods", "Carthage", "DerivedData", "node_modules"],
     input_exclude = ["DerivedData", ".build", ".git"],
+    export_roots = ["Tuist/.build/tuist-derived", "Tuist/.build/checkouts"],
     on_match = "all",
     max_depth = 16,
     requires_tools = ["xcrun"],

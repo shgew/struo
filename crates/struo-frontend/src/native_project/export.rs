@@ -36,6 +36,8 @@ pub struct ExportedNativeProject {
     pub native_project: String,
     pub package: String,
     pub manifests: Vec<String>,
+    /// Additional package-relative trees included below otherwise pruned ancestors.
+    pub export_roots: Vec<String>,
     /// Directory names the export walk skips, because they cannot hold a
     /// resolver input.
     #[serde(skip)]
@@ -182,52 +184,79 @@ fn walk_project(
         })
         .collect::<Result<Vec<_>>>()?;
     let package_root = workspace.join(&project.package);
-    let walker = WalkDir::new(&package_root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(|entry| {
-            if entry.depth() == 0 || !entry.file_type().is_dir() {
-                return true;
-            }
-            let name = entry.file_name().to_string_lossy();
-            !ALWAYS_SKIPPED_DIRS.contains(&name.as_ref())
-                && !project
-                    .skipped_dirs
+    for relative_root in std::iter::once("").chain(project.export_roots.iter().map(String::as_str))
+    {
+        let walk_root = package_root.join(relative_root);
+        if !walk_root.is_dir()
+            || skipped_output.is_some_and(|output| walk_root.starts_with(output))
+            || Path::new(relative_root).components().any(|part| {
+                ALWAYS_SKIPPED_DIRS
                     .iter()
-                    .any(|excluded| excluded == name.as_ref())
-                && skipped_output != Some(entry.path())
-        });
-    for entry in walker {
-        let entry = entry.map_err(|source| Error::Eval {
-            path: package_root.display().to_string(),
-            message: format!("walking native project: {source}"),
-        })?;
-        if entry.file_type().is_dir() {
+                    .any(|name| part.as_os_str() == *name)
+            })
+        {
             continue;
         }
-        let relative = slash_path(
-            entry
-                .path()
-                .strip_prefix(&package_root)
-                .unwrap_or(entry.path()),
-        );
-        let workspace_relative =
-            slash_path(entry.path().strip_prefix(workspace).unwrap_or(entry.path()));
-        if entry.file_type().is_symlink() {
-            links.insert(workspace_relative);
+        if walk_root
+            .ancestors()
+            .take_while(|path| path.starts_with(&package_root))
+            .any(|path| {
+                std::fs::symlink_metadata(path)
+                    .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            })
+        {
+            links.insert(slash_path(
+                walk_root.strip_prefix(workspace).unwrap_or(&walk_root),
+            ));
             continue;
         }
-        let copy = patterns
-            .iter()
-            .any(|pattern| pattern.matches_with(&relative, MATCH_OPTIONS));
-        *files.entry(workspace_relative).or_insert(false) |= copy;
-        if files.len() > MAX_EXPORTED_FILES {
-            return Err(Error::Eval {
+        let walker = WalkDir::new(&walk_root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| {
+                if entry.depth() == 0 || !entry.file_type().is_dir() {
+                    return true;
+                }
+                let name = entry.file_name().to_string_lossy();
+                !ALWAYS_SKIPPED_DIRS.contains(&name.as_ref())
+                    && !project
+                        .skipped_dirs
+                        .iter()
+                        .any(|excluded| excluded == name.as_ref())
+                    && skipped_output != Some(entry.path())
+            });
+        for entry in walker {
+            let entry = entry.map_err(|source| Error::Eval {
+                path: package_root.display().to_string(),
+                message: format!("walking native project: {source}"),
+            })?;
+            if entry.file_type().is_dir() {
+                continue;
+            }
+            let relative = slash_path(
+                entry
+                    .path()
+                    .strip_prefix(&package_root)
+                    .unwrap_or(entry.path()),
+            );
+            let workspace_relative =
+                slash_path(entry.path().strip_prefix(workspace).unwrap_or(entry.path()));
+            if entry.file_type().is_symlink() {
+                links.insert(workspace_relative);
+                continue;
+            }
+            let copy = patterns
+                .iter()
+                .any(|pattern| pattern.matches_with(&relative, MATCH_OPTIONS));
+            *files.entry(workspace_relative).or_insert(false) |= copy;
+            if files.len() > MAX_EXPORTED_FILES {
+                return Err(Error::Eval {
                 path: project.native_project.clone(),
                 message: format!(
                     "native project export exceeds {MAX_EXPORTED_FILES} files; declare the directories that cannot hold a resolver input with `input_exclude`"
                 ),
             });
+            }
         }
     }
     Ok(())
@@ -282,6 +311,7 @@ fn exported_projects(directory: &Path) -> Result<Discovered> {
                         .join(","),
                     package: target.package.clone(),
                     manifests: union(matching.iter().map(|schema| &schema.manifests)),
+                    export_roots: union(matching.iter().map(|schema| &schema.export_roots)),
                     skipped_dirs: target.resolver_input_exclude.clone(),
                 }
             })
@@ -305,6 +335,7 @@ fn exported_projects(directory: &Path) -> Result<Discovered> {
                 native_project: schema.name.clone(),
                 package: matched.package,
                 manifests: schema.manifests.clone(),
+                export_roots: schema.export_roots.clone(),
                 skipped_dirs: schema.input_exclude.clone(),
             })
         })
@@ -450,6 +481,62 @@ mod tests {
         assert!(export.copied.contains(&"struo.toml".to_string()));
         assert!(export.copied.contains(&"defs.star".to_string()));
         assert!(output.path().join("struo.toml").is_file());
+    }
+
+    #[test]
+    fn explicit_export_roots_keep_graph_inputs_without_exporting_sibling_caches() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        write(root, "struo.toml", "[modules]\npaths = ['native.star']\n");
+        write(
+            root,
+            "native.star",
+            r#"
+native_part = target_kind()
+native = native_project(
+    target_kind = "native_part", markers = ["project.native"],
+    input_exclude = ["cache"], manifests = ["**/*.native"],
+    export_roots = ["cache/graph", "cache/sources", "cache/linked/graph", ".git/graph", "cache\\.git", "cache\\.struo"],
+)
+"#,
+        );
+        write(root, "project.native", "root");
+        write(root, "cache/graph/dependency.native", "dependency");
+        write(root, "cache/sources/source.txt", "private implementation");
+        write(root, "cache/graph/cache/output.native", "nested cache");
+        write(root, "cache/unrelated/cache.native", "unrelated cache");
+        write(root, ".git/graph/secret.native", "private git metadata");
+        write(root, "cache/.git/secret.native", "private git metadata");
+        write(root, "cache/.struo/secret.native", "private runtime state");
+        #[cfg(unix)]
+        let _outside = {
+            let outside = tempfile::tempdir().unwrap();
+            write(
+                outside.path(),
+                "graph/secret.native",
+                "outside the workspace",
+            );
+            std::os::unix::fs::symlink(outside.path(), root.join("cache/linked")).unwrap();
+            outside
+        };
+
+        let (export, output) = export(root);
+
+        assert!(export.discovery_error.is_none());
+        assert_eq!(
+            std::fs::read_to_string(output.path().join("cache/graph/dependency.native")).unwrap(),
+            "dependency"
+        );
+        assert_eq!(
+            std::fs::read(output.path().join("cache/sources/source.txt")).unwrap(),
+            b""
+        );
+        assert!(!output.path().join("cache/unrelated").exists());
+        assert!(!output.path().join("cache/graph/cache").exists());
+        assert!(!output.path().join("cache/linked").exists());
+        assert!(!output.path().join(".git").exists());
+        assert!(!output.path().join("cache/.git").exists());
+        assert!(!output.path().join("cache/.struo").exists());
     }
 
     #[test]

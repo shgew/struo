@@ -203,7 +203,7 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
         ],
         native_project_contract: vec![
             entry(
-                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [])",
+                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [])",
                 "Declare how Struo recognizes native project roots and maps each match to one ordinary seed target.",
             ),
             entry(
@@ -245,6 +245,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "manifests",
                 "Package-relative globs for files that describe the project's structure rather than its implementation, such as package manifests and lockfiles. Defaults to the markers. struo query graph-repro copies these files and writes every other project file empty, so a graph loading problem reproduces without source code.",
+            ),
+            entry(
+                "export_roots",
+                "Literal package-relative directories additionally included in graph-repro, even when an ancestor is excluded by input_exclude. Defaults to an empty list. The same manifests classify copied files, other files become empty placeholders, nested input_exclude directories remain pruned, and symbolic links are not followed. Does not change native discovery or resolver inputs.",
             ),
             entry(
                 "explicit target precedence",

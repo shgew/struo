@@ -260,6 +260,7 @@ mod tests {
             inputs: Vec::new(),
             exclude: Vec::new(),
             input_exclude: Vec::new(),
+            export_roots: Vec::new(),
             on_match: "stop".to_string(),
             max_depth: 16,
             requires_tools: Vec::new(),

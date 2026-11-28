@@ -43,6 +43,8 @@ pub(crate) struct NativeProjectSchema {
     /// lockfiles. A graph export copies these and redacts every other file.
     /// Defaults to the markers.
     pub(crate) manifests: Vec<String>,
+    #[serde(default)]
+    pub(crate) export_roots: Vec<String>,
     pub(crate) on_match: String,
     pub(crate) max_depth: usize,
     pub(crate) requires_tools: Vec<String>,
@@ -322,6 +324,7 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         validate_source_pattern(&name, input)?;
     }
     Ok(NativeProjectSchema {
+        export_roots: export_roots(&name, dict)?,
         name,
         docs: required_string(dict, "docs")?,
         markers,
@@ -341,6 +344,20 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         enclosing_on_demand: required_bool(dict, "enclosing_on_demand")?,
         claimed_by: string_list(dict, "claimed_by")?,
     })
+}
+
+fn export_roots(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {
+    let roots = string_list(dict, "export_roots")?;
+    for root in &roots {
+        validate_relative_literal(name, "export root", root)?;
+        if root.contains('*') || root.contains('?') || root.contains('[') {
+            return Err(native_project_error(
+                name,
+                "native project export roots must be literal directories",
+            ));
+        }
+    }
+    Ok(roots)
 }
 
 fn owned_descendant_dirs(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {

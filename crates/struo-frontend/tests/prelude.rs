@@ -18871,7 +18871,7 @@ fn prelude_xcode_recovers_built_framework_target_dependencies() {
     let source = format!(
         r#"{prelude}
 objects = json_decode({objects:?})
-result = repr(_xcode_framework_product_dependencies(objects, objects["APP"], {{"Pods-Sample Mac": "Pods-Sample_Mac"}}))
+result = repr(_xcode_framework_product_dependencies(objects, objects["APP"], {{"Pods-Sample Mac": "Pods-Sample_Mac"}}, "macos"))
 "#
     );
     assert_eq!(

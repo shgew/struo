@@ -60,6 +60,73 @@ SH
     The stdout should not include '"name":"Playground"'
   End
 
+  tuist_package_edges() {
+    struo query 'MATCH (a:Target)-[:DEPENDS_ON]->(d:Target) RETURN a.id, d.id' --format json > "$SPEC_ROOT/edges.json" || return
+    jq -c '.rows | sort' "$SPEC_ROOT/edges.json"
+  }
+
+  It 'recovers cross-project product dependencies from install-only copy phases'
+    cp -R "$REPO_ROOT/fixtures/native_graphs/tuist_packages/." "$WORKSPACE/"
+    install_xcode_stand_ins
+
+    When call tuist_package_edges
+    The status should be success
+    The stdout should equal '[["app/MidKit","app/BaseKit"],["app/ReproApp","app/BaseKit"],["app/ReproApp","app/MidKit"],["app/xcode","app/ReproApp"]]'
+  End
+
+  filtered_copy_edges() {
+    project="$WORKSPACE/app/Tuist/.build/tuist-derived/Projects/Mid/Mid.xcodeproj/project.pbxproj"
+    for filter in '{"platformFilter":"ios"}' '{"platformFilters":["macos"]}'; do
+      jq --arg kind "$1" --argjson filter "$filter" '.objects.LIB.productType = $kind | .objects.BASE_BUILD = ({isa:"PBXBuildFile",fileRef:"BASE"} + $filter)' "$project" > "$SPEC_ROOT/project.json" || return
+      cp "$SPEC_ROOT/project.json" "$project" || return
+      tuist_package_edges || return
+    done
+  }
+
+  Describe 'platform-filtered copy dependencies'
+    Parameters
+      'com.apple.product-type.framework'
+      'com.apple.product-type.bundle.unit-test'
+    End
+
+    It 'honors copy-product platform filters for libraries and test dependency closures'
+      cp -R "$REPO_ROOT/fixtures/native_graphs/tuist_packages/." "$WORKSPACE/"
+      install_xcode_stand_ins
+
+      When call filtered_copy_edges "$1"
+      The status should be success
+      The line 1 should equal '[["app/ReproApp","app/BaseKit"],["app/ReproApp","app/MidKit"],["app/xcode","app/ReproApp"]]'
+      The line 2 should equal '[["app/MidKit","app/BaseKit"],["app/ReproApp","app/BaseKit"],["app/ReproApp","app/MidKit"],["app/xcode","app/ReproApp"]]'
+    End
+  End
+
+  export_tuist_packages() {
+    struo query graph-repro --format json > "$SPEC_ROOT/export.json" || return
+    mkdir "$SPEC_ROOT/replay" || return
+    tar -xzf "$WORKSPACE/.struo/graph-repro/graph-repro.tar.gz" -C "$SPEC_ROOT/replay" || return
+    mirror="$SPEC_ROOT/replay/workspace"
+    [ -f "$mirror/app/Tuist/.build/checkouts/Mid/Sources/MidKit/Mid.swift" ] || return 1
+    [ ! -s "$mirror/app/Tuist/.build/checkouts/Mid/Sources/MidKit/Mid.swift" ] || return 1
+    [ ! -e "$mirror/app/Tuist/.build/repositories" ] || return 1
+    [ ! -e "$mirror/app/Tuist/.build/artifacts" ] || return 1
+    [ ! -e "$mirror/app/Tuist/.build/debug" ] || return 1
+    WORKSPACE="$mirror"
+    tuist_package_edges
+  }
+
+  It 'reloads generated package projects from a redacted export without unrelated caches'
+    cp -R "$REPO_ROOT/fixtures/native_graphs/tuist_packages/." "$WORKSPACE/"
+    install_xcode_stand_ins
+    mkdir -p "$WORKSPACE/app/Tuist/.build/repositories" "$WORKSPACE/app/Tuist/.build/artifacts" "$WORKSPACE/app/Tuist/.build/debug"
+    printf cache > "$WORKSPACE/app/Tuist/.build/repositories/cache"
+    printf cache > "$WORKSPACE/app/Tuist/.build/artifacts/cache"
+    printf cache > "$WORKSPACE/app/Tuist/.build/debug/cache"
+
+    When call export_tuist_packages
+    The status should be success
+    The stdout should equal '[["app/MidKit","app/BaseKit"],["app/ReproApp","app/BaseKit"],["app/ReproApp","app/MidKit"],["app/xcode","app/ReproApp"]]'
+  End
+
   It 'reports competing workspaces on the seed and accepts the suggested manifest'
     cp -R "$REPO_ROOT/fixtures/xcode_workspace_selection/." "$WORKSPACE/"
     cp -R "$WORKSPACE/App.xcworkspace" "$WORKSPACE/Tools.xcworkspace"

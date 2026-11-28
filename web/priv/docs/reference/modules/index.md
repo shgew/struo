@@ -320,6 +320,14 @@ native = native_project(
   placeholder, skipping the directories `input_exclude` names, so name every file the resolver needs the contents of to
   derive the same graph, and nothing that holds implementation code or
   secrets.
+- `export_roots` lists literal package-relative directories to include in a
+  graph reproduction even when an ancestor is pruned by `input_exclude`.
+  It defaults to `[]`. Use narrow roots for generated graph metadata or
+  dependency sources inside an otherwise disposable cache. The same
+  `manifests` patterns determine which files retain their contents; other
+  files become empty placeholders. Nested `input_exclude` directories remain
+  pruned, symbolic links are not followed, and the export's file limit still
+  applies. This does not change native discovery or resolver input gathering.
 - `on_match = "stop"` keeps the shallowest matching root, which suits native
   workspaces that own nested package manifests. `"descend"` recognizes every
   nested file marker. `"all"` recognizes every matching directory, including

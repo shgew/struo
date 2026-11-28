@@ -102,6 +102,15 @@ None of these attributes are configurable by platform select.
 | --- | --- | --- |
 | `deps` | `apple_linkable`, `apple_application`, `apple_test_bundle`, `native_linkable` | Native Xcode targets lowered into Apple application, library, framework, and test targets |
 
+References to workspace products in `BUILT_PRODUCTS_DIR` create dependencies
+from both Frameworks and Copy Files phases, including install-only phases
+used by generated static package projects. An explicit target dependency is
+not required.
+
+Graph reproductions retain generated package projects and empty checkout
+source placeholders under `Tuist/.build`, while omitting unrelated package
+repositories, downloaded artifacts, and compiled-output caches.
+
 ## Lowering
 
 | Xcode product type | Emitted target kind |

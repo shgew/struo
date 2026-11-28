@@ -31,6 +31,15 @@ compiler modules keep this graph-focused suite independent of the more
 expensive explicit-module acceptance tests. No fixture performs network
 fetches, builds upstream applications, or recompiles the Struo executable.
 
+The Tuist package shape reduces issue #466 to an app and two static package
+frameworks in separate projects. It models the install-only Dependencies copy
+phase emitted by Tuist 4.200.5, with a `BUILT_PRODUCTS_DIR` product reference
+and no `PBXTargetDependency`. Its compiler-free CLI checks cover the missing
+package edge, platform filters, and exporting then reloading the graph from
+the redacted archive. The projects are JSON so Linux stand-ins can supply
+Xcode manifest conversion without pretending to compile Swift. Run these
+checks with `mise exec -- shellspec spec/xcode_workspace_selection_spec.sh`.
+
 A user-reported graph problem arrives as a `struo query graph-repro` export:
 native manifests with their contents and empty placeholders for every other
 file. Reduce it to the smallest shape that still reproduces the problem before

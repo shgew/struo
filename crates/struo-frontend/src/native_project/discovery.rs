@@ -398,6 +398,7 @@ mod tests {
             inputs: Vec::new(),
             exclude: exclude.iter().map(|value| (*value).to_string()).collect(),
             input_exclude: Vec::new(),
+            export_roots: Vec::new(),
             on_match: "descend".to_string(),
             max_depth: 16,
             requires_tools: Vec::new(),
