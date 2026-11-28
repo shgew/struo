@@ -2489,14 +2489,6 @@ def _xcode_shell_script_phases(ctx, objects, target, subs, project_dir, target_n
 # Swift Package Manager dependencies
 # ---------------------------------------------------------------------------
 
-def _xcode_spm_identity(url):
-    # The package identity Swift Package Manager derives from a remote URL is
-    # the last path component with any `.git` suffix removed.
-    identity = _basename(url)
-    if _ends_with(identity, ".git"):
-        identity = identity[:len(identity) - 4]
-    return identity
-
 def _xcode_spm_package_refs(objects):
     # Map every package reference id to its identity, URL, and version
     # requirement. Local package references are recorded with their path.
@@ -2507,7 +2499,7 @@ def _xcode_spm_package_refs(objects):
             url = value.get("repositoryURL") or ""
             refs[object_id] = {
                 "kind": "remote",
-                "identity": _xcode_spm_identity(url),
+                "identity": _swiftpm_identity_spelling(url),
                 "url": url,
                 "requirement": value.get("requirement") or {},
             }

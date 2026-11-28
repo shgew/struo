@@ -2,6 +2,10 @@ def _xcode_swift_package_configuration(configuration):
     name = configuration.lower()
     return "debug" if "debug" in name or "development" in name else "release"
 
+def _swiftpm_identity_spelling(location):
+    identity = _basename(location)
+    return identity[:-4] if _ends_with(identity, ".git") else identity
+
 def _apple_build_tool_commands(manifest):
     commands = []
     command = None
@@ -98,7 +102,7 @@ def _apple_build_tools_impl(ctx):
     if _apple_execution_toolchain():
         fail(ctx["label"]["id"] + ": SwiftPM build-tool plugins are not yet supported with the Linux execution toolchain; provide generated sources instead")
     attrs = ctx["attr"]
-    package_path = workspace_root() if attrs["package_path"] == "." else _xcode_abs(attrs["package_path"])
+    package_path = workspace_root() if attrs["package_path"] == "." else _apple_host_path(attrs["package_path"])
     platform = attrs.get("platform") or "macos"
     sdk_variant = attrs.get("sdk_variant") or "simulator"
     build_role = attrs.get("build_role") or "destination"
@@ -120,7 +124,7 @@ def _apple_build_tools_impl(ctx):
     case_variants = {}
     for identity, encoded in (attrs.get("dependencies") or {}).items():
         dependency = json_decode(encoded)
-        path = _xcode_abs(dependency["path"])
+        path = _apple_host_path(dependency["path"])
         pin = dependency["pin"]
         state = {key: value for key, value in pin["state"].items() if value}
         if pin["kind"] == "registry":
@@ -135,10 +139,10 @@ def _apple_build_tools_impl(ctx):
                 checkout_identity = checkout_identity[:-4]
             if checkout_identity != identity:
                 fail("Build-tool dependency checkout must retain its package identity: " + identity + " at " + path)
-            names = {location: _xcode_spm_identity(location.rstrip("/")) for location in dependency["locations"]}
+            names = {location: _swiftpm_identity_spelling(location.rstrip("/")) for location in dependency["locations"]}
             root = ""
             revision = state.get("revision")
-            if revision and any([name.lower() == identity and name != _xcode_spm_identity(path) for name in names.values()]):
+            if revision and any([name.lower() == identity and name != _swiftpm_identity_spelling(path) for name in names.values()]):
                 key = content_sha256(_json_encode([path, revision]))
                 root = workspace_root() + "/.struo/swift-package-mirrors/" + key + "/"
                 mirror_checkouts[root + identity] = {"url": path, "revision": revision, "path": root + identity}

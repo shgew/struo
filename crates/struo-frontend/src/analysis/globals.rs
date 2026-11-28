@@ -730,6 +730,7 @@ mod observation_completeness_tests {
     /// observation ledger, so a replay can ask again and compare.
     const RECORDED: &[&str] = &[
         "execution_tool",
+        "extract_zip",
         "host_arch",
         "host_cached_command",
         "host_command",
