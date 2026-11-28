@@ -448,7 +448,7 @@ SWIFT
     When call test_dependency_resources
     The status should be success
     The output should equal ''
-    The path "$WORKSPACE/.struo/out/SwiftPackage_ResourcePackage_DataTests/DataTests.xctest/Contents/Resources/ResourcePackage_Data.bundle/value.txt" should be file
+    The path "$WORKSPACE/.struo/out/SwiftPackage_ResourcePackage_DataTests/DataTests.xctest/Contents/Resources/ResourcePackage_Data.bundle/Contents/Resources/value.txt" should be file
   End
 
   It 'honors package linking and warning policies and invalidates inherited manifest switches'
