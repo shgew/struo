@@ -250,32 +250,57 @@ def _kotlin_jvm_home(ctx, kotlinc):
         return configured
     return _parent_dir(_parent_dir(kotlinc))
 
+def _kotlin_jvm_host_tool(ctx, name):
+    override = _kotlin_jvm_attr(ctx, name, "")
+    path = override or host_which(name)
+    resolved = _version_manager_tool(name, path)
+    if resolved:
+        return resolved
+    if not override and name in ["java", "javac"]:
+        java_home = _kotlin_jvm_java_home(ctx)
+        if java_home and host_file_exists(java_home + "/bin/" + name):
+            return java_home + "/bin/" + name
+    return path
+
 def _kotlin_jvm_tools(ctx, include_java, include_javac = False):
-    kotlinc = _kotlin_jvm_attr(ctx, "kotlinc", "") or host_which("kotlinc")
+    kotlinc = _kotlin_jvm_host_tool(ctx, "kotlinc")
     kotlin_home = _kotlin_jvm_home(ctx, kotlinc)
     stdlib = _kotlin_jvm_attr(ctx, "kotlin_stdlib", "") or kotlin_home + "/lib/kotlin-stdlib.jar"
     if not host_file_exists(stdlib):
         fail(ctx["label"]["id"] + ": Kotlin standard library not found at `" + stdlib + "`; set `kotlin_stdlib` or `kotlin_home`")
-    version = host_command([kotlinc, "-version"], merge_stderr = True).strip()
+    env = _kotlin_jvm_env(ctx)
+    version = host_command([kotlinc, "-version"], env = env, merge_stderr = True).strip()
     tools = {
         "kotlinc": kotlinc,
         "kotlin_home": kotlin_home,
         "kotlin_stdlib": stdlib,
         "identity": "struo.kotlin.jvm.v1\x00" + kotlinc + "\x00" + version + "\x00" + host_file_sha256(stdlib),
     }
+    java_home = env.get("JAVA_HOME")
+    launcher = java_home + "/bin/java" if java_home else ""
+    if launcher and host_file_exists(launcher):
+        tools["identity"] += "\x00compiler_java\x00" + launcher + "\x00" + host_command([launcher, "-version"], env = env, merge_stderr = True).strip()
     if include_java:
-        java = _kotlin_jvm_attr(ctx, "java", "") or host_which("java")
+        java = _kotlin_jvm_host_tool(ctx, "java")
         tools["java"] = java
         tools["identity"] = tools["identity"] + "\x00java\x00" + java + "\x00" + host_command([java, "-version"], merge_stderr = True).strip()
     if include_javac or ctx.get("capability") == "test":
-        javac = _kotlin_jvm_attr(ctx, "javac", "") or host_which("javac")
+        javac = _kotlin_jvm_host_tool(ctx, "javac")
         tools["javac"] = javac
         tools["identity"] = tools["identity"] + "\x00javac\x00" + javac + "\x00" + host_command([javac, "-version"], merge_stderr = True).strip()
     return tools
 
+def _kotlin_jvm_java_home(ctx):
+    java_home = _kotlin_jvm_attr(ctx, "java_home", "") or host_env("JAVA_HOME")
+    if java_home:
+        return java_home
+    path = host_which_optional("java")
+    java = _version_manager_tool("java", path)
+    return _parent_dir(_parent_dir(java)) if java and java != path else ""
+
 def _kotlin_jvm_env(ctx):
     env = {}
-    java_home = _kotlin_jvm_attr(ctx, "java_home", "") or host_env("JAVA_HOME")
+    java_home = _kotlin_jvm_java_home(ctx)
     if java_home:
         env["JAVA_HOME"] = java_home
         env["PATH"] = java_home + "/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -397,7 +422,7 @@ def _kotlin_jvm_compile(ctx, target_kind):
         manifest = _package_relative(ctx, manifest)
         jar = _kotlin_jvm_attr(ctx, "jar", "")
         if not jar:
-            java_home = _kotlin_jvm_attr(ctx, "java_home", "") or host_env("JAVA_HOME")
+            java_home = _kotlin_jvm_java_home(ctx)
             jar = java_home + "/bin/jar" if java_home else host_which("jar")
         jar_identity = jar + "\x00" + host_command([jar, "--version"]).strip()
         run_action(

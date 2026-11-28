@@ -18,6 +18,10 @@ mise exec -- kotlinc -version
 mise exec -- java -version
 ```
 
+Struo resolves mise shims for `kotlinc`, `java`, and `javac` to the actual
+executables. If neither `java_home` nor `JAVA_HOME` is set, Struo uses the JDK
+selected by the `java` shim to launch the Kotlin compiler.
+
 ## Declare targets
 
 ### Declare a library and binary

@@ -6253,6 +6253,12 @@ fn prelude_kotlin_jvm_library_separates_compile_and_runtime_roles() {
     let stdlib = stdlib.to_string_lossy();
     let source = format!(
         r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which_optional(name):
+    return ""
+
 def host_command(argv, env = None, merge_stderr = None):
     if argv == ["/tools/kotlinc", "-version"]:
         return "kotlinc 2.4.0\n"
@@ -6336,6 +6342,12 @@ fn prelude_kotlin_jvm_binary_run_uses_runtime_role() {
     let stdlib = stdlib.to_string_lossy();
     let source = format!(
         r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which_optional(name):
+    return ""
+
 def host_command(argv, env = None, merge_stderr = None):
     if argv == ["/tools/kotlinc", "-version"]:
         return "kotlinc 2.4.0\n"
@@ -6397,6 +6409,12 @@ fn prelude_kotlin_jvm_test_emits_test_info_and_uses_runtime_role() {
     let stdlib = stdlib.to_string_lossy();
     let source = format!(
         r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which_optional(name):
+    return ""
+
 def host_command(argv, env = None, merge_stderr = None):
     if argv == ["/tools/kotlinc", "-version"]:
         return "kotlinc 2.4.0\n"
