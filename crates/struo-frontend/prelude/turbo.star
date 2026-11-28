@@ -372,6 +372,7 @@ def _turbo_workspace_resolver(ctx):
             "attrs": {
                 "package": package,
                 "task": task["task"],
+                "_default_build": task["task"] == "build",
                 "package_dir": package_dir,
                 "command": task["command"],
                 "outputs": outputs,
@@ -390,9 +391,15 @@ def _turbo_workspace_resolver(ctx):
         targets[-1]["attrs"].update(_turbo_lifecycle_scripts(task, lifecycle))
 
     workspace_outputs = sorted(_unique(workspace_outputs))
+    fingerprint_exceptions = sorted(_unique(
+        [_turbo_glob_literal(path) for path in global_files] + [
+            pattern for target in targets for pattern in target["attrs"]["task_inputs"]
+        ],
+    ))
     for target in targets:
-        target["attrs"]["workspace_outputs"] = workspace_outputs
-        package_dir = target["attrs"]["package_dir"]
+        attrs = target["attrs"]
+        attrs["workspace_outputs"] = workspace_outputs
+        package_dir = attrs["package_dir"]
         if package_dir:
             target["attrs"]["srcs_exclude"] = [package_dir + "/" + name + "/**" for name in ["node_modules", "**/node_modules", ".turbo"]] + [
                 output
@@ -402,14 +409,17 @@ def _turbo_workspace_resolver(ctx):
         if target["kind"] == "turbo_test" and _turbo_attr(ctx, "coverage_per_test", False):
             target["attrs"]["coverage_per_test"] = True
             target["attrs"]["coverage_sources"] = _turbo_attr(ctx, "coverage_sources", [])
+    build_roots = [target["name"] for target in targets if target["attrs"]["_default_build"]]
     return {
         "targets": targets,
-        "roots": [target["name"] for target in targets if target["attrs"]["task"] == "build"],
+        "roots": build_roots,
         # Like turbo's root package `//`, the seed owns every file no task
         # reads, so a change to one selects no package's tests.
         "attrs": {
+            "_default_build": bool(build_roots),
             "_default_test_roots": [target["name"] for target in targets if target["attrs"]["task"] == "test"],
             "_affected_srcs": ["**/*"],
+            "srcs_ignore_exceptions": fingerprint_exceptions,
         },
     }
 
@@ -815,8 +825,10 @@ turbo_workspace = target_kind(
         attr("graph_file", "string", default = "\"\"", docs = "Optional workspace-relative path to a checked-in graph snapshot: a JSON object whose `packages` holds the items of `turbo query` packages (with `name`, `path`, and `allDependencies`) and whose `dry` holds the output of `turbo run --dry=json`. Struo reads it directly instead of invoking turbo.", configurable = False),
         attr("coverage_per_test", "bool", default = "false", docs = "Forward isolated coverage opt-in to generated native Jest or Vitest test command targets.", configurable = False),
         attr("coverage_sources", "list<string>", default = "[]", docs = "Product source globs forwarded to generated coverage-enabled test targets.", configurable = False),
+        attr("_default_build", "bool", default = "true", docs = "Resolver-owned eligibility for targetless builds. False if no package has a build task.", configurable = False),
         attr("_default_test_roots", "list<string>", default = "[]", docs = "Resolver-owned first-party test target names for targetless test selection.", configurable = False),
         attr("_affected_srcs", "list<string>", default = "[]", docs = "Resolver-owned globs of the files the workspace seed owns in `struo query affected-tests`: every file, as turbo maps files outside every package to the root package. A file no task reads therefore selects no tests.", configurable = False),
+        attr("srcs_ignore_exceptions", "list<string>", default = "[]", docs = "Resolver-owned workspace-relative globs that stay graph-fingerprint sources despite ignore rules, from `inputs` and `globalDependencies`.", configurable = False),
     ],
     resolver = _turbo_workspace_resolver,
     deps = [dep("deps", ["turbo_task"], "Turborepo tasks emitted by native integration discovery.")],
@@ -837,6 +849,7 @@ def _turbo_task_attrs():
     return [
         attr("package", "string", required = True, docs = "Workspace package name, or `//` for a root task.", configurable = False),
         attr("task", "string", required = True, docs = "Turborepo task name, such as `build`, `test`, or `lint`.", configurable = False),
+        attr("_default_build", "bool", default = "true", docs = "Resolver-owned opt-out from targetless `struo build` for tasks other than `build`. Explicit invocations and dependencies can still run them.", configurable = False),
         attr("command", "string", required = True, docs = "The package script the task runs, executed through the platform shell from `package_dir`.", configurable = False),
         attr("pre_command", "string", default = "\"\"", docs = "Resolver-owned `pre<task>` package script, run first in its own shell when the package manager runs lifecycle scripts: npm unless `.npmrc` sets `ignore-scripts`, Bun, Yarn 1, and pnpm 9 or later unless `enable-pre-post-scripts` says otherwise; pnpm skips a hook the script already runs. A failure stops the task.", configurable = False),
         attr("post_command", "string", default = "\"\"", docs = "Resolver-owned `post<task>` package script, run in its own shell after `command` succeeds, under the same rules as `pre_command`.", configurable = False),

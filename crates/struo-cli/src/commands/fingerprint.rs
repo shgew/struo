@@ -8,7 +8,7 @@
 //! use, so the categorized components share one shape across the
 //! system.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -95,49 +95,7 @@ pub fn graph_fingerprint(
 
     let mut source_count = 0usize;
     if options.include_sources {
-        let mut sources = BTreeSet::new();
-        let mut tracked = None;
-        for target in &ordered {
-            // A target kind leaves out what `srcs_exclude` names, such as
-            // tool output or version control state, so the graph does too.
-            let excludes = match target.attrs.get("srcs_exclude") {
-                Some(AttrValue::List(values)) => values
-                    .iter()
-                    .filter_map(AttrValue::as_str)
-                    .map(str::to_string)
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let resolved = struo_frontend::analysis::expand_globs_with_excludes(
-                workspace_root,
-                &target.label.package,
-                &target.srcs,
-                &excludes,
-            )
-            .with_context(|| format!("resolving sources for {}", target.label.id))?;
-            if matches!(
-                target.attrs.get("srcs_respect_gitignore"),
-                Some(AttrValue::Bool(true))
-            ) {
-                if let Some(tracked) = tracked.get_or_insert_with(|| tracked_paths(workspace_root))
-                {
-                    sources.extend(
-                        resolved
-                            .iter()
-                            .filter(|path| tracked.contains(path.as_bytes()))
-                            .cloned(),
-                    );
-                    sources.extend(struo_frontend::analysis::retain_unignored(
-                        workspace_root,
-                        resolved,
-                        &[".gitignore".to_string()],
-                    ));
-                    continue;
-                }
-            }
-            sources.extend(resolved);
-        }
-        for path in &sources {
+        for path in &resolve_sources(workspace_root, &ordered)? {
             if let Some(digest) = optional_digest(workspace_root, path)? {
                 builder.push_keyed_component("source", path.as_str(), path.as_bytes(), &digest);
                 source_count += 1;
@@ -172,6 +130,90 @@ pub fn graph_fingerprint(
         source_count,
         components: manifest.components,
     })
+}
+
+fn resolve_sources(root: &Path, targets: &[GraphTarget]) -> Result<BTreeSet<String>> {
+    let strings = |target: &GraphTarget, name| match target.attrs.get(name) {
+        Some(AttrValue::List(values)) => values
+            .iter()
+            .filter_map(AttrValue::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let mut sources = BTreeSet::new();
+    let mut filterable = BTreeSet::new();
+    let mut policies = BTreeSet::new();
+    for target in targets {
+        let excludes = strings(target, "srcs_exclude");
+        let respect_gitignore =
+            target.attrs.get("srcs_respect_gitignore") == Some(&AttrValue::Bool(true));
+        if !policies.insert((
+            &target.label.package,
+            &target.srcs,
+            excludes.clone(),
+            respect_gitignore,
+        )) {
+            continue;
+        }
+        let resolved = struo_frontend::analysis::expand_globs_with_excludes(
+            root,
+            &target.label.package,
+            &target.srcs,
+            &excludes,
+        )
+        .with_context(|| format!("resolving sources for {}", target.label.id))?;
+        if respect_gitignore {
+            filterable.extend(resolved);
+        } else {
+            sources.extend(resolved);
+        }
+    }
+    if filterable.is_empty() {
+        return Ok(sources);
+    }
+    let Some(tracked) = tracked_paths(root) else {
+        sources.extend(filterable);
+        return Ok(sources);
+    };
+    let options = glob::MatchOptions {
+        require_literal_separator: true,
+        ..glob::MatchOptions::new()
+    };
+    sources.extend(struo_frontend::analysis::retain_unignored(
+        root,
+        filterable.iter().cloned().collect(),
+        &[".gitignore".to_string()],
+    ));
+    filterable.retain(|path| !sources.contains(path));
+    let mut exceptions = BTreeMap::<String, Vec<glob::Pattern>>::new();
+    for pattern in targets
+        .iter()
+        .flat_map(|target| strings(target, "srcs_ignore_exceptions"))
+        .collect::<BTreeSet<_>>()
+    {
+        let prefix = pattern
+            .find(['*', '?', '['])
+            .map_or(pattern.as_str(), |index| {
+                pattern[..index]
+                    .rsplit_once('/')
+                    .map_or("", |(parent, _)| parent)
+            });
+        exceptions
+            .entry(prefix.to_owned())
+            .or_default()
+            .push(glob::Pattern::new(&pattern)?);
+    }
+    sources.extend(filterable.into_iter().filter(|path| {
+        tracked.contains(path.as_bytes())
+            || std::iter::once("")
+                .chain(path.match_indices('/').map(|(index, _)| &path[..index]))
+                .chain(std::iter::once(path.as_str()))
+                .filter_map(|prefix| exceptions.get(prefix))
+                .flatten()
+                .any(|glob| glob.matches_with(path, options))
+    }));
+    Ok(sources)
 }
 
 fn tracked_paths(root: &Path) -> Option<BTreeSet<Vec<u8>>> {

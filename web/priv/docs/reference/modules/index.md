@@ -532,11 +532,18 @@ those first-party tests. A custom resolver can
 use the same convention by declaring the attribute as `list<string>` on its
 seed target kind and returning the generated test names through `attrs`.
 
+A generated target can declare the non-configurable boolean `_default_build`
+attribute and set it to `false` to opt out of targetless `struo build`. It
+still builds when named, included by `--all`, or needed as a prerequisite.
+
 A target kind can declare the non-configurable boolean
 `srcs_respect_gitignore`. When true, `struo query graph-fingerprint` skips
 untracked sources matched by `.gitignore` files inside the workspace.
-Tracked files remain part of the fingerprint. This setting does not change
-the `srcs` globs or path ownership in `affected-tests`.
+Tracked files and sources matching workspace-relative globs in any target's
+non-configurable `srcs_ignore_exceptions` list remain in the fingerprint.
+Resolvers can report shared exceptions once on their workspace seed.
+Explicit `srcs_exclude` globs still take precedence. These settings do not
+change `srcs` globs or path ownership in `affected-tests`.
 
 A resolver can also narrow which changed paths select a generated target's
 tests. `struo query affected-tests` matches a target's `srcs` unless the target

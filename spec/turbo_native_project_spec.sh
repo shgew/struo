@@ -66,6 +66,29 @@ turbo_workspace turbo"
     The stdout should equal 'miss hit miss Hi, Turborepo!'
   End
 
+  It 'runs only build tasks by default, like turbo run build'
+    Skip if 'node is required' node_unavailable
+    copy_starter
+    printf 'throw new Error("test task must not run during build")\n' > "$WORKSPACE/apps/hello/test.js"
+
+    When call struo --format json build
+    The status should be success
+    The stdout should not include 'hello__test'
+    The path "$WORKSPACE/apps/hello/dist/message.txt" should be exist
+  End
+
+  It 'reports when there is no default build task'
+    Skip if 'node is required' node_unavailable
+    copy_starter
+    jq 'del(.dry.tasks[] | select(.task == "build")) | .dry.tasks[].dependencies = []' \
+      "$WORKSPACE/graph.json" > "$WORKSPACE/reduced.json"
+    mv "$WORKSPACE/reduced.json" "$WORKSPACE/graph.json"
+
+    When call struo build
+    The status should be failure
+    The stderr should include 'no workspace-owned build target was discovered'
+  End
+
   It 'fails the suite when its upstream build output changes the result'
     Skip if 'node is required' node_unavailable
     copy_starter

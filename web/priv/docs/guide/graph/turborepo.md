@@ -52,7 +52,9 @@ struo build web__build
 
 The first run is a cache miss and executes the script. A second run with
 unchanged inputs is a cache hit and restores the task's outputs without
-rerunning it. Building the `turbo` seed builds every `build` task.
+rerunning it. Targetless `struo build` and `struo build turbo` select every
+`build` task and its prerequisites, like `turbo run build`. To run another
+task with `struo build`, name its target explicitly.
 
 ### Run tests
 

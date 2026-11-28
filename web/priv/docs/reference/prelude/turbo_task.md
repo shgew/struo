@@ -51,6 +51,7 @@ any execution provider can run it with `struo build --remote`.
 | --- | --- | --- | --- | --- |
 | `package` | string | yes |  | Workspace package name, or `//` for a root task |
 | `task` | string | yes |  | Turborepo task name, such as `build`, `test`, or `lint` |
+| `_default_build` | bool | no | `true` | Resolver-owned opt-out from targetless `struo build` for tasks other than `build` |
 | `command` | string | yes |  | The package script the task runs, executed through the platform shell from `package_dir` |
 | `pre_command` | string | no | `""` | Resolver-owned `pre<task>` script, run first in its own shell |
 | `post_command` | string | no | `""` | Resolver-owned `post<task>` script, run after `command` succeeds |

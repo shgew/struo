@@ -364,6 +364,21 @@ fn pnpm_scripts_resolve_hoisted_dependencies_with_checkout_independent_keys() {
 #[test]
 fn graph_fingerprint_leaves_out_what_installs_and_tasks_write() {
     let root = workspace();
+    let mut graph: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.path().join("graph.json")).unwrap()).unwrap();
+    graph["dry"]["tasks"][0]["resolvedTaskDefinition"]["inputs"] =
+        json!(["$TURBO_DEFAULT$", ".env*", "../lib/.env*", "generated/**"]);
+    write_files(
+        root.path(),
+        &[
+            ("graph.json", &graph.to_string()),
+            ("app/.gitignore", "/.source/\n/.env*\n/generated/\n"),
+            ("app/.env.local", "SETTING=before\n"),
+            ("app/generated/nested/value.json", "{}\n"),
+            ("lib/.gitignore", "/.env*\n"),
+            ("lib/.env.local", "SETTING=before\n"),
+        ],
+    );
     let fingerprint = || {
         let output = struo(root.path(), &["query", "graph-fingerprint"]);
         success(&output);
@@ -377,10 +392,36 @@ fn graph_fingerprint_leaves_out_what_installs_and_tasks_write() {
             ("app/node_modules/.vite/vitest/abc/results.json", "{}"),
             ("app/node_modules/.bin/tool", "#!/bin/sh\n# /checkout/a\n"),
             ("app/coverage.json", "{}"),
+            (
+                "app/.source/server.ts",
+                "import '/checkout/a/content.mdx';\n",
+            ),
         ],
     );
     assert_eq!(fingerprint(), before);
+    // A source checked into the same ignored directory is still a native input.
+    for args in [&["init", "-q"][..], &["add", "-f", "app/.source/server.ts"]] {
+        let result = Command::new("git")
+            .args(args)
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        success(&result);
+    }
+    let tracked = fingerprint();
+    write_files(root.path(), &[("app/.source/server.ts", "export {};\n")]);
+    assert_ne!(fingerprint(), tracked);
+    for path in [
+        "app/.env.local",
+        "lib/.env.local",
+        "app/generated/nested/value.json",
+    ] {
+        let before = fingerprint();
+        write_files(root.path(), &[(path, "SETTING=after\n")]);
+        assert_ne!(fingerprint(), before, "{path}");
+    }
     // Control: a package source still changes it.
+    let before = fingerprint();
     write_files(
         root.path(),
         &[("app/src/value.js", "module.exports = 43;\n")],
