@@ -353,16 +353,18 @@ def _kotlin_jvm_javac_level(ctx, javac_opts):
         target = target[2:]
     return ["--release", target]
 
-def _kotlin_jvm_compile_java(ctx, tools, java_sources, kotlin_classes, compile_jars, output, identifier, step):
+def _kotlin_jvm_compile_java(ctx, tools, java_sources, kotlin_classes, compile_jars, output, identifier, step, release = None):
     javac_opts = _kotlin_jvm_attr(ctx, "javac_opts", [])
+    if release and any([option.split("=")[0] in _KOTLIN_JVM_JAVAC_LEVEL_OPTIONS for option in javac_opts]):
+        _diagnostic_fail("kotlin_jvm_versioned_javac_level", "javac_opts", "versioned_java_sources cannot be combined with a Java release, source, or target override in javac_opts", "Set the base release in jvm_target instead")
     kotlin_inputs = [kotlin_classes] if kotlin_classes else []
     classpath = _unique(kotlin_inputs + [tools["kotlin_stdlib"]] + compile_jars)
     workspace_jars = _kotlin_jvm_workspace_inputs(compile_jars)
     run_action(
         display_name = "Compile Java classes · " + ctx["label"]["name"],
-        history = _action_history(ctx, "kotlin", step),
+        history = _action_history(ctx, "kotlin", step, [str(release)] if release else []),
         source_files = _action_source_files(_unique(java_sources + workspace_jars)),
-        argv = [tools["javac"], "-encoding", "UTF-8"] + _kotlin_jvm_javac_level(ctx, javac_opts) + [
+        argv = [tools["javac"], "-encoding", "UTF-8"] + (["--release", str(release)] if release else _kotlin_jvm_javac_level(ctx, javac_opts)) + [
             "-classpath", _kotlin_jvm_classpath_separator().join(classpath),
             "-d", output,
         ] + javac_opts + java_sources,
@@ -385,52 +387,128 @@ def _kotlin_jvm_merge_classes(ctx, kotlin_classes, java_classes, output, identif
         source_files = _action_source_files([kotlin_classes, java_classes]),
     )
 
+def _kotlin_jvm_literal_glob(path):
+    return "".join(["[" + ch + "]" if ch in "[*?" else ch for ch in path.elems()])
+
 def _kotlin_jvm_compile(ctx, target_kind):
     sources, fragment_args = _kotlin_jvm_sources(ctx)
-    if len(sources) == 0:
-        fail(target_kind + " " + ctx["label"]["id"] + " has no Kotlin sources (.kt/.kts)")
     java_sources = _kotlin_jvm_java_sources(ctx)
-    tools = _kotlin_jvm_tools(ctx, False, len(java_sources) > 0)
+    if not sources and not java_sources:
+        fail(target_kind + " " + ctx["label"]["id"] + " has no Kotlin or Java sources (.kt/.kts/.java)")
+    versioned = _kotlin_jvm_attr(ctx, "versioned_java_sources", {})
+    for key in versioned:
+        if not key.isdigit() or key.startswith("0") or int(key) < 9:
+            _diagnostic_fail("kotlin_jvm_invalid_java_release", "versioned_java_sources", "versioned_java_sources keys must be canonical Java release numbers of 9 or higher", "Use a decimal Java release such as 16")
+    package = ctx["label"]["package"]
+    manifest = _package_relative(ctx, _kotlin_jvm_attr(ctx, "manifest", ""))
+    packaging_patterns = []
+    resource_dirs = []
+    for path in _kotlin_jvm_attr(ctx, "resource_dirs", []):
+        parts = [part for part in path.split("/") if part and part != "."]
+        if not parts or ".." in parts or _kotlin_jvm_is_absolute(path) or "\\" in path:
+            _diagnostic_fail("kotlin_jvm_invalid_resource_dir", "resource_dirs", "resource_dirs requires package-relative subdirectories: " + path, "Use a subdirectory of the package such as src/main/resources")
+        path = "/".join(parts)
+        directory = package + "/" + path if package else path
+        resource_dirs.append((path, directory))
+        packaging_patterns.append(_kotlin_jvm_literal_glob(directory) + "/**")
+    plugin_jars = [_package_relative(ctx, path) for path in _kotlin_jvm_attr(ctx, "compiler_plugin_jars", [])]
+    all_sources = sources + java_sources
+    if ctx["capability"] == "metadata":
+        versioned_inputs = []
+        for patterns in versioned.values():
+            versioned_inputs.extend(_filter_by_extensions(glob(patterns), [".java"]))
+            for pattern in patterns:
+                if _kotlin_jvm_is_absolute(pattern):
+                    continue
+                parts = [_kotlin_jvm_literal_glob(part) for part in package.split("/") if part]
+                for part in pattern.split("/"):
+                    if part == ".." and parts:
+                        parts.pop()
+                    elif part and part != ".":
+                        parts.append(part)
+                packaging_patterns.append("/".join(parts))
+        return {
+            "affected_inputs": _unique(all_sources + _kotlin_jvm_workspace_inputs(plugin_jars) + ([manifest] if manifest else []) + [directory for _, directory in resource_dirs] + versioned_inputs),
+            "affected_input_patterns": packaging_patterns,
+        }
+
+    tools = _kotlin_jvm_tools(ctx, False, bool(java_sources or versioned))
     compile_deps = _kotlin_jvm_compile_deps(ctx)
     runtime_deps = _kotlin_jvm_runtime_deps(ctx)
     compile_jars = _kotlin_jvm_compile_jars(compile_deps)
     runtime_jars = _kotlin_jvm_runtime_jars(runtime_deps)
-    plugin_jars = [_package_relative(ctx, path) for path in _kotlin_jvm_attr(ctx, "compiler_plugin_jars", [])]
     output = declare_output(_kotlin_jvm_output_name(ctx))
-    manifest = _kotlin_jvm_attr(ctx, "manifest", "")
-    classes = declare_output("classes") if manifest or java_sources else output
+    jar_packaging = manifest or versioned or resource_dirs
+    classes = declare_output("classes") if jar_packaging or java_sources else output
     compile_output = declare_output("kotlin_classes") if java_sources else classes
     module_name = _kotlin_jvm_attr(ctx, "module_name", "") or ctx["label"]["name"]
-    all_sources = sources + java_sources
-    run_action(
-        display_name = "Compile Kotlin JVM classes · " + ctx["label"]["name"],
-        history = _action_history(ctx, "kotlin", "jvm.compile"),
-        presentation = _action_metadata(context = [_action_context("kotlin.jvm_target", _kotlin_jvm_attr(ctx, "jvm_target", "17"), "JVM " + _kotlin_jvm_attr(ctx, "jvm_target", "17"))]),
-        source_files = _action_source_files(_unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars))),
-        argv = _kotlin_jvm_compile_argv(ctx, tools, all_sources, fragment_args, compile_jars, compile_output),
-        inputs = _unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars)),
-        outputs = [compile_output],
-        clean_paths = [compile_output] if compile_output != output else [],
-        env = _kotlin_jvm_env(ctx),
-        toolchain_identity = tools["identity"] + "\x00module\x00" + module_name,
-        identifier = "kotlin_jvm_compile:" + ctx["label"]["id"],
-    )
+    if sources:
+        run_action(
+            display_name = "Compile Kotlin JVM classes · " + ctx["label"]["name"],
+            history = _action_history(ctx, "kotlin", "jvm.compile"),
+            presentation = _action_metadata(context = [_action_context("kotlin.jvm_target", _kotlin_jvm_attr(ctx, "jvm_target", "17"), "JVM " + _kotlin_jvm_attr(ctx, "jvm_target", "17"))]),
+            source_files = _action_source_files(_unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars))),
+            argv = _kotlin_jvm_compile_argv(ctx, tools, all_sources, fragment_args, compile_jars, compile_output),
+            inputs = _unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars)),
+            outputs = [compile_output],
+            clean_paths = [compile_output] if compile_output != output else [],
+            env = _kotlin_jvm_env(ctx),
+            toolchain_identity = tools["identity"] + "\x00module\x00" + module_name,
+            identifier = "kotlin_jvm_compile:" + ctx["label"]["id"],
+        )
     if java_sources:
-        java_classes = declare_output("java_classes")
-        _kotlin_jvm_compile_java(ctx, tools, java_sources, compile_output, compile_jars, java_classes, "kotlin_jvm_javac", "jvm.compile_java")
-        _kotlin_jvm_merge_classes(ctx, compile_output, java_classes, classes, "kotlin_jvm_merge_classes")
-    if manifest:
-        manifest = _package_relative(ctx, manifest)
+        java_classes = declare_output("java_classes") if sources else classes
+        _kotlin_jvm_compile_java(ctx, tools, java_sources, compile_output if sources else None, compile_jars, java_classes, "kotlin_jvm_javac", "jvm.compile_java")
+        if sources:
+            _kotlin_jvm_merge_classes(ctx, compile_output, java_classes, classes, "kotlin_jvm_merge_classes")
+    packaging_sources = []
+    if jar_packaging:
         jar = _kotlin_jvm_attr(ctx, "jar", "")
         if not jar:
             java_home = _kotlin_jvm_java_home(ctx)
             jar = java_home + "/bin/jar" if java_home else host_which("jar")
         jar_identity = jar + "\x00" + host_command([jar, "--version"]).strip()
+        if versioned or resource_dirs:
+            properties = host_command([jar, "-J-XshowSettings:properties", "--version"], merge_stderr = True)
+            jar_identity += "\x00" + "\x00".join([line.strip() for line in properties.splitlines() if line.strip().startswith("java.vendor =")])
+        archive_inputs = [classes]
+        archive_argv = [jar, "--create", "--file", output, "--date=1980-01-01T00:00:02Z"]
+        if manifest:
+            archive_inputs.append(manifest)
+            packaging_sources.append(manifest)
+            archive_argv.extend(["--manifest", manifest])
+        archive_argv.extend(["-C", classes, "."])
+        for path, directory in resource_dirs:
+            prefixes = directory.split("/")
+            for i in range(1, len(prefixes) + 1):
+                if host_symlink_target(workspace_root() + "/" + "/".join(prefixes[:i])):
+                    _diagnostic_fail("kotlin_jvm_symlinked_resource", "resource_dirs", "resource_dirs does not support symlinks: " + directory, "Use real directories and files for JAR resources")
+            links = walk_symlinks(path)
+            if links:
+                _diagnostic_fail("kotlin_jvm_symlinked_resource", "resource_dirs", "resource_dirs does not support symlinks: " + links[0].split("\x00")[0], "Use real directories and files for JAR resources")
+            files = walk_files(path)
+            if any([file.upper() == (directory + "/META-INF/MANIFEST.MF").upper() for file in files]):
+                _diagnostic_fail("kotlin_jvm_resource_manifest", "resource_dirs", "resource_dirs must not contain META-INF/MANIFEST.MF", "Move the file out of the resource directory and select it with manifest")
+            if any([file.upper().startswith((directory + "/META-INF/versions/").upper()) for file in files]):
+                _diagnostic_fail("kotlin_jvm_resource_versions", "resource_dirs", "resource_dirs must not contain META-INF/versions entries", "Declare Java release variants with versioned_java_sources")
+            packaging_sources.extend(files)
+            archive_inputs.append(directory)
+            archive_argv.extend(["-C", directory, "."])
+        for release in sorted([int(key) for key in versioned]):
+            patterns = versioned[str(release)]
+            release_sources = _filter_by_extensions(glob(patterns), [".java"])
+            if not release_sources:
+                _diagnostic_fail("kotlin_jvm_versioned_sources_empty", "versioned_java_sources", "versioned_java_sources for Java " + str(release) + " matched no .java files", "Use a package-relative pattern that matches at least one .java file")
+            version_classes = declare_output("java" + str(release) + "_classes")
+            _kotlin_jvm_compile_java(ctx, tools, release_sources, classes, compile_jars, version_classes, "kotlin_jvm_javac_" + str(release), "jvm.compile_java_release", release = release)
+            packaging_sources.extend(release_sources)
+            archive_inputs.append(version_classes)
+            archive_argv.extend(["--release", str(release), "-C", version_classes, "."])
         run_action(
             display_name = "Package Kotlin JVM archive · " + ctx["label"]["name"],
-            source_files = _action_source_files(all_sources + [manifest]),
-            argv = [jar, "--create", "--file", output, "--date=1980-01-01T00:00:02Z", "--manifest", manifest, "-C", classes, "."],
-            inputs = [classes, manifest],
+            source_files = _action_source_files(all_sources + packaging_sources),
+            argv = archive_argv,
+            inputs = archive_inputs,
             outputs = [output],
             env = _kotlin_jvm_env(ctx),
             toolchain_identity = tools["identity"] + "\x00jar\x00" + jar_identity,
@@ -460,8 +538,9 @@ def _kotlin_jvm_compile(ctx, target_kind):
         "transitive_compile_jars": transitive_compile_jars,
         "transitive_runtime_jars": transitive_runtime_jars,
         "transitive_imported_jars": _collect_transitive(compile_deps + runtime_deps, "transitive_imported_jars", [tools["kotlin_stdlib"]]),
+        "transitive_multi_release_jars": _collect_transitive(compile_deps + runtime_deps, "transitive_multi_release_jars", [output] if versioned else []),
         "transitive_data": _kotlin_jvm_data(ctx),
-        "affected_inputs": _unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars) + ([manifest] if manifest else [])),
+        "affected_inputs": _unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars) + packaging_sources),
     }
 
 def _kotlin_jvm_library_impl(ctx):
@@ -540,8 +619,11 @@ def _kotlin_jvm_compile_test_runner(ctx, tools):
     return (classes, classes_hash)
 
 def _kotlin_jvm_coverage_classfiles(ctx, tools, classes, runtime_jars):
-    imported = _collect_transitive(_kotlin_jvm_runtime_deps(ctx), "transitive_imported_jars", [tools["kotlin_stdlib"]])
-    return _unique([classes] + [jar for jar in runtime_jars if jar not in imported])
+    deps = _kotlin_jvm_runtime_deps(ctx)
+    imported = _collect_transitive(deps, "transitive_imported_jars", [tools["kotlin_stdlib"]])
+    classfiles = _unique([classes] + [jar for jar in runtime_jars if jar not in imported])
+    _jvm_check_coverage_dependencies(ctx, deps, classfiles)
+    return classfiles
 
 def _kotlin_jvm_test_env(ctx, test_dir):
     env = _kotlin_jvm_env(ctx)
@@ -733,10 +815,12 @@ _JAVA_RUNTIME_TOOL = tool("java", ["java"])
 _JAVA_COMPILER_TOOL = tool("java", ["javac"])
 
 kotlin_jvm_library = target_kind(
-    docs = "Compiles Kotlin sources, and Java sources jointly with them, into a Java archive with typed compile, friend, exported, provided, and runtime dependency roles.",
+    docs = "Compiles Kotlin, Java, or mixed sources into a Java archive with typed compile, friend, exported, provided, and runtime dependency roles.",
     attrs = _KOTLIN_JVM_COMMON_ATTRS + [
         attr("manifest", "string", docs = "Optional package-relative JAR manifest. Packages a declared classes tree with JDK 17 or newer jar and fixed timestamps.", configurable = False),
-        attr("jar", "string", docs = "Override the JDK jar executable used when manifest is declared.", configurable = False),
+        attr("jar", "string", docs = "Override the JDK jar executable used when a manifest, resources, or versioned Java sources are declared.", configurable = False),
+        attr("resource_dirs", "list<string>", default = "[]", docs = "Package-relative resource directories whose contents are copied to the JAR root.", configurable = False),
+        attr("versioned_java_sources", "map<string, list<string>>", default = "{}", docs = "Java release numbers (9 and newer) to package-relative Java source patterns. Each group compiles against the base classes and is packaged under META-INF/versions.", configurable = False),
     ],
     deps = _KOTLIN_JVM_DEP_EDGES,
     providers = ["kotlin_jvm_library", "java_library"],
@@ -754,7 +838,7 @@ kotlin_jvm_library = target_kind(
 )
 
 kotlin_jvm_binary = target_kind(
-    docs = "Compiles a Kotlin Java virtual machine entry point into a Java archive and runs its main class through the host Java runtime.",
+    docs = "Compiles Kotlin, Java, or mixed sources into a Java archive and runs its main class through the host Java runtime.",
     attrs = _KOTLIN_JVM_COMMON_ATTRS + [
         attr("main_class", "string", required = True, docs = "Fully qualified Kotlin main class, such as dev.struo.hello.MainKt.", configurable = False),
         attr("args", "list<string>", default = "[]", docs = "Arguments passed to the main class during struo run.", configurable = False),
@@ -836,6 +920,7 @@ def _java_import_impl(ctx):
         "transitive_compile_jars": _unique(jars + _kotlin_jvm_compile_jars(ctx["deps"])),
         "transitive_runtime_jars": _unique(jars + _kotlin_jvm_runtime_jars(ctx["deps"] + runtime_deps)),
         "transitive_imported_jars": _collect_transitive(ctx["deps"] + runtime_deps, "transitive_imported_jars", jars),
+        "transitive_multi_release_jars": _collect_transitive(ctx["deps"] + runtime_deps, "transitive_multi_release_jars", []),
         "transitive_data": _collect_transitive(ctx["deps"] + runtime_deps, "transitive_data", []),
         "affected_inputs": _kotlin_jvm_workspace_inputs(jars),
     }

@@ -45,6 +45,7 @@ pub(super) fn target_input_patterns(
                 .map(|provider| {
                     provider_string_list(&provider, "affected_inputs")
                         .into_iter()
+                        .chain(provider_string_list(&provider, "affected_input_patterns"))
                         .filter_map(|pattern| InputPattern::workspace_relative(&pattern))
                         .collect()
                 })

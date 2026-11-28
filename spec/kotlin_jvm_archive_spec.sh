@@ -1,0 +1,243 @@
+# shellcheck shell=bash
+
+Describe 'Kotlin JVM targets'
+  BeforeEach 'setup_workspace'
+  AfterEach 'cleanup_workspace'
+
+  java_only_test() {
+    cat > "$WORKSPACE/struo.toml" <<'EOF'
+[[target]]
+name = "test-helpers"
+kind = "kotlin_jvm_library"
+srcs = ["helpers/*.java"]
+
+[[target]]
+name = "java-tests"
+kind = "kotlin_jvm_test"
+srcs = ["tests/*.java"]
+deps = ["./test-helpers"]
+EOF
+    mkdir -p "$WORKSPACE/helpers" "$WORKSPACE/tests"
+    cat > "$WORKSPACE/helpers/ExampleWithoutParameterNames.java" <<'EOF'
+package helpers;
+
+public interface ExampleWithoutParameterNames {
+  String method(String firstParameter);
+}
+EOF
+    cat > "$WORKSPACE/tests/MethodParameterReflectionTest.java" <<'EOF'
+import helpers.ExampleWithoutParameterNames;
+
+public class MethodParameterReflectionTest {
+  public void testNoParameterNames() throws Exception {
+    if (ExampleWithoutParameterNames.class.getMethod("method", String.class)
+        .getParameters()[0].isNamePresent()) {
+      throw new AssertionError("unexpected parameter name");
+    }
+  }
+}
+EOF
+    struo test java-tests >/dev/null || return
+    jq -c '[.cases[] | {id, status}]' "$WORKSPACE/.struo/out/java-tests/test/test_results.json"
+  }
+
+  It 'builds a Java-only library and runs a Java-only suite without Kotlin stubs'
+    When call java_only_test
+    The status should be success
+    The stdout should equal '[{"id":"java-tests::MethodParameterReflectionTest.testNoParameterNames","status":"passed"}]'
+    The stderr should include 'java-tests'
+  End
+
+  setup_multi_release() {
+    mkdir -p "$WORKSPACE/src/main/java" "$WORKSPACE/src/main/java16" \
+      "$WORKSPACE/src/main/resources/META-INF/proguard" "$WORKSPACE/src/test/java"
+    cat > "$WORKSPACE/struo.toml" <<'EOF'
+[[target]]
+name = "Library"
+kind = "kotlin_jvm_library"
+srcs = ["src/main/java/*.java"]
+[target.attrs]
+jvm_target = "1.8"
+versioned_java_sources = { "16" = ["src/main/java16/*.java"] }
+resource_dirs = ["src/main/resources"]
+
+[[target]]
+name = "Tests"
+kind = "kotlin_jvm_test"
+srcs = ["src/test/java/*.java"]
+deps = ["./Library"]
+EOF
+    printf '%s\n' 'package library; final class DefaultMethodSupport {' \
+      '  static boolean available() { return false; }' '}' > "$WORKSPACE/src/main/java/DefaultMethodSupport.java"
+    printf '%s\n' 'package library; public class Library {' \
+      '  public static boolean available() { return DefaultMethodSupport.available(); }' '}' > "$WORKSPACE/src/main/java/Library.java"
+    printf '%s\n' 'package library; final class DefaultMethodSupport {' \
+      '  static boolean available() { return Runtime.version().feature() >= 16; }' '}' > "$WORKSPACE/src/main/java16/DefaultMethodSupport.java"
+    printf '%s\n' '-keep class library.Library' > "$WORKSPACE/src/main/resources/META-INF/proguard/library.pro"
+    cat > "$WORKSPACE/src/test/java/DefaultMethodsTest.java" <<'EOF'
+public class DefaultMethodsTest {
+  public void testRuntimeUsesVersionedClassAndFindsResource() {
+    if (!library.Library.available()) throw new AssertionError("base class used at runtime");
+    if (library.Library.class.getResource("/META-INF/proguard/library.pro") == null) {
+      throw new AssertionError("missing packaged resource");
+    }
+  }
+}
+EOF
+  }
+
+  multi_release_test() {
+    setup_multi_release
+    struo test Tests >/dev/null || return
+    jq -c '{total: .summary.total, passed: .summary.passed}' \
+      "$WORKSPACE/.struo/out/Tests/test/test_results.json" || return
+    struo --format json query test-plan --target Tests > "$SPEC_ROOT/plan.json" || return
+    printf '%s\n' '-keep class library.DefaultMethodSupport' > "$WORKSPACE/src/main/resources/META-INF/proguard/library.pro"
+    if struo --format json test --plan "$SPEC_ROOT/plan.json" > "$SPEC_ROOT/replay.json" 2> "$SPEC_ROOT/replay.err"; then return 1; fi
+    grep -q 'portable test plan is stale' "$SPEC_ROOT/replay.err"
+  }
+
+  It 'uses the JVM release-specific Java class and packages resources in the jar'
+    When call multi_release_test
+    The status should be success
+    The stdout should equal '{"total":1,"passed":1}'
+    The stderr should include 'Tests'
+  End
+
+  symlinked_resource() {
+    setup_multi_release
+    export STRUO_CHANGE_TRACKER=1 STRUO_RESOLUTION_CACHE=1
+    struo --quiet build Library >/dev/null || return
+    printf '%s\n' 'outside the declared resource tree' > "$WORKSPACE/data.pro"
+    rm "$WORKSPACE/src/main/resources/META-INF/proguard/library.pro"
+    ln -s ../../../../../data.pro "$WORKSPACE/src/main/resources/META-INF/proguard/library.pro"
+    rm -rf "$WORKSPACE/.struo/build-receipts"
+    struo --quiet build Library >/dev/null
+  }
+
+  It 'rejects a symlink whose resource bytes would escape the archive key'
+    When call symlinked_resource
+    The status should be failure
+    The stderr should include 'resource_dirs does not support symlinks'
+  End
+
+  deleted_archive_input() {
+    setup_multi_release
+    mkdir -p "$WORKSPACE/assets[v1]"
+    sed 's|src/main/resources|assets[v1]|; /versioned_java_sources/a\
+jar = "/missing/selection-only/jar"
+' "$WORKSPACE/struo.toml" > "$SPEC_ROOT/selection.toml"
+    mv "$SPEC_ROOT/selection.toml" "$WORKSPACE/struo.toml"
+    cat >> "$WORKSPACE/struo.toml" <<'EOF'
+
+[[target]]
+name = "Other"
+kind = "kotlin_jvm_test"
+srcs = ["Other.java", "src/main/java16/*.java", "assets[[]v1]/*.txt"]
+EOF
+    printf '%s\n' 'public class Other { public void testOther() {} }' > "$WORKSPACE/Other.java"
+    changed=src/main/java16/DefaultMethodSupport.java
+    rm "$WORKSPACE/$changed"
+    mkdir "$WORKSPACE/lib[v1]"
+    mv "$WORKSPACE/struo.toml" "$WORKSPACE/src" "$WORKSPACE/Other.java" "$WORKSPACE/assets[v1]" "$WORKSPACE/lib[v1]/"
+    printf '%s\n' '[[target]]' 'name = "RootOwner"' 'kind = "kotlin_jvm_test"' 'srcs = ["lib[[]v1]/src/main/java16/*.java", "lib[[]v1]/assets[[]v1]/*.txt"]' > "$WORKSPACE/struo.toml"
+    struo --format json query affected-tests --changed-path "lib[v1]/$changed" | jq -c 'map(.id) | sort'
+    struo --format json query affected-tests --changed-path 'lib[v1]/assets[v1]/deleted.txt' | jq -c 'map(.id) | sort'
+  }
+
+  It 'selects archive consumers without a configured jar after an input is deleted'
+    When call deleted_archive_input
+    The status should be success
+    The line 1 of stdout should equal '["RootOwner","lib[v1]/Tests"]'
+    The line 2 of stdout should equal '["RootOwner","lib[v1]/Tests"]'
+  End
+
+  coverage_with_multi_release() {
+    setup_multi_release
+    cp "$REPO_ROOT/crates/struo-frontend/prelude/examples/java-import-minimal/libs/quotes.jar" "$WORKSPACE/import.jar"
+    sed 's|deps = \["./Library"\]|deps = ["./Import"]|' "$WORKSPACE/struo.toml" > "$SPEC_ROOT/indirect.toml"
+    mv "$SPEC_ROOT/indirect.toml" "$WORKSPACE/struo.toml"
+    cat >> "$WORKSPACE/struo.toml" <<'EOF'
+
+[target.attrs]
+coverage_per_test = true
+
+[[target]]
+name = "Import"
+kind = "java_import"
+deps = ["./Library"]
+[target.attrs]
+jars = ["import.jar"]
+EOF
+    struo test Tests >/dev/null
+  }
+
+  It 'reports that per-test coverage does not support multi-release jars'
+    When call coverage_with_multi_release
+    The status should be failure
+    The stderr should include 'coverage_per_test does not support first-party multi-release JARs'
+  End
+
+  invalid_java_release() {
+    setup_multi_release
+    sed 's/"16" = /"current" = /' "$WORKSPACE/struo.toml" > "$SPEC_ROOT/version.toml"
+    mv "$SPEC_ROOT/version.toml" "$WORKSPACE/struo.toml"
+    struo --quiet build Library >/dev/null
+  }
+
+  It 'diagnoses nonnumeric Java release keys with a repair'
+    When call invalid_java_release
+    The status should be failure
+    The stderr should include 'versioned_java_sources keys must be canonical Java release numbers of 9 or higher'
+    The stderr should include 'Use a decimal Java release such as 16'
+  End
+
+  resource_with_release_entries() {
+    setup_multi_release
+    mkdir -p "$WORKSPACE/src/main/resources/META-INF/versions/16"
+    touch "$WORKSPACE/src/main/resources/META-INF/versions/16/marker"
+    struo --quiet build Library >/dev/null
+  }
+
+  It 'reserves the multi-release archive layout for versioned_java_sources'
+    When call resource_with_release_entries
+    The status should be failure
+    The stderr should include 'resource_dirs must not contain META-INF/versions entries'
+  End
+
+  nested_resource() {
+    mkdir -p "$WORKSPACE/lib/.assets" "$WORKSPACE/.assets"
+    printf 'correct\n' > "$WORKSPACE/lib/.assets/marker.txt"
+    printf 'wrong\n' > "$WORKSPACE/.assets/marker.txt"
+    printf 'package test; public class Library {}\n' > "$WORKSPACE/lib/Library.java"
+    cat > "$WORKSPACE/lib/struo.toml" <<'EOF'
+[[target]]
+name = "Library"
+kind = "kotlin_jvm_library"
+srcs = ["Library.java"]
+[target.attrs]
+resource_dirs = [".assets"]
+EOF
+    struo --quiet build lib/Library >/dev/null || return
+    archive="$WORKSPACE/.struo/out/lib/Library/Library.jar"
+    unzip -p "$archive" marker.txt || return
+    printf 'edited\n' > "$WORKSPACE/lib/.assets/marker.txt"
+    struo --quiet build lib/Library >/dev/null || return
+    unzip -p "$archive" marker.txt || return
+    rm "$WORKSPACE/lib/.assets/marker.txt"
+    struo --quiet build lib/Library >/dev/null || return
+    entries=$(unzip -Z1 "$archive") || return
+    if printf '%s\n' "$entries" | grep -Fxq marker.txt; then return 1; fi
+    struo --format json query evidence lib/Library:build --limit 100 | jq -e '
+      map(select(.kind == "action_result" and (.outputs | keys == [".struo/out/lib/Library/classes"]))) |
+      (map(.cache) | sort == ["hit", "hit", "miss"]) and (map(.action_digest) | unique | length == 1)'
+  }
+
+  It 'packages a hidden resource directory relative to its package'
+    When call nested_resource
+    The status should be success
+    The line 1 of stdout should equal 'correct'
+    The line 2 of stdout should equal 'edited'
+    The line 3 of stdout should equal 'true'
+  End
+End

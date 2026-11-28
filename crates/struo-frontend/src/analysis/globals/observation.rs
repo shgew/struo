@@ -212,7 +212,10 @@ impl UnchangedWorkspace {
 /// quiet direction means a file added under a walked directory looks
 /// irrelevant, and whatever read that walk is reused when it should not be.
 pub(super) fn expansion_selects_subtrees(expansion: &str) -> bool {
-    matches!(expansion, "walk_files" | "walk_workspace_files")
+    matches!(
+        expansion,
+        "walk_files" | "walk_workspace_files" | "walk_symlinks"
+    )
 }
 
 /// Whether re-running one recorded expansion could produce a different answer,
@@ -568,8 +571,10 @@ mod tests {
     fn a_walk_covers_everything_beneath_its_root() {
         let changed = since(&["assets/images/logo.png"]);
 
-        assert!(changed.expansion_could_differ("walk_files", "", &patterns(&["assets"])));
-        assert!(!changed.expansion_could_differ("walk_files", "", &patterns(&["docs"])));
+        for expansion in ["walk_files", "walk_symlinks"] {
+            assert!(changed.expansion_could_differ(expansion, "", &patterns(&["assets"])));
+            assert!(!changed.expansion_could_differ(expansion, "", &patterns(&["docs"])));
+        }
     }
 
     /// Every kind of walk owns its subtree, not just the package-relative one.

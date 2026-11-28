@@ -91,10 +91,10 @@ also recognizes [JUnit](https://junit.org/junit5/) and Kotlin test annotations
 when those libraries are on the classpath. Results use the same test record as
 other ecosystems, so affected-test queries and MCP tools work unchanged.
 
-### Mix Java sources
+### Compile Java sources
 
-List `.java` files in `srcs` next to the Kotlin sources. Kotlin and Java can
-reference each other in either direction, and Java test classes in a
+List `.java` files in `srcs`, with or without Kotlin sources. Mixed targets let
+Kotlin and Java reference each other in either direction. Java test classes in a
 `kotlin_jvm_test` are discovered like Kotlin ones:
 
 ```toml
@@ -107,6 +107,27 @@ srcs = ["src/main/kotlin/**/*.kt", "src/main/java/**/*.java"]
 jvm_target = "1.8"
 javac_opts = ["-Xlint:none"]
 ```
+
+### Package resources and Java release variants
+
+Use `resource_dirs` to copy directory contents to the root of a library JAR.
+For a multi-release JAR, put base classes in `srcs` and map each newer Java
+release to its source patterns in `versioned_java_sources`. For example:
+
+```toml
+[target.attrs]
+jvm_target = "1.8"
+resource_dirs = ["src/main/resources"]
+versioned_java_sources = { "14" = ["src/main/java14/**/*.java"], "16" = ["src/main/java16/**/*.java"] }
+```
+
+The JDK must support every listed release. Each group compiles separately
+against the base classes. The `jar` tool places it under `META-INF/versions`
+and sets `Multi-Release: true` in the archive's manifest.
+Use `manifest` for a custom manifest and `versioned_java_sources` for
+versioned classes. Do not place either in `resource_dirs`. Resource
+directories must not contain symbolic links. Per-test coverage does not
+support first-party multi-release JARs.
 
 ### Compile multiplatform source sets
 
@@ -199,7 +220,7 @@ Apple target should consume Kotlin/Native code as a framework.
 
 - Generated source directories and Kotlin symbol processing are not supported.
   Keep those pipelines in a script target.
-- Resource packaging, annotation processing, incremental compilation,
+- Annotation processing, incremental compilation,
   interface archive generation, and test framework lifecycle integration are
   not part of the Kotlin JVM target kinds. Android local tests are available
   through [`android_local_test`](/reference/prelude/android_local_test).

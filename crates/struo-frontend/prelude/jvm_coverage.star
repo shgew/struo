@@ -84,6 +84,10 @@ _JVM_COVERAGE_ATTRS = [
     attr("jacoco_cli", "string", docs = "Package-relative matching JaCoCo command-line JAR, required for isolated coverage.", configurable = False),
 ]
 
+def _jvm_check_coverage_dependencies(ctx, deps, classfiles):
+    if ctx["capability"] in ["test", "test-discovery"] and any([jar in classfiles for jar in _collect_transitive(deps, "transitive_multi_release_jars", [])]):
+        _diagnostic_fail("jvm_coverage_multi_release_jar", "coverage_per_test", "coverage_per_test does not support first-party multi-release JARs", "Disable per-test coverage for this target")
+
 def _jvm_coverage_configuration(ctx, provider, argv, env, inputs, classfiles, runner):
     attr = ctx["attr"]
     sources = _file_globs(attr.get("coverage_sources") or [])

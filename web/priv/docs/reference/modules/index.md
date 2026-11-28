@@ -2160,8 +2160,9 @@ initializing ignored suites or invoking ignored methods. Public inherited test
 methods run on concrete suites, with overridden methods selected once. Existing
 non-public methods declared on the concrete suite remain discoverable.
 
-`kotlin_jvm_library`, `kotlin_jvm_binary`, and `kotlin_jvm_test` compile
-`.java` files in `srcs` jointly with Kotlin: `kotlinc` reads them for symbol
+`kotlin_jvm_library`, `kotlin_jvm_binary`, and `kotlin_jvm_test` also accept
+Java-only `srcs`, compiling them directly with `javac`. When a target mixes
+Java and Kotlin, `kotlinc` reads the `.java` files for symbol
 resolution, then a separate `javac` action compiles them against the Kotlin
 class tree, a tree copy merges both trees, and `write_archive` packages
 libraries as deterministic ZIP archives. Each step is a declared,
@@ -2173,11 +2174,20 @@ archives are snapshotted with `materialize_host_file`, so cache identity
 follows their contents.
 
 `kotlin_jvm_library.manifest` optionally supplies a package-relative JAR manifest.
-With it, compilation emits a declared classes tree and a separate JDK archive
-action fingerprints the manifest and resolved `jar` tool identity. The `jar`
-attribute overrides that tool. Without a manifest, compiler-produced archives
-are unchanged. Kotlin manifest packaging and Android JAR/AAR packaging and APK
-additions use fixed ZIP timestamps with JDK 17 or newer.
+`resource_dirs` packages the contents of package-relative directories at the
+JAR root. `versioned_java_sources` maps Java releases to source globs. Each
+group compiles against the base class tree with `javac --release` and lands
+under `META-INF/versions/<release>` in a multi-release JAR. Set the base
+release with `jvm_target` rather than a compiler-level override in `javac_opts`.
+Resource directories cannot contain symbolic links, a manifest, or entries
+under `META-INF/versions/`. `affected-tests` retains the declared resource
+roots and source globs so deletions still select consumers. Kotlin JVM
+per-test coverage does not support first-party multi-release JARs.
+These attributes use a declared classes tree and a separate archive action
+with fixed timestamps. The `jar` attribute overrides the JDK archive tool.
+Without these attributes, the existing archive path is unchanged. Kotlin JAR
+packaging and Android JAR/AAR packaging and APK additions use fixed ZIP
+timestamps with JDK 17 or newer.
 
 Android target kinds discover installed release SDK platforms with integer or
 major/minor versions, including API 37.0. Automatic selection compares these
@@ -2230,7 +2240,9 @@ The provider may also return `test_discovery_inputs`, a list of
 workspace-relative files whose contents can change discovered unit
 identifiers. Struo fingerprints those files before reusing a manifest. When the
 field is absent, Struo conservatively fingerprints the provider's complete
-`affected_inputs` list.
+`affected_inputs` list. Use `affected_input_patterns` for workspace-relative
+globs that select affected tests even after an input is deleted. Keep concrete
+files and directory roots in `affected_inputs` for portable fingerprints.
 
 For location-independent portable replay, a provider may also return
 `portable_test_configuration`, an object containing all resolved configuration

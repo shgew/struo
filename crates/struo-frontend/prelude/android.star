@@ -1039,7 +1039,9 @@ def _android_local_test_coverage_classfiles(ctx, attrs, tools, classes_dir, runt
     deps = ctx["deps"] + _android_dependency_role(ctx, "runtime_deps")
     own = [tools["android_jar"]] + ([tools["kotlin_stdlib"]] if "kotlin_stdlib" in tools else [])
     imported = _collect_transitive(deps, "transitive_imported_jars", own + _android_attr(attrs, "classpath", []) + _android_attr(attrs, "runtime_classpath", []))
-    return _unique([classes_dir] + [jar for jar in runtime_jars if jar not in imported])
+    classfiles = _unique([classes_dir] + [jar for jar in runtime_jars if jar not in imported])
+    _jvm_check_coverage_dependencies(ctx, deps, classfiles)
+    return classfiles
 
 def _android_local_test_env(attrs, tools, test_dir):
     return _android_test_env(attrs, tools, test_dir)
@@ -2001,6 +2003,7 @@ def _android_library_impl(ctx):
         "transitive_compile_jars": _unique(local_compile_jars + dep_jars),
         "transitive_runtime_jars": _android_library_runtime_jars(attrs, ctx["deps"], local_compile_jars),
         "transitive_imported_jars": _collect_transitive(ctx["deps"], "transitive_imported_jars", [tools["kotlin_stdlib"]] if len(kotlin_sources) > 0 else []),
+        "transitive_multi_release_jars": _collect_transitive(ctx["deps"], "transitive_multi_release_jars", []),
         "transitive_resource_apks": _unique([resource_apk] + dep_resource_apks),
         "compiled_resource_zips": compiled_zips,
         "transitive_compiled_resource_zips": _unique(compiled_zips + dep_compiled_zips),
