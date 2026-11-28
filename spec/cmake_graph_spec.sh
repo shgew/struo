@@ -572,6 +572,37 @@ PY
     The line 6 of stdout should equal 'each test ran from one shared build'
   End
 
+  discover_cmake_concurrently() {
+    cat > "$WORKSPACE/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.20)
+project(Concurrent NONE)
+file(APPEND "${CMAKE_SOURCE_DIR}/.struo/configured" "configured\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 2)
+enable_testing()
+add_test(NAME check COMMAND "${CMAKE_COMMAND}" -E true)
+CMAKE
+    struo --format json query targets > "$SPEC_ROOT/one.json" &
+    first=$!
+    wait_for_server_file "$WORKSPACE/.struo/configured" "$first" || return
+    struo --format json query targets > "$SPEC_ROOT/two.json" &
+    second=$!
+    first_status=0
+    second_status=0
+    wait "$first" || first_status=$?
+    wait "$second" || second_status=$?
+    [ "$first_status:$second_status" = '0:0' ] || return 1
+    cmp "$SPEC_ROOT/one.json" "$SPEC_ROOT/two.json" || return
+    grep -q ctest__check "$SPEC_ROOT/one.json" || return
+    cat "$WORKSPACE/.struo/configured"
+  }
+
+  It 'shares a cold CMake discovery tree between concurrent graph loads'
+    Skip if 'CMake native toolchain unavailable' cmake_tools_unavailable
+    When call discover_cmake_concurrently
+    The status should be success
+    The stdout should equal 'configured'
+  End
+
   standalone_assembler_builds() {
     printf 'cmake_minimum_required(VERSION 3.20)\nproject(Bare C ASM)\nadd_library(bare STATIC bare.s)\n' > "$WORKSPACE/CMakeLists.txt"
     printf '.globl bare\nbare:\n  ret\n' > "$WORKSPACE/bare.s"

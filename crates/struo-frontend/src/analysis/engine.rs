@@ -819,6 +819,7 @@ fn resolve_targets_in_starlark<T>(
                 build_dir,
                 host_cache.clone(),
             );
+            store.resolving_graph = true;
             store.execution.clone_from(&options.execution);
             let (store, result) = with_active_store(store, || -> Result<Option<JsonValue>> {
                 let ctx = build_resolver_ctx(&eval, target, files, configuration);

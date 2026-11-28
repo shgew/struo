@@ -1318,6 +1318,12 @@ def _cmake_list(value):
     return [item for item in str(value).split(";") if item]
 
 def _cmake_native_resolver(ctx):
+    package = ctx["label"]["package"]
+    key = "cmake-discovery/" + content_sha256(package)
+    build = workspace_root() + "/.struo/tmp/" + key
+    return host_with_lock(key, lambda: _cmake_native_resolve_locked(ctx, build))
+
+def _cmake_native_resolve_locked(ctx, build):
     attrs = ctx["attr"]
     label = ctx["label"]["id"]
     cmake = _resolve_host_executable(attrs.get("cmake") or "cmake")
@@ -1329,7 +1335,6 @@ def _cmake_native_resolver(ctx):
     configure_args = attrs.get("configure_args") or []
     package = ctx["label"]["package"]
     source = workspace_root() + ("/" + package if package else "")
-    build = workspace_root() + "/.struo/tmp/cmake-discovery/" + (package.replace("/", "__") if package else "_root")
     reply, objects = _cmake_native_reply(cmake, source, build, build_type, configure_args, program, package)
     codemodel = objects["codemodel-v2"]
     paths = codemodel.get("paths") or {}

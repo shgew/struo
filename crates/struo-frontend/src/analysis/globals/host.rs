@@ -24,6 +24,10 @@ use crate::analysis::store::{
 };
 use crate::analysis::values::{unpack_string_dict, unpack_string_list, value_to_json};
 
+thread_local! {
+    static LOCK_SCOPE: std::cell::RefCell<()> = const { std::cell::RefCell::new(()) };
+}
+
 fn observed_file_sha256(path: &str) -> anyhow::Result<String> {
     observe_host_path(Path::new(path))?;
     let digest = with_store(|store| {
@@ -125,6 +129,44 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         with_store(|store| -> Result<String> {
             let store = store.ok_or_else(|| anyhow!("workspace_root called outside analysis"))?;
             Ok(struo_core::command_path(&store.workspace_root))
+        })
+    }
+
+    /// Run a resolver callback exclusively with other resolvers using the same name
+    /// in this workspace.
+    fn host_with_lock<'v>(
+        name: &str,
+        callback: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> starlark::Result<Value<'v>> {
+        LOCK_SCOPE.with(|scope| {
+            let _scope = scope.try_borrow_mut().map_err(|_| {
+                starlark::Error::new_other(anyhow!("host_with_lock calls cannot be nested"))
+            })?;
+            let lock = (|| -> Result<std::fs::File> {
+                let root = with_store(|store| {
+                    store
+                        .filter(|store| store.resolving_graph)
+                        .map(|store| store.workspace_root.clone())
+                })
+                .context("host_with_lock is only available to graph resolvers")?;
+                let directory = root.join(".struo/locks/analysis");
+                std::fs::create_dir_all(&directory)?;
+                let path = directory.join(sha256_hex(name.as_bytes()));
+                let lock = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&path)
+                    .with_context(|| format!("opening analysis lock `{}`", path.display()))?;
+                lock.lock()
+                    .with_context(|| format!("acquiring analysis lock `{}`", path.display()))?;
+                Ok(lock)
+            })()
+            .map_err(starlark::Error::new_other)?;
+            let result = eval.eval_function(callback, &[], &[]);
+            drop(lock);
+            result
         })
     }
 

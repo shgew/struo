@@ -964,6 +964,10 @@ separate update workflow.
   the bound applies while capturing each stream and to the merged result,
   and is recorded with the observation so later validation re-runs the
   command under the same limit.
+- `host_with_lock(name, callback)` is available only to graph resolvers. It runs a zero-argument callback while holding
+  a workspace-local, cross-process lock. Use the same name for all readers
+  and writers of a shared discovery directory. Return values and failures
+  come from the callback. Calls cannot be nested, even with different names.
 - `host_cached_command(argv, inputs, env = {}, cwd = None, check = True)` persists successful
   discovery output across graph loads. `inputs` is the complete list of absolute
   input file paths; use a recorded walk or glob to track added and removed files.

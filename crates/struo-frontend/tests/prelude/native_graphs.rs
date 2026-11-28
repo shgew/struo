@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn host_lock_returns_callback_value_and_releases_on_failure() {
+    let workspace = TempDir::new().unwrap();
+    let store = AnalysisStore::new(workspace.path().to_path_buf(), "".into(), "".into());
+    assert!(with_active_store(store, || {
+        eval_prelude_source_to_repr("result = host_with_lock('discovery', lambda: 0)".into())
+    })
+    .1
+    .unwrap_err()
+    .contains("only available to graph resolvers"));
+    let eval = |source: &str| {
+        let mut store = AnalysisStore::new(workspace.path().to_path_buf(), "".into(), "".into());
+        store.resolving_graph = true;
+        with_active_store(store, || eval_prelude_source_to_repr(source.into())).1
+    };
+    assert!(
+        eval("result = host_with_lock('discovery', lambda: fail('native failure'))")
+            .unwrap_err()
+            .contains("native failure")
+    );
+    assert!(
+        eval("result = host_with_lock('first', lambda: host_with_lock('second', lambda: 0))")
+            .unwrap_err()
+            .contains("cannot be nested")
+    );
+    assert_eq!(
+        eval("result = repr(host_with_lock('discovery', lambda: [1, 2]))").unwrap(),
+        "[1, 2]"
+    );
+}
+
+#[test]
 fn bazel_test_query_selects_roots_without_removing_build_targets() {
     let source = format!(
         r#"{}
