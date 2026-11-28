@@ -33,6 +33,9 @@ local replacement, or a snapshot of the Go module cache. See the
 [`go_workspace` reference](/reference/prelude/go_workspace) for how targets are
 named, how changed files select tests, and the current limitations.
 
+Dependency discovery reads the module manifests, not unrelated release binaries
+or other generated files in the module directory.
+
 Declare targets by hand, as below, when a module needs settings that discovery
 does not infer, such as cross-compilation or exported C libraries.
 

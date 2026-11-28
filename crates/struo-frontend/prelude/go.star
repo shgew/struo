@@ -1789,7 +1789,7 @@ def _go_dependencies_impl(ctx):
 
 _GO_LIST_FILE_FIELDS = ["GoFiles", "CgoFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles", "SwigFiles", "SwigCXXFiles", "SysoFiles"]
 
-_GO_LIST_TEST_FIELDS = ["TestGoFiles", "XTestGoFiles", "EmbedFiles", "TestEmbedFiles", "XTestEmbedFiles", "TestImports", "XTestImports", "Imports"]
+_GO_LIST_TEST_FIELDS = ["TestGoFiles", "XTestGoFiles", "EmbedFiles", "TestEmbedFiles", "XTestEmbedFiles", "TestImports", "XTestImports", "Imports", "IgnoredOtherFiles"]
 
 _GO_LIST_CGO_FLAG_FIELDS = ["CgoCFLAGS", "CgoCPPFLAGS", "CgoCXXFLAGS", "CgoFFLAGS"]
 
@@ -2175,11 +2175,14 @@ def _go_workspace_resolver(ctx):
         "deps": [],
         "attrs": {
             "_go_resolved": True,
+            "resolver_inputs": manifests,
             "sum_files": ["go.sum"],
             "_affected_srcs": manifests + (["vendor/**"] if vendored else []),
             "srcs_exclude": [".git/**", ".struo/**"],
         },
     }
+    # go list can pick up new non-Go inputs, such as files matching an embed pattern.
+    glob(dependencies["srcs"], exclude = dependencies["attrs"]["srcs_exclude"])
     if vendored:
         dependencies["attrs"]["vendor_dir"] = "vendor"
     else:
@@ -2234,6 +2237,12 @@ def _go_workspace_resolver(ctx):
         name = names[entry["ImportPath"]]
         package_arg = "." if relative == "." else "./" + relative
         library_files = _go_native_files(entry, _GO_LIST_FILE_FIELDS)
+        # Go also evaluates build constraints in non-Go compiler inputs.
+        for path in library_files + (entry.get("IgnoredOtherFiles") or []):
+            if not path.endswith(".go") and not path.endswith(".syso"):
+                source = root + "/" + _go_native_join(relative, path)
+                if host_file_exists(source):
+                    host_file_sha256(source)
         common = {
             "package": package_arg,
             "importpath": entry["ImportPath"],
