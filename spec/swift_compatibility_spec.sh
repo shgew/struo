@@ -22,6 +22,77 @@ SH
     cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/swift-package-workspace-native-project/." "$WORKSPACE/"
   }
 
+  check_versioned_manifest_inputs() {
+    copy_native_package
+    rm "$WORKSPACE/struo.toml"
+    local dependency="$WORKSPACE/Local[fixture]"
+    mkdir -p "$dependency/Sources/Support" "$WORKSPACE/Fixtures"
+    sed -e 's/^    name: "StruoNativeSwiftPackage",/    name: "Versioned",/' \
+      -e '/^    targets: \[/i\
+    dependencies: [.package(path: "Local[fixture]")],
+' "$WORKSPACE/Package.swift" > "$WORKSPACE/Package@swift-6.swift"
+    cat > "$dependency/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "Local", targets: [.target(name: "Support")])
+SWIFT
+    cp "$dependency/Package.swift" "$dependency/Package@swift-6.swift"
+    printf 'public let support = 1\n' > "$dependency/Sources/Support/Support.swift"
+    printf 'not a package manifest\n' > "$WORKSPACE/Fixtures/Package@swift-6.swift"
+    printf 'not a Swift version\n' > "$WORKSPACE/Package@swift-[.swift"
+    struo --format json query affected-tests --changed-path Package@swift-6.swift \
+      > "$SPEC_ROOT/affected.json" || return
+    struo --format json query graph-fingerprint > "$SPEC_ROOT/fingerprint.json" || return
+    jq -e 'map({id, reasons}) == [{id: "SwiftPackage_Versioned_StruoNativeSwiftPackageTests", reasons: ["changed workspace manifest `Package@swift-6.swift` of `swift_package`"]}]' \
+      "$SPEC_ROOT/affected.json" >/dev/null || { cat "$SPEC_ROOT/affected.json"; return 1; }
+    jq -e '[.components[] | select(.category == "source" and (.label | contains("Package@swift-"))) | .label] | sort == ["Local[fixture]/Package@swift-6.swift", "Package@swift-6.swift"]' \
+      "$SPEC_ROOT/fingerprint.json" >/dev/null || return
+    struo --format json query affected-tests --changed-path 'Local[fixture]/Package@swift-6.swift' \
+      > "$SPEC_ROOT/affected-local.json" || return
+    jq -e 'map({id, reasons}) == [{id: "SwiftPackage_Versioned_StruoNativeSwiftPackageTests", reasons: ["changed workspace manifest `Local[fixture]/Package@swift-6.swift` of `swift_package`"]}]' \
+      "$SPEC_ROOT/affected-local.json" >/dev/null
+  }
+
+  check_conditionally_compiled_tests() {
+    mkdir -p "$WORKSPACE/Tests/EmptyTests" "$WORKSPACE/Tests/MixedTests"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "Conditional", targets: [
+    .testTarget(name: "EmptyTests"), .testTarget(name: "MixedTests"),
+])
+SWIFT
+    cat > "$WORKSPACE/Tests/EmptyTests/EmptyTests.swift" <<'SWIFT'
+import XCTest
+#if NOT_ENABLED
+final class EmptyTests: XCTestCase {
+    func testCompiledOut() { XCTFail("unreachable") }
+}
+#endif
+SWIFT
+    cat > "$WORKSPACE/Tests/MixedTests/MixedTests.swift" <<'SWIFT'
+import Testing
+import XCTest
+final class LegacyTests: XCTestCase {
+    func testLegacy() { XCTAssertTrue(true) }
+}
+@Test func modern() { #expect(2 + 3 == 5) }
+#if NOT_ENABLED
+@Test func compiledOutModern() { Issue.record("unreachable") }
+final class CompiledOutLegacyTests: XCTestCase {
+    func testCompiledOutLegacy() { XCTFail("unreachable") }
+}
+#endif
+SWIFT
+    status=0
+    struo --memory-limit 4GiB --cpu-limit 2 test --jobs 1 --quiet > "$SPEC_ROOT/test.out" 2>&1 || status=$?
+    if [ "$status" -ne 0 ]; then cat "$SPEC_ROOT/test.out"; return "$status"; fi
+    jq -e '.summary.total == 0 and .cases == []' \
+      "$WORKSPACE/.struo/out/SwiftPackage_Conditional_EmptyTests/test/test_results.json" >/dev/null || return
+    jq -e '.summary.total == 2 and .summary.passed == 2 and ([.cases[].name] | sort) == ["modern", "testLegacy"]' \
+      "$WORKSPACE/.struo/out/SwiftPackage_Conditional_MixedTests/test/test_results.json" >/dev/null
+  }
+
   test_manifest_build_settings() {
     mkdir -p "$WORKSPACE/Sources/Native/include" "$WORKSPACE/Sources/Probe"
     cat > "$WORKSPACE/Package.swift" <<'SWIFT'
@@ -336,6 +407,22 @@ SWIFT
     The stdout should include 'test batches'
     The path "$WORKSPACE/struo.toml" should not be exist
     The path "$WORKSPACE/.struo/out/SwiftPackage_StruoNativeSwiftPackage_StruoNativeSwiftPackageTests/test/test_results.json" should be file
+  End
+
+  It 'tracks versioned Swift package manifests in fingerprints and test selection'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+
+    When call check_versioned_manifest_inputs
+    The status should be success
+    The output should equal ''
+  End
+
+  It 'omits compiled-out cases from empty and mixed-framework Swift package tests'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+
+    When call check_conditionally_compiled_tests
+    The status should be success
+    The output should equal ''
   End
 
   It 'restores every declared artifact and invalidates only changed Swift actions'

@@ -505,6 +505,9 @@ Each target record accepts only `name`, `kind`, `deps`, `dependencies`, `srcs`,
 use the same syntax as a manifest, including `./name` for a target in the owner
 package. A bare root name that matches an emitted target is also package-local.
 When `roots` is omitted, every emitted target becomes an owner dependency.
+The target-set object can also return `owner_srcs`, literal package-relative paths
+to append to the owner after resolution. Use it for inputs discovered during
+resolution that should appear in graph fingerprints and changed-path ownership.
 Resolver-owned and synthetic attributes must be declared in their target kind
 schemas, including internal bookkeeping attributes. A resolver attribute
 cannot replace a value declared by the owner target. Expansion stops at

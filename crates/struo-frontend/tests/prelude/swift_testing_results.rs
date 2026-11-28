@@ -196,6 +196,51 @@ fn complete_xctest_results_override_conditional_source_declarations() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn mixed_native_inventory_requires_both_frameworks_and_preserves_suite_skips() {
+    let script = eval_prelude_string_function(
+        "_apple_test_report_script",
+        r#"(["Suite.swift"], "cases.jsonl", "tests/Bundle", "swift_testing")"#,
+    )
+    .unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("Suite.swift"),
+        "class Legacy: XCTestCase {\nfunc testLegacy() {}\n}\n@Test func directSkip() {}\nstruct DisabledSuite {\n@Test func notObserved() {}\n}\n",
+    )
+    .unwrap();
+    for (xctest_count, suite_count, skipped_suite, expected) in [
+        (1, "", "", 2),
+        (1, " in 1 suite", "", 2),
+        (0, " in 1 suite", "", 3),
+        (1, " in 1 suite", "↷ Suite DisabledSuite skipped.\n", 3),
+    ] {
+        std::fs::write(
+            dir.path().join("run.log"),
+            format!("Test Case '-[Bundle.Legacy testLegacy]' passed (0.010 seconds).\nTest Suite 'All tests' passed at now.\n Executed {xctest_count} tests, with 0 failures\n↷ Test directSkip() skipped: \"opted out\"\n{skipped_suite}✔ Test run with 1 test{suite_count} passed after 0.020 seconds.\n"),
+        )
+        .unwrap();
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "status=0\nlog=run.log\nnative_results=native.txt\nresults=results.json\n{script}"
+            ))
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let results: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("results.json")).unwrap())
+                .unwrap();
+        assert_eq!(results["summary"]["total"], expected, "{results}");
+        assert_eq!(results["summary"]["skipped"], 1, "{results}");
+        if expected == 3 {
+            assert_eq!(results["cases"][2]["status"], "unknown", "{results}");
+        }
+    }
+}
+
 /// Only the `XCTest` host runs `XCTest` cases, so a bundle that has any is left
 /// to it. A bundle without them is free to run through the testing library's own
 /// entry point, which reports every test and what became of it.

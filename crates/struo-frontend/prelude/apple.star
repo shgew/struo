@@ -1827,9 +1827,9 @@ function quoted(value, result, i, char, slash) {
     }
     return result "\\""
 }
-function observe(name, suite, status, duration, key, source_index) {
+function observe(name, suite, status, duration, framework, key, source_index) {
     key = suite "/" name
-    if (!observed_key[key]++) observed_count++
+    if (!observed_key[framework, key]++) observed_count[framework]++
     source_index = source_by_key[key]
     if (source_index) {
         observed_status[source_index] = status
@@ -1882,13 +1882,22 @@ FILENAME == source_file {
 }
 {
     line = $0
-    if (runner == "xctest" && (index(line, "Test Suite " sprintf("%c", 39) "All tests" sprintf("%c", 39) " ") || index(line, "Test Suite " sprintf("%c", 39) "Selected tests" sprintf("%c", 39) " ")) && line ~ / (passed|failed) at /) {
+    if ((index(line, "Test Suite " sprintf("%c", 39) "All tests" sprintf("%c", 39) " ") || index(line, "Test Suite " sprintf("%c", 39) "Selected tests" sprintf("%c", 39) " ")) && line ~ / (passed|failed) at /) {
         complete_suite = 1
         next
     }
-    if (complete_suite && $1 == "Executed" && ($3 == "tests," || $3 == "test,")) {
-        complete_count = $2 + 0
+    if (complete_suite) {
+        if ($1 == "Executed" && $2 ~ /^[0-9]+$/ && ($3 == "tests," || $3 == "test,")) {
+            xctest_summary = 1
+            xctest_count = $2 + 0
+        }
         complete_suite = 0
+    }
+    swift_summary_start = index(line, " Test run with ")
+    if (swift_summary_start && substr(line, swift_summary_start + 15) ~ /^[0-9]+ tests?( in [0-9]+ suites?)? (passed|failed) after /) {
+        swift_summary = 1
+        swift_count = substr(line, swift_summary_start + 15) + 0
+        next
     }
     suite_marker = index(line, " Suite ")
     test_marker = index(line, " Test ")
@@ -1900,6 +1909,8 @@ FILENAME == source_file {
         } else if (index(line, " passed after ") || index(line, " failed after ")) {
             sub(/ (passed|failed) after .*$/, "", suite)
             delete active_suite[suite]
+        } else if (suite ~ / skipped([.:]|$)/) {
+            swift_suite_skipped = 1
         }
         next
     }
@@ -1914,21 +1925,22 @@ FILENAME == source_file {
         name = parts[2]
         if (name == "") next
         status = index(line, " passed (") ? "passed" : (index(line, " failed (") ? "failed" : "skipped")
-        observe(name, suite, status, duration_millis(line))
+        observe(name, suite, status, duration_millis(line), "xctest")
         next
     }
     if (!test_marker) next
-    status = index(line, " passed after ") ? "passed" : (index(line, " failed after ") ? "failed" : "")
+    status = index(line, " passed after ") ? "passed" : (index(line, " failed after ") ? "failed" : (line ~ / skipped([.:]|$)/ ? "skipped" : ""))
     if (status == "") next
     name = substr(line, test_marker + 6)
     sub(/ (passed|failed) after .*$/, "", name)
+    if (status == "skipped") sub(/ skipped([.:].*|$)/, "", name)
     sub(/ with [0-9]+ test cases?$/, "", name)
     sub(/\\([^()]*\\)$/, "", name)
     if (name ~ /^run with /) next
     if (name == "") next
     if (name ~ /^".*"$/ && display_count[substr(name, 2, length(name) - 2)] == 1) {
         source_index = source_display[substr(name, 2, length(name) - 2)]
-        observe(field(source_record[source_index], "name"), field(source_record[source_index], "suite"), status, duration_millis(line))
+        observe(field(source_record[source_index], "name"), field(source_record[source_index], "suite"), status, duration_millis(line), "swift_testing")
         next
     }
     source_index = source_name[name]
@@ -1947,13 +1959,14 @@ FILENAME == source_file {
         }
         if (matching_suite != "") suite = matching_suite
     }
-    observe(name, suite, status, duration_millis(line))
+    observe(name, suite, status, duration_millis(line), "swift_testing")
 }
 END {
+    complete_inventory = xctest_summary && xctest_count == observed_count["xctest"] && (runner != "swift_testing" || swift_summary) && swift_count == observed_count["swift_testing"] && !swift_suite_skipped
     for (i = 1; i <= source_count; i++) {
         record = source_record[i]
         status = observed_status[i]
-        if (status == "" && complete_count > 0 && complete_count == observed_count) continue
+        if (status == "" && complete_inventory) continue
         if (status == "") status = "unknown"
         else {
             gsub(/\\"status\\":\\"unknown\\"/, "\\"status\\":\\"" status "\\"", record)

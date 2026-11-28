@@ -100,6 +100,8 @@ struct ResolvedTargetSet {
     targets: Vec<ResolvedTargetSpec>,
     roots: Option<Vec<String>>,
     #[serde(default)]
+    owner_srcs: Vec<String>,
+    #[serde(default)]
     attrs: BTreeMap<String, AttrValue>,
 }
 
@@ -225,11 +227,14 @@ where
                 }
             };
             let output = parse_resolver_output(&target.id(), raw)?;
-            let (specs, roots, attrs) = match output {
-                ResolverOutput::Targets(specs) => (specs, None, BTreeMap::new()),
-                ResolverOutput::Expanded(expanded) => {
-                    (expanded.targets, expanded.roots, expanded.attrs)
-                }
+            let (specs, roots, attrs, owner_srcs) = match output {
+                ResolverOutput::Targets(specs) => (specs, None, BTreeMap::new(), Vec::new()),
+                ResolverOutput::Expanded(expanded) => (
+                    expanded.targets,
+                    expanded.roots,
+                    expanded.attrs,
+                    expanded.owner_srcs,
+                ),
             };
             if specs.len() > MAX_EXPANDED_TARGETS - targets.len() {
                 return Err(resolution_error(
@@ -261,6 +266,12 @@ where
                     .map_err(|message| resolution_error(&target.id(), message))?;
                 if !targets[index].deps.contains(&dependency) {
                     targets[index].deps.push(dependency);
+                }
+            }
+            for source in owner_srcs {
+                let source = glob::Pattern::escape(&source);
+                if !targets[index].srcs.contains(&source) {
+                    targets[index].srcs.push(source);
                 }
             }
             merge_owner_attrs(

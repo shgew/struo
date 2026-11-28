@@ -64,10 +64,11 @@ completion records into normalized outcomes and durations. This includes Swift
 Testing cases that the host runs alongside XCTest cases. Struo also lists cases
 found in sources so a shard can address them; a case without a completion
 record stays unknown rather than being credited with a pass. When XCTest
-reports a completed `All tests` or `Selected tests` suite, passed or failed, and its total matches the
-observed case records, that native inventory supersedes source declarations,
-excluding platform-conditional cases that were not compiled. Missing or
-inconsistent completion summaries retain unknown cases and fail closed.
+reports a completed `All tests` or `Selected tests` suite, its total (including
+zero) supersedes source declarations if it matches the observed case records.
+For mixed bundles, each framework's total must match its own case records.
+This excludes conditional cases that did not compile. Missing or inconsistent
+summaries, or a skipped suite without per-case records, retain unknown cases.
 A bundle stays with the XCTest host when it holds XCTest cases, which only that host runs, and
 when it runs anywhere other than macOS.
 

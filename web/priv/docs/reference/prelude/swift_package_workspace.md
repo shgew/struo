@@ -41,7 +41,9 @@ as runtime tools, matching SwiftPM tests that locate example commands there.
 Struo discovers a workspace automatically from `Package.swift`. A repository
 without `struo.toml` can therefore query and build its first-party package
 targets directly. Discovery skips generated package-manager state such as
-`.build` and `.swiftpm`.
+`.build` and `.swiftpm`. Versioned manifests such as `Package@swift-6.2.swift`
+are included in the graph fingerprint and tracked as package manifests for
+affected-test selection.
 
 Local path dependencies within the workspace are expanded transitively and
 shared package identities are deduplicated. A graph containing only local

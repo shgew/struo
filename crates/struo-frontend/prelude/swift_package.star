@@ -62,7 +62,18 @@ def _swift_package_workspace_resolver(ctx):
     if attrs.get("coverage_per_test"):
         _apple_coverage_native_specs(graph["specs"])
     package_name = info.get("name") or ctx["label"]["name"]
-    return {"targets": graph["specs"], "roots": roots, "attrs": {"package_name": package_name, "_display_name": package_name, "_default_test_roots": test_roots}}
+    owner_srcs = []
+    for local in local_packages:
+        directory = _xcode_abs(local["path"]) or workspace_root()
+        for name in host_read_dir(directory):
+            if not name.startswith("Package@swift-") or not name.endswith(".swift"):
+                continue
+            version = name[len("Package@swift-"):-len(".swift")].split(".")
+            if len(version) <= 3 and all([part.isdigit() for part in version]):
+                path = _xcode_join(directory, name)
+                if host_file_exists(path):
+                    owner_srcs.append(_xcode_target_input_path(ctx, path))
+    return {"targets": graph["specs"], "roots": roots, "owner_srcs": owner_srcs, "attrs": {"package_name": package_name, "_display_name": package_name, "_default_test_roots": test_roots}}
 
 # The remote packages Swift Package Manager always pins for a root manifest:
 # those its targets use through a product without a trait condition. It may pin
