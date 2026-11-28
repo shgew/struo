@@ -264,6 +264,7 @@ mod tests {
             max_depth: 16,
             requires_tools: Vec::new(),
             owns_descendants: false,
+            owned_descendant_dirs: Vec::new(),
             workspace_markers: Vec::new(),
             enclosing_on_demand: false,
             claimed_by: Vec::new(),

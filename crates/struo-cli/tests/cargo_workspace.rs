@@ -83,6 +83,32 @@ fn success(output: &Output) {
 }
 
 #[test]
+fn cargo_discovery_ignores_native_projects_under_root_tests() {
+    for tool in ["cmake", "ctest", "ninja"] {
+        if !Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+        {
+            return;
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    write_files(root.path(), &[
+        ("Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", ""),
+        ("tests/fixtures/cmake/CMakeLists.txt", "\x1b[0m not a project"),
+        ("tests-extra/cmake/CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(Tool C)\nadd_library(native_tool STATIC tool.c)\n"),
+        ("tests-extra/cmake/tool.c", "int tool(void) { return 1; }"),
+    ]);
+    let output = struo(root.path(), "never", &["query", "targets"]);
+    success(&output);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("cargo_app"), "{stdout}");
+    assert!(stdout.contains("tests-extra/cmake/native_tool"), "{stdout}");
+}
+
+#[test]
 fn cargo_feature_resolution_is_independent_of_terminal_color() {
     let root = workspace();
     let mut features = Vec::new();

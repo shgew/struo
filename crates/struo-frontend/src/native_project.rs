@@ -47,6 +47,8 @@ pub(crate) struct NativeProjectSchema {
     pub(crate) max_depth: usize,
     pub(crate) requires_tools: Vec<String>,
     pub(crate) owns_descendants: bool,
+    #[serde(default)]
+    pub(crate) owned_descendant_dirs: Vec<String>,
     pub(crate) workspace_markers: Vec<String>,
     /// Lets a command run inside a nested project load the enclosing projects
     /// of the same kind on demand, for ecosystems whose nested projects build
@@ -268,6 +270,14 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
     }
     let max_depth = positive_usize(required_i32(dict, "max_depth")?, &name, "max_depth")?;
     let requires_tools = string_list(dict, "requires_tools")?;
+    let owned_descendant_dirs = if dict.get_str("owned_descendant_dirs").is_some() {
+        string_list(dict, "owned_descendant_dirs")?
+    } else {
+        Vec::new()
+    };
+    for dir in &owned_descendant_dirs {
+        validate_relative_literal(&name, "owned descendant directory", dir)?;
+    }
     let workspace_markers = string_list(dict, "workspace_markers")?;
     for marker in &workspace_markers {
         validate_relative_literal(&name, "workspace marker", marker)?;
@@ -333,6 +343,7 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         max_depth,
         requires_tools,
         owns_descendants: required_bool(dict, "owns_descendants")?,
+        owned_descendant_dirs,
         workspace_markers,
         enclosing_on_demand: required_bool(dict, "enclosing_on_demand")?,
         claimed_by: string_list(dict, "claimed_by")?,

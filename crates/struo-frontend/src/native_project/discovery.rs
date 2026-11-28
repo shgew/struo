@@ -74,23 +74,31 @@ fn detect_native_projects_with_limit(
     // Bazel and a Cargo workspace at its root) load both seeds.
     let owning_packages = matches
         .iter()
-        .filter(|matched| {
-            schemas
+        .filter_map(|matched| {
+            let schema = schemas
                 .iter()
-                .any(|schema| schema.name == matched.native_project && schema.owns_descendants)
+                .find(|schema| schema.name == matched.native_project)?;
+            (schema.owns_descendants || !schema.owned_descendant_dirs.is_empty())
+                .then(|| (matched.package.clone(), schema))
         })
-        .map(|matched| matched.package.clone())
         .collect::<Vec<_>>();
     matches.retain(|matched| {
-        !owning_packages.iter().any(|owner_pkg| {
+        !owning_packages.iter().any(|(owner_pkg, schema)| {
             if owner_pkg == &matched.package {
                 return false;
             }
-            owner_pkg.is_empty()
-                || matched
-                    .package
-                    .strip_prefix(owner_pkg.as_str())
-                    .is_some_and(|suffix| suffix.starts_with('/'))
+            let relative = if owner_pkg.is_empty() {
+                Path::new(&matched.package)
+            } else if let Ok(relative) = Path::new(&matched.package).strip_prefix(owner_pkg) {
+                relative
+            } else {
+                return false;
+            };
+            schema.owns_descendants
+                || schema
+                    .owned_descendant_dirs
+                    .iter()
+                    .any(|dir| relative.starts_with(dir))
         })
     });
     matches.sort_unstable_by(|left, right| {
@@ -394,6 +402,7 @@ mod tests {
             max_depth: 16,
             requires_tools: Vec::new(),
             owns_descendants: false,
+            owned_descendant_dirs: Vec::new(),
             workspace_markers: Vec::new(),
             enclosing_on_demand: false,
             claimed_by: Vec::new(),

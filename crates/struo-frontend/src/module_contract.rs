@@ -203,8 +203,12 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
         ],
         native_project_contract: vec![
             entry(
-                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], claimed_by = [])",
+                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [])",
                 "Declare how Struo recognizes native project roots and maps each match to one ordinary seed target.",
+            ),
+            entry(
+                "owned_descendant_dirs",
+                "Package-relative directories owned by a native project match. Other native project roots in those directories do not produce independent seeds. Files remain available as inputs. Defaults to an empty list.",
             ),
             entry(
                 "markers",

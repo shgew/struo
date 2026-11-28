@@ -69,6 +69,11 @@ binaries, procedural macros, unit and integration tests, build-script edges,
 and locked external packages. Cargo stays authoritative for workspace
 membership, default members, features, and resolved versions.
 
+Struo does not auto-discover independent projects under the top-level `tests/`
+directory of a discovered Cargo root, including a virtual workspace root.
+This does not cover `tests/` under workspace members. If a project in a root
+test fixture needs its own build, declare its targets in `struo.toml`.
+
 The identifiers printed by `struo query targets` are the source of truth. They
 carry the package and the Cargo target role: for a package named `hello` with a
 binary also named `hello`, discovery normally derives `cargo_hello_bin_hello`

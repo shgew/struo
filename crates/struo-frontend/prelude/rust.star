@@ -4973,6 +4973,7 @@ cargo = native_project(
     manifests = ["Cargo.toml", "Cargo.lock", "**/Cargo.toml", ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"],
     on_match = "stop",
     requires_tools = ["cargo", "rustc"],
+    owned_descendant_dirs = ["tests"],
 )
 
 cargo_dependencies = target_kind(

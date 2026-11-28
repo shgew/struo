@@ -347,6 +347,11 @@ native = native_project(
   other native project seeds beside or below it. Use this for a native
   workspace whose checked tree intentionally contains another package format,
   examples, or third-party projects that belong to the outer build.
+- `owned_descendant_dirs` lists package-relative directories owned by a native
+  project match. Other native project roots in those directories do not
+  produce independent seeds. Matches at the same project root are unchanged,
+  files remain available as inputs, and authored Struo targets still load.
+  The default is `[]`.
 - `enclosing_on_demand = true` lets a command run inside a nested project of
   this family reach the enclosing projects of the same family. The command
   still loads and selects only the nested project, and an enclosing or sibling
