@@ -65,6 +65,32 @@ EOF_RECIPE
     The line 3 of stdout should equal '["web_image","completed",["Dockerfile.web"],[]]'
     The line 4 of stdout should equal '["api_image","completed",["api.Dockerfile"],[3]]'
   End
+
+  lint_context_with_negation() {
+    mkdir -p "$WORKSPACE/dist/linux/amd64" "$WORKSPACE/site" "$WORKSPACE/site "
+    printf 'binary\n' > "$WORKSPACE/dist/linux/amd64/traefik"
+    printf 'site\n' > "$WORKSPACE/site/index.html"
+    printf 'site with a trailing space\n' > "$WORKSPACE/site /index.html"
+    printf 'dist/\n!dist/**/traefik\nsite/\nsite /\nC:/not-context\n' > "$WORKSPACE/.dockerignore"
+    printf '# syntax=docker/dockerfile:1\nFROM scratch\nCOPY ./dist/linux/amd64/traefik /\nCOPY site/index.html /\nCOPY ["site /index.html", "/index.html"]\n' > "$WORKSPACE/Dockerfile"
+    struo --format json lint image |
+      jq -c '[.findings[] | select(.rule_id == "missing_copy_source") | .location.line]' || return
+    for exception in '!**/index.html' './!site/index.html' '!site /' '!^site/**/index.html'; do
+      printf 'dist/\n!dist/**/traefik\nsite/\n%s\n' "$exception" > "$WORKSPACE/.dockerignore"
+      struo --format json lint image |
+        jq -c '[.findings[] | select(.rule_id == "missing_copy_source") | .location.line]' || return
+    done
+  }
+
+  It 'keeps a generated binary re-included without staging unrelated ignored directories'
+    When call lint_context_with_negation
+    The status should be success
+    The line 1 of stdout should equal '[4]'
+    The line 2 of stdout should equal '[]'
+    The line 3 of stdout should equal '[]'
+    The line 4 of stdout should equal '[]'
+    The line 5 of stdout should equal '[]'
+  End
 End
 
 Describe 'Dockerfile default builder'

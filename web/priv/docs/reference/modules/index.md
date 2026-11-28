@@ -1861,11 +1861,12 @@ and the effective [Docker ignore file](https://docs.docker.com/build/building/co
 automatically. Dockerfile-specific ignore files take precedence over the
 context's ignore file, matching Docker behavior.
 
-Inference recognizes simple literal ignore paths plus `**/<name>` exclusions
-and prunes their trees before walking the context. Wildcards, exceptions, and
-other complex ignore rules remain declared as inputs, then BuildKit applies
-their complete semantics during the build. This conservative direction can
-cause extra rebuilds, but it cannot hide a file that the Dockerfile may read.
+Inference prunes simple literal ignore paths before walking the context. An
+exception with a literal first path component prevents pruning under that
+component, not elsewhere. An exception without a known first path component
+disables pruning. `**/<name>` exclusions are pruned only when there are no
+exceptions. BuildKit applies the remaining rules during the build, so complex
+rules can still cause extra rebuilds in Struo.
 Workspace runtime directories named `.struo` are always excluded so outputs
 never become their own inputs.
 

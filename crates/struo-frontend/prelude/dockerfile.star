@@ -39,17 +39,28 @@ def _dockerfile_existing_ignore(ctx, dockerfile, context):
 
 def _dockerfile_literal_excludes(source):
     lines = []
-    has_negation = False
+    exception_roots = []
+    literal = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
     for raw in source.split("\n"):
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if not line or raw.startswith("#"):
             continue
         if line.startswith("!"):
-            has_negation = True
+            exception = line[1:].strip()
+            parts = [part for part in exception.split("/") if part and part != "."]
+            if (
+                not parts or
+                ".." in parts or
+                any([c not in literal for c in parts[0].elems()]) or
+                any([c not in literal + "/*?[]" for c in exception.elems()])
+            ):
+                return {"paths": [], "names": []}
+            exception_roots.append(parts[0].lower())
             continue
+        # Moby can turn an ordinary-looking rule such as ./!name into an exception.
+        if "!" in line:
+            return {"paths": [], "names": []}
         lines.append(line)
-    if has_negation:
-        return {"paths": [], "names": []}
     paths = []
     names = []
     for line in lines:
@@ -66,25 +77,19 @@ def _dockerfile_literal_excludes(source):
             normalized.endswith("/..") or
             "/../" in normalized or
             "//" in normalized or
-            "\\" in normalized or
-            "*" in normalized or
-            "?" in normalized or
-            "[" in normalized or
-            "]" in normalized
+            any([c not in literal + "/" for c in normalized.elems()])
         ):
             if (
                 basename and
-                "/" not in basename and
-                "\\" not in basename and
-                "*" not in basename and
-                "?" not in basename and
-                "[" not in basename and
-                "]" not in basename and
+                not exception_roots and
+                all([c in literal for c in basename.elems()]) and
                 basename not in [".", ".."]
             ):
                 names.append(basename)
             continue
-        paths.append(normalized)
+        parts = [part for part in normalized.split("/") if part != "."]
+        if parts and parts[0].lower() not in exception_roots:
+            paths.append(normalized)
     return {
         "paths": _unique(paths),
         "names": _unique(names),
