@@ -1055,6 +1055,11 @@ separate update workflow.
   a workspace-relative directory without following symbolic links. Use it
   when a resolver must inspect a path shared by targets in different packages
   or explicitly snapshot a symbolic link whose destination is host managed.
+
+Struo reserves names beginning with `.struo-scratch-` for disposable runtime
+state. Globs and directory walks omit these entries and their descendants.
+A walk rooted inside one of these directories returns an empty list.
+
 - `declare_output(name)` reserves an output under the target build
   directory.
 - `execution_path(path)` returns a stable command value for a

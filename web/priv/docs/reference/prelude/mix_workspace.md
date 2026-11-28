@@ -37,6 +37,9 @@ Native test targets use Mix's configured test paths and aliases. They run on
 every invocation and inherit the host runtime environment so database setup
 and host tools behave like an ordinary `mix test`. Application and dependency
 compilers run through Struo's build actions, not again inside the test alias.
+The default runner uses a disposable build root at the same depth as Mix's
+`_build`, so paths relative to the compiled application can reach project
+fixtures without modifying the developer's `_build`.
 The resolver reports these targets through `_default_test_roots`, so targetless
 test selection includes them even when development and test applications have
 no shared dependency targets.

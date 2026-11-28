@@ -1305,7 +1305,7 @@ Mix.Project.in_project(:struo_test_runner, ".", [compilers: []], fn _project ->
 end)
 """
 
-def _elixir_test_runner_source(setup_tasks, setup_runner, staged_workspace = ""):
+def _elixir_test_runner_source(setup_tasks, setup_runner, staged_workspace = "", native_depth = False):
     validation = ""
     if staged_workspace:
         validation = """
@@ -1319,7 +1319,27 @@ check = fn check, path ->
 end
 check.(check, """ + _json_string(staged_workspace) + """)
 """
-    return validation + """
+    build_layout = "build_layout = fn run -> run.([]) end\n"
+    if native_depth:
+        build_layout = """
+build_layout = fn run ->
+  # Preserve Mix's directory depth without putting the developer's build at risk.
+  root = Path.expand(".struo-scratch-" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false))
+  File.mkdir!(root)
+  try do
+    build = Path.join(root, "test")
+    File.cp_r!(System.fetch_env!("MIX_BUILD_PATH"), build)
+    run.([
+      {"MIX_BUILD_ROOT", root},
+      {"MIX_BUILD_PATH", build},
+      {"ERL_LIBS", Path.join(build, "lib")}
+    ])
+  after
+    File.rm_rf!(root)
+  end
+end
+"""
+    return validation + build_layout + """
 [runner, args_file, results, log, native_results, target, runner_type, log_artifact, native_artifact] = System.argv()
 args = args_file |> File.read!() |> :json.decode()
 setup_tasks = """ + _elixir_command_plan(setup_tasks) + """
@@ -1330,15 +1350,17 @@ summary_file = Path.expand(results <> ".counts")
 File.rm(summary_file)
 System.put_env("STRUO_EXUNIT_SUMMARY", summary_file)
 
-run = fn executable, command_args ->
-  {_, status} = System.cmd(executable, command_args, into: File.stream!(log, [:append]), stderr_to_stdout: true)
-  status
-end
-setup_status = Enum.reduce_while(setup_tasks, 0, fn [task | task_args], _ ->
-  status = run.(setup_runner, [task | task_args])
-  if status == 0, do: {:cont, 0}, else: {:halt, status}
+status = build_layout.(fn env ->
+  run = fn executable, command_args ->
+    {_, status} = System.cmd(executable, command_args, env: env, into: File.stream!(log, [:append]), stderr_to_stdout: true)
+    status
+  end
+  setup_status = Enum.reduce_while(setup_tasks, 0, fn [task | task_args], _ ->
+    status = run.(setup_runner, [task | task_args])
+    if status == 0, do: {:cont, 0}, else: {:halt, status}
+  end)
+  if setup_status == 0, do: run.(runner, args), else: setup_status
 end)
-status = if setup_status == 0, do: run.(runner, args), else: setup_status
 File.cp!(log, native_results)
 
 parse = fn output, previous ->
@@ -1736,6 +1758,7 @@ def _elixir_test_impl(ctx):
     cwd = _elixir_test_cwd(ctx)
     action_cwd = cwd if staged_workspace else None
     build_root = cwd + "/_build" if staged_workspace else ctx["scratch_dir"] + "/test_build"
+    native_depth = not staged_workspace and _elixir_attr(ctx, "_mix_test_defaults", False)
     home_dir = ctx["scratch_dir"] + "/test_home"
     runner_dir = ctx["scratch_dir"] + "/test_runner"
     runner_script = runner_dir + "/runner.exs"
@@ -1744,7 +1767,7 @@ def _elixir_test_impl(ctx):
     setup_tasks = _elixir_attr(ctx, "setup_tasks", [])
     if setup_tasks and not mix_config:
         fail(ctx["label"]["id"] + ": setup_tasks requires Mix mode through an elixir_app provider with mix_config")
-    write_path(runner_script, _elixir_test_runner_source(setup_tasks, toolchain["mix"] if mix_config else runner, _elixir_abs_workspace_path(ctx["scratch_dir"] + "/test_workspace") if staged_workspace else ""))
+    write_path(runner_script, _elixir_test_runner_source(setup_tasks, toolchain["mix"] if mix_config else runner, _elixir_abs_workspace_path(ctx["scratch_dir"] + "/test_workspace") if staged_workspace else "", native_depth = native_depth))
     write_path(args_file, _json_encode(args))
     project_inputs = []
     if mix_config:

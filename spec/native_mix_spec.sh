@@ -373,6 +373,42 @@ PY
     The status should be success
   End
 
+  exercise_native_build_layout() {
+    mkdir -p "$WORKSPACE/app/lib" "$WORKSPACE/app/test/fixtures" "$WORKSPACE/app/_build"
+    cat > "$WORKSPACE/app/mix.exs" <<'EX'
+defmodule App.MixProject do
+  use Mix.Project
+  def project, do: [app: :app, version: "0.1.0"]
+end
+EX
+    printf 'defmodule App do\nend\n' > "$WORKSPACE/app/lib/app.ex"
+    printf 'ExUnit.start()\n' > "$WORKSPACE/app/test/test_helper.exs"
+    printf 'expected fixture' > "$WORKSPACE/app/test/fixtures/data.txt"
+    printf 'native build state' > "$WORKSPACE/app/_build/sentinel"
+    cat > "$WORKSPACE/app/test/app_test.exs" <<'EX'
+defmodule AppTest do
+  use ExUnit.Case
+
+  test "reads a fixture relative to the compiled application" do
+    fixture = Application.app_dir(:app, "../../../../test/fixtures/data.txt")
+    assert File.read!(fixture) == "expected fixture"
+    assert File.read!("_build/sentinel") == "native build state"
+  end
+end
+EX
+    native_struo test > "$SPEC_ROOT/test.json" 2> "$SPEC_ROOT/test.err" || {
+      cat "$SPEC_ROOT/test.err" "$WORKSPACE/app/.struo/out/mix_tests/test/elixir-test.log"
+      return 1
+    }
+    [ -z "$(find "$WORKSPACE/app" -maxdepth 1 -name '.struo-scratch-*' -print)" ]
+  }
+
+  It 'keeps the Mix app directory at native depth without touching _build'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    When call exercise_native_build_layout
+    The status should be success
+  End
+
   It 'keeps sources Mix generates from dependency grammars out of the cache key'
     Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
     prepare_native_workspace

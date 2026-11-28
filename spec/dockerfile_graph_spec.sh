@@ -55,6 +55,39 @@ Describe 'Dockerfile native project'
     The stdout should equal '["both/image","docker/builder-go_image","docker/dev_image","docker/image","named/dev_image","named/dockerfile_image"]'
   End
 
+  lint_disposable_context() {
+    mkdir -p "$WORKSPACE/.struo-scratch-abandoned"
+    printf 'not a context input\n' > "$WORKSPACE/.struo-scratch-abandoned/output"
+    printf 'FROM scratch\nCOPY .struo-scratch-abandoned/output /output\n' > "$WORKSPACE/Dockerfile"
+    struo --format json lint image | jq -c '[.findings[].rule_id]'
+  }
+
+  It 'keeps disposable runtime output out of the discovered build context'
+    When call lint_disposable_context
+    The status should be success
+    The stdout should include '"missing_copy_source"'
+  End
+
+  lint_explicit_disposable_context() {
+    mkdir -p "$WORKSPACE/.struo-scratch-abandoned/nested"
+    printf 'not a context input\n' > "$WORKSPACE/.struo-scratch-abandoned/nested/output"
+    printf 'FROM scratch\nCOPY output /output\n' > "$WORKSPACE/Dockerfile"
+    cat > "$WORKSPACE/struo.toml" <<'EOF'
+[[target]]
+name = "image"
+kind = "dockerfile_image"
+[target.attrs]
+context = ".struo-scratch-abandoned/nested"
+EOF
+    struo --format json lint image | jq -c '[.findings[].rule_id]'
+  }
+
+  It 'excludes disposable runtime output from explicitly rooted walks'
+    When call lint_explicit_disposable_context
+    The status should be success
+    The stdout should include '"missing_copy_source"'
+  End
+
   discover_named_dockerfiles() {
     mkdir -p "$WORKSPACE/apps/web" "$WORKSPACE/apps/api"
     printf 'web\n' > "$WORKSPACE/apps/web/index.txt"
