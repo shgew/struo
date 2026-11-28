@@ -55,6 +55,30 @@ def _javascript_stage_project(ctx, dependency, files):
         )
     return stage
 
+def _javascript_build_runner_source():
+    return """const { spawnSync } = require('node:child_process');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const dir = mkdtempSync(join(tmpdir(), 'struo-js-'));
+let result;
+try {
+  result = spawnSync(process.argv[2], process.argv.slice(3), {
+    stdio: 'inherit',
+    env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir },
+  });
+} finally {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (error) {
+    console.warn(`Could not remove Struo temporary directory ${dir}: ${error.message}`);
+  }
+}
+if (result.error) throw result.error;
+if (result.signal) process.kill(process.pid, result.signal);
+process.exitCode = result.status ?? 1;
+"""
+
 def _javascript_build_impl(ctx):
     dependencies = [dep for dep in ctx["deps"] if dep.get("javascript_dependency_set")]
     if len(dependencies) != 1:
@@ -111,11 +135,18 @@ def _javascript_build_impl(ctx):
         # package.json script of the same name takes precedence.
         argv.extend(["run", command])
     argv.extend(args)
+    inputs = [stage]
+    # On Windows the executor cancels only the leader, so keep it as the package manager.
+    if host_os() != "windows" and not any([name in env for name in ["TMPDIR", "TEMP", "TMP"]]):
+        runner = ctx["scratch_dir"] + "/run-javascript-build.cjs"
+        write_path(runner, _javascript_build_runner_source())
+        inputs.append(runner)
+        argv = [node, execution_path(runner)] + argv
     run_action(
         display_name = "Build JavaScript package · " + ctx["label"]["name"],
         source_files = _action_source_files(files),
         argv = argv,
-        inputs = [stage],
+        inputs = inputs,
         outputs = products,
         clean_paths = products,
         create_dirs = [home],

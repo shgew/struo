@@ -56,7 +56,11 @@ Each build copies the complete installation into a private workspace, then
 overlays `srcs` relative to the installation's original source root. Declare
 all source files and configuration read by the script. Nested installations
 and relative workspace links remain intact, and builds cannot mutate the
-shared installation.
+shared installation. On Unix, each execution gets a fresh temporary directory,
+so tools such as Metro do not share a cache with other package builds. Struo
+leaves an explicit `TMPDIR`, `TEMP`, or `TMP` override alone. Windows keeps its
+existing temporary-directory behavior. Forced termination or a cleanup error
+can leave temporary files for the host to clean up.
 
 Sources, dependencies, arguments, environment, Node.js version, and the package
 manager identity participate in the action cache key. Only declared products
