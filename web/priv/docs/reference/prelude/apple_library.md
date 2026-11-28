@@ -19,6 +19,9 @@ Linux builds use Swift and xtool's Darwin SDK without `xcrun`. See
 [Build iOS Applications on Linux](/guide/graph/apple/linux) for installation,
 architecture defaults, and resource and compiler-plugin limitations.
 
+Apple libraries carry their Swift Testing and XCTest requirements to dependent
+libraries so the Swift compiler can load the imported modules.
+
 ## Attributes
 
 `explicit_modules` is a boolean, defaulting to `false`, that enables
@@ -152,6 +155,8 @@ while the changed archive still participates in later link actions.
 | --- | --- | --- |
 | `label_id` | string | Canonical target id |
 | `swiftmodule_dir` | string | Directory holding the `.swiftmodule`, added to `-I` by consumers |
+| `swift_testing` | bool | This library or a dependency requires Swift Testing |
+| `xctest_support` | bool | This library or a dependency requires XCTest |
 | `archive` | string | Final static archive path |
 | `objc_header` | string | Generated `-Swift.h` ObjC interop header |
 | `modulemap` | string | Path to the emitted `module.modulemap`, or empty |

@@ -1827,11 +1827,32 @@ function quoted(value, result, i, char, slash) {
     }
     return result "\\""
 }
-function observe(name, suite, status, duration, framework, key, source_index) {
+function severity(status) {
+    return status == "failed" ? 3 : (status == "passed" ? 2 : (status == "skipped" ? 1 : 0))
+}
+function observe(name, suite, status, duration, framework, native_name, declaration, key, source_index, omit_file) {
     key = suite "/" name
-    if (!observed_key[framework, key]++) observed_count[framework]++
+    if (!observed_key[framework, key, native_name]++) observed_count[framework]++
     source_index = source_by_key[key]
     if (source_index) {
+        if (!observed_status[source_index]) observed_name[source_index] = native_name
+        else if (observed_name[source_index] != native_name) ambiguous_name[source_index] = 1
+        if (declaration != "") {
+            omit_file = display_multiple_files[native_name]
+        } else if (framework == "swift_testing") {
+            if (untitled_record[source_index] != "") {
+                declaration = untitled_record[source_index]
+                omit_file = untitled_multiple_files[source_index]
+            } else {
+                ambiguous_name[source_index] = 1
+                omit_file = multiple_files[source_index]
+            }
+        } else omit_file = multiple_files[source_index]
+        if (declaration == "") declaration = source_record[source_index]
+        if (omit_file) sub(/,\\"file\\":\\"[^\\"]*\\"/, "", declaration)
+        if (severity(status) < severity(observed_status[source_index])) return
+        if (status == observed_status[source_index] && (duration + 0 < observed_duration[source_index] + 0 || (duration + 0 == observed_duration[source_index] + 0 && declaration >= observed_record[source_index]))) return
+        observed_record[source_index] = declaration
         observed_status[source_index] = status
         observed_duration[source_index] = duration
         return
@@ -1841,8 +1862,10 @@ function observe(name, suite, status, duration, framework, key, source_index) {
         extra_name[extra_count] = name
         extra_suite[extra_count] = suite
     }
-    extra_status[extra_by_key[key]] = status
-    extra_duration[extra_by_key[key]] = duration
+    if (severity(status) > severity(extra_status[extra_by_key[key]]) || (status == extra_status[extra_by_key[key]] && duration + 0 > extra_duration[extra_by_key[key]] + 0)) {
+        extra_status[extra_by_key[key]] = status
+        extra_duration[extra_by_key[key]] = duration
+    }
 }
 function duration_millis(record, duration) {
     duration = record
@@ -1869,14 +1892,26 @@ FILENAME == source_file {
     name = field(record, "name")
     suite = field(record, "suite")
     if (id == "" || name == "") next
-    source_record[++source_count] = record
-    source_by_key[suite "/" name] = source_count
-    source_name[name] = source_count
-    name_count[name]++
+    source_index = source_by_key[suite "/" name]
+    if (!source_index) {
+        source_index = ++source_count
+        source_record[source_index] = record
+        source_by_key[suite "/" name] = source_index
+        source_name[name] = source_index
+        name_count[name]++
+    }
     display = field(record, "display_name")
-    if (display != "") {
-        source_display[display] = source_count
+    file = field(record, "file")
+    if (file != field(source_record[source_index], "file")) multiple_files[source_index] = 1
+    if (display == "") {
+        if (untitled_record[source_index] == "") untitled_record[source_index] = record
+        else if (file != field(untitled_record[source_index], "file")) untitled_multiple_files[source_index] = 1
+    } else if (!(display SUBSEP source_index in display_seen)) {
+        display_seen[display, source_index] = 1
+        display_record[display] = record
         display_count[display]++
+    } else if (display_count[display] == 1 && file != field(display_record[display], "file")) {
+        display_multiple_files["\\"" display "\\""] = 1
     }
     next
 }
@@ -1935,12 +1970,13 @@ FILENAME == source_file {
     sub(/ (passed|failed) after .*$/, "", name)
     if (status == "skipped") sub(/ skipped([.:].*|$)/, "", name)
     sub(/ with [0-9]+ test cases?$/, "", name)
+    native_name = name
     sub(/\\([^()]*\\)$/, "", name)
     if (name ~ /^run with /) next
     if (name == "") next
     if (name ~ /^".*"$/ && display_count[substr(name, 2, length(name) - 2)] == 1) {
-        source_index = source_display[substr(name, 2, length(name) - 2)]
-        observe(field(source_record[source_index], "name"), field(source_record[source_index], "suite"), status, duration_millis(line), "swift_testing")
+        declaration = display_record[substr(name, 2, length(name) - 2)]
+        observe(field(declaration, "name"), field(declaration, "suite"), status, duration_millis(line), "swift_testing", native_name, declaration)
         next
     }
     source_index = source_name[name]
@@ -1959,7 +1995,7 @@ FILENAME == source_file {
         }
         if (matching_suite != "") suite = matching_suite
     }
-    observe(name, suite, status, duration_millis(line), "swift_testing")
+    observe(name, suite, status, duration_millis(line), "swift_testing", native_name)
 }
 END {
     complete_inventory = xctest_summary && xctest_count == observed_count["xctest"] && (runner != "swift_testing" || swift_summary) && swift_count == observed_count["swift_testing"] && !swift_suite_skipped
@@ -1969,6 +2005,8 @@ END {
         if (status == "" && complete_inventory) continue
         if (status == "") status = "unknown"
         else {
+            record = observed_record[i]
+            if (ambiguous_name[i]) sub(/,\\"display_name\\":\\"[^\\"]*\\"/, "", record)
             gsub(/\\"status\\":\\"unknown\\"/, "\\"status\\":\\"" status "\\"", record)
             sub(/\\"attempts\\":\\[\\{/, "\\"attempts\\":[{\\"duration_ms\\":" observed_duration[i] ",", record)
         }
@@ -2080,8 +2118,10 @@ def _apple_library_impl(ctx):
     swift_defines = _unique(defines + (attrs.get("swift_defines") or []))
     clang_defines = _unique(defines + (attrs.get("clang_defines") or []))
     enable_testing = attrs.get("enable_testing") or False
-    swift_testing = attrs.get("swift_testing") or False
-    xctest_support = attrs.get("xctest_support") or False
+    deps = _apple_native_deps(ctx)
+    _validate_apple_native_deps(deps, ctx["label"]["id"])
+    swift_testing = attrs.get("swift_testing") or any([dep.get("swift_testing") for dep in deps])
+    xctest_support = attrs.get("xctest_support") or any([dep.get("xctest_support") for dep in deps])
     library_evolution = attrs.get("library_evolution") or False
     emit_dsym = attrs.get("emit_dsym") or False
     alwayslink = attrs.get("alwayslink") or False
@@ -2135,8 +2175,6 @@ def _apple_library_impl(ctx):
         testing_library_dir = _swift_testing_library_dir(swiftc["swiftc_path"], swiftc["sdk_name"])
     archive = declare_output(module_name + ".a")
 
-    deps = _apple_native_deps(ctx)
-    _validate_apple_native_deps(deps, ctx["label"]["id"])
     # Split deps into compile-visible (exported) and link-only.
     # exported_deps entries come straight from `[target.attrs]` and may
     # be `./Sibling`, `../web/Common`, or already root-relative; we
@@ -2984,6 +3022,8 @@ def _apple_library_impl(ctx):
         "label_id": ctx["label"]["id"],
         "swiftmodule_dir": ctx["build_dir"] if len(swift_srcs) > 0 else "",
         "module_name": module_name,
+        "swift_testing": swift_testing,
+        "xctest_support": xctest_support,
         "archive": archive,
         "objc_header": swift_objc_header,
         "alwayslink": alwayslink,
@@ -6539,7 +6579,6 @@ def _apple_test_bundle_impl(ctx):
     xctest_framework_dir = platform_path + "/Developer/Library/Frameworks"
     xctest_usr_lib_dir = platform_path + "/Developer/usr/lib"
     testing_macros_plugin = _swift_testing_macros_plugin(swiftc["swiftc_path"])
-    testing_library_dir = _swift_testing_library_dir(swiftc["swiftc_path"], swiftc["sdk_name"]) if swift_testing else ""
 
     runner_name = product_name + "-Runner"
     runner_bundle_dir = runner_name + ".app"
@@ -6577,6 +6616,8 @@ def _apple_test_bundle_impl(ctx):
 
     deps = _apple_native_deps(ctx)
     _validate_apple_native_deps(deps, ctx["label"]["id"])
+    needs_swift_testing = swift_testing or any([dep.get("swift_testing") for dep in deps])
+    testing_library_dir = _swift_testing_library_dir(swiftc["swiftc_path"], swiftc["sdk_name"]) if needs_swift_testing else ""
     host_applications = [
         dep
         for dep in deps
@@ -6697,10 +6738,11 @@ def _apple_test_bundle_impl(ctx):
         "-o",
         test_binary,
     ] + _apple_reproducible_link_flags())
-    if swift_testing:
+    if needs_swift_testing:
         if testing_library_dir:
             swift_argv.extend(["-I", testing_library_dir])
         swift_argv.extend(_apple_swift_testing_link_flags(testing_library_dir))
+    if swift_testing:
         swift_argv.extend(["-load-plugin-library", testing_macros_plugin])
     if host_executable:
         swift_argv.extend([

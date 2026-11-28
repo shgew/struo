@@ -69,8 +69,13 @@ zero) supersedes source declarations if it matches the observed case records.
 For mixed bundles, each framework's total must match its own case records.
 This excludes conditional cases that did not compile. Missing or inconsistent
 summaries, or a skipped suite without per-case records, retain unknown cases.
+Declarations that share a test selector produce one result, even if they appear
+in multiple conditional compilation branches. If a selector matches multiple
+executed overloads, its outcome fails if any overload fails. The observed
+completion supplies a display name only when it is unambiguous.
 A bundle stays with the XCTest host when it holds XCTest cases, which only that host runs, and
 when it runs anywhere other than macOS.
+Linking Swift Testing for a dependency does not change an XCTest bundle's runner.
 
 On macOS, XCTest bundles honor `skipped_tests` and exact case filters through
 the Xcode harness's native selection arguments.

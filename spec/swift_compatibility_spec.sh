@@ -370,6 +370,78 @@ SWIFT
     The path "$WORKSPACE/.struo/out/SwiftPackage_StruoNativeSwiftPackage_StruoNativeSwiftPackageTests/test/test_results.json" should be file
   End
 
+  transitive_testing_frameworks() {
+    mkdir -p "$WORKSPACE/Sources/Support" "$WORKSPACE/Sources/Consumer" "$WORKSPACE/Tests/ConsumerTests"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "FrameworkConsumer", products: [.library(name: "Consumer", targets: ["Consumer"])], targets: [
+    .target(name: "Support"), .target(name: "Consumer", dependencies: ["Support"]),
+    .testTarget(name: "ConsumerTests", dependencies: ["Consumer"]),
+])
+SWIFT
+    cat > "$WORKSPACE/Sources/Support/Support.swift" <<'SWIFT'
+import XCTest
+import Testing
+public func support() -> Int { 42 }
+SWIFT
+    printf 'import Support\npublic func consumerValue() -> Int { support() }\n' > "$WORKSPACE/Sources/Consumer/Consumer.swift"
+    cat > "$WORKSPACE/Tests/ConsumerTests/ConsumerTests.swift" <<'SWIFT'
+import Consumer
+import XCTest
+final class ConsumerTests: XCTestCase {
+    func testValue() { XCTAssertEqual(consumerValue(), 42) }
+}
+SWIFT
+    struo --memory-limit 2GiB build SwiftPackage_FrameworkConsumer_Consumer_MacroHost || return
+    struo --memory-limit 2GiB test SwiftPackage_FrameworkConsumer_ConsumerTests || return
+    jq -e '.runner.type == "xctest" and .summary.passed == 1' \
+      "$WORKSPACE/.struo/out/SwiftPackage_FrameworkConsumer_ConsumerTests/test/test_results.json"
+  }
+
+  It 'compiles a SwiftPM library importing another library that uses testing frameworks'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call transitive_testing_frameworks
+    The status should be success
+    The stdout should include 'true'
+    The stderr should include 'Done'
+  End
+
+  parameterized_testing_report() {
+    mkdir -p "$WORKSPACE/Tests/ReportTests"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "Report", targets: [.testTarget(name: "ReportTests")])
+SWIFT
+    cat > "$WORKSPACE/Tests/ReportTests/ReportTests.swift" <<'SWIFT'
+import Testing
+import XCTest
+final class ClassicTests: XCTestCase {
+    func testClassic() { XCTAssertTrue(true) }
+}
+@Suite struct ReportTests {
+    #if os(Linux)
+        @Test("Inactive branch", arguments: [1, 2, 3]) func same(value: Int) { #expect(value < 0) }
+    #else
+        @Test("Active branch", arguments: [1, 2, 3]) func same(value: Int) { #expect(value > 0) }
+    #endif
+}
+SWIFT
+    struo --memory-limit 2GiB --format json test SwiftPackage_Report_ReportTests > "$SPEC_ROOT/run.json" || return
+    jq -e '.summary.passed == 2 and .summary.total == 2 and
+      any(.cases[]; .id == "SwiftPackage_Report_ReportTests::ReportTests/same" and
+        .runner_metadata.display_name == "Active branch" and .status == "passed")' \
+      "$WORKSPACE/.struo/out/SwiftPackage_Report_ReportTests/test/test_results.json"
+  }
+
+  It 'reports one mixed-bundle result for a conditionally declared Swift test'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call parameterized_testing_report
+    The status should be success
+    The stdout should equal 'true'
+  End
+
   It 'loads dependency resources from a signed macOS test bundle'
     Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
 

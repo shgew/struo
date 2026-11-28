@@ -459,3 +459,81 @@ struct TitleSuite {
     assert_eq!(results["summary"]["total"], 5, "{results}");
     assert_eq!(results["summary"]["passed"], 4);
 }
+
+#[cfg(unix)]
+#[test]
+fn shared_selectors_use_observed_titles_and_keep_failures() {
+    let script = eval_prelude_string_function(
+        "_apple_test_report_script",
+        r#"(["Suite.swift", "Strings.swift"], "cases.jsonl", "tests/Bundle", "swift_testing")"#,
+    )
+    .unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("Suite.swift"),
+        r#"import Testing
+struct Suite {
+  #if os(Other)
+  @Test("Inactive title") func conditional(value: Int) {}
+  #else
+  @Test func conditional(value: Int) {}
+  #endif
+  @Test func bare(integer: Int) {}
+  @Test("Shared title") func sameTitle() {}
+  @Test("Integer overload") func overload(value: Int) {}
+  @Test func uncompiled() {}
+}
+class Legacy: XCTestCase {
+  func testSame() {}
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Strings.swift"),
+        "extension Suite {\n@Test func bare(string: String) {}\n@Test(\"Shared title\") func sameTitle() {}\n@Test(\"String overload\") func overload(value: String) {}\n}\nextension Legacy {\nfunc testSame() {}\n}\n",
+    )
+    .unwrap();
+    let failed = "✘ Test \"Integer overload\" failed after 0.020 seconds.\n";
+    let passed = "✔ Test \"String overload\" passed after 0.030 seconds.\n";
+    for (first, second) in [(failed, passed), (passed, failed)] {
+        std::fs::write(
+            dir.path().join("run.log"),
+            format!("Test Case '-[Bundle.Legacy testSame]' passed (0.010 seconds).\nTest Suite 'All tests' passed at now.\n Executed 1 test, with 0 failures\n◇ Suite Suite started.\n✔ Test conditional(value:) passed after 0.010 seconds.\n✔ Test \"Shared title\" passed after 0.010 seconds.\n✘ Test bare(integer:) failed after 0.040 seconds.\n✔ Test bare(string:) passed after 0.010 seconds.\n{first}{second}✘ Test run with 6 tests failed after 0.040 seconds.\n"),
+        )
+        .unwrap();
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "status=1\nlog=run.log\nnative_results=native.txt\nresults=results.json\n{script}"
+            ))
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let results: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("results.json")).unwrap())
+                .unwrap();
+        struo_core::validate_test_results(&results, "tests/Bundle").unwrap();
+        assert_eq!(results["summary"]["total"], 5, "{results}");
+        assert_eq!(results["summary"]["failed"], 2, "{results}");
+        let cases = results["cases"].as_array().unwrap();
+        let named = |name: &str| cases.iter().find(|case| case["name"] == name).unwrap();
+        for name in ["bare", "sameTitle", "testSame"] {
+            assert!(named(name).get("file").is_none(), "{}", named(name));
+        }
+        assert_eq!(
+            named("sameTitle")["runner_metadata"]["display_name"],
+            "Shared title"
+        );
+        assert_eq!(named("overload")["file"], "Suite.swift", "{results}");
+        assert_eq!(named("overload")["attempts"][0]["duration_ms"], 20);
+        for name in ["bare", "conditional", "overload"] {
+            let case = named(name);
+            assert!(
+                case["runner_metadata"].get("display_name").is_none(),
+                "{case}"
+            );
+        }
+    }
+}
