@@ -5,9 +5,11 @@ Build JavaScript workspace packages through their locked package manager.
 ## Start Here
 
 Declare a locked dependency target at the installation root, including all
-workspace manifests, package-manager configuration, and lifecycle inputs. See
-[React Native workspace dependencies](/guide/graph/react-native) for a complete
-installation contract.
+workspace manifests, package-manager configuration, and lifecycle inputs. Use
+[`javascript_dependencies`](/reference/prelude/javascript_dependencies) for a
+standalone JavaScript package or
+[`react_native_dependencies`](/reference/prelude/react_native_dependencies)
+for an application that needs React Native and Hermes.
 
 ```toml
 [[target]]

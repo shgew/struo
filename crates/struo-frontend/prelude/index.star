@@ -189,6 +189,7 @@ PRELUDE_TARGET_KINDS = {
         "turbo_test",
     ],
     "react_native.star": [
+        "javascript_dependencies",
         "react_native_dependencies",
         "react_native_module",
         "react_native_bundle",

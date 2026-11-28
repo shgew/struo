@@ -92,21 +92,24 @@ def _javascript_build_impl(ctx):
     command = _javascript_attr(ctx, "command", "")
     if bool(script) == bool(command):
         fail(ctx["label"]["id"] + ": set exactly one of `script`, a package.json script, or `command`, an installed package binary such as `expo`")
+    argv = [tools["executable"]]
+    if tools["name"] == "pnpm" and tools.get("ignore_workspace", False):
+        argv.append("--ignore-workspace")
     if script:
-        argv = [tools["executable"], "run", script]
+        argv.extend(["run", script])
         if args and tools["name"] == "npm":
             argv.append("--")
     elif tools["name"] == "npm":
         # `--no` refuses to download a binary the lockfile did not install.
-        argv = [tools["executable"], "exec", "--no", "--", command]
+        argv.extend(["exec", "--no", "--", command])
     elif tools["name"] == "pnpm":
-        argv = [tools["executable"], "exec", command]
+        argv.extend(["exec", command])
     elif tools["name"] == "yarn" and not tools.get("version", "").startswith("1."):
-        argv = [tools["executable"], "run", "--binaries-only", command]
+        argv.extend(["run", "--binaries-only", command])
     else:
         # Yarn 1 and Bun run installed binaries through `run`, where a
         # package.json script of the same name takes precedence.
-        argv = [tools["executable"], "run", command]
+        argv.extend(["run", command])
     argv.extend(args)
     run_action(
         display_name = "Build JavaScript package · " + ctx["label"]["name"],
@@ -137,7 +140,10 @@ javascript_build = target_kind(
     deps = [dep("deps", ["javascript_dependency_set"], "Locked workspace installation.", min_count = 1, max_count = 1)],
     capabilities = [capability("build", ["default", "products"])],
     tools = [_JAVASCRIPT_TOOL],
-    examples = [example("react-native-application-minimal", name = "JavaScript library declarations", use_when = "Build a TypeScript library alongside a React Native application.", platforms = ["macos"])],
+    examples = [
+        example("javascript-locked-package", name = "Locked JavaScript package", use_when = "Build a CLI or library from a package script without React Native."),
+        example("react-native-application-minimal", name = "JavaScript library declarations", use_when = "Build a TypeScript library alongside a React Native application.", platforms = ["macos"]),
+    ],
     impl = _javascript_build_impl,
 )
 

@@ -178,6 +178,8 @@ you already have.
 
 ## JavaScript target kinds
 
+- [`javascript_dependencies`](/reference/prelude/javascript_dependencies):
+  frozen package-manager installations for JavaScript builds
 - [`javascript_build`](/reference/prelude/javascript_build): package scripts
   with locked workspace dependencies and declared build products
 - [`vitest_test`](/reference/prelude/vitest_test): Vitest suites with exact

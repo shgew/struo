@@ -329,7 +329,10 @@ defmodule StruoSiteWeb.Docs.Sidebar do
             "Go",
             ~w(go_workspace go_dependencies go_module go_source go_library go_binary go_test)
           ),
-          target_group("JavaScript", ~w(javascript_build vitest_test jest_test)),
+          target_group(
+            "JavaScript",
+            ~w(javascript_dependencies javascript_build vitest_test jest_test)
+          ),
           target_group(
             "Kotlin",
             ~w(kotlin_jvm_library kotlin_jvm_binary kotlin_jvm_test java_import)

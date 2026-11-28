@@ -70,6 +70,7 @@ mix_release|mix-project-minimal|build
 go_binary|go-binary-minimal|build
 go_binary|go-comprehensive|build
 go_test|go-comprehensive|test
+javascript_build|javascript-locked-package|build
 jest_test|jest-test-minimal|test
 kotlin_jvm_binary|kotlin-jvm-binary-minimal|build
 kotlin_jvm_library|kotlin-jvm-library-minimal|build

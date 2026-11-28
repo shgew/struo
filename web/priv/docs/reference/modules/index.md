@@ -150,9 +150,12 @@ provider supplies `javascript_root`, the installation tree, and
 (empty for the workspace root). Source overlays retain their paths relative to
 that installation root, including when the consumer lives in another package.
 `javascript_tools` contains the package manager's `name`, resolved `executable`,
-and versioned `identity`. The built-in
-`react_native_dependencies` target provides this contract for a locked
-installation, including nested workspace dependencies and lifecycle outputs.
+and versioned `identity`. Both `javascript_dependencies` and
+`react_native_dependencies` provide this contract for a locked installation,
+including nested workspace dependencies and lifecycle outputs. Only
+`react_native_dependencies` provides React Native and Hermes identities.
+`javascript_dependencies` sets `javascript_tools.ignore_workspace` for a
+standalone pnpm install so its consumer skips ancestor workspace discovery.
 
 The build copies the complete installation and overlays `srcs` before invoking
 the package manager with `run`, the required `script`, and optional `args`.

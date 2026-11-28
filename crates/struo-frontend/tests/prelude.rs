@@ -788,7 +788,7 @@ fn react_native_dependency_install_does_not_stage_the_module_snapshot() {
     let prelude = react_native_prelude_source();
     let source = format!(
         r#"{prelude}
-def _react_native_tools(ctx, include_package_manager = False):
+def _react_native_tools(ctx, include_package_manager = False, standalone_pnpm = False):
     return {{
         "node": "/tools/node",
         "node_version": "v24.0.0",
@@ -891,7 +891,7 @@ tools = {{
     "package_manager_name": "{manager}",
     "package_manager_version": "{version}",
 }}
-result = repr(_react_native_install_plan(tools, False, ".struo/cache"))
+result = repr(_javascript_install_plan(tools, False, ".struo/cache", react_native = True))
 "#,
             react_native_prelude_source()
         );
