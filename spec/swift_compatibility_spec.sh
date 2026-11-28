@@ -543,7 +543,8 @@ SWIFT
     printf 'print("shadowed by the test product")\n' > "$WORKSPACE/Sources/ImplicitExecutablesPackageTests/main.swift"
     printf 'int main(void) { return 0; }\n' > "$WORKSPACE/Sources/CTool/main.c"
     printf 'import XCTest\nfinal class LibraryTests: XCTestCase { func testValue() {} }\n' > "$WORKSPACE/Tests/LibraryTests/LibraryTests.swift"
-    xcrun swift build --package-path "$WORKSPACE" --scratch-path "$SPEC_ROOT/swiftpm" > "$SPEC_ROOT/native.log" 2>&1 || { cat "$SPEC_ROOT/native.log" >&2; return 1; }
+    # Swift Build does not reserve the synthesized test product name during builds.
+    xcrun swift build --build-system native --package-path "$WORKSPACE" --scratch-path "$SPEC_ROOT/swiftpm" > "$SPEC_ROOT/native.log" 2>&1 || { cat "$SPEC_ROOT/native.log" >&2; return 1; }
     [ -f "$SPEC_ROOT/swiftpm/debug/Implicit" ] &&
       [ -f "$SPEC_ROOT/swiftpm/debug/CTool" ] &&
       [ ! -e "$SPEC_ROOT/swiftpm/debug/Hidden" ] &&
