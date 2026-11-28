@@ -432,7 +432,7 @@ async fn lookup_cached(
     if !action_uses_cache(action) {
         return Ok(None);
     }
-    match lookup_cached_available(cache, workspace_root, key, resources).await {
+    match lookup_cached_available(action, cache, workspace_root, key, resources).await {
         Err(crate::Error::Cas(error)) if error.is_unavailable() => {
             warn!(action_digest = %key, error = %error, "cache unavailable; executing the action instead of reusing it");
             Ok(None)
@@ -442,6 +442,7 @@ async fn lookup_cached(
 }
 
 async fn lookup_cached_available(
+    action: &Action,
     cache: &CacheProvider,
     workspace_root: &Path,
     key: &Digest,
@@ -466,6 +467,22 @@ async fn lookup_cached_available(
             }
             _ => None,
         };
+        if let Action::ExtractZip {
+            source,
+            destination,
+            ..
+        } = action
+        {
+            execute::validate_local_zip_paths(workspace_root, source, destination)?;
+            source
+                .resolve(workspace_root)
+                .symlink_metadata()
+                .map_err(|error| crate::Error::FileAction {
+                    action: "extract_zip",
+                    path: source.as_str().to_string(),
+                    source: error,
+                })?;
+        }
         match outputs::restore_admitted(&result, workspace_root, cache, permit).await {
             Ok(()) => {
                 debug!("cache hit");

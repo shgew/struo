@@ -16,7 +16,7 @@ mod admission_tests;
 #[cfg(test)]
 mod tests;
 
-use download::download_and_extract;
+use download::{download_and_extract, extract_local_zip};
 use fs::{
     copy_directory_contents_blocking, copy_file_blocking, copy_symlink_blocking,
     copy_tree_contents_blocking, create_symlink_blocking, remove_path_blocking, tree_digest_bytes,
@@ -27,6 +27,21 @@ use crate::{
     archive, local, outputs, remote, Action, CopyPathMode, Error, ExecutionPermit, Executor,
     OutputSymlinkMode, PreparePathMode, Result, SandboxMode, WorkspacePath,
 };
+
+/// Validate paths for the local ZIP action before publishing or restoring its output.
+pub fn validate_local_zip_paths(
+    workspace_root: &Path,
+    source: &WorkspacePath,
+    destination: &WorkspacePath,
+) -> Result<()> {
+    download::check_local_zip_paths(workspace_root, source, destination).map_err(|source| {
+        Error::FileAction {
+            action: "extract_zip",
+            path: destination.as_str().to_string(),
+            source,
+        }
+    })
+}
 
 pub(crate) async fn run(
     action: &Action,
@@ -443,6 +458,20 @@ async fn execute_portable_action(
                 lease,
             )
             .await?;
+            capture_file_action_outputs(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await
+        }
+        Action::ExtractZip {
+            source,
+            destination,
+            ..
+        } => {
+            extract_local_zip(source, destination, workspace_root, lease).await?;
             capture_file_action_outputs(
                 std::slice::from_ref(destination),
                 workspace_root,

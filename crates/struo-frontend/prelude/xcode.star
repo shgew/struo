@@ -1715,7 +1715,7 @@ def _xcode_filter_excluded_sources(sources, settings):
 
 _XCODE_SOURCE_EXTS = [".swift", ".m", ".mm", ".c", ".cc", ".cpp", ".cxx", ".c++", ".S"]
 _XCODE_HEADER_EXTS = [".h", ".hh", ".hpp", ".ipp", ".hxx"]
-_XCODE_RESOURCE_EXTS = [".storyboard", ".xib", ".strings", ".xcstrings", ".plist", ".json", ".css", ".html", ".js", ".applescript", ".scpt", ".sdef", ".xcdatamodeld", ".xcdatamodel", ".xcmappingmodel", ".entitlements", ".wav", ".caf", ".otf", ".ttf"]
+_XCODE_RESOURCE_EXTS = [".storyboard", ".xib", ".strings", ".xcstrings", ".plist", ".json", ".css", ".html", ".js", ".bash", ".zsh", ".applescript", ".scpt", ".sdef", ".xcdatamodeld", ".xcdatamodel", ".xcmappingmodel", ".entitlements", ".wav", ".caf", ".otf", ".ttf"]
 
 def _xcode_is_source(path):
     for ext in _XCODE_SOURCE_EXTS:
@@ -3346,6 +3346,14 @@ def _xcode_swift_package_binary_artifact(ctx, package_path, target_id, target):
             "sha256": checksum,
         }
     target_path = target.get("path") or ""
+    if target_path.lower().endswith(".zip"):
+        artifact_target = target_id + "_Artifact"
+        package = ctx["label"].get("package") or ""
+        return {
+            "target": artifact_target,
+            "bundle": ".struo/out/" + ((package + "/") if package else "") + artifact_target + "/archive",
+            "archive": _xcode_join(package_path, target_path),
+        }
     if target_path.endswith(".artifactbundle"):
         candidate = _xcode_join(package_path, target_path)
         if _xcode_host_directory_exists(_xcode_abs(candidate)):
@@ -3743,14 +3751,14 @@ def _xcode_swift_package_build_tools_spec(ctx, package, packages, target_name, t
                             location = source.get("location") or {}
                             for kind in ["remote", "local"]:
                                 locations.extend([value.get("urlString") if type(value) == "dict" else value for value in location.get(kind) or []])
-            dependencies[entry["identity"].lower()] = _json_encode({"path": _xcode_abs(entry["path"]), "pin": pin, "locations": _unique([location for location in locations if location])})
+            dependencies[entry["identity"].lower()] = _json_encode({"path": entry["path"], "pin": pin, "locations": _unique([location for location in locations if location])})
     return {
         "name": target_id + "_BuildTools",
         "kind": "swift_package_build_tools",
         "deps": [],
         "srcs": [],
         "attrs": {
-            "package_path": _xcode_abs(package["path"]) if package["path"] else _xcode_workspace_root().rstrip("/"),
+            "package_path": package["path"] or ".",
             "target_name": target_name,
             "dependencies": dependencies,
             "per_language_clang_flags": {language: _json_encode(flags) for language, flags in clang_warnings.items()},
@@ -3866,7 +3874,16 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                 artifact = _xcode_swift_package_binary_artifact(ctx, package_path, target_id, target)
                 if artifact != None:
                     artifact_target = artifact.get("target") or ""
-                    if artifact_target:
+                    if artifact.get("archive"):
+                        archive = _xcode_target_input_path(ctx, artifact["archive"])
+                        specs.append({
+                            "name": artifact_target,
+                            "kind": "archive_extract",
+                            "deps": [],
+                            "srcs": [archive],
+                            "attrs": {"source": archive},
+                        })
+                    elif artifact_target:
                         artifact_attrs = {
                             "url": artifact["url"],
                             "sha256": artifact["sha256"],
@@ -4416,6 +4433,7 @@ def _xcode_attach_xcframework_module_dependencies(specs, module_targets):
         for spec in specs
         if spec.get("kind") == "apple_xcframework_import"
     }
+    local_archives = {"./" + spec["name"]: True for spec in specs if spec.get("kind") == "archive_extract"}
     pending = []
     for spec in specs:
         if spec.get("kind") == "apple_xcframework_import":
@@ -4434,6 +4452,8 @@ def _xcode_attach_xcframework_module_dependencies(specs, module_targets):
             continue
         seen[spec_name] = True
         spec = xcframeworks[spec_name]
+        if any([dependency in local_archives for dependency in spec.get("deps") or []]):
+            continue
         bundle = (spec.get("attrs") or {}).get("bundle") or ""
         cache_key = _xcode_realpath(bundle) or bundle
         serialized_imports = import_cache.get(cache_key)

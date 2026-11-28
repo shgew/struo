@@ -68,15 +68,24 @@ pub(super) async fn setup(
         )
         .await?;
     }
-    output_parents(context.workspace, &declared.outputs, lease).await?;
+    output_parents(context.workspace, action, &declared.outputs, lease).await?;
     write_args(context.workspace, &declared.arg_files, lease).await
 }
 
 pub(super) async fn output_parents(
     workspace: &std::path::Path,
+    action: &struo_core::Action,
     outputs: &[String],
     lease: &struo_core::ExecutionPermit,
 ) -> Result<()> {
+    if let struo_core::Action::ExtractZip {
+        source,
+        destination,
+        ..
+    } = action
+    {
+        struo_core::validate_local_zip_paths(workspace, source, destination)?;
+    }
     let workspace = workspace.to_path_buf();
     let outputs = outputs
         .iter()

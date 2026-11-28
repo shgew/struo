@@ -152,6 +152,12 @@ impl<'a> BuildScheduler<'a> {
                 let bus = context.event_bus.clone();
                 let finish = Box::pin(async {
                     let (target_id, outcome) = build.await?;
+                    let materialize = materialize
+                        || outcome
+                            .provider
+                            .get("materialize_before_dependent_analysis")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false);
                     if materialize {
                         materialize_completed(&context, &target_id, &outcome).await?;
                     }

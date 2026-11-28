@@ -145,6 +145,72 @@ fn action(value: serde_json::Value) -> DeclaredAction {
 
 const PRODUCED: &str = ".struo/out/produced.txt";
 
+#[cfg(unix)]
+#[tokio::test]
+async fn cached_zip_output_restores_without_materializing_its_generated_archive() {
+    const ARCHIVE: &str = ".struo/out/generated.zip";
+    const EXTRACTED: &str = ".struo/out/extracted";
+    let workspace = Workspace::new();
+    std::fs::write(
+        workspace.path().join("example.zip"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../struo-frontend/prelude/examples/archive-extract-minimal/example.zip"
+        )),
+    )
+    .unwrap();
+    let analysis = || AnalysisResult {
+        actions: vec![
+            action(serde_json::json!({
+                "identifier": "produce_archive",
+                "argv": ["/bin/cp", "example.zip", ARCHIVE],
+                "inputs": ["example.zip"],
+                "outputs": [ARCHIVE],
+                "cacheable": true,
+            })),
+            action(serde_json::json!({
+                "identifier": "extract_archive",
+                "operation": {"kind": "extract_zip", "source": ARCHIVE, "destination": EXTRACTED},
+                "inputs": [ARCHIVE],
+                "outputs": [EXTRACTED],
+                "cacheable": true,
+            })),
+        ],
+        provider: serde_json::json!({}),
+        declared_outputs: vec![],
+        observations: AnalysisObservations::default(),
+    };
+    workspace
+        .build_with(analysis(), &Producers::default(), None)
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(workspace.path().join(".struo/out")).unwrap();
+    let producers = Producers::default();
+    let warm = workspace
+        .build_with(analysis(), &producers, None)
+        .await
+        .unwrap();
+    assert_eq!(warm.cache_state, EvidenceCacheState::Hit);
+    let mut result = warm.result;
+    result.outputs.retain(|path, _| path == EXTRACTED);
+    assert_eq!(result.outputs.len(), 1);
+    Repair {
+        workspace: workspace.path(),
+        cache: &workspace.cache,
+        source_digest_cache: Some(&workspace.digests),
+        resources: &workspace.resources,
+        producers: &producers,
+    }
+    .restore(&result)
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join(EXTRACTED).join("hello.txt")).unwrap(),
+        "Hello from a ZIP archive.\n"
+    );
+    assert!(!workspace.path().join(ARCHIVE).exists());
+}
+
 /// A cacheable producer, an uncacheable action that cleans what it produced,
 /// and an uncacheable consumer that reads it, so the consumer always needs
 /// the producer's output restored after the cache probe said it was there.

@@ -73,6 +73,7 @@ pub use events::{
 pub use evidence::{
     EvidenceCacheState, EvidenceRecord, EvidenceStatus, EvidenceStore, EvidenceSubject,
 };
+pub use execute::validate_local_zip_paths;
 pub use execution_path::{
     command_path, portable_host_value, resolve_execution_argv, resolve_execution_env,
     resolve_execution_value, EXECUTION_ROOT_MARKER,

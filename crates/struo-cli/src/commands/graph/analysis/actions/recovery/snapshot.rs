@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use struo_cas::Digest;
-use struo_core::Action;
+use struo_core::{Action, WorkspacePath};
 
 use super::{lock, Producers};
 
@@ -9,6 +9,7 @@ use super::{lock, Producers};
 pub(in crate::commands::graph::analysis) struct StoredAction {
     pub(super) digest: Digest,
     pub(super) log_paths: Vec<String>,
+    pub(super) zip_paths: Option<Box<(WorkspacePath, WorkspacePath)>>,
     json: Box<[u8]>,
 }
 
@@ -53,9 +54,18 @@ impl StoredAction {
                 .collect(),
             _ => Vec::new(),
         };
+        let zip_paths = match action {
+            Action::ExtractZip {
+                source,
+                destination,
+                ..
+            } => Some(Box::new((source.clone(), destination.clone()))),
+            _ => None,
+        };
         Ok(Self {
             digest,
             log_paths,
+            zip_paths,
             json: encoder.finish()?.into_boxed_slice(),
         })
     }

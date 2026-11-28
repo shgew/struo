@@ -1364,7 +1364,10 @@ async fn build_one(
         action.inherit_parent_env
             || matches!(
                 action.operation,
-                Some(struo_frontend::analysis::DeclaredActionOperation::ExpandActions { .. })
+                Some(
+                    struo_frontend::analysis::DeclaredActionOperation::ExpandActions { .. }
+                        | struo_frontend::analysis::DeclaredActionOperation::ExtractZip { .. }
+                )
             )
     });
     let mut declared_inputs = struo_frontend::analysis::DeclaredInputs::concat(

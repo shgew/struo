@@ -398,6 +398,17 @@ impl Producers {
             .cloned()
     }
 
+    fn validate_zip_outputs(&self, workspace: &Path, result: &ActionResult) -> Result<()> {
+        for (path, digest) in &result.outputs {
+            if let Some(producer) = self.producer_of(path, *digest) {
+                if let Some((source, destination)) = producer.action.zip_paths.as_deref() {
+                    struo_core::validate_local_zip_paths(workspace, source, destination)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn spend_repair(&self) -> bool {
         self.inner
             .remaining
@@ -534,6 +545,8 @@ impl Repair<'_> {
                 || resources.acquire_materialization(),
                 |lease| async move {
                     let _lease = lease;
+                    self.producers
+                        .validate_zip_outputs(self.workspace, result)?;
                     Ok(result.outputs.iter().all(|(path, digest)| {
                         !self.producers.has_fingerprint(path, *digest)
                             && cache.output_matches(self.workspace, path, *digest)
@@ -552,6 +565,8 @@ impl Repair<'_> {
             &ResourceRequest::default(),
             || resources.acquire_materialization(),
             |lease| async move {
+                self.producers
+                    .validate_zip_outputs(self.workspace, result)?;
                 let fingerprints = self
                     .producers
                     .verify_fingerprints(self.workspace, result, &lease)
@@ -757,7 +772,8 @@ impl Repair<'_> {
                             .await?;
                     }
                     let outputs = producer.outputs.keys().cloned().collect::<Vec<_>>();
-                    super::preparation::output_parents(self.workspace, &outputs, &lease).await?;
+                    super::preparation::output_parents(self.workspace, action, &outputs, &lease)
+                        .await?;
                     let result = super::provider::execute(
                         action,
                         self.workspace,

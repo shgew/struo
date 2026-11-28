@@ -61,6 +61,7 @@ verify_portable_starter_examples() {
     [ -n "$kind" ] || continue
     verify_starter_example "$kind" "$slug" "$capability" || return
   done <<'EOF'
+archive_extract|archive-extract-minimal|build
 c_library|c-library-minimal|build
 cmake_project|cmake-project-minimal|build
 elixir_library|elixir-library-minimal|build

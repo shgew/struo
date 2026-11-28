@@ -305,6 +305,12 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_digest: Option<Digest>,
     },
+    ExtractZip {
+        source: WorkspacePath,
+        destination: WorkspacePath,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -527,6 +533,7 @@ impl Action {
             | Action::WriteTreeDigest { .. }
             | Action::MergeTestCoverage { .. }
             | Action::WriteArchive { .. }
+            | Action::ExtractZip { .. }
             | Action::DownloadAndExtract { .. } => &DEFAULT_RESOURCE_REQUEST,
         }
     }
@@ -543,6 +550,7 @@ impl Action {
             | Action::WriteTreeDigest { input_digest, .. }
             | Action::MergeTestCoverage { input_digest, .. }
             | Action::WriteArchive { input_digest, .. }
+            | Action::ExtractZip { input_digest, .. }
             | Action::DownloadAndExtract { input_digest, .. } => *input_digest,
         }
     }

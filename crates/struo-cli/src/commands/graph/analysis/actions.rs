@@ -904,6 +904,17 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         "preparing declared graph action"
     );
     let prepare_started = std::time::Instant::now();
+    if let Some(DeclaredActionOperation::ExtractZip {
+        source,
+        destination,
+    }) = &declared.operation
+    {
+        struo_core::validate_local_zip_paths(
+            workspace,
+            &workspace_path(source, "ZIP input")?,
+            &workspace_path(destination, "ZIP output")?,
+        )?;
+    }
     preparation::restore_generated_directories(
         &Repair {
             workspace,

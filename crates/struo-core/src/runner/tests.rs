@@ -106,6 +106,42 @@ fn archive_bytes() -> Vec<u8> {
     archive.finish().unwrap().into_inner()
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn local_zip_cache_hit_rejects_replaced_output_parent() {
+    let workspace = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let (_storage, cas) = fresh_cas();
+    let runner = Runner::with_cache(
+        CacheProvider::Local(cas),
+        workspace.path(),
+        RunOpts::default(),
+    );
+    let archive = archive_bytes();
+    std::fs::write(workspace.path().join("input.zip"), &archive).unwrap();
+    let action = Action::ExtractZip {
+        source: WorkspacePath::try_from("input.zip").unwrap(),
+        destination: WorkspacePath::try_from("vendor/output").unwrap(),
+        input_digest: Some(Digest::of_bytes(&archive)),
+    };
+    assert_eq!(runner.run(&action).await.unwrap().cache, CacheState::Miss);
+    let parent = workspace.path().join("vendor");
+    std::fs::remove_dir_all(&parent).unwrap();
+    assert_eq!(runner.run(&action).await.unwrap().cache, CacheState::Hit);
+    assert_eq!(
+        std::fs::read(parent.join("output/Vendor.xcframework/Info.plist")).unwrap(),
+        b"fixture plist"
+    );
+    std::fs::remove_dir_all(&parent).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &parent).unwrap();
+    let result = runner.run(&action).await;
+    assert!(!outside.path().join("output").exists());
+    assert!(result.is_err());
+    std::fs::remove_file(parent).unwrap();
+    std::fs::remove_file(workspace.path().join("input.zip")).unwrap();
+    assert!(runner.run(&action).await.is_err());
+}
+
 async fn serve_archive_once(bytes: Vec<u8>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

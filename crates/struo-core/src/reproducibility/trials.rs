@@ -11,7 +11,7 @@ fn action_inputs(action: &Action) -> Vec<WorkspacePath> {
     match action {
         Action::RunCommand { inputs, .. } => inputs.clone(),
         Action::CopyPath { sources, .. } => sources.clone(),
-        Action::LinkPath { source, .. } => vec![source.clone()],
+        Action::LinkPath { source, .. } | Action::ExtractZip { source, .. } => vec![source.clone()],
         Action::WriteTreeDigest { root, .. } => vec![root.clone()],
         Action::MergeTestCoverage {
             inventory, results, ..

@@ -70,7 +70,7 @@ PRELUDE_DEPENDENCIES = {
 }
 
 PRELUDE_TARGET_KINDS = {
-    "archive.star": ["archive_download"],
+    "archive.star": ["archive_download", "archive_extract"],
     "artifact.star": ["artifact"],
     "lint.star": [
         "ruff_lint",

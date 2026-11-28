@@ -1056,11 +1056,12 @@ def _apple_disable_static_framework_autolinking(argv, framework_bundles):
         if bundle.get("linkage") == "static" and module_name:
             argv.extend(["-Xfrontend", "-disable-autolink-framework", "-Xfrontend", module_name])
 
-def _apple_resource_bundle(path, files, label_id):
+def _apple_resource_bundle(path, files, label_id, signature):
     return {
         "path": path,
         "files": files,
         "label_id": label_id,
+        "signature": signature,
     }
 
 def _apple_collect_resource_bundles(deps, own_bundles = []):
@@ -3270,6 +3271,12 @@ def _apple_xcframework_import_impl(ctx):
     sdk_variant = attrs.get("sdk_variant") or "simulator"
     if not bundle or not platform:
         fail(ctx["label"]["id"] + ": bundle and platform are required")
+    if not bundle.lower().endswith(".xcframework") and not host_file_exists(workspace_root() + "/" + bundle + "/Info.plist"):
+        root = workspace_root() + "/"
+        candidates = [path for path in host_command([host_which("find"), root + bundle, "-mindepth", "1", "-type", "d", "-iname", "*.xcframework", "-prune"]).split("\n") if path and host_file_exists(path + "/Info.plist")]
+        if len(candidates) != 1:
+            fail(ctx["label"]["id"] + ": expected one XCFramework in `" + bundle + "`, found " + str(len(candidates)))
+        bundle = candidates[0][len(root):]
     info = bundle + "/Info.plist"
     absolute_info = workspace_root() + "/" + info
     if not host_file_exists(absolute_info):
@@ -3294,6 +3301,9 @@ def _apple_xcframework_import_impl(ctx):
     library_path = selected.get("LibraryPath") or selected.get("BinaryPath") or ""
     if not library_path:
         fail(ctx["label"]["id"] + ": selected XCFramework slice has no library path")
+    for path in [selected["LibraryIdentifier"], library_path, selected.get("BinaryPath") or "", selected.get("HeadersPath") or ""]:
+        if path.startswith("/") or ".." in path.split("/"):
+            fail(ctx["label"]["id"] + ": XCFramework metadata path escapes `" + bundle + "`: " + path)
     slice_path = bundle + "/" + selected["LibraryIdentifier"]
     library = slice_path + "/" + library_path
     binary_path = selected.get("BinaryPath") or ""
@@ -4037,10 +4047,19 @@ def _apple_asset_catalog_root(path):
 
 def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_name, bundle_id, platform, minimum_os, xcode_developer_dir, module_name):
     name = bundle_name if bundle_name.endswith(".bundle") else bundle_name + ".bundle"
+    macos = platform in ("macos", "macosx")
+    contents = "Contents/" if macos else ""
+    path = ctx["build_dir"] + "/" + name
+    absolute_path = workspace_root() + "/" + path
+    if macos and host_path_exists(absolute_path):
+        has_flat_entries = any([entry != "Contents" for entry in host_read_dir(absolute_path)])
+        has_bundle_plist = host_file_exists(absolute_path + "/Contents/Info.plist")
+        if has_flat_entries or not has_bundle_plist:
+            prepare_path(path, kind = "remove", identifier = "apple_resource_bundle_remove_flat_" + module_name)
     files = _apple_materialize_resources(
         ctx,
         resources,
-        name,
+        name + "/Contents/Resources" if macos else name,
         platform,
         minimum_os,
         xcode_developer_dir,
@@ -4048,7 +4067,7 @@ def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_n
         "apple_resource_bundle_" + module_name,
         structured_resources,
     )
-    info = declare_output(name + "/Info.plist")
+    info = declare_output(name + "/" + contents + "Info.plist")
     if info in files:
         fail(ctx["label"]["id"] + ": resource bundle `" + name + "` supplies an Info.plist that conflicts with generated bundle metadata")
     write_path(info, _render_plist({
@@ -4063,7 +4082,7 @@ def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_n
         "CFBundleSupportedPlatforms": [_apple_supported_platform(_apple_sdk_name(platform, ctx["attr"].get("sdk_variant") or "simulator"))],
     }))
     files.append(info)
-    return _apple_resource_bundle(ctx["build_dir"] + "/" + name, files, ctx["label"]["id"])
+    return _apple_resource_bundle(path, files, ctx["label"]["id"], contents + "_CodeSignature/CodeResources")
 
 def _apple_resource_bundle_target_impl(ctx):
     attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["bundle_name"])
@@ -5086,7 +5105,7 @@ def _apple_embed_resource_bundles(ctx, deps, bundle_dir, codesign, identifier_pr
         # executable; `apple_application` passes its `.app` bundle path.
         embedded_relative_path = (bundle_dir + "/" + bundle_basename) if bundle_dir else bundle_basename
         embedded_path = ctx["build_dir"] + "/" + embedded_relative_path
-        embedded_stamp = declare_output(embedded_relative_path + "/_CodeSignature/CodeResources")
+        embedded_stamp = declare_output(embedded_relative_path + "/" + (bundle.get("signature") or "_CodeSignature/CodeResources"))
         copy_path(
             bundle_path,
             embedded_path,
@@ -6174,8 +6193,7 @@ def _apple_application_impl(ctx):
     cs_inputs.extend(resource_files)
     for stamp in embedded_frameworks["stamps"]:
         cs_inputs.append(stamp)
-    for stamp in embedded_resource_bundles["stamps"]:
-        cs_inputs.append(stamp)
+    cs_inputs.extend(embedded_resource_bundles["paths"])
     cs_inputs.extend(embedded_extensions)
     script_outputs = _apple_run_postbuild_actions(ctx, attrs, _unique(cs_inputs + embedded_frameworks["files"] + embedded_resource_bundles["files"]), app_path)
     cs_inputs = _unique(cs_inputs + script_outputs)
@@ -7058,7 +7076,7 @@ def _apple_test_bundle_impl(ctx):
     test_codesign_inputs.extend(resource_files)
     test_codesign_inputs.extend(asset_files)
     test_codesign_inputs.extend(embedded_frameworks["stamps"])
-    test_codesign_inputs.extend(embedded_resource_bundles["stamps"])
+    test_codesign_inputs.extend(embedded_resource_bundles["paths"])
     script_outputs = _apple_run_postbuild_actions(ctx, attrs, _unique(test_codesign_inputs + embedded_frameworks["files"] + embedded_resource_bundles["files"]), test_bundle_path)
     test_codesign_inputs = _unique(test_codesign_inputs + script_outputs)
     resource_files = _unique(resource_files + script_outputs)
@@ -7125,7 +7143,7 @@ def _apple_test_bundle_impl(ctx):
         runner_codesign_inputs.extend(resource_files)
         runner_codesign_inputs.extend(asset_files)
         runner_codesign_inputs.extend(embedded_frameworks["stamps"])
-        runner_codesign_inputs.extend(embedded_resource_bundles["stamps"])
+        runner_codesign_inputs.extend(embedded_resource_bundles["paths"])
         run_action(
             display_name = "Sign UI test runner · " + ctx["label"]["name"],
             source_files = _action_source_files(runner_codesign_inputs),
@@ -8116,13 +8134,13 @@ apple_xcframework_import = target_kind(
     docs = "Selects a platform and architecture slice from a prebuilt XCFramework and exposes its framework or static library to Apple targets.",
     impl = _apple_xcframework_import_impl,
     attrs = [
-        attr("bundle", "string", required = True, docs = "Workspace-relative `.xcframework` bundle"),
+        attr("bundle", "string", required = True, docs = "Workspace-relative `.xcframework` bundle or extracted archive containing one XCFramework"),
         attr("platform", "string", required = True, docs = "Apple platform whose slice is imported", configurable = False),
         attr("sdk_variant", "string", default = "\"simulator\"", docs = "`simulator` or `device` slice selection", configurable = False),
         attr("arch", "string", docs = "Target architecture. Defaults to the execution host architecture.", configurable = False),
         attr("module_name", "string", docs = "Framework or Clang module name. Defaults to the selected framework bundle name or static library module map", configurable = False),
     ],
-    deps = [dep("deps", ["artifact"], "Optional checksum-pinned archive artifact that materializes the XCFramework before this target is analysed.", max_count = 1)],
+    deps = [dep("deps", ["artifact"], "Optional archive artifact that materializes the XCFramework before this target is analysed.", max_count = 1)],
     providers = ["apple_linkable", "apple_framework", "apple_bundle"],
     capabilities = [capability("build", ["default", "framework"])],
     examples = [
@@ -8827,7 +8845,7 @@ swift_package_build_tools = target_kind(
     docs = "Plans Swift package build-tool plugins with the selected Swift toolchain, runs their declared commands, and provides generated sources, headers, and resources to native Apple targets.",
     impl = _apple_build_tools_impl,
     attrs = [
-        attr("package_path", "string", required = True, docs = "Absolute path of the package declaring the target.", configurable = False),
+        attr("package_path", "string", required = True, docs = "Workspace-relative path of the package declaring the target. Absolute paths are accepted for compatibility.", configurable = False),
         attr("target_name", "string", required = True, docs = "Native package target whose build-tool plugins run.", configurable = False),
         attr("build_role", "string", default = "destination", docs = "Plugin output role, tools for host consumers or destination for application consumers.", configurable = False, allowed_values = ["tools", "destination"]),
         attr("dependencies", "map<string,string>", default = "{}", docs = "Resolver-owned JSON dependency records keyed by package identity, containing path, authoritative pin, and manifest locations for isolated planning.", configurable = False),

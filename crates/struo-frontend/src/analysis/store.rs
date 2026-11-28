@@ -73,6 +73,10 @@ pub enum DeclaredActionOperation {
         destination: String,
         authorization_env: Option<String>,
     },
+    ExtractZip {
+        source: String,
+        destination: String,
+    },
 }
 
 impl DeclaredActionOperation {

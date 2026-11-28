@@ -7993,7 +7993,7 @@ result = repr([
     assert!(codesign
         .inputs
         .iter()
-        .any(|input| input.ends_with("SharedResources.bundle/_CodeSignature/CodeResources")));
+        .any(|input| input.ends_with("/SharedResources.bundle")));
     // The launch finds or creates the simulator in the same action, so it
     // holds the slot test batches take before they create one.
     let run_source = format!(
@@ -9368,7 +9368,7 @@ result = repr(provider["test_bundle_path"])
     assert!(codesign
         .inputs
         .iter()
-        .any(|input| input.ends_with("Data_Data.bundle/_CodeSignature/CodeResources")));
+        .any(|input| input.ends_with("/Data_Data.bundle")));
 }
 
 #[test]
@@ -16853,6 +16853,27 @@ result = repr("ok")
             authorization_env: None,
         })
     );
+}
+
+#[test]
+fn prelude_archive_extract_declares_the_local_zip_as_a_cache_input() {
+    let prelude = archive_prelude_source();
+    let source = format!(
+        r#"{prelude}
+result = repr(_archive_extract_impl({{
+    "label": {{"id": "vendor/Extract", "package": "vendor"}},
+    "attr": {{"source": "Binary.zip"}},
+}})["artifact_root"])
+"#
+    );
+    let workspace = TempDir::new().unwrap();
+    let (store, result) = with_active_store(store_for(workspace.path(), "vendor/Extract"), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(result.unwrap(), r#"".struo/out/vendor/Extract/archive""#);
+    assert_eq!(store.actions.len(), 1);
+    assert_eq!(store.actions[0].inputs.to_vec(), ["vendor/Binary.zip"]);
+    assert!(store.actions[0].cacheable);
 }
 
 #[test]

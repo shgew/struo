@@ -410,6 +410,14 @@ pub(super) fn operation_to_action(
             authorization_env,
             input_digest: Some(input_digest),
         },
+        DeclaredActionOperation::ExtractZip {
+            source,
+            destination,
+        } => Action::ExtractZip {
+            source: workspace_path(&source, "extract_zip source")?,
+            destination: workspace_path(&destination, "extract_zip destination")?,
+            input_digest: Some(input_digest),
+        },
     })
 }
 

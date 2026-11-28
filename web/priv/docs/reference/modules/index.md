@@ -1187,6 +1187,14 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   is supported only for `tar.gz`. Archive and digest outputs must not overlap
   any source file, source tree, or each other, including through aliases.
   Output files must not be symbolic links.
+- `extract_zip(source, destination)` extracts a workspace ZIP file into a declared
+  directory output. The archive is a hashed input. Neither path may pass
+  through a symbolic link within the workspace. Extraction uses the same
+  entry, expansion, and path-safety checks as `download_and_extract`.
+- Providers that expose files needed during dependent analysis can return
+  `materialize_before_dependent_analysis = True` in their provider dictionary.
+  The scheduler restores that target's cached outputs before analyzing consumers.
+  These providers cannot also publish early ready outputs.
 - `download_and_extract(url, sha256, destination, authorization_env = None)`
   streams a checksum-pinned [ZIP archive](https://www.loc.gov/preservation/digital/formats/fdd/fdd000354.shtml)
   into a declared directory output. An optional environment-variable name
@@ -1709,7 +1717,9 @@ build-tool plugins, Catalyst, and Apple test/run runtimes are rejected. See
 The provider contains `label_id`, `generated_files_root`,
 `generated_target_name`, `generated_build_role`, `generated_clang_flags`, and `build_tool_manifest`.
 The root and manifest are workspace-relative paths; the role is `tools` or
-`destination`. Consumers read the completed planning manifest
+`destination`. Native resolvers also store the package and dependency checkout
+paths relative to the workspace and expand them when invoking SwiftPM. Consumers
+read the completed planning manifest
 after the dependency finishes. They include declared command outputs and
 discovered prebuild outputs, not arbitrary plugin scratch files. Sources enter
 compilation, headers enter the compiler's search paths and declared inputs, and

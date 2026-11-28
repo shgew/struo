@@ -52,6 +52,13 @@ impl Pipeline {
             return Ok(());
         }
         anyhow::ensure!(
+            provider
+                .get("materialize_before_dependent_analysis")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true),
+            "ready outputs cannot be published before required target materialization"
+        );
+        anyhow::ensure!(
             !actions.iter().any(|action| matches!(
                 action.operation,
                 Some(struo_frontend::analysis::DeclaredActionOperation::ExpandActions { .. })
