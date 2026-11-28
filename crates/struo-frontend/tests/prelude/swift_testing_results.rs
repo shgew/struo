@@ -207,7 +207,7 @@ fn mixed_native_inventory_requires_both_frameworks_and_preserves_suite_skips() {
     let dir = tempfile::TempDir::new().unwrap();
     std::fs::write(
         dir.path().join("Suite.swift"),
-        "class Legacy: XCTestCase {\nfunc testLegacy() {}\n}\n@Test func directSkip() {}\nstruct DisabledSuite {\n@Test func notObserved() {}\n}\n",
+        "class Legacy: XCTestCase {\nfunc testLegacy() {}\n}\n@Test(\"Work skipped.\", .disabled()) func directSkip() {}\nstruct DisabledSuite {\n@Test func notObserved() {}\n}\n",
     )
     .unwrap();
     for (xctest_count, suite_count, skipped_suite, expected) in [
@@ -216,15 +216,20 @@ fn mixed_native_inventory_requires_both_frameworks_and_preserves_suite_skips() {
         (0, " in 1 suite", "", 3),
         (1, " in 1 suite", "↷ Suite DisabledSuite skipped.\n", 3),
     ] {
+        let direct_skip = if suite_count.is_empty() {
+            "↷ Test directSkip() skipped: \"Expected \" skipped: \" operation passed after 0.010 seconds.\non the second line\""
+        } else {
+            r#"↷ Test "Work skipped." skipped: "opted out""#
+        };
         std::fs::write(
             dir.path().join("run.log"),
-            format!("Test Case '-[Bundle.Legacy testLegacy]' passed (0.010 seconds).\nTest Suite 'All tests' passed at now.\n Executed {xctest_count} tests, with 0 failures\n↷ Test directSkip() skipped: \"opted out\"\n{skipped_suite}✔ Test run with 1 test{suite_count} passed after 0.020 seconds.\n"),
+            format!("Test Case '-[Bundle.Legacy testLegacy]' passed (0.010 seconds).\nTest Suite 'All tests' passed at now.\n Executed {xctest_count} tests, with 0 failures\n{direct_skip}\n↷ Test `reads cached data`() skipped.\n↷ Test probe(`cache key`:) skipped.\n✘ Test \"Say \"go\" skipped. now\" failed after 0.010 seconds with 1 issue.\n{skipped_suite}✘ Test run with 4 tests{suite_count} failed after 0.020 seconds.\n"),
         )
         .unwrap();
         let output = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!(
-                "status=0\nlog=run.log\nnative_results=native.txt\nresults=results.json\n{script}"
+                "status=1\nlog=run.log\nnative_results=native.txt\nresults=results.json\n{script}"
             ))
             .current_dir(dir.path())
             .output()
@@ -233,8 +238,24 @@ fn mixed_native_inventory_requires_both_frameworks_and_preserves_suite_skips() {
         let results: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.path().join("results.json")).unwrap())
                 .unwrap();
-        assert_eq!(results["summary"]["total"], expected, "{results}");
-        assert_eq!(results["summary"]["skipped"], 1, "{results}");
+        assert_eq!(results["summary"]["total"], expected + 3, "{results}");
+        assert_eq!(results["summary"]["failed"], 1, "{results}");
+        assert_eq!(results["summary"]["skipped"], 3, "{results}");
+        assert_eq!(
+            results["cases"][1]["id"], "tests/Bundle::Suite/directSkip",
+            "{results}"
+        );
+        assert_eq!(results["cases"][1]["status"], "skipped", "{results}");
+        assert_eq!(
+            results["cases"][expected]["name"], "`reads cached data`",
+            "{results}"
+        );
+        assert_eq!(results["cases"][expected + 1]["name"], "probe", "{results}");
+        assert_eq!(
+            results["cases"][expected + 2]["name"],
+            "\"Say \"go\" skipped. now\"",
+            "{results}"
+        );
         if expected == 3 {
             assert_eq!(results["cases"][2]["status"], "unknown", "{results}");
         }

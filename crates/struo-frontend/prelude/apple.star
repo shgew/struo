@@ -1964,12 +1964,21 @@ FILENAME == source_file {
         next
     }
     if (!test_marker) next
-    status = index(line, " passed after ") ? "passed" : (index(line, " failed after ") ? "failed" : (line ~ / skipped([.:]|$)/ ? "skipped" : ""))
-    if (status == "") next
     name = substr(line, test_marker + 6)
-    sub(/ (passed|failed) after .*$/, "", name)
-    if (status == "skipped") sub(/ skipped([.:].*|$)/, "", name)
+    quoted_name = name ~ /^"/
+    if (!quoted_name && match(name, /^([^ `]|`[^`]+`)+ skipped([.]$|:)/)) {
+        outcome_start = RLENGTH - length("skipped:")
+    } else {
+        if (!match(name, / (passed|failed) after [0-9.]+ seconds?( with [^"]*)?[.]$/) &&
+            !(quoted_name && match(name, / skipped([.]$|: ".*"$)/))) next
+        outcome_start = RSTART
+    }
+    status = substr(name, outcome_start + 1)
+    sub(/[^a-z].*$/, "", status)
+    if (quoted_name && status == "skipped" && substr(name, outcome_start + 1) ~ /" skipped: "/) next
+    name = substr(name, 1, outcome_start - 1)
     sub(/ with [0-9]+ test cases?$/, "", name)
+    if (quoted_name && name !~ /^".*"$/) next
     native_name = name
     sub(/\\([^()]*\\)$/, "", name)
     if (name ~ /^run with /) next
