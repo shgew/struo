@@ -30,7 +30,7 @@ pub(super) fn split_ignore_files(patterns: &[String]) -> (Vec<String>, Vec<Strin
 /// over a later one at every level, the way the `ignore` crate ranks custom
 /// ignore files above `.gitignore`. Only regular files inside the workspace
 /// count, so a user's global excludes cannot make two checkouts disagree.
-pub(super) fn retain_unignored(
+pub fn retain_unignored(
     workspace_root: &Path,
     paths: Vec<String>,
     names: &[String],

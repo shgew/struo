@@ -9,7 +9,9 @@
 //! system.
 
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -94,6 +96,7 @@ pub fn graph_fingerprint(
     let mut source_count = 0usize;
     if options.include_sources {
         let mut sources = BTreeSet::new();
+        let mut tracked = None;
         for target in &ordered {
             // A target kind leaves out what `srcs_exclude` names, such as
             // tool output or version control state, so the graph does too.
@@ -112,6 +115,26 @@ pub fn graph_fingerprint(
                 &excludes,
             )
             .with_context(|| format!("resolving sources for {}", target.label.id))?;
+            if matches!(
+                target.attrs.get("srcs_respect_gitignore"),
+                Some(AttrValue::Bool(true))
+            ) {
+                if let Some(tracked) = tracked.get_or_insert_with(|| tracked_paths(workspace_root))
+                {
+                    sources.extend(
+                        resolved
+                            .iter()
+                            .filter(|path| tracked.contains(path.as_bytes()))
+                            .cloned(),
+                    );
+                    sources.extend(struo_frontend::analysis::retain_unignored(
+                        workspace_root,
+                        resolved,
+                        &[".gitignore".to_string()],
+                    ));
+                    continue;
+                }
+            }
             sources.extend(resolved);
         }
         for path in &sources {
@@ -149,6 +172,38 @@ pub fn graph_fingerprint(
         source_count,
         components: manifest.components,
     })
+}
+
+fn tracked_paths(root: &Path) -> Option<BTreeSet<Vec<u8>>> {
+    const MAX_LISTING_BYTES: u64 = 16 * 1024 * 1024;
+    if !root.ancestors().any(|dir| dir.join(".git").exists()) {
+        return Some(BTreeSet::new());
+    }
+    let mut child = Command::new("git")
+        .args(["ls-files", "-z", "--cached", "--", "."])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut listing = Vec::new();
+    let read = child
+        .stdout
+        .take()?
+        .take(MAX_LISTING_BYTES + 1)
+        .read_to_end(&mut listing);
+    let status = child.wait().ok()?;
+    if !status.success() || read.is_err() || listing.len() as u64 > MAX_LISTING_BYTES {
+        return None;
+    }
+    Some(
+        listing
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect(),
+    )
 }
 
 fn optional_digest(workspace_root: &Path, ws_rel: &str) -> Result<Option<Digest>> {

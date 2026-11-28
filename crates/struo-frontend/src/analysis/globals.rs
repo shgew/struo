@@ -34,6 +34,7 @@ use observation::{observe_absent_link_target, observe_host_path, observed_which}
 #[cfg(test)]
 pub(super) use expansion::{expand_globs, walk_package_files};
 pub use expansion::{expand_globs_reporting_external_links, expand_globs_with_excludes};
+pub use ignore_files::retain_unignored;
 
 const CMD_ARGS_MARKER: &str = "_struo_cmd_args";
 const EXECUTION_ROOT_MARKER: &str = "{{struo.execution_root}}";

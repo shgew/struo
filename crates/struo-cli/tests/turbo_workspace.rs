@@ -68,7 +68,10 @@ fn write_workspace(root: &Path) {
             ("app/node_modules/.keep", ""),
             ("node_modules/dep/package.json", "{\"name\": \"dep\"}\n"),
             ("node_modules/dep/index.js", "module.exports = 42;\n"),
-            ("node_modules/.modules.yaml", "prunedAt: Mon, 01 Jan 2026 00:00:00 GMT\n"),
+            (
+                "node_modules/.modules.yaml",
+                "prunedAt: Mon, 01 Jan 2026 00:00:00 GMT\n",
+            ),
             (
                 "node_modules/.pnpm-workspace-state.json",
                 "{\"lastValidatedTimestamp\": 1}\n",
@@ -143,6 +146,22 @@ fn tool_caches_and_install_state_in_node_modules_do_not_rerun_tests() {
         &[("node_modules/dep/index.js", "module.exports = 42; // v2\n")],
     );
     assert_eq!(test_cache_state(root.path()), "miss");
+}
+
+#[test]
+fn nitro_build_scratch_does_not_rerun_a_turbo_task() {
+    let root = workspace();
+    write_files(
+        root.path(),
+        &[(
+            "app/test.js",
+            "const fs = require('node:fs');\n\
+             fs.mkdirSync('node_modules/.nitro/vite/services/ssr', { recursive: true });\n\
+             fs.writeFileSync('node_modules/.nitro/vite/services/ssr/server.js', String(Date.now()));\n",
+        )],
+    );
+    assert_eq!(test_cache_state(root.path()), "miss");
+    assert_eq!(test_cache_state(root.path()), "hit");
 }
 
 // Turbo hashes a package's tracked files and its untracked files git does not
@@ -367,6 +386,51 @@ fn graph_fingerprint_leaves_out_what_installs_and_tasks_write() {
         &[("app/src/value.js", "module.exports = 43;\n")],
     );
     assert_ne!(fingerprint(), before);
+}
+
+#[test]
+fn graph_fingerprint_matches_turbo_ignored_source_rules() {
+    let root = workspace();
+    write_files(
+        root.path(),
+        &[
+            (
+                ".gitignore",
+                "node_modules\n.struo\n.cache/\n*.generated.js\n!Keep.generated.js\n",
+            ),
+            ("app/src/keep.generated.js", "before\n"),
+        ],
+    );
+    for args in [
+        &["init", "-q"][..],
+        &["config", "core.ignoreCase", "true"],
+        &["add", "app/src/keep.generated.js"],
+    ] {
+        assert!(Command::new("git")
+            .current_dir(root.path())
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let fingerprint = || {
+        let output = struo(root.path(), &["query", "graph-fingerprint"]);
+        success(&output);
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["digest"].clone()
+    };
+    let before = fingerprint();
+    write_files(root.path(), &[("app/.cache/tsbuildinfo.json", "{}")]);
+    assert_eq!(fingerprint(), before);
+    assert!(Command::new("git")
+        .current_dir(root.path())
+        .args(["add", "-f", "app/.cache/tsbuildinfo.json"])
+        .status()
+        .unwrap()
+        .success());
+    let staged = fingerprint();
+    assert_ne!(staged, before);
+    write_files(root.path(), &[("app/src/keep.generated.js", "after\n")]);
+    assert_ne!(fingerprint(), staged);
 }
 
 // Turbo selects a package's tasks for changes to the package and to the

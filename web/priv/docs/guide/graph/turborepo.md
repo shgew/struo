@@ -20,6 +20,11 @@ Struo requires Turborepo 2. It prefers the workspace copy of turbo under
 `node_modules/turbo`, so install dependencies with your package manager
 (`npm install`, `pnpm install`, `yarn install`, or `bun install`).
 
+On Linux and macOS, pnpm's default executable shims embed the install path.
+For cache sharing across checkouts, install with
+`npm_config_prefer_symlinked_executables=true pnpm install` in each clean
+checkout. This does not make task outputs that embed absolute paths portable.
+
 ## Start from an existing project
 
 ### Inspect the derived graph
@@ -114,13 +119,16 @@ task can also run on a fresh remote machine. A package task receives:
 - the root `package.json`, lockfiles, `turbo.json`, `.npmrc`, root
   `tsconfig*.json` files, and the files from `globalDependencies`
 - the installed `node_modules` of the workspace root and of those packages,
-  without the caches tools keep there (`.cache`, `.vite`, `.vite-temp`,
-  `.vitest-cache`) or pnpm's install bookkeeping
+  without tool scratch and cache directories (`.cache`, `.nitro`, `.vite`,
+  `.vite-temp`, `.vitest-cache`) or pnpm's install bookkeeping
 - the outputs of the tasks it depends on, transitively
 
 A root task receives the whole workspace. Turbo's task `inputs` setting does
 not narrow these sets. A task that reads an untracked, git-ignored file its
 `inputs` do not name does not receive it on a remote worker.
+
+Generated targets' source lists also omit untracked files that Git ignores,
+so these files do not change `struo query graph-fingerprint`.
 
 An output pattern rooted at the package directory that a negated output of
 the same task carves into, such as `*/**` beside `!src/**`, is not excluded

@@ -513,6 +513,12 @@ those first-party tests. A custom resolver can
 use the same convention by declaring the attribute as `list<string>` on its
 seed target kind and returning the generated test names through `attrs`.
 
+A target kind can declare the non-configurable boolean
+`srcs_respect_gitignore`. When true, `struo query graph-fingerprint` skips
+untracked sources matched by `.gitignore` files inside the workspace.
+Tracked files remain part of the fingerprint. This setting does not change
+the `srcs` globs or path ownership in `affected-tests`.
+
 A resolver can also narrow which changed paths select a generated target's
 tests. `struo query affected-tests` matches a target's `srcs` unless the target
 sets the non-configurable `_affected_srcs` attribute, a `list<string>` of globs
