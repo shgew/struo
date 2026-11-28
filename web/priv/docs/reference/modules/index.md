@@ -531,6 +531,9 @@ manifest no generated target claims, `struo query affected-tests` selects
 those first-party tests. A custom resolver can
 use the same convention by declaring the attribute as `list<string>` on its
 seed target kind and returning the generated test names through `attrs`.
+The seed can also return `_workspace_test_inputs`, a non-configurable
+`list<string>` of package-relative globs. A matching change selects all its
+`_default_test_roots` in addition to tests selected by ordinary input ownership.
 
 A generated target can declare the non-configurable boolean `_default_build`
 attribute and set it to `false` to opt out of targetless `struo build`. It
@@ -1045,6 +1048,8 @@ separate update workflow.
   included again. Only files inside the workspace count, never global or
   per-clone excludes, so two checkouts agree. Editing one of those files
   invalidates the analysis that used the glob.
+- `glob_matches(pattern, path)` checks one path using the same glob matching
+  rules as `glob`, without requiring the path to exist.
 - `walk_files(root, excluded_paths = [], excluded_names = [], include_empty_directories = False)`
   walks a package-relative directory and returns sorted workspace-relative file
   and symbolic-link paths. Exact root-relative exclusions and file names prune

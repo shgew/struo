@@ -741,10 +741,18 @@ fn root_package_files_its_crates_never_name_select_no_tests() {
         ("docs/new.md", &[]),
         ("dev/run.sh", &[]),
         ("skills/use/SKILL.md", &[]),
-        // Its sources, its manifest, a fixture beside its tests, and the file
-        // its library includes select every test of the package.
+        // Workspace configuration reaches members even without an edge to the root crate.
+        (
+            "Cargo.toml",
+            &[
+                "cargo_app_test_cli",
+                "cargo_app_unit_tests",
+                "cargo_core_unit_tests",
+            ],
+        ),
+        // Its sources, a fixture beside its tests, and the file its library
+        // includes select every test of the package.
         ("src/lib.rs", root_tests),
-        ("Cargo.toml", root_tests),
         ("tests/fixtures/input.txt", root_tests),
         ("dev/example.toml", root_tests),
         // A file only one integration test names, even inside a member's

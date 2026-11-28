@@ -68,6 +68,7 @@ pub(super) fn target_input_patterns(
                 excluded_trees,
                 build_script_data: package_patterns(&build_script_data),
                 provider_inputs,
+                workspace_test_inputs: package_patterns(&string_list("_workspace_test_inputs")),
                 mention_root: mention_root(&target.label.package, &mentions),
                 mentions: package_patterns(&mentions),
                 mentions_exclude: package_patterns(&mentions_exclude),
@@ -95,11 +96,18 @@ pub(super) struct TargetInputs {
     excluded_trees: Vec<InputPattern>,
     build_script_data: Vec<InputPattern>,
     provider_inputs: Vec<InputPattern>,
+    workspace_test_inputs: Vec<InputPattern>,
     mentions: Vec<InputPattern>,
     mentions_exclude: Vec<InputPattern>,
 }
 
 impl TargetInputs {
+    pub(super) fn workspace_test_matches(&self, path: &str) -> bool {
+        self.workspace_test_inputs
+            .iter()
+            .any(|pattern| pattern.matches(path))
+    }
+
     pub(super) fn matches(&self, path: &str) -> bool {
         (self.reads(path) && !self.excludes(path))
             || self

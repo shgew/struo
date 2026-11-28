@@ -79,6 +79,21 @@ pub(super) fn selection_report(
             &reverse_dependencies,
             &mut reasons,
         );
+        let mut owned_by_workspace = false;
+        for (seed, inputs) in &target_patterns {
+            if inputs.workspace_test_matches(path) {
+                if let Some(roots) = targets
+                    .get(seed.as_str())
+                    .and_then(|seed| default_test_roots(seed))
+                {
+                    owned_by_workspace = true;
+                    let reason = format!("changed workspace test input `{path}` of `{seed}`");
+                    for test in roots {
+                        reasons.entry(test).or_default().insert(reason.clone());
+                    }
+                }
+            }
+        }
         let Some((owners, set_aside)) = settle_owners(
             path,
             owners_of(path),
@@ -88,6 +103,7 @@ pub(super) fn selection_report(
             graph,
             &targets,
             &target_patterns,
+            owned_by_workspace,
         ) else {
             continue;
         };
@@ -387,6 +403,7 @@ fn settle_owners<'a>(
     graph: &'a [GraphTarget],
     targets: &BTreeMap<&str, &GraphTarget>,
     target_patterns: &'a BTreeMap<String, TargetInputs>,
+    owned_by_workspace: bool,
 ) -> Option<(Vec<&'a str>, BTreeSet<String>)> {
     let unread = unread_mentions.is_some();
     for owner in unread_mentions.unwrap_or_default() {
@@ -413,7 +430,7 @@ fn settle_owners<'a>(
     if !owners.is_empty() {
         return Some((owners, BTreeSet::new()));
     }
-    if catch_all && unread {
+    if owned_by_workspace || (catch_all && unread) {
         return None;
     }
     Some((nearest_package_owners(path, graph), set_aside))

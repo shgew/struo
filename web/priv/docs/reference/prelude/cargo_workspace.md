@@ -30,6 +30,10 @@ matching what Cargo gives an integration test. Entries in the `[env]` table of
 Cargo configuration reach the compiler, the build scripts, the test processes,
 and `struo run`.
 
+`struo query affected-tests` selects the workspace's tests for changes to its
+root manifest, lockfile, Cargo configuration, or Rust toolchain files. Changes
+to a member manifest select that member's tests and dependent tests instead.
+
 Each package's sources are its directory without the local packages Cargo
 resolved inside it, its `target` directory, Cargo's configured target
 directory, and, for a package at the workspace root, `.git`. A crate inside the

@@ -4717,6 +4717,23 @@ def _cargo_workspace_resolver(ctx):
     profile = _cargo_profile(ctx)
     test_profile = _cargo_profile(ctx, "test")
     build_script_data = _cargo_workspace_build_script_data(ctx, workspace_packages)
+    package = ctx["label"]["package"]
+    cwd_prefix = "../" * len(package.split("/")) if package else ""
+    cargo_root = metadata.get("workspace_root")
+    relative_root = _cargo_workspace_relative_root(cargo_root) if cargo_root else ""
+    workspace_inputs = [cwd_prefix + path for path in _CARGO_CONFIG_PATHS + ["rust-toolchain", "rust-toolchain.toml"]]
+    resolver_patterns = _rust_attr(ctx, "resolver_inputs", []) or (ctx.get("srcs") or [])
+    if package:
+        for path in _CARGO_CONFIG_PATHS:
+            if any([glob_matches(pattern, path) for pattern in resolver_patterns]):
+                workspace_inputs.append(path)
+    if relative_root and not _is_absolute_path(relative_root):
+        root_prefix = cwd_prefix + (relative_root + "/" if relative_root != "." else "")
+        workspace_inputs.extend([root_prefix + "Cargo.toml", root_prefix + "Cargo.lock"])
+    lockfile = _rust_attr(ctx, "lockfile", "Cargo.lock")
+    lockfile_key = lockfile[2:] if lockfile.startswith("./") else lockfile
+    if lockfile_key != "Cargo.lock" and any([glob_matches(pattern, lockfile_key) for pattern in resolver_patterns]):
+        workspace_inputs.append(lockfile_key)
     roots = []
     test_roots = []
 
@@ -4806,7 +4823,7 @@ def _cargo_workspace_resolver(ctx):
     return {
         "targets": targets,
         "roots": _unique(roots),
-        "attrs": {"_default_test_roots": _unique(test_roots)},
+        "attrs": {"_default_test_roots": _unique(test_roots), "_workspace_test_inputs": _unique(workspace_inputs)},
     }
 
 def _cargo_workspace_impl(ctx):
@@ -4942,6 +4959,7 @@ cargo_workspace = target_kind(
         attr("llvm_cov", "string", docs = "Compiler-matching llvm-cov; defaults to the Rust toolchain llvm-tools component.", configurable = False),
         attr("llvm_profdata", "string", docs = "Compiler-matching llvm-profdata; defaults to the Rust toolchain llvm-tools component.", configurable = False),
         attr("_default_test_roots", "list<string>", default = "[]", docs = "Resolver-owned first-party test target names used by targetless test selection.", configurable = False),
+        attr("_workspace_test_inputs", "list<string>", docs = "Resolver-owned package-relative globs for inputs shared by every first-party test.", configurable = False),
     ],
     resolver = _cargo_workspace_resolver,
     deps = [dep("deps", ["rust_crate", "rust_proc_macro", "rust_binary"], "Default first-party Cargo products emitted by native integration discovery.")],

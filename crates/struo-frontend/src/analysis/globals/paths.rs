@@ -5,6 +5,7 @@ use starlark::eval::Evaluator;
 use starlark::starlark_module;
 use starlark::values::Value;
 
+use super::expansion::pattern_matches;
 use super::ignore_files::IGNORE_FILE_TAG;
 use super::observation::{observed_paths, observed_paths_anchored};
 use crate::analysis::store::analysis_active;
@@ -12,6 +13,12 @@ use crate::analysis::values::unpack_string_list;
 
 #[starlark_module]
 pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
+    /// Match a path against a glob without consulting the filesystem.
+    fn glob_matches(pattern: &str, path: &str) -> anyhow::Result<bool> {
+        let pattern = glob::Pattern::new(pattern.strip_prefix("./").unwrap_or(pattern))?;
+        Ok(pattern_matches(&pattern, path))
+    }
+
     /// Expand a list of glob patterns against the active target's
     /// package directory. Returns sorted, deduplicated, workspace-
     /// relative file paths. `ignore_files` names ignore files, such as
