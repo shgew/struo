@@ -696,9 +696,8 @@ mod observation_completeness_tests {
 
     /// Globals that cannot tell an implementation anything about the host.
     ///
-    /// Either they only declare work for later, or their result follows from
-    /// their arguments. Nothing about them needs recording, because replaying
-    /// the same call with the same arguments cannot produce a different answer.
+    /// They declare work for later, compute from their arguments, or coordinate
+    /// a callback whose own host reads are recorded independently.
     const PURE: &[&str] = &[
         "action_history_key",
         "analysis_warning",
@@ -710,6 +709,8 @@ mod observation_completeness_tests {
         "execution_context",
         "execution_path",
         "expand_actions",
+        "glob_matches",
+        "host_with_lock",
         "json_decode",
         "link_path",
         "merge_test_coverage",
