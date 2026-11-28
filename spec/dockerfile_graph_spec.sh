@@ -19,6 +19,42 @@ Describe 'Dockerfile native project'
     The stdout should include 'true'
   End
 
+  discover_lowercase_dockerfiles() {
+    mkdir -p "$WORKSPACE/docker" "$WORKSPACE/both" "$WORKSPACE/named"
+    printf 'FROM scratch\n' > "$WORKSPACE/docker/dockerfile"
+    printf 'FROM scratch\n' > "$WORKSPACE/docker/builder-go.dockerfile"
+    printf 'FROM scratch\n' > "$WORKSPACE/docker/dockerfile.dev"
+    printf 'irrelevant\n' > "$WORKSPACE/docker/dockerfile.dev.dockerignore"
+    printf 'FROM scratch\n' > "$WORKSPACE/both/Dockerfile"
+    if [ ! -e "$WORKSPACE/both/dockerfile" ]; then
+      printf 'FROM alpine\n' > "$WORKSPACE/both/dockerfile"
+    fi
+    printf 'FROM alpine\n' > "$WORKSPACE/named/dev.Dockerfile"
+    printf 'FROM scratch\n' > "$WORKSPACE/named/dockerfile.dev"
+    printf 'FROM scratch\n' > "$WORKSPACE/named/dockerfile.Dockerfile"
+    local targets replay recipe
+    targets=$(struo --format json query targets) || return
+    jq -c '[.[] | select(.kind == "dockerfile_image") | .id] | sort' <<< "$targets" || return
+    struo --format json query graph-repro --output "$SPEC_ROOT/repro" >/dev/null || return
+    for recipe in docker/dockerfile docker/builder-go.dockerfile docker/dockerfile.dev docker/dockerfile.dev.dockerignore; do
+      cmp "$WORKSPACE/$recipe" "$SPEC_ROOT/repro/workspace/$recipe" || return
+    done
+    replay=$("$STRUO_BIN" -C "$SPEC_ROOT/repro/workspace" --format json query targets) || return
+    test "$replay" = "$targets" || return
+    for pair in 'both/image Dockerfile' 'docker/builder-go_image builder-go.dockerfile' 'docker/dev_image dockerfile.dev' 'docker/image dockerfile' 'named/dev_image dev.Dockerfile' 'named/dockerfile_image dockerfile.Dockerfile'; do
+      target=${pair% *}
+      recipe=${pair#* }
+      result=$(struo --format json query target "$target") || return
+      jq -e --arg recipe "$recipe" '.srcs == [$recipe]' <<< "$result" >/dev/null || return
+    done
+  }
+
+  It 'discovers lowercase recipes and prefers Dockerfile when both default names exist'
+    When call discover_lowercase_dockerfiles
+    The status should be success
+    The stdout should equal '["both/image","docker/builder-go_image","docker/dev_image","docker/image","named/dev_image","named/dockerfile_image"]'
+  End
+
   discover_named_dockerfiles() {
     mkdir -p "$WORKSPACE/apps/web" "$WORKSPACE/apps/api"
     printf 'web\n' > "$WORKSPACE/apps/web/index.txt"

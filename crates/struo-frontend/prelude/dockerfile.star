@@ -558,28 +558,35 @@ dockerfile_image = target_kind(
 )
 
 _DOCKERFILE_DISCOVERY_EXCLUDE = _native_project_generated_dirs() + [".git", ".struo", "node_modules", ".build"]
-_DOCKERFILE_MANIFESTS = ["Dockerfile", "**/Dockerfile", "Dockerfile.*", "**/Dockerfile.*", "*.Dockerfile", "**/*.Dockerfile", ".dockerignore", "**/.dockerignore", "*.dockerignore", "**/*.dockerignore"]
+_DOCKERFILE_MANIFESTS = [pattern for marker in ["Dockerfile", "dockerfile", "Dockerfile.*", "dockerfile.*", "*.Dockerfile", "*.dockerfile", ".dockerignore", "*.dockerignore"] for pattern in [marker, "**/" + marker]]
 
-dockerfile = native_project(
-    target_kind = "dockerfile_image",
-    docs = "Recognizes a Dockerfile and exposes an image build without struo.toml.",
-    markers = ["Dockerfile"],
-    target_name = "image",
-    exclude = _DOCKERFILE_DISCOVERY_EXCLUDE,
-    manifests = _DOCKERFILE_MANIFESTS,
-)
+def _default_dockerfile_native_project(marker):
+    return native_project(
+        target_kind = "dockerfile_image",
+        docs = "Recognizes a `" + marker + "` and exposes an image build without struo.toml.",
+        markers = [marker],
+        target_name = "image",
+        exclude = _DOCKERFILE_DISCOVERY_EXCLUDE,
+        manifests = _DOCKERFILE_MANIFESTS,
+    )
 
-def _named_dockerfile_native_project(marker):
+dockerfile = _default_dockerfile_native_project("Dockerfile")
+dockerfile_lowercase = _default_dockerfile_native_project("dockerfile")
+
+def _named_dockerfile_native_project(marker, marker_exclude = []):
     return native_project(
         target_kind = "dockerfile_image",
         docs = "Recognizes each `" + marker.replace("*", "<name>") + "` and exposes it as `<name>_image` without struo.toml, with the Dockerfile's directory as the build context.",
         markers = [marker],
-        marker_exclude = ["*.dockerignore"],
+        marker_exclude = ["*.dockerignore"] + marker_exclude,
         target_name = "*_image",
         exclude = _DOCKERFILE_DISCOVERY_EXCLUDE,
         manifests = _DOCKERFILE_MANIFESTS,
     )
 
 dockerfile_prefixed = _named_dockerfile_native_project("Dockerfile.*")
-
 dockerfile_suffixed = _named_dockerfile_native_project("*.Dockerfile")
+
+# Native discovery resolves shared target names in schema name order.
+dockerfile_variant_prefixed = _named_dockerfile_native_project("dockerfile.*", ["*.Dockerfile", "*.dockerfile"])
+dockerfile_variant_suffixed = _named_dockerfile_native_project("*.dockerfile", ["Dockerfile.*"])
