@@ -109,6 +109,11 @@ EOF_GO
     The stdout should equal 'true'
   End
 
+  not_unix() {
+    case $(uname -s) in Linux|Darwin) return 1;; esac
+    return 0
+  }
+
   copy_go_example() {
     cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/go-comprehensive/." "$WORKSPACE/"
   }
@@ -165,5 +170,123 @@ EOF_GO
     The path "$WORKSPACE/.struo/out/GreetingTests/test/coverage.out" should be file
     The path "$WORKSPACE/.struo/out/GreetingTests/test/native_results.jsonl" should be file
     The path "$WORKSPACE/.struo/out/HelloLinux/HelloLinux" should be file
+  End
+
+  discover_cold_module() {
+    mkdir -p "$SPEC_ROOT/proxy/example.com/unused/@v"
+    printf 'module example.com/unused\n\ngo 1.26.0\n' > "$SPEC_ROOT/proxy/example.com/unused/@v/v1.0.0.mod"
+    printf 'module example.com/app\n\ngo 1.26.0\n\nrequire example.com/unused v1.0.0\n' > "$WORKSPACE/go.mod"
+    printf 'package app\n' > "$WORKSPACE/app.go"
+    printf 'GOPRIVATE=example.com\n' > "$SPEC_ROOT/goenv"
+    cp "$WORKSPACE/go.mod" "$SPEC_ROOT/original.mod"
+    export GOENV="$SPEC_ROOT/goenv" GOPROXY="file://$SPEC_ROOT/proxy" GOMODCACHE="$SPEC_ROOT/modcache"
+    export GONOPROXY=none GOSUMDB=off GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+
+    # A native package load does not fetch the unused requirement's manifest.
+    (cd "$WORKSPACE" && go list -deps -test ./...) >/dev/null || return
+    test ! -e "$GOMODCACHE/cache/download/example.com/unused/@v/v1.0.0.mod" || return
+    struo --format json query targets > "$SPEC_ROOT/targets.json" || return
+    cmp "$WORKSPACE/go.mod" "$SPEC_ROOT/original.mod" || return
+    test ! -e "$WORKSPACE/go.sum" || return
+
+    # A fresh Struo graph can use the warm Go cache even if Go cannot
+    # reach a checksum service to verify the unused manifest again.
+    rm -rf "$WORKSPACE/.struo" "$XDG_CACHE_HOME"
+    export GONOSUMDB=none GOSUMDB='sum.golang.org http://127.0.0.1:1' GOPROXY=off GODEBUG=lazymod=log
+    struo --format json query targets > "$SPEC_ROOT/offline-targets.json" || return
+    cmp "$SPEC_ROOT/targets.json" "$SPEC_ROOT/offline-targets.json" || return
+
+    printf 'example.com/unused v1.0.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n' > "$WORKSPACE/go.sum"
+    if struo --format json query targets > "$SPEC_ROOT/mismatch.json" 2> "$SPEC_ROOT/mismatch.err"; then return 1; fi
+    grep -q 'checksum mismatch' "$SPEC_ROOT/mismatch.err" || return
+    jq -er '.[] | select(.kind == "go_library") | .id' "$SPEC_ROOT/targets.json"
+  }
+
+  It 'discovers a cold module whose requirement graph needs unused manifests'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+
+    When call discover_cold_module
+    The status should be success
+    The output should equal 'go_app'
+    The path "$SPEC_ROOT/modcache/cache/download/example.com/unused/@v/v1.0.0.mod" should be file
+  End
+
+  exercise_test_only_import() {
+    mkdir -p "$WORKSPACE/lib" "$WORKSPACE/testdata/helper" "$WORKSPACE/testdata/variant" "$WORKSPACE/testdata_helper"
+    printf 'module example.com/app\n\ngo 1.26.0\n' > "$WORKSPACE/go.mod"
+    printf 'package helper\nconst Value = 42\n' > "$WORKSPACE/testdata/helper/value.go"
+    printf 'package helper\nimport "testing"\nfunc TestNotDiscovered(t *testing.T) { t.Fatal("not a test root") }\n' > "$WORKSPACE/testdata/helper/helper_test.go"
+    printf 'package testdata_helper\n' > "$WORKSPACE/testdata_helper/lib.go"
+    printf 'package lib\n' > "$WORKSPACE/lib/lib.go"
+    printf 'package lib\nconst TestValueInput = 17\n' > "$WORKSPACE/lib/export_test.go"
+    printf 'package variant\nimport (\n _ "embed"\n "example.com/app/lib"\n)\n//go:embed value.txt\nvar Text string\nconst Value = lib.TestValueInput\n' > "$WORKSPACE/testdata/variant/value.go"
+    printf 'embedded\n' > "$WORKSPACE/testdata/variant/value.txt"
+    cat > "$WORKSPACE/lib/lib_test.go" <<'EOF'
+package lib_test
+import (
+    "testing"
+    "example.com/app/testdata/helper"
+    "example.com/app/testdata/variant"
+)
+func TestValue(t *testing.T) {
+    if helper.Value != 42 { t.Fatal("unexpected helper value") }
+    if variant.Value != 17 || variant.Text != "embedded\n" { t.Fatal("unexpected variant value") }
+}
+EOF
+
+    (cd "$WORKSPACE" && go list ./...) > "$SPEC_ROOT/native-packages.txt" || return
+    struo --format json query targets > "$SPEC_ROOT/targets.json" || return
+    jq -e '.[]|select(.id=="go")|.deps|sort==["go_lib","go_testdata_helper"]' "$SPEC_ROOT/targets.json" >/dev/null || return
+    for input in testdata/helper/value.go testdata/variant/value.txt; do
+      struo --format json query affected-tests --changed-path "$input" > "$SPEC_ROOT/affected.json" || return
+      jq -er 'map(.id) | if . == ["go_lib_test"] then .[] else error(tostring) end' "$SPEC_ROOT/affected.json" || return
+    done
+    struo --format json test --sandbox copied-inputs > "$SPEC_ROOT/tests.json" || return
+    printf 'package helper\nconst Value = 19\n' > "$WORKSPACE/testdata/helper/value.go"
+    if struo --format json test > "$SPEC_ROOT/changed-tests.json"; then return 1; fi
+    jq -er '.runs[] | if .target == "go_lib_test" and any(.results.cases[]?; .name == "TestValue" and .status == "failed") then .target else error(tostring) end' "$SPEC_ROOT/changed-tests.json"
+  }
+
+  It 'tracks packages imported only by tests without adding their tests to the suite'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+
+    When call exercise_test_only_import
+    The status should be success
+    The line 1 of output should equal 'go_lib_test'
+    The line 2 of output should equal 'go_lib_test'
+    The line 3 of output should equal 'go_lib_test'
+    The contents of file "$SPEC_ROOT/tests.json" should not include 'go_testdata_helper_test'
+  End
+
+  exercise_unix_socket() {
+    WORKSPACE="$WORKSPACE/$(printf '%95s' x | tr ' ' a)"
+    mkdir -p "$WORKSPACE"
+    printf 'module example.com/socket\n\ngo 1.26.0\n' > "$WORKSPACE/go.mod"
+    cat > "$WORKSPACE/socket_test.go" <<'EOF'
+package socket
+import (
+    "net"
+    "os"
+    "path/filepath"
+    "testing"
+)
+func TestUnixSocket(t *testing.T) {
+    listener, err := net.Listen("unix", filepath.Join(os.TempDir(), "socket"))
+    if err != nil { t.Fatal(err) }
+    defer listener.Close()
+}
+EOF
+    (cd "$WORKSPACE" && TMPDIR="$SPEC_ROOT" go test ./...) > "$SPEC_ROOT/native.txt" || return
+    struo --format json test > "$SPEC_ROOT/socket.json" || return
+    jq -er '.runs[].results.summary.passed' "$SPEC_ROOT/socket.json"
+  }
+
+  It 'uses a short temp directory for Unix sockets in deep workspaces'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    Skip if 'Unix sockets require Linux or macOS' not_unix
+
+    When call exercise_unix_socket
+    The status should be success
+    The output should equal '1'
   End
 End

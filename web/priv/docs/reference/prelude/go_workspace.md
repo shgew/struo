@@ -31,7 +31,9 @@ Every external module that provides a package becomes a `go_module`:
   it is the same on every host whatever else the host's cache holds.
 
 On a fresh clone, the first graph load can access the network while the Go
-command downloads modules into its cache.
+command downloads modules and requirement manifests into its cache. This
+includes manifests that `go mod graph` reads even when no package imports
+code from that requirement.
 
 All Go actions in a workspace share one Go build cache under `.struo`. Go's
 cache is content-addressed and never changes what a build produces, so the

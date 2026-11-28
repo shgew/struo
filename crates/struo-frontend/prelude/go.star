@@ -721,9 +721,27 @@ type report struct {
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--struo-trace-probe" { return }
+	os.Exit(run())
+}
+
+func run() int {
 	if len(os.Args) < 9 {
 		fmt.Fprintln(os.Stderr, "usage: struo-go-test-runner <go> <package> <binary> <results> <log> <native-results> <coverage> <target> [--struo-rundir dir] [--struo-filter name]... -- [args...]")
-		os.Exit(2)
+		return 2
+	}
+	if os.Getenv("STRUO_GO_SHORT_TEST_TMP") == "1" {
+		// Unix socket paths have a much smaller limit than ordinary paths.
+		tmp, err := os.MkdirTemp("/tmp", "struo-go-")
+		if err != nil { fmt.Fprintln(os.Stderr, err); return 2 }
+		defer os.RemoveAll(tmp)
+		// Keep the files in action scratch, on the workspace filesystem.
+		// A killed runner can leave the alias, but not the test's files in /tmp.
+		scratch := os.TempDir()
+		if err := os.MkdirAll(scratch, 0o700); err != nil { fmt.Fprintln(os.Stderr, err); return 2 }
+		alias := filepath.Join(tmp, "t")
+		if err := os.Symlink(scratch, alias); err != nil { fmt.Fprintln(os.Stderr, err); return 2 }
+		os.Setenv("TMPDIR", alias)
+		os.Unsetenv("STRUO_GO_SHORT_TEST_TMP")
 	}
 	goTool, packagePath, binary := os.Args[1], os.Args[2], os.Args[3]
 	results, logPath, nativePath := os.Args[4], os.Args[5], os.Args[6]
@@ -741,7 +759,7 @@ func main() {
 		if path != "" {
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
+				return 2
 			}
 		}
 	}
@@ -750,14 +768,14 @@ func main() {
 	if runDir != "" {
 		if err := os.MkdirAll(runDir, 0o755); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
+			return 2
 		}
 	}
 	absBinary, _ := filepath.Abs(binary)
 	listed, listingErr := listTests(absBinary, runDir)
 	if listingErr != nil && (os.Getenv("STRUO_GO_DISCOVER") == "1" || isolateCoverage) {
 		fmt.Fprintln(os.Stderr, "native test listing failed:", listingErr)
-		os.Exit(2)
+		return 2
 	}
 	if os.Getenv("STRUO_GO_DISCOVER") == "1" {
 		units := []string{}
@@ -765,11 +783,10 @@ func main() {
 		data, err := json.Marshal(map[string]any{"schema": "struo.test_inventory.v1", "target": target, "units": units})
 		if err != nil { panic(err) }
 		if err := os.WriteFile(results, data, 0o644); err != nil { panic(err) }
-		return
+		return 0
 	}
 	if isolateCoverage {
-		runIsolated(goTool, packagePath, absBinary, results, logPath, nativePath, coverage, target, listed, filters, runDir, testArgs)
-		return
+		return runIsolated(goTool, packagePath, absBinary, results, logPath, nativePath, coverage, target, listed, filters, runDir, testArgs)
 	}
 	available := map[string]bool{}
 	for _, name := range listed {
@@ -822,22 +839,23 @@ func main() {
 	}
 	if err := os.WriteFile(logPath, []byte(humanLog), 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
 	if err := os.WriteFile(nativePath, native, 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
 	record := buildReport(target, packagePath, statuses, details, runErr == nil && !packageFailed, logPath, nativePath, coverage)
 	encoded, _ := json.Marshal(record)
 	encoded = append(encoded, '\n')
 	if err := os.WriteFile(results, encoded, 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
 	if runErr != nil || packageFailed {
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func tracedTest(goTool, packagePath, binary, runDir, traceOutput string, runArgs []string) ([]byte, error, bool) {
@@ -897,7 +915,7 @@ func tracedTest(goTool, packagePath, binary, runDir, traceOutput string, runArgs
 	return native, runErr, true
 }
 
-func runIsolated(goTool, packagePath, binary, results, logPath, nativePath, coverage, target string, listed, filters []string, runDir string, testArgs []string) {
+func runIsolated(goTool, packagePath, binary, results, logPath, nativePath, coverage, target string, listed, filters []string, runDir string, testArgs []string) int {
 	names := filters
 	if len(names) == 0 {
 		names = listed
@@ -1041,7 +1059,8 @@ func runIsolated(goTool, packagePath, binary, results, logPath, nativePath, cove
 	encoded, err := json.Marshal(combined)
 	if err != nil { panic(err) }
 	if err := os.WriteFile(results, encoded, 0o644); err != nil { panic(err) }
-	if combined.Status != "passed" { os.Exit(1) }
+	if combined.Status != "passed" { return 1 }
+	return 0
 }
 
 func singleTestProcess(path string) bool {
@@ -1320,10 +1339,11 @@ def _go_test_runtime_args(ctx):
 
 def _go_test_env(ctx, module, scratch, test_dir):
     env = _go_action_env(ctx, module, scratch)
-    for key, value in _go_host_env(_go_attr(ctx, "env_inherit", [])).items():
-        env[key] = value
-    for key, value in _go_attr(ctx, "test_env", {}).items():
-        env[key] = value
+    overrides = _go_host_env(_go_attr(ctx, "env_inherit", []))
+    overrides.update(_go_attr(ctx, "test_env", {}))
+    env.update(overrides)
+    if host_os() in ["linux", "macos", "darwin"] and "TMPDIR" not in overrides:
+        env["STRUO_GO_SHORT_TEST_TMP"] = "1"
     env["HOME"] = execution_path(test_dir + "/home")
     if "PATH" not in env and _go_system_dirs():
         # Tests that start `sh` or another system program find it, as under
@@ -1920,20 +1940,28 @@ def _go_native_load_errors(listed):
 # that shapes the graph, so the cache only ever holds one graph's files and
 # loading it again, as replaying these observations does, changes nothing.
 def _go_native_graph_manifests(go, env, root, host_cache, scratch, key):
+    graph = [go, "mod", "graph"]
+    limit = 256 * 1024 * 1024
     scratch = scratch + "/" + key
     proxy = host_cache.replace("\\", "/") + "/cache/download"
+    proxy_url = ("file://" if proxy.startswith("/") else "file:///") + proxy
     load_env = dict(env)
     load_env.update({
         "GOMODCACHE": scratch,
-        "GOPROXY": ("file://" if proxy.startswith("/") else "file:///") + proxy,
-        "GOPRIVATE": "",
-        "GONOPROXY": "",
+        "GOPROXY": proxy_url,
+        "GONOPROXY": "none",
         "GOSUMDB": "off",
         "GOFLAGS": env["GOFLAGS"] + " -modcacherw",
     })
     # `go mod graph` reads each go.mod in the graph and nothing else, unlike
     # `go list -m`, which also wants version metadata the host may lack.
-    host_command([go, "mod", "graph"], env = load_env, cwd = root, max_output_bytes = 256 * 1024 * 1024)
+    output = host_command(graph, env = load_env, cwd = root, merge_stderr = True, check = False, max_output_bytes = limit)
+    if "reading " + proxy_url + "/" in output:
+        # Package loading may leave unused manifests unfetched. Let Go
+        # fetch them with the host's proxy and checksum settings, then
+        # retry with a checked call, distinct from the unchecked probe.
+        host_command(graph, env = env, cwd = root, max_output_bytes = limit)
+    host_command(graph, env = load_env, cwd = root, max_output_bytes = limit)
     out = []
     pending = ["cache/download"]
     for _ in range(1000000):
@@ -2199,8 +2227,10 @@ def _go_workspace_resolver(ctx):
 
     first_party = [
         entry for entry in listed
-        if (entry.get("Module") or {}).get("Main") and not entry.get("DepOnly") and not entry.get("ForTest") and
-           " " not in entry["ImportPath"] and not entry["ImportPath"].endswith(".test") and
+        if (entry.get("Module") or {}).get("Main") and not entry.get("ForTest") and
+           # Synthetic test mains look like packages, but their import path
+           # adds .test to the real package path without changing Dir.
+           " " not in entry["ImportPath"] and entry["ImportPath"] == loaded + (entry.get("Dir") or "")[len(root):] and
            (_go_native_files(entry, _GO_LIST_FILE_FIELDS) or entry.get("TestGoFiles") or entry.get("XTestGoFiles"))
     ]
     names = {}
@@ -2210,7 +2240,7 @@ def _go_workspace_resolver(ctx):
     used = {"go_dependencies": True}
     for name in module_names.values():
         used[name] = True
-    for entry in sorted(first_party, key = lambda entry: entry["ImportPath"]):
+    for entry in sorted(first_party, key = lambda entry: (bool(entry.get("DepOnly")), entry["ImportPath"])):
         relative = _go_native_relative(root, entry["Dir"], "Go package")
         base = "go_" + _go_native_base_name(module_path, relative).replace(":", "_").replace("\\", "_")
         name = base
@@ -2231,7 +2261,19 @@ def _go_workspace_resolver(ctx):
     nested = _go_native_nested_roots(package)
     package_dirs = {}
     for entry in first_party:
-        package_dirs[_go_native_relative(root, entry["Dir"], "Go package")] = True
+        if not entry.get("DepOnly"):
+            package_dirs[_go_native_relative(root, entry["Dir"], "Go package")] = True
+    variant_sources = {}
+    variant_embeds = {}
+    variant_imports = {}
+    for entry in listed:
+        for_test = entry.get("ForTest")
+        if for_test not in names or not (entry.get("Module") or {}).get("Main") or entry["ImportPath"].split(" ")[0] in names:
+            continue
+        directory = _go_native_relative(root, entry["Dir"], "Go test dependency")
+        variant_sources.setdefault(for_test, []).extend([_go_native_join(directory, path) for path in _go_native_files(entry, _GO_LIST_FILE_FIELDS)])
+        variant_embeds.setdefault(for_test, []).extend([_go_native_join(directory, path) for path in entry.get("EmbedFiles") or []])
+        variant_imports.setdefault(for_test, []).extend([path.split(" ")[0] for path in entry.get("Imports") or []])
     for entry in first_party:
         relative = _go_native_relative(root, entry["Dir"], "Go package")
         name = names[entry["ImportPath"]]
@@ -2273,10 +2315,12 @@ def _go_workspace_resolver(ctx):
                 "deps": _go_native_deps(names, module_names, closure, entry.get("Imports") or [], name, entry["ImportPath"]),
                 "attrs": attrs_out,
             })
-            roots.append(name)
-        if entry.get("TestGoFiles") or entry.get("XTestGoFiles"):
+            if not entry.get("DepOnly"):
+                roots.append(name)
+        if not entry.get("DepOnly") and (entry.get("TestGoFiles") or entry.get("XTestGoFiles")):
             attrs_out = dict(common)
             embeds = [_go_native_join(relative, path) for path in (entry.get("TestEmbedFiles") or []) + (entry.get("XTestEmbedFiles") or [])]
+            embeds.extend(sorted(_unique(variant_embeds.get(entry["ImportPath"], []))))
             if embeds:
                 attrs_out["embedsrcs"] = embeds
 
@@ -2300,8 +2344,8 @@ def _go_workspace_resolver(ctx):
             test = {
                 "name": name + "_test",
                 "kind": "go_test",
-                "srcs": test_sources + embeds + [testdata],
-                "deps": _go_native_deps(names, module_names, closure, (entry.get("TestImports") or []) + (entry.get("XTestImports") or []), name, entry["ImportPath"] + ".test"),
+                "srcs": test_sources + embeds + [testdata] + sorted(_unique(variant_sources.get(entry["ImportPath"], []))),
+                "deps": _go_native_deps(names, module_names, closure, (entry.get("TestImports") or []) + (entry.get("XTestImports") or []) + variant_imports.get(entry["ImportPath"], []), name, entry["ImportPath"] + ".test"),
                 "attrs": attrs_out,
             }
             if library_files:
