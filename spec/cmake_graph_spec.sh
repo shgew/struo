@@ -832,6 +832,55 @@ CMAKE
     The line 2 of stdout should equal 'value=29'
   End
 
+  ninja_pending_work_with_idle_description() {
+    cat > "$WORKSPACE/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.20)
+project(Pending NONE)
+file(APPEND "${CMAKE_SOURCE_DIR}/../configure.log" "configured\n")
+set(input "${CMAKE_SOURCE_DIR}/../external.txt")
+add_custom_command(OUTPUT generated.txt
+  COMMAND "${CMAKE_COMMAND}" -E copy "${input}" generated.txt
+  DEPENDS "${input}" COMMENT "ninja: no work to do.")
+add_custom_target(generate DEPENDS generated.txt)
+CMAKE
+    ninja_program=$(command -v ninja) || return
+    if cmake -E env -- cmake -E true >/dev/null 2>&1; then
+      mkdir "$SPEC_ROOT/native=tools" || return
+      ln -s "$ninja_program" "$SPEC_ROOT/native=tools/ninja" || return
+      ninja_program="$SPEC_ROOT/native=tools/ninja"
+    fi
+    cat > "$WORKSPACE/struo.toml" <<TOML
+[[target]]
+name = "generate"
+kind = "cmake_project"
+srcs = ["CMakeLists.txt"]
+[target.attrs]
+export_build_tree = true
+build_program = "$ninja_program"
+build_targets = ["generate"]
+products = ["generated.txt"]
+env = { NINJA_STATUS = "" }
+TOML
+    printf 'before\n' > "$SPEC_ROOT/external.txt"
+    touch -t 202001010000 "$SPEC_ROOT/external.txt"
+    struo --format json build generate > /dev/null || return
+    product="$WORKSPACE/.struo/out/generate/products/generated.txt"
+    [ "$(cat "$product")" = before ] || return 1
+    struo --format json build generate > /dev/null || return
+    [ "$(cat "$SPEC_ROOT/configure.log")" = configured ] || return 1
+    printf 'after\n' > "$SPEC_ROOT/external.txt"
+    touch -t 203501010000 "$SPEC_ROOT/external.txt"
+    struo --format json build generate > /dev/null || return
+    cat "$product"
+  }
+
+  It 'does not mistake Ninja progress text for an idle native build tree'
+    Skip if 'CMake native toolchain unavailable' cmake_tools_unavailable
+    When call ninja_pending_work_with_idle_description
+    The status should be success
+    The stdout should equal 'after'
+  End
+
   project_iterating_its_targets_builds() {
     printf 'cmake_minimum_required(VERSION 3.20)\nproject(Iterate C)\nadd_library(lib STATIC lib.c)\nget_property(all DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)\nforeach(t IN LISTS all)\n  target_compile_options(${t} PRIVATE -Wall)\nendforeach()\n' > "$WORKSPACE/CMakeLists.txt"
     printf 'int lib(void) { return 1; }\n' > "$WORKSPACE/lib.c"
