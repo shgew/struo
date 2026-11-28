@@ -35,8 +35,9 @@ struo query targets --kind nx_task
 These commands do not write a `struo.toml`. Struo emits one target per project
 and task pair, such as `my_app__build`: `nx_test` for tasks named `test` and
 `nx_task` for the rest. Dependencies follow Nx's `dependsOn`, including the
-upstream `^` form and the object form. Root dotenv files load the same way the
-installed Nx version loads them.
+upstream `^` form, explicit `project:target` references, and the object form.
+An exact target name in the current project takes precedence over a project
+prefix. Root dotenv files load the same way the installed Nx version loads them.
 
 ### Build a task
 
@@ -137,8 +138,10 @@ Struo hashes the workspace sources and installed dependencies, excluding
 declared outputs, install records and tool caches inside `node_modules`,
 and files that
 `.nxignore` or `.gitignore` exclude, as Nx's file map does. A test that writes
-gitignored fixtures into the source tree therefore stays cached. Ignored files
-are neither hashed nor sent to remote workers, so a task that reads one, such
+gitignored fixtures into the source tree therefore stays cached. Installed
+dependencies at the workspace root, the task's project and command working
+directory, and their ancestors are tracked separately, even when ignored.
+Other ignored files are neither hashed nor sent to remote workers, so a task that reads one, such
 as `.env.local`, does not rerun when it changes; add it to the task's Nx
 `inputs` if it should. Unlike Nx, Struo reads only the ignore files inside the
 workspace, not `.git/info/exclude`, your global excludes file, or a

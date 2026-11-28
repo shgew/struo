@@ -7,7 +7,7 @@ Native [Nx](https://nx.dev) workspace seed.
 `nx_workspace` calls Nx's full project-graph API at graph load time,
 retaining external package nodes, and emits one task target per project
 and task pair. Dependency edges honor Nx's `dependsOn`, including the
-upstream `^` form and the object form.
+upstream `^` form, literal `project:target` references, and the object form.
 
 Nx remains authoritative for project discovery, task configuration, named
 inputs, and executor semantics. Struo schedules and caches the tasks it

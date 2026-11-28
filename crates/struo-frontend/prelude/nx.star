@@ -209,9 +209,41 @@ def _nx_upstream_tasks(project_name, task_names, nodes, project_dependencies):
         pending = next_projects
     return out
 
+def _nx_literal_dependency(entry, project_name, nodes):
+    parts = []
+    part = ""
+    quoted = False
+    for character in entry.elems():
+        if character == '"':
+            quoted = not quoted
+        elif character == ":" and not quoted:
+            parts.append(part)
+            part = ""
+        else:
+            part += character
+    parts.append(part)
+    candidates = [(project_name, parts)] + [(":".join(parts[:end]), parts[end:]) for end in range(1, len(parts))]
+    best = None
+    for project, segments in candidates:
+        targets = (((nodes.get(project) or {}).get("data") or {}).get("targets") or {})
+        for end in range(len(segments), 0, -1):
+            target = ":".join(segments[:end])
+            if target not in targets:
+                continue
+            if end != len(segments) and ":".join(segments[end:]) not in (targets[target].get("configurations") or {}):
+                continue
+            rank = (project == project_name, len(project), len(target))
+            if best == None or rank > best[0]:
+                best = (rank, project, target, end == len(segments))
+            break
+    # Nx's dependsOn normalization rejoins the configuration suffix into
+    # the target name. A configuration match alone does not create an edge.
+    return (best[1], best[2]) if best and best[3] else None
+
 # Translate one Nx `dependsOn` entry to task labels. Supports:
 #   "build"                        - same project's build
 #   "^build"                       - build on each upstream project
+#   "tools:build"                  - build on an explicit project
 #   {"target": "build", ...}       - explicit form; `projects` may be
 #                                    "dependencies", "self", or a list of names
 def _nx_dependencies_for_target(project_name, task_name, project_data, project_dependencies, nodes):
@@ -223,7 +255,9 @@ def _nx_dependencies_for_target(project_name, task_name, project_data, project_d
             if entry.startswith("^"):
                 upstream.append(entry[1:])
             else:
-                out.append("./" + _nx_task_name(project_name, entry))
+                dependency = _nx_literal_dependency(entry, project_name, nodes)
+                if dependency and dependency != (project_name, task_name):
+                    out.append("./" + _nx_task_name(dependency[0], dependency[1]))
         elif type(entry) == type({}):
             target = entry.get("target") or ""
             projects = entry.get("projects")
@@ -319,6 +353,7 @@ def _nx_workspace_resolver(ctx):
                 "project": project_name,
                 "task": task_name,
                 "project_root": project_root,
+                "srcs_exclude": [(project_root + "/" if project_root not in ["", "."] else "") + "**/node_modules/**"],
                 "outputs": outputs,
                 "executor": executor,
                 "project_type": node_type,
@@ -565,6 +600,12 @@ def _nx_task_impl(ctx, is_test = False):
     all_outputs = _nx_attr(ctx, "workspace_outputs", []) or outputs
     generated = [output for output in all_outputs if not output.startswith("!")]
     output_patterns = generated + [output + "/**/*" for output in generated]
+    cwd = _nx_attr(ctx, "command_cwd", "") or "."
+    install_patterns = _nx_attr(ctx, "dependencies", ["node_modules/**/*"])
+    for directory in [_nx_attr(ctx, "project_root", ""), cwd]:
+        parts = [part for part in directory.split("/") if part and part != "."]
+        if not directory.startswith("/") and ".." not in parts:
+            install_patterns = install_patterns + ["/".join(parts[:end]) + "/node_modules/**/*" for end in range(1, len(parts) + 1)]
     inputs = _unique(
         # Nx's file map skips what `.nxignore` and `.gitignore` exclude, such
         # as fixtures a test writes into the source tree, and `.nxignore`
@@ -576,7 +617,7 @@ def _nx_task_impl(ctx, is_test = False):
         ) +
         _file_globs([output[1:] for output in all_outputs if output.startswith("!")]) +
         _file_globs(_nx_attr(ctx, "config", ["nx.json", "package.json", "pnpm-lock.yaml", "yarn.lock", "package-lock.json"])) +
-        _file_globs(_nx_attr(ctx, "dependencies", ["node_modules/**/*"])),
+        _file_globs(_unique(install_patterns)),
     )
     # Nx identifies installed packages by their lockfile version, so state
     # that package managers and tools write into node_modules never reaches
@@ -586,8 +627,6 @@ def _nx_task_impl(ctx, is_test = False):
     dependency_artifacts = _unique([path for dep in ctx["deps"] for path in dep.get("artifact_inputs", [])])
     inputs = _unique(inputs + dependency_artifacts)
 
-    command_cwd = _nx_attr(ctx, "command_cwd", "")
-    cwd = command_cwd if command_cwd else "."
     node = _nx_node(ctx)
     env = _nx_env_with_path(_nx_env(), node, cwd)
     for name in _nx_attr(ctx, "env_inherit", []):
@@ -716,6 +755,7 @@ def _nx_task_attrs():
         attr("project", "string", required = True, docs = "Nx project name as it appears in the project graph.", configurable = False),
         attr("task", "string", required = True, docs = "Nx target name for this project, such as `build`, `test`, or `lint`.", configurable = False),
         attr("project_root", "string", default = "\"\"", docs = "Workspace-relative directory that holds the project's sources.", configurable = False),
+        attr("srcs_exclude", "list<string>", default = "[]", docs = "Resolver-owned globs that exclude installed packages from the project's declared sources. Execution still tracks installed dependencies separately.", configurable = False),
         attr("outputs", "list<string>", default = "[]", docs = "Workspace-relative Nx output paths or patterns with `{projectRoot}`, `{workspaceRoot}`, and `{projectName}` expanded. Only existing matches are cached; absent outputs are valid.", configurable = False),
         attr("executor", "string", default = "\"\"", docs = "Nx executor id, kept for provenance so cache keys segregate between executors.", configurable = False),
         attr("executor_graph", "string", default = "\"\"", docs = "Resolver-owned canonical project graph used to invoke a plugin executor directly, without Nx scheduling or caching.", configurable = False),

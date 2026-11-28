@@ -440,7 +440,77 @@ TOML
     The line 3 of stdout should equal 'app__build '
   End
 
+  It 'runs project-qualified prerequisites without mistaking a local colon target for one'
+    Skip if 'node is required' missing_command node
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph":{"nodes":{
+  "app":{"type":"app","data":{"root":"app","targets":{
+    "build":{"executor":"nx:run-commands","dependsOn":["app:build","tools:\"build:self\"","tools:local","tools:check:prod"],"options":{"command":"test -f built && test -f local"}},
+    "tools:local":{"executor":"nx:run-commands","options":{"command":"touch local"}},
+    "tools:check":{"executor":"nx:run-commands","configurations":{"prod":{}},"options":{"command":"exit 20"}}
+  }}},
+  "tools":{"type":"lib","data":{"root":"tools","targets":{
+    "build:self":{"executor":"nx:run-commands","options":{"command":"touch built"}},
+    "local":{"executor":"nx:run-commands","options":{"command":"exit 19"}},
+    "check:prod":{"executor":"nx:run-commands","options":{"command":"exit 21"}}
+  }}}
+},"dependencies":{}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    When call struo --format json build app__build
+    The status should be success
+    The stdout should include 'app__build'
+    The path "$WORKSPACE/built" should be file
+    The path "$WORKSPACE/local" should be file
+  End
+
   build_cache() { struo --format json build "$1" | jq -r .cache; }
+
+  It 'keeps installed packages out of the Nx graph fingerprint'
+    Skip if 'node is required' missing_command node
+    mkdir -p "$WORKSPACE/app/node_modules/.bin"
+    printf x > "$WORKSPACE/app/index.ts"
+    printf 'node_modules\n' > "$WORKSPACE/.gitignore"
+    printf '#!/bin/sh\nprintf initial > ../output\n' > "$WORKSPACE/app/node_modules/.bin/cli"
+    chmod +x "$WORKSPACE/app/node_modules/.bin/cli"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph":{"nodes":{"app":{"type":"app","data":{"root":"app","targets":{
+  "build":{"executor":"nx:run-commands","options":{"command":"cli","cwd":"app"},"outputs":["{workspaceRoot}/output"]}
+}}}},"dependencies":{}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    graph_sources() {
+      first=$(struo --format json query graph-fingerprint) || return
+      test "$(build_cache app__build)" = miss || return
+      test "$(build_cache app__build)" = hit || return
+      printf '#!/bin/sh\nprintf updated > ../output\n' > "$WORKSPACE/app/node_modules/.bin/cli"
+      test "$(build_cache app__build)" = miss || return
+      test "$(cat "$WORKSPACE/output")" = updated || return
+      second=$(struo --format json query graph-fingerprint) || return
+      test "$first" = "$second" || return
+      printf changed >> "$WORKSPACE/app/index.ts"
+      third=$(struo --format json query graph-fingerprint) || return
+      test "$second" != "$third" || return
+      printf 'only source edit changed the fingerprint\n'
+    }
+    When call graph_sources
+    The status should be success
+    The stdout should equal 'only source edit changed the fingerprint'
+  End
 
   It 'keeps outputs declared with a trailing slash out of other tasks inputs'
     Skip if 'node is required' missing_command node
