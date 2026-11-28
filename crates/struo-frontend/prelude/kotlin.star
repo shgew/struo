@@ -355,7 +355,8 @@ def _kotlin_jvm_javac_level(ctx, javac_opts):
 
 def _kotlin_jvm_compile_java(ctx, tools, java_sources, kotlin_classes, compile_jars, output, identifier, step):
     javac_opts = _kotlin_jvm_attr(ctx, "javac_opts", [])
-    classpath = _unique([kotlin_classes, tools["kotlin_stdlib"]] + compile_jars)
+    kotlin_inputs = [kotlin_classes] if kotlin_classes else []
+    classpath = _unique(kotlin_inputs + [tools["kotlin_stdlib"]] + compile_jars)
     workspace_jars = _kotlin_jvm_workspace_inputs(compile_jars)
     run_action(
         display_name = "Compile Java classes · " + ctx["label"]["name"],
@@ -365,7 +366,7 @@ def _kotlin_jvm_compile_java(ctx, tools, java_sources, kotlin_classes, compile_j
             "-classpath", _kotlin_jvm_classpath_separator().join(classpath),
             "-d", output,
         ] + javac_opts + java_sources,
-        inputs = _unique(java_sources + [kotlin_classes] + workspace_jars),
+        inputs = _unique(java_sources + kotlin_inputs + workspace_jars),
         outputs = [output],
         clean_paths = [output],
         create_dirs = [output],
@@ -522,8 +523,6 @@ def _kotlin_jvm_compile_test_runner(ctx, tools):
     argv = [tools["javac"], "-encoding", "UTF-8", "-d", classes]
     if jars:
         argv.extend(["-classpath", _kotlin_jvm_classpath_separator().join(jars)])
-    prepare_path(classes, kind = "remove", identifier = "kotlin_jvm_test_runner_clean:" + ctx["label"]["id"])
-    prepare_path(classes, kind = "directory", identifier = "kotlin_jvm_test_runner_prepare:" + ctx["label"]["id"])
     write_path(source, _jvm_test_runner_source(junit4 = framework == "junit4", junit5 = framework == "junit5"))
     run_action(
         display_name = "Compile JVM test runner · " + ctx["label"]["name"],
@@ -531,6 +530,8 @@ def _kotlin_jvm_compile_test_runner(ctx, tools):
         argv = argv + [source],
         inputs = [source] + _kotlin_jvm_workspace_inputs(jars),
         outputs = [classes],
+        clean_paths = [classes],
+        create_dirs = [classes],
         env = _kotlin_jvm_env(ctx),
         toolchain_identity = tools["identity"] + "\x00kotlin_jvm_test_runner_javac.v1",
         identifier = "kotlin_jvm_test_runner_compile:" + ctx["label"]["id"],
@@ -600,35 +601,38 @@ def _kotlin_jvm_test_info(ctx, command_argv, command_env, results, log, native_r
 
 def _kotlin_jvm_test_impl(ctx):
     sources, fragment_args = _kotlin_jvm_sources(ctx)
-    if len(sources) == 0:
-        fail("kotlin_jvm_test " + ctx["label"]["id"] + " has no Kotlin test sources (.kt/.kts)")
     java_sources = _kotlin_jvm_java_sources(ctx)
+    if not sources and not java_sources:
+        fail("kotlin_jvm_test " + ctx["label"]["id"] + " has no Kotlin or Java test sources (.kt/.kts/.java)")
     tools = _kotlin_jvm_tools(ctx, True, True)
     compile_jars = _kotlin_jvm_compile_jars(_kotlin_jvm_compile_deps(ctx))
     runtime_jars = _kotlin_jvm_runtime_jars(_kotlin_jvm_runtime_deps(ctx))
     plugin_jars = [_package_relative(ctx, path) for path in _kotlin_jvm_attr(ctx, "compiler_plugin_jars", [])]
     classes = declare_output("test/classes")
     classes_hash = declare_output("test/classes.sha256")
-    kotlin_classes = declare_output("test/kotlin_classes") if java_sources else classes
     all_sources = sources + java_sources
-    prepare_path(kotlin_classes, kind = "remove", identifier = "kotlin_jvm_test_classes_clean:" + ctx["label"]["id"])
-    prepare_path(kotlin_classes, kind = "directory", identifier = "kotlin_jvm_test_classes_prepare:" + ctx["label"]["id"])
-    run_action(
-        display_name = "Compile Kotlin tests · " + ctx["label"]["name"],
-        history = _action_history(ctx, "kotlin", "test.compile"),
-        presentation = _action_metadata(context = [_action_context("kotlin.jvm_target", _kotlin_jvm_attr(ctx, "jvm_target", "17"), "JVM " + _kotlin_jvm_attr(ctx, "jvm_target", "17"))]),
-        source_files = _action_source_files(_unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars))),
-        argv = _kotlin_jvm_compile_argv(ctx, tools, all_sources, fragment_args, compile_jars, kotlin_classes),
-        inputs = _unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars)),
-        outputs = [kotlin_classes],
-        env = _kotlin_jvm_env(ctx),
-        toolchain_identity = tools["identity"] + "\x00kotlin_jvm_test_compile.v1",
-        identifier = "kotlin_jvm_test_compile:" + ctx["label"]["id"],
-    )
+    kotlin_classes = None
+    if sources:
+        kotlin_classes = declare_output("test/kotlin_classes") if java_sources else classes
+        run_action(
+            display_name = "Compile Kotlin tests · " + ctx["label"]["name"],
+            history = _action_history(ctx, "kotlin", "test.compile"),
+            presentation = _action_metadata(context = [_action_context("kotlin.jvm_target", _kotlin_jvm_attr(ctx, "jvm_target", "17"), "JVM " + _kotlin_jvm_attr(ctx, "jvm_target", "17"))]),
+            source_files = _action_source_files(_unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars))),
+            argv = _kotlin_jvm_compile_argv(ctx, tools, all_sources, fragment_args, compile_jars, kotlin_classes),
+            inputs = _unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars)),
+            outputs = [kotlin_classes],
+            clean_paths = [kotlin_classes],
+            create_dirs = [kotlin_classes],
+            env = _kotlin_jvm_env(ctx),
+            toolchain_identity = tools["identity"] + "\x00kotlin_jvm_test_compile.v1",
+            identifier = "kotlin_jvm_test_compile:" + ctx["label"]["id"],
+        )
     if java_sources:
-        java_classes = declare_output("test/java_classes")
+        java_classes = declare_output("test/java_classes") if sources else classes
         _kotlin_jvm_compile_java(ctx, tools, java_sources, kotlin_classes, compile_jars, java_classes, "kotlin_jvm_test_javac", "test.compile_java")
-        _kotlin_jvm_merge_classes(ctx, kotlin_classes, java_classes, classes, "kotlin_jvm_test_merge_classes")
+        if sources:
+            _kotlin_jvm_merge_classes(ctx, kotlin_classes, java_classes, classes, "kotlin_jvm_test_merge_classes")
     write_tree_digest(classes, classes_hash, identifier = "kotlin_jvm_test_classes_digest:" + ctx["label"]["id"])
     runner_classes, runner_hash = _kotlin_jvm_compile_test_runner(ctx, tools)
     test_dir = _test_output_dir(ctx)
@@ -682,7 +686,7 @@ def _kotlin_jvm_test_impl(ctx):
         source_files = _action_source_files(_unique([classes_hash, runner_hash] + _kotlin_jvm_workspace_inputs(runtime_file_inputs) + _kotlin_jvm_data(ctx))),
         argv = command_argv,
         inputs = _unique([classes_hash, runner_hash] + _kotlin_jvm_workspace_inputs(runtime_file_inputs) + _kotlin_jvm_data(ctx)),
-        outputs = [provider["test_inventory"]] if discovery else [test_dir, results, log, native_results],
+        outputs = [provider["test_inventory"]] if discovery else [results, log, native_results],
         clean_paths = [provider["test_inventory"]] if discovery else [],
         create_dirs = [test_dir, test_dir + "/home"],
         cacheable = not discovery,
@@ -777,7 +781,7 @@ kotlin_jvm_binary = target_kind(
 )
 
 kotlin_jvm_test = target_kind(
-    docs = "Compiles Kotlin tests, and Java test sources jointly with them, for the Java virtual machine and emits normalized Struo test results.",
+    docs = "Compiles Kotlin-only, Java-only, or mixed Kotlin and Java tests for the Java virtual machine and emits normalized Struo test results.",
     attrs = _KOTLIN_JVM_COMMON_ATTRS + _JVM_COVERAGE_ATTRS + [
         attr("test_framework", "string", default = "\"reflection\"", docs = "`reflection` for convention-based tests, `junit4` for native JUnit lifecycle, rules, and runners, or `junit5` to run every JUnit Platform engine on the classpath, such as Jupiter, as Gradle's `useJUnitPlatform()` does. Declare JUnit, and for `junit5` the JUnit Platform launcher, on the runtime classpath.", configurable = False),
         attr("test_class", "string", docs = "Optional fully qualified test class or Class#method filter.", configurable = False),

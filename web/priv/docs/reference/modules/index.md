@@ -2165,10 +2165,12 @@ non-public methods declared on the concrete suite remain discoverable.
 resolution, then a separate `javac` action compiles them against the Kotlin
 class tree, a tree copy merges both trees, and `write_archive` packages
 libraries as deterministic ZIP archives. Each step is a declared,
-cacheable action. `java_import` exposes prebuilt archives through the same
-`transitive_compile_jars` and `transitive_runtime_jars` fields as other Java
-library providers. Absolute host archives are snapshotted
-with `materialize_host_file`, so cache identity follows their contents.
+cacheable action. A `kotlin_jvm_test` with only Java sources runs `javac`
+directly and discovers tests from its output. `java_import` exposes prebuilt
+archives through the same `transitive_compile_jars` and
+`transitive_runtime_jars` fields as other Java library providers. Absolute host
+archives are snapshotted with `materialize_host_file`, so cache identity
+follows their contents.
 
 `kotlin_jvm_library.manifest` optionally supplies a package-relative JAR manifest.
 With it, compilation emits a declared classes tree and a separate JDK archive

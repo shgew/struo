@@ -75,7 +75,6 @@ jest_test|jest-test-minimal|test
 kotlin_jvm_binary|kotlin-jvm-binary-minimal|build
 kotlin_jvm_library|kotlin-jvm-library-minimal|build
 kotlin_jvm_test|kotlin-jvm-test-minimal|test
-kotlin_jvm_test|kotlin-jvm-mixed-java|test
 java_import|java-import-minimal|build
 minitest_test|minitest-test-minimal|test
 pytest_test|pytest-test-minimal|test
@@ -104,6 +103,25 @@ zig_test|zig-test-minimal|build
 EOF
 }
 
+mixed_kotlin_cached_results() {
+  local target=GreetingTests out="$WORKSPACE/.struo/out/GreetingTests" stale
+  starter_run 'mixed Kotlin starter materialize' "$STRUO_BIN" -C "$WORKSPACE" edit materialize-example kotlin_jvm_test kotlin-jvm-mixed-java >/dev/null || return
+  mkdir -p "$out/test/obsolete_classes" || return
+  touch "$out/test/obsolete_classes/stale.class" || return
+  starter_run 'mixed Kotlin starter cold test' "$STRUO_BIN" -C "$WORKSPACE" --quiet --format json test "$target" |
+    jq -er --arg target "$target" 'select(.target == $target) | .cache' || return
+  rm -rf "$out" || return
+  mkdir -p "$out/test/classes" || return
+  touch "$out/test/classes/stale.class" || return
+  starter_run 'mixed Kotlin starter warm test' "$STRUO_BIN" -C "$WORKSPACE" --quiet --format json test "$target" |
+    jq -er --arg target "$target" 'select(.target == $target) | .cache' || return
+  for stale in "$out/test/obsolete_classes/stale.class" "$out/test/classes/stale.class"; do
+    test ! -e "$stale" || return
+  done
+  test -f "$out/test/kotlin-jvm-test.log" && test -f "$out/test/native_results.txt" || return
+  jq -r '[.summary.total, .summary.passed] | @tsv' "$out/test/test_results.json"
+}
+
 Describe 'portable starter examples'
   BeforeEach 'setup_workspace'
   AfterEach 'cleanup_workspace'
@@ -116,5 +134,11 @@ Describe 'portable starter examples'
     The stdout should include 'verified pytest_test pytest-test-minimal with test'
     The stdout should include 'verified rust_binary rust-binary-minimal with build'
     The stdout should include 'verified zig_test zig-test-minimal with build'
+  End
+
+  It 'materializes the mixed Kotlin starter and restores only its declared outputs'
+    When call mixed_kotlin_cached_results
+    The status should be success
+    The stdout should equal "$(printf 'miss\nhit\n2\t2')"
   End
 End

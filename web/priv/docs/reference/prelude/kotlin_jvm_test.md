@@ -4,9 +4,10 @@ Host-side Kotlin tests for the Java virtual machine.
 
 ## Description
 
-Compiles Kotlin test sources, scans the resulting classes for zero-argument
-test methods, and emits normalized Struo test results. Java test sources in
-`srcs` compile jointly with the Kotlin sources, as described for
+Compiles Kotlin or Java test sources, scans the resulting classes for
+zero-argument test methods, and emits normalized Struo test results. A
+Java-only `srcs` set compiles with `javac`. Mixed test sources compile
+jointly, as described for
 [`kotlin_jvm_library`](/reference/prelude/kotlin_jvm_library#description), and
 Java test classes are discovered like Kotlin ones. Methods whose names begin
 with `test` run without an external test framework. The runner also recognizes
