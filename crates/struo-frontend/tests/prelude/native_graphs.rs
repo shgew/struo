@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn host_lock_returns_callback_value_and_releases_on_failure() {
     let workspace = TempDir::new().unwrap();
-    let store = AnalysisStore::new(workspace.path().to_path_buf(), "".into(), "".into());
+    let store = AnalysisStore::new(workspace.path().to_path_buf(), String::new(), String::new());
     assert!(with_active_store(store, || {
         eval_prelude_source_to_repr("result = host_with_lock('discovery', lambda: 0)".into())
     })
@@ -11,7 +11,8 @@ fn host_lock_returns_callback_value_and_releases_on_failure() {
     .unwrap_err()
     .contains("only available to graph resolvers"));
     let eval = |source: &str| {
-        let mut store = AnalysisStore::new(workspace.path().to_path_buf(), "".into(), "".into());
+        let mut store =
+            AnalysisStore::new(workspace.path().to_path_buf(), String::new(), String::new());
         store.resolving_graph = true;
         with_active_store(store, || eval_prelude_source_to_repr(source.into())).1
     };
