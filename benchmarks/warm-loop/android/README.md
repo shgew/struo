@@ -114,3 +114,32 @@ control](results/setup/edit-adapter-fingerprints.json) isolates one further
 cause: only the aggregate prior-action dependency changed for an unchanged
 Java adapter. Narrowing that dependency requires declaring the actual files
 read, not just switching off the ordering flag.
+
+## Rejected adapter experiment, 2026-11-29
+
+The candidate removed aggregate prior-action dependencies from the two
+generated Java adapter compiles. This is not a shipped optimization: a
+PATH-selected `javac` wrapper can read prior outputs not declared by the
+adapter. A follow-up launcher check could not prove isolation either, since
+even a stock JDK launcher loads libraries outside the launcher file. Only
+the unguarded candidate was measured.
+
+20 observations per cell, with the same fixture, tools and profile as the
+output setup round. Values are median / exploratory p95, in seconds.
+
+| Scenario | Struo before | Rejected candidate | Gradle |
+| --- | ---: | ---: | ---: |
+| No-op | 1.266 / 1.316 | 1.266 / 1.316 | 0.465 / 0.514 |
+| Restore missing APK | 1.266 / 1.316 | 1.266 / 1.316 | 0.515 / 0.515 |
+| Resource label edit | 8.231 / 8.987 | 7.555 / 8.183 | 0.464 / 0.565 |
+| Java literal edit | 6.931 / 7.581 | 6.856 / 7.580 | 0.464 / 1.066 |
+
+The resource edit median fell by 8.2%, but warm timings were effectively
+unchanged and the candidate's worst Java edit rose from 7.738 to 8.435
+seconds. Gradle won all four comparisons. See the exact
+[metadata](results/rejected-adapter/meta.json),
+[samples](results/rejected-adapter/samples.jsonl),
+[summary](results/rejected-adapter/summary.json),
+[raw logs](results/rejected-adapter/raw.tar.gz),
+[measured patch](results/rejected-adapter/candidate.patch.gz), and
+[unmeasured guard patch](results/rejected-adapter/rejected-guard.patch.gz).
