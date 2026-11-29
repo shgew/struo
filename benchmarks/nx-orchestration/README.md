@@ -86,6 +86,20 @@ Rebuilt `5452b869e25d2c044d6decf466908031d3797c8e` with `mise exec -- cargo buil
 
 Current Struo lost all daemonless pairs and won all own-watcher pairs. Median paired Struo/Nx ratios were 1.83 and 1.97 daemonless, and 0.40 and 0.50 watched, for no-op and edit respectively. Both output files and both task cache outcomes were checked; every timed watched sample had watcher evidence. [Daemonless](immutable-prelude/daemonless/) and [own-watcher](immutable-prelude/watched/) retain the raw samples, logs, and binary digests.
 
+## Combined dependency resolver baseline
+
+Rebuilt `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d` with the same locked release command. The daemonless comparison also includes the previous `5452b869` binary. This comparison measures the combined revision, not the impact of any individual commit.
+
+| Mode | Tool | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | --- | ---: | ---: |
+| Daemonless | Earlier Struo | 0.638 / 0.764 s | 0.690 / 1.062 s |
+| Daemonless | Current Struo | 0.841 / 1.159 s | 0.891 / 0.974 s |
+| Daemonless | Nx | 0.342 / 0.425 s | 0.355 / 0.475 s |
+| Own watcher | Current Struo | 0.174 / 0.183 s | 0.217 / 0.227 s |
+| Own watcher | Nx | 0.224 / 0.246 s | 0.278 / 0.334 s |
+
+Current Struo lost all 20 daemonless pairs per phase and won all 20 own-watcher pairs per phase. Median paired Struo/Nx ratios were 2.48 and 2.57 daemonless, and 0.79 and 0.78 watched, for no-op and edit respectively. The daemonless Struo session logs show that the median interval from invocation configuration to target analysis grew from 0.466 s to 0.611 s (including seeds and traced edits, which are excluded from the wall-time table). This interval includes host graph discovery and other work; it does not attribute the increase to Nx or the combined resolver alone. Both output files and both task cache outcomes passed for every measured invocation, and watcher use was confirmed in all timed watched rows. Raw [daemonless](combined-resolver/daemonless/) and [own-watcher](combined-resolver/watched/) runs retain logs, samples, and binary digests.
+
 ## Reference behavior
 
 - Nx 22.6.5's [`run-one`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/command-line/run/run-one.ts) requests the project graph. [`createProjectGraphAsync`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/project-graph/project-graph.ts) selects the daemon or computes through the installed plugins and validates workspace files. Reusing its graph snapshot without these checks is not equivalent. Both observed daemonless modes started Nx plugin workers.
