@@ -328,6 +328,77 @@ fs.writeFileSync(output, JSON.stringify({ testResults: [
 }
 
 #[test]
+fn javascript_inventory_sorts_exact_ids_and_removes_incomplete_results() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let adapter = dir.path().join("adapter.mjs");
+    std::fs::write(&adapter, runner_source("_javascript_test_adapter")).unwrap();
+    let runner = dir.path().join("runner.mjs");
+    std::fs::write(
+        &runner,
+        r#"import fs from "node:fs"
+if (!process.argv.includes("(?!)")) process.exit(9)
+if (process.env.MODE === "missing") process.exit(0)
+const output = process.argv.find(arg => arg.startsWith("--outputFile=")).slice("--outputFile=".length)
+const later = { title: "case", fullName: "same [name]", status: "pending" }
+const earlier = { title: "case", ancestorTitles: ["same"], status: "skipped" }
+if (process.env.MODE === "bad-ancestors") later.ancestorTitles = "same"
+if (process.env.MODE === "bad-messages") later.failureMessages = "unexpected failure"
+const assertions = process.env.MODE === "duplicates" ? [earlier, earlier] : [earlier]
+fs.writeFileSync(output, JSON.stringify({ success: process.env.MODE !== "unsuccessful", testResults: [
+  { name: "z.test.js", assertionResults: [later] },
+  { name: "a.test.js", assertionResults: assertions },
+] }))
+if (process.env.MODE === "exit") process.exit(7)
+"#,
+    )
+    .unwrap();
+    for runner_type in ["jest", "vitest"] {
+        let result = dir.path().join(format!("{runner_type}-inventory.json"));
+        let execute = |mode| {
+            run(Command::new("node")
+                .arg(&adapter)
+                .args([
+                    "--struo-target",
+                    "tests",
+                    "--struo-runner-type",
+                    runner_type,
+                    "--struo-runner-via-node",
+                    "true",
+                    "--struo-runner",
+                ])
+                .arg(&runner)
+                .args(["--struo-native-results", "native.json", "--struo-results"])
+                .arg(&result)
+                .arg("--struo-inventory")
+                .current_dir(dir.path())
+                .env("MODE", mode))
+        };
+        for (mode, exit) in [
+            ("duplicates", 2),
+            ("unsuccessful", 2),
+            ("exit", 7),
+            ("bad-ancestors", 2),
+            ("bad-messages", 2),
+            ("missing", 2),
+        ] {
+            let output = execute("success");
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(
+                read_report(&result),
+                serde_json::json!({
+                    "schema": "struo.test_inventory.v1", "target": "tests", "units": [
+                        "tests::%5B%22a.test.js%22%2C%22same%20case%22%5D",
+                        "tests::%5B%22z.test.js%22%2C%22same%20%5Bname%5D%22%5D",
+                    ],
+                })
+            );
+            assert_eq!(execute(mode).status.code(), Some(exit));
+            assert!(!result.exists(), "retained stale inventory after {mode}");
+        }
+    }
+}
+
+#[test]
 fn javascript_suite_units_preserve_duplicate_assertions_and_propagate_failures() {
     let dir = tempfile::TempDir::new().unwrap();
     let adapter = dir.path().join("adapter.mjs");
