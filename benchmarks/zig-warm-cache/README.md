@@ -420,6 +420,52 @@ deleting the generated bindings in the other. The old release hit the cache
 in both cases; the fix let Zig report the invalid replacement option.
 An ordinary stripped LLVM target still restored its removed output.
 
+### What happens between a schema hit and derived graph reuse
+
+[`results/attribution-27fc5acc/`](results/attribution-27fc5acc/) pairs release
+`e26acc350dbdb2ce7558ace48b0a7e07b72dbfdb` with release-profile
+`27fc5acc62075e624a6c910accce0e7c4a95fc33` plus the retained timing-only
+`instrumentation.patch`, and native Zig 0.16.0. It ran on 16 visible AMD EPYC
+CPUs with 7.8 GiB visible RAM. Build and run as above, applying the patch to
+the candidate before building. This is a diagnostic across different
+revisions, not an isolated speedup or instrumentation-overhead comparison.
+
+| Scenario | Older Struo | Instrumented Struo | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 26.68 / 27.98 ms | 25.84 / 27.10 ms | 16.04 / 17.16 ms |
+| Semantic edit | 433.31 / 442.32 ms | 434.92 / 440.71 ms | 415.26 / 427.03 ms |
+
+Median / exploratory nearest-rank p95, 20 paired rounds. All 123 builds
+passed, with matching hashes and exit codes across all three modes.
+Instrumented Struo won 18 no-op pairs and five edit pairs against the older
+Struo. Neither Struo revision won a pair against native Zig.
+
+| Instrumented interval | No-op median | Edit median |
+| --- | ---: | ---: |
+| Schema hit to workspace targets ready | 4.755 ms | 4.731 ms |
+| Selected analysis source composition | 0.086 ms | 0.087 ms |
+| Compile selected analysis prelude, including schema extraction and freeze | 4.604 ms | 4.628 ms |
+| Open analysis memo and obtain executable identity | 0.015 ms | 0.018 ms |
+| Construct resolution key | 0.051 ms | 0.051 ms |
+| Read and validate cached resolution | 0.321 ms | 0.320 ms |
+| Schema hit to derived-graph reuse, total | 9.907 ms | 9.951 ms |
+
+The 113,083-byte selected prelude includes Zig, common code, coverage and a
+workspace module. The trace identifies eager compilation, not the exclusive
+cost of `zig.star`; it does not separate Zig code from generic globals,
+schema extraction and freezing. About half the interval is in workspace
+target loading after the schema hit. This run does not measure how much
+a smaller Zig module would save. The instrumentation patch adds only tracing;
+the comparison does not justify weakening fresh probes or resolution validation.
+
+Regenerate the interval results from the retained session archive:
+
+```sh
+run=benchmarks/zig-warm-cache/results/attribution-27fc5acc
+python3 benchmarks/zig-warm-cache/phases.py "$run" > "$run/phases.json"
+python3 "$run/intervals.py" "$run" > "$run/intervals.json"
+```
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not
