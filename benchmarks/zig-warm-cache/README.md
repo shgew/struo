@@ -299,6 +299,40 @@ Receipt to schema hit fell from 12.51 to 11.34 ms on no-ops; edit time
 outside the compiler window fell from 38.59 to 37.47 ms. The paired gaps
 to native were still 19.23 ms and 23.41 ms, respectively.
 
+`results/main-6d8a4c66/` reruns the comparison with the published schema-key
+commit `6d8a4c66ace706a171664ecc30fcff94a99514fb` after rebasing. Published main
+measured 34.98 / 36.47 ms for no-ops and 440.31 / 443.42 ms for edits, versus
+native's 15.37 / 16.25 ms and 416.21 / 429.70 ms (median / exploratory p95).
+The two largest no-op intervals were receipt validation to schema hit
+(11.19 ms) and schema hit to graph reuse (12.67 ms). Edits spent 38.22 ms
+outside the compiler window. All 123 builds validated. The other Struo
+binary is the earlier BLAKE3 candidate, not a SHA-256 control.
+
+`results/main-d9fadb99/` compares release builds of that same schema-key
+commit and `d9fadb99fd04a68c234c87d8a3975cc7a93839f6`, the next measured main.
+Both were built locally with the release command above, with
+`CARGO_BUILD_JOBS=2` and a separate `CARGO_TARGET_DIR`. The current-main
+build's only worktree changes were uncommitted benchmark evidence. The Zig
+target and schema-key implementation were identical at the two revisions.
+
+| Scenario | Struo `6d8a4c66` | Struo `d9fadb99` | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 34.88 / 35.81 ms | 34.98 / 35.66 ms | 15.64 / 16.36 ms |
+| Semantic edit | 442.06 / 455.27 ms | 442.36 / 450.46 ms | 416.62 / 423.84 ms |
+
+All 123 builds validated. Figures are median / exploratory nearest-rank p95
+over 20 paired rounds. Latest main won 8 no-op and 11 edit pairs against
+the older Struo build, and none against native. Its paired median gaps to
+native were 19.23 ms and 25.24 ms. The two largest no-op intervals were
+receipt validation to schema hit (11.29 ms) and schema hit to derived graph
+reuse (12.77 ms). Edits spent 37.23 ms outside the compiler window.
+
+A [separate syscall trace excerpt](results/main-6d8a4c66/schema-io.txt),
+excluded from all timed samples, showed 10.1 ms from the last workspace
+module read before schema open and 2.45 ms from open to the cache-hit log.
+The record was 716,211 bytes and there was no executable-content fallback
+read. This separates the intervals without isolating their CPU work.
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not
