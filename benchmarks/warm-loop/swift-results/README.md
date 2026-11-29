@@ -185,6 +185,66 @@ in two joins on confined host commands. The SDK tree fingerprint appeared
 in 334 analysis-worker samples. The samples come from one run; don't add
 counts from different threads or treat them as steady-state timings.
 
+### Resolver and compiler attribution after the confinement fix
+
+The [raw archive](apple-resolver-attribution-0aa7a51f.tar.gz) pins release
+Struo `0aa7a51fde2ef170a376d99332df41231f13ff4e`, Xcode 26.6 (17F113),
+and Apple Swift 6.3.3. Build with `CARGO_PROFILE_RELEASE_DEBUG=0 mise exec --
+cargo build --locked --release -j 4 -p struo-cli`. Use the reproduction
+command above with one Struo binary and place `TMPDIR` and the result
+directory under the runner's home. All 80 timed builds on the unchanged
+fixture passed executable-output checks.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo with the declared SwiftPM workspace | 6.089 / 6.447 s | 5.040 / 5.673 s |
+| Native SwiftPM | 0.713 / 0.747 s | 0.338 / 0.346 s |
+
+In these logs, the median interval from session start to Starlark target
+analysis was 3.150 s on edits and 3.115 s on no-ops. None of the 20 Struo
+no-ops launched a declared local command. Warm edits launched four Swift
+driver commands, including dependency scans, with a median summed duration
+of 918 ms. This is process time, not an estimate of compiler CPU time.
+
+A separate four-round diagnostic removed only the unused `native` workspace
+declaration and `Package.swift`, retaining the direct Apple actions and
+output checks. Medians were 2.827 s on edits and 1.796 s on no-ops; the
+pre-analysis interval was 36 and 35 ms, respectively. The diagnostic is
+not a paired speedup measurement. On one unchanged-fixture no-op, 966
+main-thread samples were in resolver expansion, including 861 across two
+confined host-command joins. SDK-tree fingerprinting was present with and
+without the workspace declaration (400 and 395 analysis-worker samples),
+and in a separate native Xcode explicit-module no-op (438 samples, no
+declared local commands). These sampled counts overlap and aren't additive.
+
+Selecting the SwiftPM workspace by its `native` alias exercised the
+uncacheable `swiftpm-manifest` action. On the second invocation it took
+2.880 s to execute, and no declared compiler actions ran. This is distinct
+from the confined configuration probes seen when building `Main`. The
+archive retains the unsuccessful direct selection attempt as well as the
+working alias, and includes the direct-only fixture declaration.
+
+### Rejected serialized dependency scanner shortcut
+
+Swift's [driver](https://github.com/swiftlang/swift-driver/blob/7d6b844f0c2497a997770a11536598b187066be9/Sources/SwiftDriver/ExplicitModuleBuilds/ModuleDependencyScanning.swift#L148-L161)
+loads and validates prior scanner state for incremental scans. Before
+changing Struo's explicit-module action, a [compiler probe](swift-scan-shadow-probe.tar.gz)
+tested whether those flags suffice when a previously absent header appears
+earlier on the include path. With Swift 6.3.2 on Linux x86_64, a fresh
+scan selected the new header. A scan loading and validating the serialized
+state returned exit status 0 with the old header still in its JSON, while
+printing an unexpected-variant error to stderr. Both scans started with
+an empty module cache at the same path. Reproduce with `swiftc
+-scan-dependencies -wmo -module-name Main main.swift -I high -I low
+-module-cache-path cache -o scan.json`, using absolute paths. Seed without
+`high/leaf.h` and pass `-dependency-scan-cache-path <cache-file>` and
+`-serialize-dependency-scan-cache` through `-Xfrontend`. Then add
+`high/leaf.h` and compare a fresh scan with one using the same cache file
+and `-load-dependency-scan-cache` and `-validate-prior-dependency-scan-cache`.
+The archive contains the fixture and raw JSON and stderr. This is not a
+macOS timing measurement. No Starlark change was made: scanner exit status
+and prior state validation alone do not establish freshness for this case.
+
 ### Rejected repeated scan-path normalization removal
 
 The [paired archive](apple-combined-scan-path-pairs.tar.gz) compares
@@ -327,6 +387,19 @@ and exploratory p95 from 168 to 141 ms. Each command returned identical
 output in both arms. This measures subprocesses only, not a Struo build.
 No concurrency change shipped: overlapping analysis commands needs shared
 resource admission and must preserve their observed inputs and error behavior.
+
+A [launcher-only probe](android-sdk-launcher-samples.jsonl) compared
+`swift sdk` with direct `swift-sdk` on Linux x86_64, using Swift 6.3.2
+and Android NDK r27d. Each arm timed `list`, selected the first line
+containing `android`, then timed `configure <that-sdk>
+aarch64-unknown-linux-android28 --show-configuration` in the same interval.
+After two discarded warm-up pairs, 20 pairs alternated which arm ran first.
+Both commands exited successfully with identical stdout and stderr in both
+arms in every pair. The normal launcher took 195.0 ms median / 203.4 ms
+exploratory p95; direct invocation took 188.1 / 195.5 ms. This is not a
+Struo build benchmark. Direct invocation was rejected: the 7 ms saving on
+this installation does not justify bypassing the selected `swift` driver's
+SDK dispatch, which can differ for wrappers or other toolchain layouts.
 
 ### Immutable prelude reuse remeasure on Android
 
