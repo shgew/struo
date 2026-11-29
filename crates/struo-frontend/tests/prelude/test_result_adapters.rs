@@ -225,6 +225,78 @@ process.exit(1)
 }
 
 #[test]
+fn javascript_selection_matches_file_and_full_name_and_rejects_extra_cases() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let adapter = dir.path().join("adapter.mjs");
+    std::fs::write(&adapter, runner_source("_javascript_test_adapter")).unwrap();
+    let runner = dir.path().join("runner.mjs");
+    std::fs::write(&runner, r"import fs from 'node:fs'
+import { resolve } from 'node:path'
+const output = process.argv.find(arg => arg.startsWith('--outputFile=')).slice('--outputFile='.length)
+const assertion = (title, status) => ({ title, fullName: 'math [signed] ' + title, status })
+const skipped = process.env.SKIPPED
+fs.writeFileSync(output, JSON.stringify({ testResults: [
+  { name: resolve('third.test.js'), assertionResults: [assertion('adds', 'passed')] },
+  { name: resolve('first.test.js'), assertionResults: [assertion('adds', 'passed'), assertion('subtracts', process.env.EXTRA === 'name' ? 'passed' : skipped)] },
+  { name: resolve('second.test.js'), assertionResults: [assertion('adds', process.env.EXTRA === 'file' ? 'passed' : skipped)] },
+] }))
+").unwrap();
+    let results = dir.path().join("results.json");
+    let native = dir.path().join("native.json");
+    let first = "tests::%5B%22first.test.js%22%2C%22math%20%5Bsigned%5D%20adds%22%5D";
+    let third = "tests::%5B%22third.test.js%22%2C%22math%20%5Bsigned%5D%20adds%22%5D";
+    for runner_type in ["vitest", "jest"] {
+        let execute = |extra| {
+            let mut command = Command::new("node");
+            command
+                .arg(&adapter)
+                .args([
+                    "--struo-target",
+                    "tests",
+                    "--struo-runner-type",
+                    runner_type,
+                ])
+                .args(["--struo-runner-via-node", "true", "--struo-runner"])
+                .arg(&runner)
+                .arg("--struo-native-results")
+                .arg(&native)
+                .arg("--struo-results")
+                .arg(&results)
+                .args(["--struo-test-unit", first, "--struo-test-unit", third])
+                .current_dir(dir.path())
+                .env("EXTRA", extra)
+                .env(
+                    "SKIPPED",
+                    if runner_type == "jest" {
+                        "pending"
+                    } else {
+                        "skipped"
+                    },
+                );
+            run(&mut command)
+        };
+        let output = execute("");
+        assert!(output.status.success(), "{output:?}");
+        let report = read_report(&results);
+        struo_core::validate_test_results_for_units(
+            &report,
+            "tests",
+            &[first.into(), third.into()],
+        )
+        .unwrap();
+        assert_eq!(report["summary"]["passed"], 2, "{report}");
+        assert_eq!(report["cases"][0]["id"], third);
+        assert_eq!(report["cases"][1]["id"], first);
+        for extra in ["name", "file"] {
+            let output = execute(extra);
+            assert_eq!(output.status.code(), Some(2));
+            assert!(String::from_utf8_lossy(&output.stderr)
+                .contains("runner executed an unrequested test unit"));
+        }
+    }
+}
+
+#[test]
 fn javascript_suite_units_preserve_duplicate_assertions_and_propagate_failures() {
     let dir = tempfile::TempDir::new().unwrap();
     let adapter = dir.path().join("adapter.mjs");

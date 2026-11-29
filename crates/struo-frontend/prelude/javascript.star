@@ -422,6 +422,7 @@ async function main() {
   }
   const cases = []
   const identifiers = new Set()
+  const requested = options.units.length ? new Set(options.units) : null
   let duplicates = false
   for (const suite of (options.unit === "suite" ? [] : native.testResults || [])) {
     const file = relativeFile(suite.name || "unknown")
@@ -434,7 +435,7 @@ async function main() {
       }
       identifiers.add(identifier)
       const status = normalizedStatus(assertion.status)
-      if (options.units.length && !options.units.includes(identifier)) {
+      if (requested && !requested.has(identifier)) {
         if (status !== "skipped") throw new Error("runner executed an unrequested test unit")
         continue
       }
