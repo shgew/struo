@@ -10,6 +10,85 @@ use struo_core::{
 use tokio::time::Instant;
 
 #[tokio::test]
+async fn cold_worker_admits_the_sum_and_releases_only_request_capacity_at_park() {
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+    let key = Digest::from_bytes([5; 32]);
+    let request = ResourceRequest::new(1, 1536).with_slot("compiler", 1);
+    let mut command = Command::new("sleep");
+    command.arg("600");
+    assert!(matches!(
+        workers.start(&mut command, 3072, request.clone()).await,
+        Err(struo_core::Error::ResourceRequirementUnsatisfied {
+            requested: 4608,
+            ..
+        })
+    ));
+    let process = workers
+        .start(&mut command, 2560, request.clone())
+        .await
+        .unwrap();
+    assert!(pool.try_reserve_memory(1).is_none());
+    workers.park(key, process);
+    let std::task::Poll::Ready(Ok(gate)) =
+        futures::poll!(Box::pin(pool.acquire_required(request.clone())))
+    else {
+        panic!("parking must release the CPU, slot, and request memory");
+    };
+    assert!(workers.try_take(key, request.clone()).unwrap().is_none());
+    drop(gate);
+    let process = workers
+        .try_take(key, request)
+        .unwrap()
+        .expect("warm miss must leave the same worker parked");
+    assert!(pool.try_reserve_memory(1).is_none());
+    process.retire().unwrap();
+    assert!(futures::poll!(Box::pin(
+        pool.acquire_required(ResourceRequest::new(1, 4096))
+    ))
+    .is_ready());
+}
+
+#[tokio::test]
+async fn cancelled_cold_admission_returns_an_unobserved_combined_grant() {
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+    let request = ResourceRequest::new(1, 1536).with_slot("compiler", 1);
+    let gate = pool.acquire_required(request.clone()).await.unwrap();
+    let mut command = Command::new("sleep");
+    command.arg("600");
+    let mut cold = Box::pin(workers.start(&mut command, 2560, request));
+    assert!(futures::poll!(&mut cold).is_pending());
+    drop(gate);
+    drop(cold);
+    let full = ResourceRequest::new(1, 4096).with_slot("compiler", 1);
+    assert!(matches!(
+        futures::poll!(Box::pin(pool.acquire_required(full))),
+        std::task::Poll::Ready(Ok(_))
+    ));
+}
+
+#[tokio::test]
+async fn warm_checkout_does_not_bypass_older_queued_cpu_claim() {
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(2, 8192)));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+    let key = Digest::from_bytes([6; 32]);
+    workers.park(key, resident_worker(&pool));
+    let gate = pool
+        .acquire_required(ResourceRequest::new(1, 128).with_slot("gate", 1))
+        .await
+        .unwrap();
+    let mut older =
+        Box::pin(pool.acquire_required(ResourceRequest::new(1, 128).with_slot("gate", 1)));
+    assert!(futures::poll!(&mut older).is_pending());
+    let warm = ResourceRequest::new(1, 128);
+    assert!(workers.try_take(key, warm.clone()).unwrap().is_none());
+    drop(older);
+    assert!(workers.try_take(key, warm).unwrap().is_some());
+    drop(gate);
+}
+
+#[tokio::test]
 async fn worker_requires_an_exclusive_reservation() {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
     let permit = pool.try_reserve_memory(2048).unwrap();
@@ -26,13 +105,15 @@ async fn busy_worker_is_not_parked_if_memory_pressure_is_already_waiting() {
     let key = Digest::from_bytes([1; 32]);
     let worker = resident_worker(&pool);
     workers.park(key, worker);
-    let worker = workers.take(key).unwrap();
+    let worker = workers
+        .try_take(key, ResourceRequest::new(1, 1024))
+        .unwrap()
+        .unwrap();
     let mut action = Box::pin(pool.acquire_required(ResourceRequest::new(1, 4096)));
     assert!(futures::poll!(&mut action).is_pending());
 
     workers.park(key, worker);
 
-    assert!(workers.take(key).is_none());
     tokio::time::timeout(Duration::from_secs(2), action)
         .await
         .unwrap()
@@ -45,7 +126,10 @@ async fn parked_worker_leaves_cpu_available_and_is_evicted_for_memory() {
     let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
     let key = Digest::from_bytes([2; 32]);
     workers.park(key, resident_worker(&pool));
-    assert!(workers.take(Digest::from_bytes([3; 32])).is_none());
+    assert!(workers
+        .try_take(Digest::from_bytes([3; 32]), ResourceRequest::new(1, 1024))
+        .unwrap()
+        .is_none());
     let mut small = Box::pin(pool.acquire_required(ResourceRequest::new(1, 1024)));
     let std::task::Poll::Ready(Ok(small)) = futures::poll!(&mut small) else {
         panic!("idle worker blocked CPU-only contention");
@@ -60,7 +144,10 @@ async fn parked_worker_leaves_cpu_available_and_is_evicted_for_memory() {
     .await
     .unwrap()
     .unwrap();
-    assert!(workers.take(key).is_none());
+    assert!(workers
+        .try_take(key, ResourceRequest::new(1, 1024))
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]

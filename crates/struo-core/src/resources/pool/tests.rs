@@ -26,6 +26,26 @@ async fn ready<F: Future>(future: F) -> F::Output {
         .expect("expected the request to be admitted")
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn worker_admission_splits_exactly_and_a_warm_miss_does_not_change_the_queue() {
+    let pool = pool(ResourceLimits::new(2, 4096).with_slot_limit("gate", 1));
+    let request = ResourceRequest::new(1, 1129).with_slot("gate", 1);
+    let (resident, active) = pool.acquire_worker(1675, request.clone()).await.unwrap();
+    assert_eq!(pool.used(), (1, 2804));
+    let mut older = pin!(pool.acquire_required(request.clone()));
+    assert!(futures::poll!(&mut older).is_pending());
+    assert_eq!(pool.lock().waiting(), 1);
+    assert!(pool.try_acquire_worker_request(request).unwrap().is_none());
+    assert_eq!(pool.lock().waiting(), 1);
+    assert_eq!(pool.used(), (1, 2804));
+    drop(active);
+    drop(older.await.unwrap());
+    assert_eq!(pool.used(), (0, 1675));
+    drop(resident);
+    assert!(pool.is_idle());
+}
+
 #[tokio::test]
 async fn cpu_slots_block_until_released() {
     let pool = pool(ResourceLimits::new(1, 0));

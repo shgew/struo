@@ -106,6 +106,19 @@ impl Queue {
         self.used.remove(request);
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn try_grant(&mut self, limits: &ResourceLimits, request: &ResourceRequest) -> bool {
+        let mut free = Free::new(limits, &self.used);
+        for waiter in self.waiters.iter().filter(|waiter| !waiter.granted) {
+            free.take(&waiter.request);
+        }
+        if !free.fits(request) {
+            return false;
+        }
+        self.used.add(request);
+        true
+    }
+
     /// Grant every waiter that fits without taking capacity an earlier
     /// waiter is waiting for. Returns the wakers to call after unlocking.
     pub(super) fn dispatch(&mut self, limits: &ResourceLimits) -> Vec<Waker> {
@@ -246,6 +259,23 @@ mod tests {
         let id = queue.enqueue(request);
         queue.dispatch(limits);
         id
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn immediate_grant_never_publishes_a_ticket_and_can_use_unclaimed_capacity() {
+        let limits = ResourceLimits::new(4, 100);
+        let mut queue = Queue::default();
+        let running = admit(&mut queue, &limits, request(2, 10));
+        assert!(granted(&mut queue, running));
+        let older = admit(&mut queue, &limits, request(3, 50));
+        assert!(!granted(&mut queue, older));
+        let next_id = queue.next_id;
+        assert!(!queue.try_grant(&limits, &request(1, 1)));
+        assert_eq!(queue.used(), (2, 10));
+        assert!(queue.try_grant(&limits, &request(0, 40)));
+        assert_eq!(queue.used(), (2, 50));
+        assert_eq!(queue.next_id, next_id);
     }
 
     #[test]

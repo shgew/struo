@@ -65,6 +65,58 @@ impl ResourcePool {
         Ok(self.admit(request, true).await)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn acquire_worker(
+        self: &Arc<Self>,
+        resident_bytes: u64,
+        request: ResourceRequest,
+    ) -> Result<(ResourcePermit, ResourcePermit)> {
+        let request = request.required_within(&self.limits)?;
+        let mut combined = request.clone();
+        combined.memory_bytes = resident_bytes
+            .checked_add(request.memory_bytes)
+            .ok_or_else(|| crate::Error::ResourceRequirementUnsatisfied {
+                resource: "memory bytes (worker total overflow)".into(),
+                requested: u64::MAX,
+                capacity: self.limits.memory_bytes,
+            })?;
+        let mut active = self.acquire_required(combined).await?;
+        // Split the single grant without touching queue usage or dispatch.
+        Arc::get_mut(&mut active.reservation)
+            .expect("new grant is exclusive")
+            .request = request;
+        let resident = ResourcePermit {
+            reservation: Arc::new(Reservation {
+                pool: Arc::clone(self),
+                request: ResourceRequest {
+                    cpu_slots: 0,
+                    memory_bytes: resident_bytes,
+                    slots: BTreeMap::new(),
+                },
+            }),
+            owners: Vec::new(),
+        };
+        Ok((resident, active))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn try_acquire_worker_request(
+        self: &Arc<Self>,
+        request: ResourceRequest,
+    ) -> Result<Option<ResourcePermit>> {
+        let request = request.required_within(&self.limits)?;
+        if !self.lock().try_grant(&self.limits, &request) {
+            return Ok(None);
+        }
+        Ok(Some(ResourcePermit {
+            reservation: Arc::new(Reservation {
+                pool: Arc::clone(self),
+                request,
+            }),
+            owners: Vec::new(),
+        }))
+    }
+
     pub(crate) async fn acquire_client(
         self: &Arc<Self>,
         memory_bytes: u64,

@@ -26,9 +26,28 @@ struct Owned {
     child: BlockingChild,
     stage: Option<TempDir>,
     permit: ResourcePermit,
+    request_permit: Option<ResourcePermit>,
 }
 
 impl Process {
+    pub(super) fn with_request_permit(mut self, permit: ResourcePermit) -> Self {
+        self.owned
+            .as_mut()
+            .expect("live worker owns a process")
+            .request_permit = Some(permit);
+        self
+    }
+
+    pub(super) fn release_request_permit(&mut self) {
+        drop(
+            self.owned
+                .as_mut()
+                .expect("live worker owns a process")
+                .request_permit
+                .take(),
+        );
+    }
+
     pub(super) fn has_resident_permit(&self, pool: &std::sync::Arc<ResourcePool>) -> bool {
         let permit = &self
             .owned
@@ -74,6 +93,7 @@ impl Process {
                 child,
                 stage: None,
                 permit,
+                request_permit: None,
             }),
         })
     }
@@ -165,10 +185,12 @@ impl Owned {
             child,
             stage,
             permit,
+            request_permit,
         } = self;
         drop(child);
         let result = stage.map_or(Ok(()), TempDir::close);
         drop(permit);
+        drop(request_permit);
         result
     }
 }
