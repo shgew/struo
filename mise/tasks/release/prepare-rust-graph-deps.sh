@@ -41,6 +41,9 @@ if [[ -z "${host}" ]]; then
   echo "rustc -vV did not report a compiler host" >&2
   exit 1
 fi
+mkdir -p third_party/rust
+temporary_dir="$(mktemp -d third_party/rust/.snapshot.XXXXXX)"
+trap 'rm -rf "${temporary_dir}"' EXIT
 snapshot_context="$(python3 - <<'PY'
 import glob, json, pathlib, tomllib
 graph = tomllib.loads(pathlib.Path('struo.toml').read_text())
@@ -58,6 +61,7 @@ print(json.dumps({'inputs': {p: pathlib.Path(p).read_bytes().decode('utf-8') for
                   'snapshots': snapshots}, sort_keys=True))
 PY
 )"
+printf '%s' "${snapshot_context}" > "${temporary_dir}/context.json"
 base_snapshot_files=()
 while IFS= read -r path; do
   base_snapshot_files+=("${path}")
@@ -139,11 +143,13 @@ cargo_metadata() {
   tree="$(mise exec -- cargo tree --color never --workspace --edges normal,build,dev \
     --prefix indent --charset ascii --format '{p}|{f}' --locked \
     --target "${metadata_args[5]}" "${metadata_args[@]:6}")" || return 1
-  python3 - <(printf '%s' "${raw_metadata}") <(printf '%s' "${tree}") <<'PY'
+  printf '%s' "${raw_metadata}" > "${temporary_dir}/metadata.json"
+  printf '%s' "${tree}" > "${temporary_dir}/tree.txt"
+  python3 - "${temporary_dir}/metadata.json" "${temporary_dir}/tree.txt" <<'PY'
 import json, pathlib, sys
 
-metadata = json.loads(pathlib.Path(sys.argv[1]).read_text())
-tree = pathlib.Path(sys.argv[2]).read_text()
+metadata = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
+tree = pathlib.Path(sys.argv[2]).read_text(encoding='utf-8')
 versions = {package['id']: package['name'] + '@' + package['version']
             for package in metadata.get('packages') or []}
 resolve = metadata.get('resolve') or {}
@@ -206,7 +212,7 @@ metadata="$(retry_command "cargo metadata" cargo_metadata)"
 write_snapshot() {
   local path="$1" selection_target="$2" is_host="$3" payload="$4"
   mkdir -p "$(dirname "${path}")"
-  jq --slurpfile contexts <(printf '%s' "${snapshot_context}") --arg target "${selection_target}" \
+  jq --slurpfile contexts "${temporary_dir}/context.json" --arg target "${selection_target}" \
     --arg host_triple "${host}" --argjson host "${is_host}" '
     $contexts[0] as $context |
     .struo_snapshot = {

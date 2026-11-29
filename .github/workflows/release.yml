@@ -106,7 +106,10 @@ jobs:
       # resolves the ALSA backend that the audio output layer links on
       # Linux, whether or not sound is used at runtime.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y binutils build-essential libcap-ng-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y binutils build-essential libcap-ng-dev libasound2-dev bubblewrap
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
       - name: Cache Rust
         if: ${{ !startsWith(matrix.runner, 'tuist-') }}
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
@@ -196,6 +199,9 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: "rust jq"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
       - name: Select Struo cache
         run: ./mise/tasks/release/select-struo-cache.sh
         env:

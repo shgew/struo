@@ -22,6 +22,13 @@ with tempfile.TemporaryDirectory() as directory:
     (root / 'fixture-trees.json').write_text(json.dumps(trees))
     tools = root / 'tools'
     tools.mkdir()
+    python = tools / 'python3'
+    python.write_text('#!' + sys.executable + '\n' + '''import os, sys
+if any(arg.startswith(('/dev/fd/', '/proc/')) for arg in sys.argv[1:]):
+    raise SystemExit('native Windows tools cannot read shell descriptor paths')
+os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+''')
+    python.chmod(0o755)
     mise = tools / 'mise'
     mise.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys
