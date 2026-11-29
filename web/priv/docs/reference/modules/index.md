@@ -1273,6 +1273,10 @@ observe a newly published package or an updated reference at the same origin;
 unchanged identities reuse retained metadata without refetching. This changes
 metadata observation identity, not native lock pins or build-cache policy.
 Wrong types and blank values are rejected before acquisition.
+Compiler configuration is captured before deferred lowering and changes invalidate
+the resulting graph. When target `cfg(...)` rustflags require a compiler probe,
+opaque `@response-file` arguments are rejected; inline their arguments in Cargo
+build or target rustflags instead.
 The `cargo_registry_metadata` kind takes a `url` and retains a bounded response.
 Its optional `git_revision` resolves a Cargo-admissible historical expression
 to one exact commit before source acquisition. `git_object_prefix = true`

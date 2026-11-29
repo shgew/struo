@@ -3232,6 +3232,8 @@ def _cargo_config_rustflags(ctx):
                 # matching cfg tables changed them. Return the probed flags.
                 for turn in range(2):
                     cfg = {}
+                    if ctx.get("_cargo_rustc") != None and any([flag.startswith("@") for flag in flags]):
+                        _diagnostic_fail("cargo.rustflags_response_file", "rustflags", "Cargo graph cfg discovery cannot cache opaque rustc response files", "Inline the response file arguments in Cargo build or target rustflags so the cfg probe inputs are tracked.")
                     argv = [rustc, "--print", "cfg"] + _rust_target_args(target) + flags
                     output = host_cached_command(argv, inputs = []) if ctx.get("_cargo_rustc") != None else host_command(argv)
                     for line in output.split("\n"):

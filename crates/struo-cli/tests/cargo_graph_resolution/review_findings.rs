@@ -330,5 +330,21 @@ fn cargo_deferred_configuration_changes_rebuild_retained_dependencies() {
             std::fs::remove_dir_all(repository.path()).unwrap();
         }
     }
+    let response = home.path().join("flags.rsp");
+    std::fs::write(&response, "--cfg\nseed\n").unwrap();
+    let opaque = format!("['@{}']", response.display());
+    for (initial, selected) in [
+        (opaque.as_str(), "['--cfg','first']"),
+        ("['--cfg','seed']", opaque.as_str()),
+    ] {
+        write_file(root.path(), ".cargo/config.toml", &format!("[build]\nrustflags={initial}\n[target.'cfg(seed)']\nrustflags={selected}\n[env]\nGRAPH_CONFIG_VALUE='opaque'\n"));
+        let rejected = invoke(root.path(), home.path(), &["build", "cargo_app_bin_app"]);
+        assert!(!rejected.status.success(), "cached an opaque cfg probe");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("cargo.rustflags_response_file"),
+            "{}",
+            String::from_utf8_lossy(&rejected.stderr)
+        );
+    }
     assert!(!root.path().join("Cargo.lock").exists());
 }
