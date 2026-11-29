@@ -86,6 +86,46 @@ public class DefaultMethodsTest {
 EOF
   }
 
+  java_library_without_kotlinc() {
+    setup_multi_release
+    cp "$REPO_ROOT/crates/struo-frontend/prelude/examples/java-import-minimal/libs/quotes.jar" "$WORKSPACE/stdlib.jar"
+    awk -v stdlib="$WORKSPACE/stdlib.jar" '{print} /^\[target.attrs\]$/ {print "kotlinc = \"/missing/unused/kotlinc\""; print "kotlin_stdlib = \"" stdlib "\""}' "$WORKSPACE/struo.toml" > "$SPEC_ROOT/no-kotlinc.toml"
+    mv "$SPEC_ROOT/no-kotlinc.toml" "$WORKSPACE/struo.toml"
+    unset JAVACMD
+    export STRUO_CHANGE_TRACKER=0 STRUO_RESOLUTION_CACHE=0
+    mkdir -p "$SPEC_ROOT/jdk/bin"
+    for tool in javac jar; do
+      if [ -n "${JAVA_HOME:-}" ]; then
+        tool_path="$JAVA_HOME/bin/$tool"
+      else
+        tool_path="$(command -v "$tool")" || return
+        if [ -L "$tool_path" ] && [ "$(basename "$(readlink "$tool_path")")" = mise ]; then
+          tool_path="$(HOME="$SPEC_ORIGINAL_HOME" mise which "$tool")" || return
+        fi
+      fi
+      ln -s "$tool_path" "$SPEC_ROOT/jdk/bin/$tool" || return
+    done
+    printf '#!/bin/sh\nprintf "runtime build %%s\\n" "$(cat \"$JAVA_BUILD_FILE\")" >&2\n' > "$SPEC_ROOT/jdk/bin/java"
+    chmod +x "$SPEC_ROOT/jdk/bin/java"
+    export JAVA_HOME="$SPEC_ROOT/jdk" JAVA_BUILD_FILE="$SPEC_ROOT/java-build"
+    printf 'one\n' > "$JAVA_BUILD_FILE"
+    struo --quiet build Library >/dev/null || return
+    struo --quiet build Library >/dev/null || return
+    printf 'two\n' > "$JAVA_BUILD_FILE"
+    struo --quiet build Library >/dev/null || return
+    unzip -Z1 "$WORKSPACE/.struo/out/Library/Library.jar" | grep -Fx 'META-INF/versions/16/library/DefaultMethodSupport.class' || return
+    struo --format json query evidence Library:build --limit 100 | jq -e '
+      map(select(.kind == "action_result" and (.outputs | keys == [".struo/out/Library/classes"]))) |
+      (map(.cache) | sort == ["hit", "miss", "miss"]) and (map(.action_digest) | unique | length == 2)'
+  }
+
+  It 'keys Java-only libraries on the Java runtime without probing kotlinc'
+    When call java_library_without_kotlinc
+    The status should be success
+    The line 1 of stdout should equal 'META-INF/versions/16/library/DefaultMethodSupport.class'
+    The line 2 of stdout should equal 'true'
+  End
+
   multi_release_test() {
     setup_multi_release
     struo test Tests >/dev/null || return

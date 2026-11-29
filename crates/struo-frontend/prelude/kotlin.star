@@ -281,24 +281,30 @@ def _kotlin_jvm_version(ctx, tool, kotlin_home = None):
         inputs.extend([kotlin_home + "/bin", kotlin_home + "/lib"])
     return host_cached_command([tool, "-version"], inputs = inputs, env = env, merge_stderr = True).strip()
 
-def _kotlin_jvm_tools(ctx, include_java, include_javac = False):
+def _kotlin_jvm_tools(ctx, include_java, include_javac = False, include_kotlinc = True):
     kotlinc = _kotlin_jvm_host_tool(ctx, "kotlinc")
     kotlin_home = _kotlin_jvm_home(ctx, kotlinc)
     stdlib = _kotlin_jvm_attr(ctx, "kotlin_stdlib", "") or kotlin_home + "/lib/kotlin-stdlib.jar"
     if not host_file_exists(stdlib):
         fail(ctx["label"]["id"] + ": Kotlin standard library not found at `" + stdlib + "`; set `kotlin_stdlib` or `kotlin_home`")
     env = _kotlin_jvm_env(ctx)
-    version = _kotlin_jvm_version(ctx, kotlinc, kotlin_home)
+    java_home = env.get("JAVA_HOME")
+    launcher = java_home + "/bin/java" if java_home else ""
+    if launcher and not host_file_exists(launcher):
+        launcher = ""
+    version = None
+    identity = "struo.kotlin.jvm.java_only.v1\x00"
+    if include_kotlinc or not launcher or host_env("JAVACMD"):
+        version = _kotlin_jvm_version(ctx, kotlinc, kotlin_home)
+        identity = "struo.kotlin.jvm.v1\x00" + kotlinc + "\x00" + version + "\x00"
     tools = {
         "kotlinc": kotlinc,
         "version": version,
         "kotlin_home": kotlin_home,
         "kotlin_stdlib": stdlib,
-        "identity": "struo.kotlin.jvm.v1\x00" + kotlinc + "\x00" + version + "\x00" + host_file_sha256(stdlib),
+        "identity": identity + host_file_sha256(stdlib),
     }
-    java_home = env.get("JAVA_HOME")
-    launcher = java_home + "/bin/java" if java_home else ""
-    if launcher and host_file_exists(launcher):
+    if launcher:
         tools["identity"] += "\x00compiler_java\x00" + launcher + "\x00" + _kotlin_jvm_version(ctx, launcher)
     if include_java:
         java = _kotlin_jvm_host_tool(ctx, "java")
@@ -684,7 +690,9 @@ def _kotlin_jvm_compile(ctx, target_kind):
             "affected_input_patterns": packaging_patterns,
         }
 
-    tools = _kotlin_jvm_tools(ctx, False, bool(java_sources or versioned))
+    # Default compiler probes use the persistent host cache; explicit overrides do not.
+    include_kotlinc = bool(sources) or not _kotlin_jvm_attr(ctx, "kotlinc", "")
+    tools = _kotlin_jvm_tools(ctx, False, bool(java_sources or versioned), include_kotlinc = include_kotlinc)
     compile_deps = _kotlin_jvm_compile_deps(ctx)
     runtime_deps = _kotlin_jvm_runtime_deps(ctx)
     compile_jars = _kotlin_jvm_compile_jars(compile_deps)
