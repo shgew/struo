@@ -1,0 +1,5 @@
+# Fresh glob expansion for Jest and Vitest
+
+The [literal config comparison](literal-config.tar.gz) caps package-local glob traversal at one level when all patterns are literal names. It saved 36.8–44.2 ms median paired over the four Jest/Vitest edit and unchanged scenarios versus `203bb505`, with no losses in 80 pairs. The [fresh expansion comparison](fresh-expansion.tar.gz) then reduces per-entry allocations. Compared with the config-only build, the four dependency expansions on an unchanged Jest run saved 5.6 ms median paired over 15 traced pairs, with the same portable fingerprint and warmed cache hit. Whole-command results for the second change were mixed: 29 losses in 80 pairs versus config-only. Native won all 80 pairs in each comparison.
+
+Each archive contains source patch and binary SHA-256 pins, raw paired observations, per-scenario medians and exploratory p95, command output, traces, and check logs. These measurements use prerelease binaries built from the upstream revision and patches recorded in the archives, not the rebased delivery commit. Live probes and installed dependency checks remain enabled in every whole-command pair.

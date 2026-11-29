@@ -1138,8 +1138,14 @@ impl HostCache {
         for (key, value) in env {
             command.env(key, value);
         }
+        let started = std::time::Instant::now();
         let (status, stdout, stderr) = capture_host_command_output(&mut command, max_output_bytes)
             .map_err(|error| anyhow!("running `{program}`: {error:#}"))?;
+        tracing::trace!(
+            elapsed_us = started.elapsed().as_micros() as u64,
+            success = status.success(),
+            "analysis host command"
+        );
         if check && !status.success() {
             let rendered_args = command_args
                 .iter()

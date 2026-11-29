@@ -11,6 +11,74 @@ fn strict(root: &Path, patterns: &[&str], excludes: &[&str]) -> Result<Vec<Strin
 }
 
 #[test]
+fn nested_package_globs_distinguish_ancestor_matches_and_excluded_link_trees() {
+    let workspace = TempDir::new().unwrap();
+    let root = workspace.path();
+    std::fs::create_dir_all(root.join("apps/widget/src")).unwrap();
+    std::fs::create_dir_all(root.join("apps/widget/generated")).unwrap();
+    std::fs::write(root.join("apps/shared.txt"), "ancestor").unwrap();
+    std::fs::write(root.join("apps/widget/src/file.txt"), "source").unwrap();
+    std::fs::write(root.join("apps/widget/generated/file.txt"), "excluded").unwrap();
+    symlink("src", root.join("apps/widget/linked")).unwrap();
+    let patterns = strings(&["../shared.txt", "**/*.txt", "linked/**"]);
+    let excludes = strings(&["generated/**", "linked/**"]);
+    let expand = || expand_globs_with_excludes(root, "apps/widget", &patterns, &excludes).unwrap();
+    assert_eq!(expand(), ["apps/shared.txt", "apps/widget/src/file.txt"]);
+    std::fs::write(root.join("apps/widget/src/new.txt"), "new").unwrap();
+    assert_eq!(
+        expand(),
+        [
+            "apps/shared.txt",
+            "apps/widget/src/file.txt",
+            "apps/widget/src/new.txt"
+        ]
+    );
+}
+
+#[test]
+fn literal_package_names_select_fresh_entries_without_descending() {
+    use std::os::unix::ffi::OsStringExt;
+    let workspace = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let package = workspace.path().join("child");
+    std::fs::create_dir_all(package.join("unrelated")).unwrap();
+    std::fs::write(package.join("package.json"), "manifest").unwrap();
+    std::fs::write(package.join("yarn.lock"), "excluded").unwrap();
+    std::fs::write(
+        package
+            .join("unrelated")
+            .join(std::ffi::OsString::from_vec(vec![255])),
+        "irrelevant",
+    )
+    .unwrap();
+    std::fs::write(outside.path().join("lock"), "external").unwrap();
+    symlink(outside.path().join("lock"), package.join("pnpm-lock.yaml")).unwrap();
+    let patterns = strings(&[
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "package.json",
+        "package-lock.json",
+    ]);
+    let excludes = strings(&["*.lock"]);
+    let expand = || {
+        expand_globs_reporting_external_links(workspace.path(), "child", &patterns, &excludes)
+            .unwrap()
+    };
+    let expected = vec!["child/package.json".to_string()];
+    let external = vec!["child/pnpm-lock.yaml".to_string()];
+    assert_eq!(expand(), (expected.clone(), external.clone()));
+
+    symlink("generated", package.join("package-lock.json")).unwrap();
+    let mut dangling = external.clone();
+    dangling.insert(0, "child/package-lock.json".to_string());
+    assert_eq!(expand(), (expected, dangling));
+    std::fs::write(package.join("generated"), "backfilled").unwrap();
+    let (matches, links) = expand();
+    assert_eq!(matches, ["child/package-lock.json", "child/package.json"]);
+    assert_eq!(links, external);
+}
+
+#[test]
 fn runtime_selection_does_not_walk_unrelated_runtime_state() {
     use std::os::unix::ffi::OsStringExt;
     let workspace = TempDir::new().unwrap();

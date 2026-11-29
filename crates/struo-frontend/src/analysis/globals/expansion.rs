@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
@@ -177,7 +178,6 @@ fn expand_globs_with_policy(
     if !walk_root.exists() {
         return Ok((Vec::new(), Vec::new()));
     }
-
     let (mut out, mut external_links) = collect_glob_matches(
         workspace_root,
         package,
@@ -283,20 +283,32 @@ fn collect_glob_matches(
         && patterns
             .iter()
             .any(|pattern| pattern.as_str().starts_with(".struo/"));
+    let max_depth = if patterns.len() == 1
+        && glob::Pattern::escape(patterns[0].as_str()) == patterns[0].as_str()
+        && !Path::new(patterns[0].as_str())
+            .components()
+            .any(|component| component == Component::ParentDir)
+    {
+        0
+    } else if patterns.len() > 1
+        && walk_root == workspace_root.join(package)
+        && patterns.iter().all(|pattern| {
+            let name = pattern.as_str();
+            !name.is_empty()
+                && !name.contains(['/', '\\', ':', '*', '?', '[', ']'])
+                && name != "."
+                && name != ".."
+        })
+    {
+        // Enumerate actual names to preserve case-sensitive matching and the
+        // same symlink and exclusion rules on every filesystem.
+        1
+    } else {
+        usize::MAX
+    };
     let walker = WalkDir::new(walk_root)
         .follow_links(false)
-        .max_depth(
-            if patterns.len() == 1
-                && glob::Pattern::escape(patterns[0].as_str()) == patterns[0].as_str()
-                && !Path::new(patterns[0].as_str())
-                    .components()
-                    .any(|component| component == Component::ParentDir)
-            {
-                0
-            } else {
-                usize::MAX
-            },
-        )
+        .max_depth(max_depth)
         .into_iter()
         .filter_entry(|entry| {
             glob_walk_entry(entry, workspace_root, package, excludes, include_runtime)
@@ -326,10 +338,13 @@ fn collect_glob_matches(
         })?;
         let ws_rel = normalize_logical_workspace_path(logical)?;
         let package_relative = workspace_path_relative_to_package(package, &ws_rel);
-        let symlink_tree = metadata.file_type().is_symlink() && path.is_dir();
-        let descendant = format!("{package_relative}/__struo_glob_descendant__");
+        let descendant = (metadata.file_type().is_symlink() && path.is_dir())
+            .then(|| format!("{package_relative}/__struo_glob_descendant__"));
         let matches = patterns.iter().any(|p| {
-            pattern_matches(p, &package_relative) || symlink_tree && pattern_matches(p, &descendant)
+            pattern_matches(p, &package_relative)
+                || descendant
+                    .as_deref()
+                    .is_some_and(|path| pattern_matches(p, path))
         });
         if !matches {
             continue;
@@ -337,8 +352,9 @@ fn collect_glob_matches(
         let is_excluded = excludes
             .iter()
             .any(|p| pattern_matches(p, &package_relative));
-        let excluded_symlink_tree =
-            symlink_tree && excludes.iter().any(|p| pattern_matches(p, &descendant));
+        let excluded_symlink_tree = descendant
+            .as_deref()
+            .is_some_and(|path| excludes.iter().any(|p| pattern_matches(p, path)));
         if is_excluded || excluded_symlink_tree {
             continue;
         }
@@ -425,7 +441,7 @@ fn glob_walk_entry(
     }) {
         return false;
     }
-    if !entry.file_type().is_dir() {
+    if excludes.is_empty() || !entry.file_type().is_dir() {
         return true;
     }
     let Ok(ws_rel) = normalize_logical_workspace_path(logical) else {
@@ -565,7 +581,16 @@ fn check_glob_symlink_paths(
     Ok(())
 }
 
-fn workspace_path_relative_to_package(package: &str, workspace_path: &str) -> String {
+fn workspace_path_relative_to_package<'a>(package: &str, workspace_path: &'a str) -> Cow<'a, str> {
+    if package.is_empty() {
+        return Cow::Borrowed(workspace_path);
+    }
+    if let Some(relative) = workspace_path
+        .strip_prefix(package)
+        .and_then(|suffix| suffix.strip_prefix('/'))
+    {
+        return Cow::Borrowed(relative);
+    }
     let package_parts = package
         .split('/')
         .filter(|part| !part.is_empty())
@@ -583,6 +608,7 @@ fn workspace_path_relative_to_package(package: &str, workspace_path: &str) -> St
         .chain(path_parts[common..].iter().copied())
         .collect::<Vec<_>>()
         .join("/")
+        .into()
 }
 
 fn normalize_logical_workspace_path(path: &Path) -> Result<String> {

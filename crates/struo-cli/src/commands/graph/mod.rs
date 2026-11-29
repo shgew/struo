@@ -547,16 +547,27 @@ pub async fn test_with_filters(
             }
         }
         let discovery_before = if test_filters.is_empty() && resolved.path_suffix.is_empty() {
-            crate::commands::query::test_plan::portable::discovery_fingerprint_recorded(
-                workspace,
-                &graph,
+            let started = std::time::Instant::now();
+            let fingerprint =
+                crate::commands::query::test_plan::portable::discovery_fingerprint_recorded(
+                    workspace,
+                    &graph,
+                    target_id,
+                    resolved.loading.clone(),
+                )
+                .ok();
+            tracing::trace!(
                 target_id,
-                resolved.loading.clone(),
-            )
-            .ok()
+                phase = "before_test",
+                elapsed_us = started.elapsed().as_micros() as u64,
+                computed = fingerprint.is_some(),
+                "portable discovery binding"
+            );
+            fingerprint
         } else {
             None
         };
+        let started = Instant::now();
         let session = analysis::BuildSession::new_with_options_with_configuration(
             workspace,
             cache,
@@ -627,6 +638,11 @@ pub async fn test_with_filters(
         } else {
             run_target_capability(workspace, cache, target, "test", sandbox, &session).await?
         };
+        tracing::trace!(
+            target_id,
+            elapsed_us = started.elapsed().as_micros() as u64,
+            "test execution session"
+        );
         // Release analysis reservations before fresh discovery, but keep the outputs guarded.
         let _execution_lease = session.execution_lease();
         drop(session);

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
@@ -45,6 +46,7 @@ pub(crate) fn discovery_fingerprint_recorded(
     digest.push_bytes(engine.implementation_fingerprint().as_bytes());
     for node in closure {
         let id = &node.label.id;
+        let started = Instant::now();
         let provider = if engine.target_kind_has_impl(&node.kind) {
             engine
                 .analyze_target_capability(node, workspace, &[], "metadata")?
@@ -52,6 +54,7 @@ pub(crate) fn discovery_fingerprint_recorded(
         } else {
             Value::Null
         };
+        tracing::trace!(target_id = %id, elapsed_us = started.elapsed().as_micros() as u64, "portable discovery metadata");
         if id == target {
             ensure!(
                 node.capabilities
@@ -88,6 +91,7 @@ fn hash_target_inputs(
     node: &GraphTarget,
     provider: &Value,
 ) -> Result<()> {
+    let started = Instant::now();
     let mut inputs = BTreeSet::new();
     for field in ["affected_inputs", "test_discovery_inputs"] {
         if let Some(value) = provider.get(field) {
@@ -240,6 +244,8 @@ fn hash_target_inputs(
     }
     let mut hashed_inputs = BTreeSet::new();
     let mut file_digests = BTreeMap::new();
+    tracing::trace!(target_id = %node.label.id, elapsed_us = started.elapsed().as_micros() as u64, "portable discovery input selection");
+    let started = Instant::now();
     for (input, include_runtime) in inputs
         .iter()
         .map(|input| (input, true))
@@ -256,6 +262,7 @@ fn hash_target_inputs(
         )
         .with_context(|| format!("hashing portable discovery input `{input}`"))?;
     }
+    tracing::trace!(target_id = %node.label.id, elapsed_us = started.elapsed().as_micros() as u64, logical_entries = hashed_inputs.len(), canonical_file_digests = file_digests.len(), "portable discovery input hashing");
     Ok(())
 }
 

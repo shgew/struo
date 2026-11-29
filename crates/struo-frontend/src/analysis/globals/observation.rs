@@ -149,6 +149,7 @@ pub(super) fn expand_observed_paths(
     patterns: &[String],
     excludes: &[String],
 ) -> Result<Vec<String>> {
+    let started = std::time::Instant::now();
     let mut paths = match kind {
         "glob_reject_symlinks" => {
             expand_globs_rejecting_symlinks(workspace_root, package, patterns, excludes)
@@ -193,6 +194,13 @@ pub(super) fn expand_observed_paths(
                 .is_ok_and(|metadata| metadata.is_file())
         });
     }
+    tracing::trace!(
+        kind,
+        patterns = patterns.len(),
+        matches = paths.len(),
+        elapsed_us = started.elapsed().as_micros() as u64,
+        "analysis path expansion"
+    );
     Ok(paths)
 }
 
