@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::{Command, Output};
 
 // Mirrors the React Native 0.86 install layout: `react-native` no longer pulls
@@ -52,12 +52,14 @@ exports.bundleCommand = {
     checkContext(ctx);
     if (!fs.existsSync(path.resolve(ctx.root, args.entryFile))) throw new Error('bad root or entry');
     if (!fs.existsSync(args.config)) throw new Error('missing config');
+    const entry = fs.readFileSync(path.resolve(ctx.root, args.entryFile), 'utf8');
+    if (entry.includes('withAsset')) fs.writeFileSync(path.join(args.assetsDest, 'old.png'), 'asset');
     fs.writeFileSync(args.bundleOutput, JSON.stringify({
       platform: args.platform,
       dev: args.dev,
       minify: args.minify,
       resetCache: args.resetCache,
-      entry: fs.readFileSync(path.resolve(ctx.root, args.entryFile), 'utf8'),
+      entry,
       resolverOption: args.resolverOption,
       maxWorkers: args.maxWorkers,
       tmpdir: require('os').tmpdir(),
@@ -231,6 +233,74 @@ bundle_args = ["--resolver-option", "a=1", "--resolver-option", "b=2"]
             // action reserved.
             "maxWorkers": 4,
         })
+    );
+}
+
+#[test]
+fn bundle_cleans_removed_assets_on_rebuild_and_cache_restore() {
+    let workspace = Workspace::new(
+        r#"
+[[target]]
+name = "Bundle"
+kind = "react_native_bundle"
+srcs = ["index.js"]
+deps = ["./Dependencies"]
+[target.attrs]
+platform = "android"
+hermes = false
+node = {node}
+"#,
+    );
+    let entry = workspace.root.path().join("index.js");
+    let asset = workspace
+        .root
+        .path()
+        .join(".struo/out/Bundle/assets/old.png");
+    let without_asset = std::fs::read(&entry).unwrap();
+    workspace.struo(&["build", "Bundle"]);
+    assert!(!asset.exists());
+
+    std::fs::write(&entry, "export default function withAsset() {}\n").unwrap();
+    workspace.struo(&["build", "Bundle"]);
+    assert_eq!(std::fs::read(&asset).unwrap(), b"asset");
+    let old_asset = std::fs::File::open(&asset).unwrap();
+    workspace.struo(&["build", "Bundle"]);
+    assert_eq!(
+        std::fs::metadata(&asset).unwrap().ino(),
+        old_asset.metadata().unwrap().ino(),
+        "a warm cache hit must not remove an unchanged asset"
+    );
+
+    std::fs::write(&entry, &without_asset).unwrap();
+    let restored = workspace.struo(&["-vv", "build", "Bundle"]);
+    assert!(
+        !asset.exists(),
+        "restoring an empty assets directory must replace the old one"
+    );
+    let restored = String::from_utf8_lossy(&restored.stderr);
+    assert!(
+        restored.lines().any(|line| {
+            line.contains("completed cacheable declared graph action")
+                && line.contains("Bundle:metro-bundle")
+                && line.contains("hit")
+        }),
+        "{restored}"
+    );
+
+    std::fs::write(&entry, "export default function withAsset() {}\n").unwrap();
+    workspace.struo(&["build", "Bundle"]);
+    assert_eq!(std::fs::read(&asset).unwrap(), b"asset");
+
+    let edit = "export default function edited() {}\n";
+    std::fs::write(&entry, edit).unwrap();
+    workspace.struo(&["build", "Bundle"]);
+    assert!(
+        !asset.exists(),
+        "Metro must start with an empty assets directory on a miss"
+    );
+    assert_eq!(
+        workspace.read_json(".struo/out/Bundle/bundle/main.jsbundle")["entry"],
+        edit
     );
 }
 

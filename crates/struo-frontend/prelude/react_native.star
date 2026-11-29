@@ -716,8 +716,6 @@ def _react_native_bundle_impl(ctx):
             fail(ctx["label"]["id"] + ": set `max_workers` instead of passing --max-workers in bundle_args, so the bundle reserves memory for each worker")
     prepare_path(bundle_dir, kind = "remove", identifier = ctx["label"]["id"] + ":bundle-clean")
     prepare_path(bundle_dir, kind = "directory", identifier = ctx["label"]["id"] + ":bundle-prepare")
-    prepare_path(assets, kind = "remove", identifier = ctx["label"]["id"] + ":assets-clean")
-    prepare_path(assets, kind = "directory", identifier = ctx["label"]["id"] + ":assets-prepare")
     argv = [
         tools["node"],
         execution_path(command_runner),
@@ -750,7 +748,8 @@ def _react_native_bundle_impl(ctx):
         argv = argv,
         inputs = _unique([stage, dependency["node_modules"], metro_wrapper, command_runner]),
         outputs = metro_outputs,
-        create_dirs = [ctx["scratch_dir"] + "/home", _react_native_tmp_dir(ctx)],
+        clean_paths = [assets],
+        create_dirs = [assets, ctx["scratch_dir"] + "/home", _react_native_tmp_dir(ctx)],
         cwd = stage,
         env = dict({
             "HOME": execution_path(ctx["scratch_dir"] + "/home"),
