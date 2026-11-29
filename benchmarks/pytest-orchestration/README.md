@@ -247,3 +247,25 @@ portable-inventory control. The harness's standalone adapter collection
 inventories were byte-identical; that check does not cover persistence of
 the CLI's portable manifest. An optimized verification build and control
 commands overlapped later wide samples on a separate CPU affinity set.
+
+## Rejected collect-only adapter trial
+
+This trial removed unused execution-report records from collect-only runs
+and unused inventory records from ordinary execution. It was measured at
+the Python subprocess boundary, not as an end-to-end Struo release benchmark.
+The baseline adapter was extracted from `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d`;
+the exact prototype is retained with the results. Python 3.12.3 and pytest
+8.3.5 ran on affinity slots 0–7. Each arm collected the same exact IDs in
+20 rotating pairs after an untimed seed. Test bodies would fail if executed.
+
+| Collected cases | Before median / p95 | Prototype median / p95 | Native median / p95 | Slower pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 25 | 74.393 / 76.609 ms | 74.308 / 76.187 ms | 72.092 / 78.167 ms | 9/20 |
+| 15,000 | 393.509 / 416.807 ms | 383.872 / 398.817 ms | 373.520 / 384.138 ms | 2/20 |
+
+The native arm writes no Struo inventory. Both adapter arms preserved exact
+collection and passed the extracted pytest compatibility controls. The
+wide-stage median gain was under 10 ms, and the new adapter bytes would
+invalidate existing successful test-action cache entries on upgrade. The
+prototype was not shipped or taken to a whole-command release comparison.
+See [reproduction, samples, and candidate patch](results/collect-only-ablation/).
