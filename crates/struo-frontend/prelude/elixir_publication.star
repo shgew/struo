@@ -1,6 +1,7 @@
 _MIX_SOURCE_EXCLUDES = [".git", ".struo", "_build", "deps", "node_modules"]
 
 def _mix_publication_snapshot(ctx, inputs, patterns = None, source_root = None):
+    posix_modes = host_os() != "windows"
     reads = {}
     for path in inputs:
         original = ctx.get("files", {}).get(_elixir_from_package(ctx, path))
@@ -42,7 +43,9 @@ def _mix_publication_snapshot(ctx, inputs, patterns = None, source_root = None):
             reads[directory] = {"kind": "absent"}
             continue
         entries = sorted([name for name in host_read_dir(absolute) if name not in _MIX_SOURCE_EXCLUDES])
-        directories[directory] = {"path": directory, "entries": entries, "exclude": _MIX_SOURCE_EXCLUDES, "mode": host_path_mode(absolute)}
+        directories[directory] = {"path": directory, "entries": entries, "exclude": _MIX_SOURCE_EXCLUDES}
+        if posix_modes:
+            directories[directory]["mode"] = host_path_mode(absolute)
         if remaining and remaining[0] == "**":
             pending.append((directory, remaining[1:]))
         if remaining == None or (remaining and (len(remaining) > 1 or remaining[0] == "**")):
@@ -60,7 +63,7 @@ def _mix_publication_snapshot(ctx, inputs, patterns = None, source_root = None):
     if pending:
         fail("Mix publication directory traversal limit exceeded")
     return {
-        "reads": [dict({"path": path, "expected": reads[path]}, **({"mode": host_file_mode(workspace_root() + "/" + path)} if reads[path]["kind"] != "absent" else {})) for path in sorted(reads)],
+        "reads": [dict({"path": path, "expected": reads[path]}, **({"mode": host_file_mode(workspace_root() + "/" + path)} if posix_modes and reads[path]["kind"] != "absent" else {})) for path in sorted(reads)],
         "directories": [directories[path] for path in sorted(directories)],
     }
 

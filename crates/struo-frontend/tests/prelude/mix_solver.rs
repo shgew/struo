@@ -2,6 +2,65 @@ use super::{all_prelude_source, eval_prelude_string_function_in};
 use serde_json::{json, Value};
 
 #[test]
+fn mix_publication_snapshots_keep_portable_guards_without_windows_posix_modes() {
+    for platform in ["windows", "linux", "macos"] {
+        let source = format!(
+            r#"{}
+def host_os():
+    return {platform:?}
+def workspace_root():
+    return "C:/repo" if host_os() == "windows" else "/repo"
+def host_path_exists(path):
+    return path.endswith("/project")
+def host_symlink_target(path):
+    return ""
+def host_read_dir(path):
+    return ["mix.exs", "_build", "data.txt"]
+def host_file_sha256(path):
+    if not path.endswith("/project/data.txt"):
+        fail("Unexpected file hash: " + path)
+    return "2" * 64
+def host_path_mode(path):
+    if host_os() == "windows":
+        fail("host_path_mode requires POSIX permissions")
+    return 0o750
+def host_file_mode(path):
+    if host_os() == "windows":
+        fail("host_file_mode requires POSIX permissions")
+    return 0o640
+def snapshot():
+    ctx = {{"label": {{"package": "project"}}, "files": {{"mix.exs": "abc"}}, "configuration_preimages": {{"project/config.exs": "1" * 64, "project/optional.exs": None}}}}
+    return _json_encode(_mix_publication_snapshot(ctx, ["project/mix.exs", "project/data.txt"], patterns = ["*.exs"], source_root = "project/missing"))
+"#,
+            all_prelude_source(),
+        );
+        let snapshot = eval_prelude_string_function_in(source, "snapshot", "()")
+            .unwrap_or_else(|error| panic!("{platform}: {error}"));
+        let mut expected = json!({
+            "reads": [
+                {"path": "project/config.exs", "expected": {"kind": "sha256", "digest": "1".repeat(64)}},
+                {"path": "project/data.txt", "expected": {"kind": "sha256", "digest": "2".repeat(64)}},
+                {"path": "project/missing", "expected": {"kind": "absent"}},
+                {"path": "project/mix.exs", "expected": {"kind": "sha256", "digest": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}},
+                {"path": "project/optional.exs", "expected": {"kind": "absent"}},
+            ],
+            "directories": [{"path": "project", "entries": ["data.txt", "mix.exs"], "exclude": [".git", ".struo", "_build", "deps", "node_modules"]}],
+        });
+        if platform != "windows" {
+            for index in [0, 1, 3] {
+                expected["reads"][index]["mode"] = json!(0o640);
+            }
+            expected["directories"][0]["mode"] = json!(0o750);
+        }
+        assert_eq!(
+            serde_json::from_str::<Value>(&snapshot).unwrap(),
+            expected,
+            "{platform}",
+        );
+    }
+}
+
+#[test]
 fn nested_hex_package_accepts_extracted_sources_during_graph_validation() {
     let producer = "web/mix-test-bandit-source";
     let source = format!(".struo/out/{producer}/source");
