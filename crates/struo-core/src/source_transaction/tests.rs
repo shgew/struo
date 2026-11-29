@@ -40,6 +40,7 @@ async fn public_create_replace_delete_and_asymmetric_failure() {
     std::fs::write(outputs.path().join("one"), b"created").unwrap();
     std::fs::write(outputs.path().join("two"), b"replacement").unwrap();
     let transaction = SourceTransaction {
+        guards: vec![],
         directories: vec![],
         reads: vec![],
         updates: vec![
@@ -87,6 +88,7 @@ async fn changed_precondition_rejects_whole_set() {
     std::fs::write(workspace.path().join("z"), b"old").unwrap();
     std::fs::write(outputs.path().join("new"), b"new").unwrap();
     let transaction = SourceTransaction {
+        guards: vec![],
         directories: vec![],
         reads: vec![],
         updates: vec![
@@ -118,6 +120,7 @@ async fn dangerous_paths_and_aliases_are_rejected() {
     assert!(WorkspacePath::try_from("/absolute").is_err());
     for destination in ["", ".struo/x", ".STRUO/x"] {
         let transaction = SourceTransaction {
+            guards: vec![],
             directories: vec![],
             reads: vec![],
             updates: vec![update(destination, None, None)],
@@ -128,6 +131,7 @@ async fn dangerous_paths_and_aliases_are_rejected() {
             .is_err());
     }
     let transaction = SourceTransaction {
+        guards: vec![],
         directories: vec![],
         reads: vec![],
         updates: vec![update("file", Some(b"old"), Some(("file", b"old")))],
@@ -142,6 +146,7 @@ async fn dangerous_paths_and_aliases_are_rejected() {
     )
     .unwrap();
     let transaction = SourceTransaction {
+        guards: vec![],
         directories: vec![],
         reads: vec![],
         updates: vec![update("alias", Some(b"old"), None)],
@@ -154,6 +159,7 @@ async fn dangerous_paths_and_aliases_are_rejected() {
     {
         std::os::unix::fs::symlink(workspace.path(), workspace.path().join("link")).unwrap();
         let transaction = SourceTransaction {
+            guards: vec![],
             directories: vec![],
             reads: vec![],
             updates: vec![update("link/file", Some(b"old"), None)],

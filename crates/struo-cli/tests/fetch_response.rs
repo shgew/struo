@@ -151,6 +151,7 @@ cache_only = {cache_only}
     }
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn success(output: Output) {
     assert!(
         output.status.success(),

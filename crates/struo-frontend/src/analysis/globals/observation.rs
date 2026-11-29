@@ -403,13 +403,7 @@ pub(super) fn command_observation_holds(
     }
 }
 
-pub(super) fn observation_holds(
-    workspace_root: &Path,
-    host_cache: &HostCache,
-    observation: &Observation,
-    policy: CommandPolicy,
-    unchanged: &UnchangedWorkspace,
-) -> bool {
+fn observe_recorded_paths(host_cache: &HostCache, observation: &Observation) {
     match observation {
         Observation::FileDigest { path, .. }
         | Observation::FileMode { path, .. }
@@ -433,9 +427,29 @@ pub(super) fn observation_holds(
         }
         _ => {}
     }
+}
+
+#[allow(clippy::too_many_lines)]
+pub(super) fn observation_holds(
+    workspace_root: &Path,
+    host_cache: &HostCache,
+    observation: &Observation,
+    policy: CommandPolicy,
+    unchanged: &UnchangedWorkspace,
+) -> bool {
+    observe_recorded_paths(host_cache, observation);
     match observation {
         Observation::Platform { arch, os } => arch == host_arch_str() && os == host_os_str(),
-        Observation::Env { name, value } => &host_cache.env(name) == value,
+        Observation::Env { name, value } => {
+            host_cache.env(name).is_ok_and(|actual| &actual == value)
+        }
+        Observation::EnvState { name, state } => host_cache.raw_env(name).is_ok_and(|raw| {
+            raw.as_ref()
+                .map_or(struo_core::SourceState::Absent, |value| {
+                    struo_core::SourceState::of_bytes(value.as_encoded_bytes())
+                })
+                == *state
+        }),
         Observation::EnvironmentDigest { sha256 } => &inherited_environment_sha256() == sha256,
         Observation::Which { name, resolved } => {
             host_cache.which(name).ok().as_ref() == Some(resolved)
@@ -444,19 +458,7 @@ pub(super) fn observation_holds(
             name,
             cwd,
             resolved,
-        } => {
-            if !cfg!(unix) {
-                return false;
-            }
-            let actual = crate::analysis::store::which_on_path(name, Some(Path::new(cwd)));
-            if actual.as_ref().is_some_and(|path| path.to_str().is_none()) {
-                return false;
-            }
-            if let Some(path) = &actual {
-                host_cache.observe_path(&Path::new(cwd).join(path));
-            }
-            Path::new(cwd).is_dir() && &actual.map(|path| path.display().to_string()) == resolved
-        }
+        } => path_executable_holds(host_cache, name, cwd, resolved.as_deref()),
         Observation::Command { .. } => command_observation_holds(host_cache, observation, policy),
         Observation::SymlinkTarget { .. }
         | Observation::FileSize { .. }
@@ -494,18 +496,7 @@ pub(super) fn observation_holds(
             path,
             needle,
             found,
-        } => {
-            let actual = if needle.is_empty() {
-                true
-            } else {
-                read_bounded_host_file(path).is_ok_and(|content| {
-                    content
-                        .windows(needle.len())
-                        .any(|window| window == needle.as_bytes())
-                })
-            };
-            actual == *found
-        }
+        } => file_contains(path, needle) == *found,
         Observation::PathMode {
             path,
             mode,
@@ -549,6 +540,34 @@ pub(super) fn observation_holds(
                 .is_ok_and(|actual| actual.as_ref() == matches)
         }
     }
+}
+
+fn file_contains(path: &str, needle: &str) -> bool {
+    needle.is_empty()
+        || read_bounded_host_file(path).is_ok_and(|content| {
+            content
+                .windows(needle.len())
+                .any(|window| window == needle.as_bytes())
+        })
+}
+
+fn path_executable_holds(
+    host_cache: &HostCache,
+    name: &str,
+    cwd: &str,
+    resolved: Option<&str>,
+) -> bool {
+    if !cfg!(unix) {
+        return false;
+    }
+    let actual = crate::analysis::store::which_on_path(name, Some(Path::new(cwd)));
+    if actual.as_ref().is_some_and(|path| path.to_str().is_none()) {
+        return false;
+    }
+    if let Some(path) = &actual {
+        host_cache.observe_path(&Path::new(cwd).join(path));
+    }
+    Path::new(cwd).is_dir() && actual.as_deref().and_then(Path::to_str) == resolved
 }
 
 /// Map a recorded expansion name back to the `'static` key the memo uses.

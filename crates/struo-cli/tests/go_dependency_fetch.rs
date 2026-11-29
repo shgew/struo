@@ -373,8 +373,9 @@ async fn go_module_fetch_restores_from_remote_cache_in_another_checkout() {
     let fixture = fixture(&go);
     let server = remote_cache::start().await;
     let first = &fixture.workspace;
+    let url = &server.url;
     let config = std::fs::read_to_string(first.join("struo.toml")).unwrap()
-        + &format!("\n[infrastructure.cache]\nprovider = 'tuist'\n[infrastructures.tuist]\nkind = 'tuist'\nurl = '{}'\naccount = 'acme'\nproject = 'app'\n", server.url);
+        + &format!("\n[infrastructure.cache]\nprovider = 'tuist'\n[infrastructures.tuist]\nkind = 'tuist'\nurl = '{url}'\naccount = 'acme'\nproject = 'app'\n");
     write(&first.join("struo.toml"), &config);
     let second = tempfile::tempdir().unwrap();
     let files = [
@@ -692,8 +693,14 @@ fn go_build_has_metadata_for_nonselected_versions_without_fetching_their_sources
         "selected",
         "",
     );
-    write(&workspace.join("go.mod"), "module example.com/metapp\n\ngo 1.16\nrequire (\n example.com/metalpha v1.0.0\n example.com/metbeta v1.1.0\n)\n");
-    write(&workspace.join("main.go"), "package main\nimport (\"fmt\"; \"example.com/metalpha\"; \"example.com/metbeta\")\nfunc main() { fmt.Println(metalpha.Value(), metbeta.Value()) }\n");
+    write(
+        &workspace.join("go.mod"),
+        "module example.com/metapp\n\ngo 1.16\nrequire (\n example.com/metalpha v1.0.0\n example.com/metbeta v1.1.0\n)\n",
+    );
+    write(
+        &workspace.join("main.go"),
+        "package main\nimport (\"fmt\"; \"example.com/metalpha\"; \"example.com/metbeta\")\nfunc main() { fmt.Println(metalpha.Value(), metbeta.Value()) }\n",
+    );
     run(go_env(Command::new(&go).args(["mod", "tidy"]), &scratch)
         .current_dir(&workspace)
         .env("GOPROXY", format!("file://{}", proxy.display())));
@@ -881,13 +888,22 @@ fn workspace_fixture(go: &Path) -> Fixture {
         &root.join("testdata/requirements/go.mod"),
         "module example.com/requirements\n\ngo 1.22\nrequire example.com/alpha v1.1.0\n",
     );
-    write(&root.join("go.work"), "go 1.22\n\nuse (\n .\n ./peer\n)\nreplace example.com/requirements v1.0.0 => ./testdata/requirements\n");
+    write(
+        &root.join("go.work"),
+        "go 1.22\n\nuse (\n .\n ./peer\n)\nreplace example.com/requirements v1.0.0 => ./testdata/requirements\n",
+    );
     write(
         &root.join("peer/peer.go"),
         "package peer\nfunc Value() string { return \"peer-one\" }\n",
     );
-    write(&root.join("greet/greet.go"), "package greet\nimport (\"example.com/alpha\"; \"example.com/peer\")\nfunc Message() string { return \"hello \" + alpha.Value() + \" \" + peer.Value() }\n");
-    write(&root.join("greet/greet_test.go"), "package greet\nimport \"testing\"\nfunc TestMessage(t *testing.T) { if Message() == \"\" { t.Fatal(\"empty\") } }\n");
+    write(
+        &root.join("greet/greet.go"),
+        "package greet\nimport (\"example.com/alpha\"; \"example.com/peer\")\nfunc Message() string { return \"hello \" + alpha.Value() + \" \" + peer.Value() }\n",
+    );
+    write(
+        &root.join("greet/greet_test.go"),
+        "package greet\nimport \"testing\"\nfunc TestMessage(t *testing.T) { if Message() == \"\" { t.Fatal(\"empty\") } }\n",
+    );
     run(go_env(
         Command::new(go).args(["mod", "download", "example.com/alpha@v1.1.0"]),
         &scratch,
@@ -1009,9 +1025,15 @@ fn go_test_normalizes_its_declared_runtime_directory() {
         &root.join("go.mod"),
         "module example.com/runtime\n\ngo 1.22\n",
     );
-    write(&root.join("fixtures/position_test.go"), "package fixtures\nimport (\"os\"; \"path/filepath\"; \"testing\")\nfunc TestDirectory(t *testing.T) { cwd, err := os.Getwd(); if err != nil || filepath.Base(cwd) != \"fixtures\" { t.Fatalf(\"unexpected working directory %q: %v\", cwd, err) } }\n");
+    write(
+        &root.join("fixtures/position_test.go"),
+        "package fixtures\nimport (\"os\"; \"path/filepath\"; \"testing\")\nfunc TestDirectory(t *testing.T) { cwd, err := os.Getwd(); if err != nil || filepath.Base(cwd) != \"fixtures\" { t.Fatalf(\"unexpected working directory %q: %v\", cwd, err) } }\n",
+    );
     std::fs::create_dir(root.join("sub")).unwrap();
-    write(&root.join("struo.toml"), "[[target]]\nname = 'check'\nkind = 'go_test'\nsrcs = ['fixtures/*_test.go']\n[target.attrs]\npackage = './fixtures'\nrundir = 'sub/../fixtures'\nmod_mode = 'readonly'\n");
+    write(
+        &root.join("struo.toml"),
+        "[[target]]\nname = 'check'\nkind = 'go_test'\nsrcs = ['fixtures/*_test.go']\n[target.attrs]\npackage = './fixtures'\nrundir = 'sub/../fixtures'\nmod_mode = 'readonly'\n",
+    );
     success(&struo(root, &["test", "--sandbox", "inputs", "check"]));
 }
 
@@ -1063,7 +1085,10 @@ fn go_workspace_reloads_graph_manifests_and_honors_workspace_vendor_and_replacem
         &root.join("leaf/leaf.go"),
         "package leaf\nfunc Value() string { return \"leaf\" }\n",
     );
-    write(&root.join("peer/peer.go"), "package peer\nimport \"example.com/app/leaf\"\nfunc Value() string { return \"peer-two-\" + leaf.Value() }\n");
+    write(
+        &root.join("peer/peer.go"),
+        "package peer\nimport \"example.com/app/leaf\"\nfunc Value() string { return \"peer-two-\" + leaf.Value() }\n",
+    );
     let manifest = std::fs::read_to_string(root.join("go.mod")).unwrap()
         + "\nreplace example.com/alpha => ./testdata/not-selected\n";
     write(&root.join("go.mod"), &manifest);
@@ -1259,7 +1284,13 @@ fn go_graph_vendor_discovery_is_offline_and_tracks_native_consistency_and_source
         std::fs::remove_dir_all(&fixture.proxy).unwrap();
         std::fs::remove_dir_all(scratch.join("gomodcache")).unwrap();
         let wrapper = fixture.root.path().join("go");
-        write(&wrapper, &format!("#!/bin/sh\nif [ \"$1\" = mod ]; then exit 91; fi\nif [ \"$1\" = list ]; then\n case \" $* \" in *' -deps '*' ./... '*) exit 92 ;; esac\nfi\nexec '{}' \"$@\"\n", go.display()));
+        write(
+            &wrapper,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = mod ]; then exit 91; fi\nif [ \"$1\" = list ]; then\n case \" $* \" in *' -deps '*' ./... '*) exit 92 ;; esac\nfi\nexec '{}' \"$@\"\n",
+                go.display()
+            ),
+        );
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
         let manifest = std::fs::read_to_string(root.join("struo.toml")).unwrap()
             + &format!("\n[target.attrs]\ngo = '{}'\n", wrapper.display());
@@ -1323,12 +1354,17 @@ fn go_graph_vendor_mode_and_unattributed_packages_match_native_go() {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().join("workspace");
         let manifest = if recorded {
-            format!("module example.com/app\n\ngo {language}\nrequire example.com/dep v1.0.0\nreplace example.com/dep => ./local\n")
+            format!(
+                "module example.com/app\n\ngo {language}\nrequire example.com/dep v1.0.0\nreplace example.com/dep => ./local\n"
+            )
         } else {
             format!("module example.com/app\n\ngo {language}\n")
         };
         write(&root.join("go.mod"), &manifest);
-        write(&root.join("main.go"), "package main\nimport (\"fmt\"; \"example.com/dep\")\nfunc main() { fmt.Println(dep.Value()) }\n");
+        write(
+            &root.join("main.go"),
+            "package main\nimport (\"fmt\"; \"example.com/dep\")\nfunc main() { fmt.Println(dep.Value()) }\n",
+        );
         write(
             &root.join("local/go.mod"),
             &format!("module example.com/dep\n\ngo {language}\n"),
@@ -1338,7 +1374,12 @@ fn go_graph_vendor_mode_and_unattributed_packages_match_native_go() {
             "package dep\nfunc Value() string { return \"local\" }\n",
         );
         if recorded {
-            write(&root.join("vendor/modules.txt"), &format!("{marker}# example.com/dep v1.0.0 => ./local\n## explicit\nexample.com/dep\n# example.com/dep => ./local\n"));
+            write(
+                &root.join("vendor/modules.txt"),
+                &format!(
+                    "{marker}# example.com/dep v1.0.0 => ./local\n## explicit\nexample.com/dep\n# example.com/dep => ./local\n"
+                ),
+            );
         }
         write(
             &root.join("struo.toml"),
@@ -1402,6 +1443,82 @@ fn configuration_fixture(go: &Path) -> (tempfile::TempDir, PathBuf, PathBuf) {
         "[[target]]\nname = 'go'\nkind = 'go_workspace'\nsrcs = ['go.mod', '*.go']\n",
     );
     (fixture, root, installation)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn go_sdk_source_changes_invalidate_cached_builds_without_driver_changes() {
+    let Some(go) = go() else { return };
+    let (fixture, root, installation) = configuration_fixture(&go);
+    std::fs::remove_file(installation.join("src")).unwrap();
+    run(Command::new("cp")
+        .arg("-R")
+        .arg(go.parent().unwrap().parent().unwrap().join("src"))
+        .arg(installation.join("src")));
+    std::fs::remove_file(root.join("pure.go")).unwrap();
+    std::fs::remove_file(root.join("cgo.go")).unwrap();
+    write(
+        &root.join("main.go"),
+        "package main\nimport (\"fmt\"; \"struosdk\")\nfunc main() { fmt.Println(struosdk.Value) }\n",
+    );
+    let scratch = fixture.path().join("scratch");
+    for (iteration, value) in ["first-sdk", "second-sdk", "second-sdk"]
+        .into_iter()
+        .enumerate()
+    {
+        write(
+            &installation.join("src/struosdk/value.go"),
+            &format!("package struosdk\nconst Value = {value:?}\n"),
+        );
+        let native = go_env(
+            Command::new(installation.join("bin/go")).args(["run", "."]),
+            &scratch,
+        )
+        .current_dir(&root)
+        .env("GOROOT", &installation)
+        .env("CGO_ENABLED", "0")
+        .output()
+        .unwrap();
+        success(&native);
+        let build = struo_command(&root, &["build", "--sandbox", "inputs", "go_app"])
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    installation.join("bin").display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .env("GOROOT", &installation)
+            .env("GOENV", "off")
+            .env("CGO_ENABLED", "0")
+            .output()
+            .unwrap();
+        success(&build);
+        let executed = Command::new(root.join(".struo/out/go_app/go_app"))
+            .output()
+            .unwrap();
+        success(&executed);
+        assert_eq!(
+            String::from_utf8_lossy(&native.stdout),
+            format!("{value}\n")
+        );
+        assert_eq!(
+            executed.stdout, native.stdout,
+            "SDK source edits must invalidate cached builds"
+        );
+        if iteration == 2 {
+            let record = String::from_utf8_lossy(&build.stdout)
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .find(|record| record["target"] == "go_app")
+                .unwrap();
+            assert_eq!(
+                record["cache"], "hit",
+                "unchanged SDK builds remain cacheable"
+            );
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1657,7 +1774,10 @@ fn go_graph_package_tests_do_not_fetch_dependency_test_imports() {
     let fixture = fixture(&go);
     let scratch = fixture.root.path().join("scratch");
     let source = scratch.join("sources/example.com/alpha@v1.0.0");
-    write(&source.join("alpha_test.go"), "package alpha\nimport (\"testing\"; \"example.com/beta\")\nfunc TestOnlyDependencyTests(t *testing.T) { _ = beta.Value() }\n");
+    write(
+        &source.join("alpha_test.go"),
+        "package alpha\nimport (\"testing\"; \"example.com/beta\")\nfunc TestOnlyDependencyTests(t *testing.T) { _ = beta.Value() }\n",
+    );
     run(go_env(
         Command::new(&go)
             .arg("run")
@@ -1676,7 +1796,10 @@ fn go_graph_package_tests_do_not_fetch_dependency_test_imports() {
         &fixture.proxy,
         &["example.com/alpha@v1.0.0", "example.com/beta@v1.0.0"],
     );
-    write(&fixture.workspace.join("greet/greet_test.go"), "package greet\nimport \"testing\"\nfunc TestMessage(t *testing.T) { if Message() != \"hello alpha\" { t.Fatal(Message()) } }\n");
+    write(
+        &fixture.workspace.join("greet/greet_test.go"),
+        "package greet\nimport \"testing\"\nfunc TestMessage(t *testing.T) { if Message() != \"hello alpha\" { t.Fatal(Message()) } }\n",
+    );
     std::fs::remove_dir_all(scratch.join("gomodcache")).unwrap();
     std::fs::remove_file(fixture.proxy.join("example.com/beta/@v/v1.0.0.zip")).unwrap();
     success(&struo(
@@ -1791,7 +1914,10 @@ fn go_graph_package_loads_selected_but_pruned_module_metadata() {
         &fixture.proxy.join("example.com/alpha/@v/v1.0.0.mod"),
         manifest,
     );
-    write(&source.join("alpha.go"), "package alpha\nimport \"example.com/pruned\"\nfunc Value() string { return pruned.Value() }\n");
+    write(
+        &source.join("alpha.go"),
+        "package alpha\nimport \"example.com/pruned\"\nfunc Value() string { return pruned.Value() }\n",
+    );
     run(go_env(
         Command::new(&go)
             .arg("run")
@@ -1857,13 +1983,24 @@ fn go_graph_package_tracks_test_recompiled_first_party_dependencies() {
         &root.join("unit/unit_test.go"),
         "package unit\nimport \"testing\"\nfunc TestInternal(t *testing.T) {}\n",
     );
-    write(&root.join("unit/external_test.go"), "package unit_test\nimport (\"testing\"; \"example.com/app/bridge\")\nfunc TestExternal(t *testing.T) { if bridge.Value() != 1 { t.Fatal(bridge.Value()) } }\n");
+    write(
+        &root.join("unit/external_test.go"),
+        "package unit_test\nimport (\"testing\"; \"example.com/app/bridge\")\nfunc TestExternal(t *testing.T) { if bridge.Value() != 1 { t.Fatal(bridge.Value()) } }\n",
+    );
     for directory in ["unit_test", "unit.test"] {
-        write(&root.join(directory).join("unrelated.go"), "package unrelated\nimport \"example.com/beta\"\nfunc Value() string { return beta.Value() }\n");
+        write(
+            &root.join(directory).join("unrelated.go"),
+            "package unrelated\nimport \"example.com/beta\"\nfunc Value() string { return beta.Value() }\n",
+        );
     }
     std::fs::remove_file(fixture.proxy.join("example.com/beta/@v/v1.0.0.zip")).unwrap();
     for value in [1, 2] {
-        write(&root.join("bridge/bridge.go"), &format!("package bridge\nimport \"example.com/app/unit\"\nfunc Value() int {{ return unit.Value() * {value} }}\n"));
+        write(
+            &root.join("bridge/bridge.go"),
+            &format!(
+                "package bridge\nimport \"example.com/app/unit\"\nfunc Value() int {{ return unit.Value() * {value} }}\n"
+            ),
+        );
         success(&struo(
             root,
             &["build", "--sandbox", "inputs", "go_unit_test"],
@@ -1891,7 +2028,10 @@ fn go_graph_package_distinguishes_module_names_with_colliding_path_spellings() {
     let manifest = std::fs::read_to_string(root.join("go.mod")).unwrap()
         + "\nrequire (\n example.com/name_path v1.0.0\n example.com/name/path v1.0.0\n)\n";
     write(&root.join("go.mod"), &manifest);
-    write(&root.join("greet/greet.go"), "package greet\nimport (left \"example.com/name_path\"; right \"example.com/name/path\")\nfunc Message() string { return left.Value() + \" \" + right.Value() }\n");
+    write(
+        &root.join("greet/greet.go"),
+        "package greet\nimport (left \"example.com/name_path\"; right \"example.com/name/path\")\nfunc Message() string { return left.Value() + \" \" + right.Value() }\n",
+    );
     download_sums(
         &go,
         &scratch,
@@ -1941,7 +2081,10 @@ fn go_graph_package_names_do_not_collide_with_internal_targets() {
 fn go_graph_package_cgo_headers_remain_inputs_after_discovery() {
     let Some(go) = go() else { return };
     let fixture = fixture(&go);
-    write(&fixture.workspace.join("cgo/main.go"), "package main\n/*\n#cgo CFLAGS: -I${SRCDIR}/include\n#include \"value.h\"\n*/\nimport \"C\"\nimport \"fmt\"\nfunc main() { fmt.Println(C.VALUE) }\n");
+    write(
+        &fixture.workspace.join("cgo/main.go"),
+        "package main\n/*\n#cgo CFLAGS: -I${SRCDIR}/include\n#include \"value.h\"\n*/\nimport \"C\"\nimport \"fmt\"\nfunc main() { fmt.Println(C.VALUE) }\n",
+    );
     for value in [21, 77] {
         write(
             &fixture.workspace.join("cgo/include/value.h"),
@@ -2030,7 +2173,10 @@ fn go_graph_resolution_acquires_only_manifests_and_replays_without_the_proxy() {
     let Some(go) = go() else { return };
     let fixture = fixture(&go);
     let workspace = &fixture.workspace;
-    write(&workspace.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n");
+    write(
+        &workspace.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n",
+    );
     let original = std::fs::read(workspace.join("go.sum")).unwrap();
     for module in ["alpha", "beta"] {
         std::fs::remove_file(
@@ -2118,9 +2264,21 @@ fn go_graph_resolution_proposes_native_requirements_without_mutating_sources() {
         + "\n// keep this root and comment\nrequire example.com/bridge v1.0.0 // indirect\n";
     write(&root.join("go.mod"), &manifest);
     let wrapper = fixture.root.path().join("go");
-    write(&wrapper, &format!("#!/bin/sh\nif [ \"$1\" = mod ]; then exit 91; fi\ncase \" $* \" in *' all '*|*' graph '*) exit 92 ;; esac\nexec '{}' \"$@\"\n", go.display()));
+    write(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = mod ]; then exit 91; fi\ncase \" $* \" in *' all '*|*' graph '*) exit 92 ;; esac\nexec '{}' \"$@\"\n",
+            go.display()
+        ),
+    );
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    write(&root.join("struo.toml"), &format!("[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n[target.attrs]\npropose_updates = true\ngo = '{}'\n", wrapper.display()));
+    write(
+        &root.join("struo.toml"),
+        &format!(
+            "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n[target.attrs]\npropose_updates = true\ngo = '{}'\n",
+            wrapper.display()
+        ),
+    );
     success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
     let proposed = root.join(".struo/out/resolve-ready/proposed/go.mod");
     let text = std::fs::read_to_string(&proposed).unwrap();
@@ -2187,7 +2345,10 @@ fn go_graph_proposal_owns_its_tree_and_rejects_external_native_files() {
     let root = fixture.path().join("workspace");
     let manifest = "module example.com/app\n\ngo 1.22\n";
     write(&root.join("go.mod"), manifest);
-    write(&root.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\n");
+    write(
+        &root.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\n",
+    );
     write(
         &root.join("go.sum"),
         "example.com/historical v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n",
@@ -2237,9 +2398,21 @@ fn go_graph_proposal_acquires_missing_sums_without_native_selection_or_source_wr
     let expected = std::fs::read_to_string(root.join("go.sum")).unwrap();
     std::fs::remove_file(root.join("go.sum")).unwrap();
     let wrapper = fixture.root.path().join("go-exact-only");
-    write(&wrapper, &format!("#!/bin/sh\ncase \" $* \" in *' all '*|*' graph '*|*' tidy '*|*' get '*|*' sync '*) exit 92 ;; esac\nif [ \"$1 $2\" = 'mod download' ]; then\ncase \"$3 $4\" in '-json '*@v*) ;; *) exit 93 ;; esac\nfi\nexec '{}' \"$@\"\n", go.display()));
+    write(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in *' all '*|*' graph '*|*' tidy '*|*' get '*|*' sync '*) exit 92 ;; esac\nif [ \"$1 $2\" = 'mod download' ]; then\ncase \"$3 $4\" in '-json '*@v*) ;; *) exit 93 ;; esac\nfi\nexec '{}' \"$@\"\n",
+            go.display()
+        ),
+    );
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    write(&root.join("struo.toml"), &format!("[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\ngo = '{}'\n", wrapper.display()));
+    write(
+        &root.join("struo.toml"),
+        &format!(
+            "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\ngo = '{}'\n",
+            wrapper.display()
+        ),
+    );
     success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
     let proposed = root.join(".struo/out/resolve-ready/proposed/go.sum");
     let actual = std::fs::read_to_string(&proposed).unwrap();
@@ -2277,7 +2450,10 @@ fn go_graph_proposal_authenticates_missing_sums_and_invalidates_changed_sumdb_tr
     success(&signed);
     let key = String::from_utf8(signed.stdout).unwrap();
     std::fs::remove_file(root.join("go.sum")).unwrap();
-    write(&root.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\n");
+    write(
+        &root.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\n",
+    );
     let output = struo_command(root, &["build", "--sandbox", "inputs", "resolve"])
         .env("GOSUMDB", &key)
         .output()
@@ -2390,7 +2566,10 @@ fn go_graph_proposal_guards_local_replacement_manifests_consumed_by_metadata_act
     let local = "module example.com/alpha\n\ngo 1.22\n";
     write(&root.join("local/go.mod"), local);
     std::fs::remove_file(root.join("go.sum")).unwrap();
-    write(&root.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\n");
+    write(
+        &root.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\n",
+    );
     success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
     write(
         &root.join("local/go.mod"),
@@ -2428,9 +2607,22 @@ fn go_graph_proposal_rejects_a_native_preimage_changed_before_local_metadata_run
     let manifest = "module example.com/main\n\ngo 1.22\nrequire example.com/alias v1.0.0\nreplace example.com/alias => .\n";
     write(&root.join("go.mod"), manifest);
     let wrapper = fixture.path().join("go");
-    write(&wrapper, &format!("#!/bin/sh\nif [ \"$1\" = version ] && [ ! -e '{root}/edited' ]; then\nprintf '// concurrent edit\\n' >> '{root}/go.mod'\ntouch '{root}/edited'\nfi\nexec '{}' \"$@\"\n", go.display(), root = root.display()));
+    write(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = version ] && [ ! -e '{root}/edited' ]; then\nprintf '// concurrent edit\\n' >> '{root}/go.mod'\ntouch '{root}/edited'\nfi\nexec '{}' \"$@\"\n",
+            go.display(),
+            root = root.display()
+        ),
+    );
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    write(&root.join("struo.toml"), &format!("[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\ngo = '{}'\n", wrapper.display()));
+    write(
+        &root.join("struo.toml"),
+        &format!(
+            "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod']\n[target.attrs]\npropose_updates = true\ngo = '{}'\n",
+            wrapper.display()
+        ),
+    );
     let output = struo(&root, &["build", "--sandbox", "inputs", "resolve"]);
     assert!(!output.status.success(), "{}", combined(&output));
     let diagnostic = combined(&output)
@@ -2453,7 +2645,10 @@ fn go_workspace_proposal_retains_constraints_from_superseded_member_requirements
     let Some(_go) = go() else { return };
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().join("workspace");
-    write(&root.join("go.work"), "go 1.22\nuse (\n ./first\n ./second\n)\nreplace (\n example.com/a v1.0.0 => ./a-old\n example.com/a v1.1.0 => ./a-new\n example.com/b v1.2.0 => ./b\n)\n");
+    write(
+        &root.join("go.work"),
+        "go 1.22\nuse (\n ./first\n ./second\n)\nreplace (\n example.com/a v1.0.0 => ./a-old\n example.com/a v1.1.0 => ./a-new\n example.com/b v1.2.0 => ./b\n)\n",
+    );
     write(
         &root.join("first/go.mod"),
         "module example.com/first\ngo 1.22\nrequire example.com/a v1.0.0\n",
@@ -2471,7 +2666,10 @@ fn go_workspace_proposal_retains_constraints_from_superseded_member_requirements
         "module example.com/a\ngo 1.22\n",
     );
     write(&root.join("b/go.mod"), "module example.com/b\ngo 1.22\n");
-    write(&root.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.work', '**/go.mod']\n[target.attrs]\nworkspace_file = 'go.work'\npropose_updates = true\n");
+    write(
+        &root.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.work', '**/go.mod']\n[target.attrs]\nworkspace_file = 'go.work'\npropose_updates = true\n",
+    );
     success(&struo(&root, &["build", "--sandbox", "inputs", "resolve"]));
     let proposed = root.join(".struo/out/resolve-ready/proposed");
     let first = std::fs::read_to_string(proposed.join("first/go.mod")).unwrap();
@@ -2491,6 +2689,7 @@ fn go_workspace_proposal_retains_constraints_from_superseded_member_requirements
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn go_workspace_proposal_updates_member_closures_without_copying_unrelated_roots() {
     let Some(go) = go() else { return };
     let fixture = fixture(&go);
@@ -2507,13 +2706,63 @@ fn go_workspace_proposal_updates_member_closures_without_copying_unrelated_roots
     );
     let first = "module example.com/first\n\ngo 1.22\n\nrequire example.com/alpha v1.0.0 // keep\n";
     let second = "module example.com/second\n\ngo 1.22\n\nrequire (\n\texample.com/alpha v1.1.0\n\texample.com/beta v1.0.0\n)\n";
+    download_sums(
+        &go,
+        &scratch,
+        root,
+        &fixture.proxy,
+        &["example.com/alpha@v1.0.0", "example.com/alpha@v1.1.0"],
+    );
+    let manifest_sums = std::fs::read_to_string(root.join("go.sum"))
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains("/go.mod "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
     write(&root.join("first/go.mod"), first);
     write(&root.join("second/go.mod"), second);
+    write(&root.join("first/go.sum"), &manifest_sums);
+    write(
+        &root.join("first/main.go"),
+        "package first\nimport \"example.com/alpha\"\nvar Value = alpha.Value\n",
+    );
+    write(
+        &root.join("second/main.go"),
+        "package second\nimport (\"example.com/alpha\"; \"example.com/beta\")\nvar Values = []string{alpha.Value(), beta.Value()}\n",
+    );
     let work = "go 1.22\n\nuse (\n\t./first\n\t./second\n)\n";
     write(&root.join("go.work"), work);
+    let native_root = fixture.root.path().join("native");
+    for path in [
+        "go.work",
+        "first/go.mod",
+        "first/go.sum",
+        "first/main.go",
+        "second/go.mod",
+        "second/main.go",
+    ] {
+        write(
+            &native_root.join(path),
+            &std::fs::read_to_string(root.join(path)).unwrap(),
+        );
+    }
+    run(go_env(Command::new(&go).args(["work", "sync"]), &scratch)
+        .current_dir(&native_root)
+        .env("GOWORK", native_root.join("go.work"))
+        .env("GOPROXY", format!("file://{}", fixture.proxy.display())));
+    run(go_env(
+        Command::new(&go).args(["list", "-mod=readonly", "-deps", "./..."]),
+        &scratch,
+    )
+    .current_dir(native_root.join("first"))
+    .env("GOPROXY", format!("file://{}", fixture.proxy.display())));
     std::fs::remove_file(root.join("go.mod")).unwrap();
     std::fs::remove_file(root.join("go.sum")).unwrap();
-    write(&root.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.work', '**/go.mod']\n[target.attrs]\nmanifest = 'first/go.mod'\nworkspace_file = 'go.work'\npropose_updates = true\n");
+    write(
+        &root.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.work', '**/go.mod']\n[target.attrs]\nmanifest = 'first/go.mod'\nworkspace_file = 'go.work'\npropose_updates = true\n",
+    );
     success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
     let proposed = root.join(".struo/out/resolve-ready/proposed");
     assert_eq!(
@@ -2531,7 +2780,13 @@ fn go_workspace_proposal_updates_member_closures_without_copying_unrelated_roots
     let sums = std::fs::read_to_string(proposed.join("go.work.sum")).unwrap();
     assert!(sums.contains("example.com/alpha v1.1.0 h1:"));
     assert!(sums.contains("example.com/beta v1.0.0 h1:"));
-    assert!(!proposed.join("first/go.sum").exists());
+    let member_sums = std::fs::read_to_string(proposed.join("first/go.sum")).unwrap();
+    assert!(
+        member_sums.contains("example.com/alpha v1.1.0 h1:"),
+        "{member_sums}"
+    );
+    assert!(manifest_sums.lines().all(|line| member_sums.contains(line)));
+    assert!(!member_sums.contains("example.com/beta"));
     assert!(!root.join("go.work.sum").exists());
     assert_eq!(
         std::fs::read_to_string(root.join("first/go.mod")).unwrap(),
@@ -2559,6 +2814,12 @@ fn go_workspace_proposal_updates_member_closures_without_copying_unrelated_roots
     assert!(!root.join("go.work.sum").exists());
     write(&root.join("second/go.mod"), second);
     success(&struo(root, &args));
+    run(go_env(
+        Command::new(&go).args(["list", "-mod=readonly", "-deps", "./..."]),
+        &scratch,
+    )
+    .current_dir(root.join("first"))
+    .env("GOPROXY", format!("file://{}", fixture.proxy.display())));
     let native = go_env(
         Command::new(&go).args(["list", "-m", "-json", "all"]),
         &scratch,
@@ -2582,11 +2843,401 @@ fn go_workspace_proposal_updates_member_closures_without_copying_unrelated_roots
 }
 
 #[test]
+fn go_workspace_proposal_copies_replacement_sums_from_a_guarded_member() {
+    let Some(go) = go() else { return };
+    let fixture = fixture(&go);
+    let root = &fixture.workspace;
+    let sums = std::fs::read_to_string(root.join("go.sum")).unwrap();
+    let first = "module example.com/first\n\ngo 1.22\nrequire example.com/alias v1.0.0\nreplace example.com/alias => example.com/alpha v1.0.0\n";
+    let second = "module example.com/second\n\ngo 1.22\nrequire (\nexample.com/alias v1.1.0\nexample.com/beta v1.0.0\n)\nreplace example.com/alias => example.com/alpha v1.0.0\n";
+    write(&root.join("first/go.mod"), first);
+    write(&root.join("second/go.mod"), second);
+    write(&root.join("second/go.sum"), &sums);
+    write(
+        &root.join("first/main.go"),
+        "package first\nimport dep \"example.com/alias\"\nvar Value = dep.Value\n",
+    );
+    write(
+        &root.join("go.work"),
+        "go 1.22\nuse (\n./first\n./second\n)\n",
+    );
+    std::fs::remove_file(root.join("go.mod")).unwrap();
+    std::fs::remove_file(root.join("go.sum")).unwrap();
+    write(
+        &root.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.work', '**/go.mod', '**/go.sum']\n[target.attrs]\nmanifest = 'first/go.mod'\nworkspace_file = 'go.work'\npropose_updates = true\n",
+    );
+    success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
+    let proposed = root.join(".struo/out/resolve-ready/proposed");
+    let member_sums = std::fs::read_to_string(proposed.join("first/go.sum")).unwrap();
+    let expected = sums
+        .lines()
+        .filter(|line| line.starts_with("example.com/alpha "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    assert_eq!(member_sums, expected);
+    let upgraded = first.replace(
+        "require example.com/alias v1.0.0",
+        "require example.com/alias v1.1.0",
+    );
+    assert_eq!(
+        std::fs::read_to_string(proposed.join("first/go.mod")).unwrap(),
+        upgraded
+    );
+    assert!(!root.join("first/go.sum").exists());
+    let args = [
+        "edit",
+        "sources",
+        "--file",
+        ".struo/out/resolve-ready/transaction.json",
+        "--outputs",
+        ".struo/out/resolve-ready",
+    ];
+    for path in ["second/go.sum", "first/go.sum"] {
+        let concurrent_sums = sums.clone() + "\n";
+        write(&root.join(path), &concurrent_sums);
+        let rejected = struo(root, &args);
+        assert!(!rejected.status.success(), "{}", combined(&rejected));
+        assert_eq!(
+            std::fs::read_to_string(root.join("first/go.mod")).unwrap(),
+            first
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(path)).unwrap(),
+            concurrent_sums
+        );
+        if path == "first/go.sum" {
+            std::fs::remove_file(root.join(path)).unwrap();
+        } else {
+            assert!(!root.join("first/go.sum").exists());
+            write(&root.join(path), &sums);
+        }
+    }
+    success(&struo(root, &args));
+    assert_eq!(
+        std::fs::read_to_string(root.join("first/go.mod")).unwrap(),
+        upgraded
+    );
+    run(go_env(
+        Command::new(&go).args(["list", "-mod=readonly", "-deps", "./..."]),
+        &fixture.root.path().join("scratch"),
+    )
+    .current_dir(root.join("first"))
+    .env("GOPROXY", format!("file://{}", fixture.proxy.display())));
+}
+
+#[test]
+fn go_graph_proposal_upgrades_declared_requirements_without_native_selection() {
+    let Some(go) = go() else { return };
+    let fixture = fixture(&go);
+    let root = &fixture.workspace;
+    let scratch = fixture.root.path().join("scratch");
+    publish(
+        &go,
+        &scratch,
+        &fixture.proxy,
+        "example.com/beta@v1.1.0",
+        "beta",
+        "new-beta",
+        "",
+    );
+    publish(
+        &go,
+        &scratch,
+        &fixture.proxy,
+        "example.com/alpha@v1.1.0",
+        "alpha",
+        "new-alpha",
+        "require example.com/beta v1.1.0",
+    );
+    let native = fixture.root.path().join("native-upgrade");
+    for path in ["go.mod", "go.sum"] {
+        write(
+            &native.join(path),
+            &std::fs::read_to_string(root.join(path)).unwrap(),
+        );
+    }
+    run(go_env(
+        Command::new(&go).args(["get", "example.com/alpha@v1.1.0"]),
+        &scratch,
+    )
+    .current_dir(&native)
+    .env("GOPROXY", format!("file://{}", fixture.proxy.display())));
+    let wrapper = fixture.root.path().join("go-no-selection");
+    write(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\ncase \"$1:$2\" in get:*|work:*|mod:tidy|mod:graph) exit 91 ;; esac\ncase \" $* \" in *' all '*|*'@latest '*|*'@upgrade '*) exit 92 ;; esac\nexec '{}' \"$@\"\n",
+            go.display()
+        ),
+    );
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let manifest = format!(
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n[target.attrs]\npropose_updates = true\ngo = '{}'\n[target.attrs.upgrade_versions]\n'example.com/alpha' = 'v1.1.0'\n",
+        wrapper.display()
+    );
+    write(&root.join("struo.toml"), &manifest);
+    let original = std::fs::read_to_string(root.join("go.mod")).unwrap();
+    success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
+    let proposed = root.join(".struo/out/resolve-ready/proposed");
+    assert_eq!(
+        std::fs::read_to_string(proposed.join("go.mod")).unwrap(),
+        std::fs::read_to_string(native.join("go.mod")).unwrap()
+    );
+    let sums = std::fs::read_to_string(proposed.join("go.sum")).unwrap();
+    assert!(sums.contains("example.com/alpha v1.1.0 h1:"));
+    assert!(sums.contains("example.com/beta v1.1.0 h1:"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("go.mod")).unwrap(),
+        original
+    );
+    success(&struo(
+        root,
+        &[
+            "edit",
+            "sources",
+            "--file",
+            ".struo/out/resolve-ready/transaction.json",
+            "--outputs",
+            ".struo/out/resolve-ready",
+        ],
+    ));
+    let built = go_env(
+        Command::new(&go).args(["run", "-mod=readonly", "./cmd/hello"]),
+        &scratch,
+    )
+    .current_dir(root)
+    .env("GOPROXY", "off")
+    .output()
+    .unwrap();
+    success(&built);
+    assert_eq!(
+        String::from_utf8_lossy(&built.stdout),
+        "hello new-alpha new-beta\n"
+    );
+}
+
+#[test]
+fn go_graph_upgrade_rejects_invalid_requests_with_structured_repairs() {
+    let Some(go) = go() else { return };
+    let fixture = fixture(&go);
+    let root = &fixture.workspace;
+    write(
+        &root.join("go.mod"),
+        "module example.com/app\n\ngo 1.22\nrequire example.com/alpha v1.1.0\n",
+    );
+    let manifest = "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n[target.attrs]\npropose_updates = true\n[target.attrs.upgrade_versions]\n'example.com/alpha' = 'v1.1.0'\n";
+    for (version, code) in [
+        ("v1.0.0", "go_upgrade_downgrade"),
+        ("latest", "go_upgrade_version"),
+        ("v1.2.x", "go_upgrade_version"),
+        ("v1.2.3-", "go_upgrade_version"),
+        ("v2.0.0", "go_upgrade_version"),
+    ] {
+        write(
+            &root.join("struo.toml"),
+            &manifest.replace("v1.1.0'", &format!("{version}'")),
+        );
+        let rejected = struo(root, &["build", "--sandbox", "inputs", "resolve"]);
+        assert!(!rejected.status.success(), "{}", combined(&rejected));
+        let error: serde_json::Value = String::from_utf8_lossy(&rejected.stderr)
+            .lines()
+            .find_map(|line| serde_json::from_str(line).ok())
+            .unwrap_or_else(|| panic!("{}", combined(&rejected)));
+        let diagnostic = &error["error"]["diagnostics"][0];
+        assert_eq!(diagnostic["code"], code, "{}", combined(&rejected));
+        assert_eq!(diagnostic["attribute"], "upgrade_versions");
+        assert!(!diagnostic["repairs"].as_array().unwrap().is_empty());
+    }
+}
+
+fn legacy_upgrade_fixture(go: &Path) -> Fixture {
+    let fixture = fixture(go);
+    let scratch = fixture.root.path().join("scratch");
+    publish(
+        go,
+        &scratch,
+        &fixture.proxy,
+        "example.com/beta@v1.1.0",
+        "beta",
+        "new-beta",
+        "",
+    );
+    publish(
+        go,
+        &scratch,
+        &fixture.proxy,
+        "example.com/alpha@v1.2.0",
+        "alpha",
+        "old-alpha",
+        "require example.com/beta v1.1.0",
+    );
+    publish(
+        go,
+        &scratch,
+        &fixture.proxy,
+        "example.com/alpha@v1.3.0",
+        "alpha",
+        "new-alpha",
+        "require example.com/beta v1.0.0",
+    );
+    let original = "module example.com/app\n\ngo 1.16\n\nrequire example.com/alpha v1.2.0\n";
+    write(&fixture.workspace.join("go.mod"), original);
+    download_sums(
+        go,
+        &scratch,
+        &fixture.workspace,
+        &fixture.proxy,
+        &["example.com/alpha@v1.2.0", "example.com/beta@v1.1.0"],
+    );
+    fixture
+}
+
+#[test]
+fn go_graph_upgrade_matches_native_unpruned_requirement_changes() {
+    let Some(go) = go() else { return };
+    let fixture = legacy_upgrade_fixture(&go);
+    let root = &fixture.workspace;
+    let scratch = fixture.root.path().join("scratch");
+    let original = std::fs::read_to_string(root.join("go.mod")).unwrap();
+    let native = fixture.root.path().join("native-legacy-upgrade");
+    for path in ["go.mod", "go.sum", "cmd/hello/main.go"] {
+        write(
+            &native.join(path),
+            &std::fs::read_to_string(root.join(path)).unwrap(),
+        );
+    }
+    let before = go_env(
+        Command::new(&go).args(["list", "-mod=readonly", "-m", "example.com/beta"]),
+        &scratch,
+    )
+    .current_dir(&native)
+    .env("GOPROXY", "off")
+    .output()
+    .unwrap();
+    success(&before);
+    assert_eq!(
+        String::from_utf8_lossy(&before.stdout).trim(),
+        "example.com/beta v1.1.0"
+    );
+    run(go_env(
+        Command::new(&go).args(["get", "example.com/alpha@v1.3.0"]),
+        &scratch,
+    )
+    .current_dir(&native)
+    .env("GOPROXY", format!("file://{}", fixture.proxy.display())));
+    let selected = go_env(
+        Command::new(&go).args(["list", "-mod=readonly", "-m", "example.com/beta"]),
+        &scratch,
+    )
+    .current_dir(&native)
+    .env("GOPROXY", "off")
+    .output()
+    .unwrap();
+    success(&selected);
+    assert_eq!(
+        String::from_utf8_lossy(&selected.stdout).trim(),
+        "example.com/beta v1.1.0",
+        "{}",
+        std::fs::read_to_string(native.join("go.mod")).unwrap()
+    );
+    write(
+        &root.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n[target.attrs]\npropose_updates = true\n[target.attrs.upgrade_versions]\n'example.com/alpha' = 'v1.3.0'\n",
+    );
+    success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
+    let resolution: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.join(".struo/out/resolve-ready/resolution.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(resolution["selected"]["example.com/alpha"], "v1.3.0");
+    assert_eq!(resolution["selected"]["example.com/beta"], "v1.1.0");
+    let proposed =
+        std::fs::read_to_string(root.join(".struo/out/resolve-ready/proposed/go.mod")).unwrap();
+    assert!(proposed.contains("require example.com/alpha v1.3.0"));
+    assert!(proposed.contains("require example.com/beta v1.1.0 // indirect"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("go.mod")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn go_graph_upgrade_does_not_retain_obsolete_requirement_edges() {
+    let Some(go) = go() else { return };
+    let fixture = legacy_upgrade_fixture(&go);
+    let root = &fixture.workspace;
+    let original = std::fs::read_to_string(root.join("go.mod")).unwrap();
+    write(
+        &root.join("go.mod"),
+        &(original + "require example.com/beta v1.0.0\n"),
+    );
+    write(&root.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n[target.attrs]\npropose_updates = true\n[target.attrs.upgrade_versions]\n'example.com/alpha' = 'v1.3.0'\n'example.com/beta' = 'v1.0.0'\n");
+    success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
+    let resolution: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.join(".struo/out/resolve-ready/resolution.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(resolution["selected"]["example.com/alpha"], "v1.3.0");
+    assert_eq!(resolution["selected"]["example.com/beta"], "v1.0.0");
+}
+
+#[test]
+fn go_graph_upgrade_rejects_inexact_mvs_results() {
+    let Some(go) = go() else { return };
+    let fixture = fixture(&go);
+    let root = &fixture.workspace;
+    let scratch = fixture.root.path().join("scratch");
+    for (module, package, requirements) in [
+        ("example.com/alpha@v1.1.0", "alpha", ""),
+        ("example.com/alpha@v1.2.0", "alpha", ""),
+        (
+            "example.com/beta@v1.1.0",
+            "beta",
+            "require example.com/alpha v1.2.0",
+        ),
+    ] {
+        publish(
+            &go,
+            &scratch,
+            &fixture.proxy,
+            module,
+            package,
+            "value",
+            requirements,
+        );
+    }
+    write(
+        &root.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n[target.attrs]\npropose_updates = true\n[target.attrs.upgrade_versions]\n'example.com/alpha' = 'v1.1.0'\n'example.com/beta' = 'v1.1.0'\n",
+    );
+    let original = std::fs::read_to_string(root.join("go.mod")).unwrap();
+    let rejected = struo(root, &["build", "--sandbox", "inputs", "resolve"]);
+    assert!(!rejected.status.success(), "{}", combined(&rejected));
+    assert!(
+        combined(&rejected).contains("go_upgrade_conflict"),
+        "{}",
+        combined(&rejected)
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("go.mod")).unwrap(),
+        original
+    );
+    assert!(!root
+        .join(".struo/out/resolve-ready/transaction.json")
+        .exists());
+}
+
+#[test]
 fn go_graph_resolution_rejects_missing_and_corrupt_manifest_checksums() {
     let Some(go) = go() else { return };
     let fixture = fixture(&go);
     let workspace = &fixture.workspace;
-    write(&workspace.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n");
+    write(
+        &workspace.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n",
+    );
     let original = std::fs::read_to_string(workspace.join("go.sum")).unwrap();
     let missing = original
         .lines()
@@ -2695,7 +3346,10 @@ fn go_graph_resolution_converges_legacy_superseded_metadata_like_native_go() {
                 .unwrap_or(serde_json::json!("")),
         );
     }
-    write(&workspace.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n");
+    write(
+        &workspace.join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum']\n",
+    );
     std::fs::remove_dir_all(scratch.join("gomodcache")).unwrap();
     success(&struo(
         workspace,
@@ -2735,13 +3389,22 @@ fn go_graph_resolution_converges_legacy_superseded_metadata_like_native_go() {
 #[test]
 fn go_graph_resolution_tracks_workspace_overrides_and_local_metadata_edits() {
     let root = tempfile::tempdir().unwrap();
-    write(&root.path().join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.work', '**/go.mod']\n[target.attrs]\nworkspace_file = 'go.work'\n");
+    write(
+        &root.path().join("struo.toml"),
+        "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.work', '**/go.mod']\n[target.attrs]\nworkspace_file = 'go.work'\n",
+    );
     write(
         &root.path().join("go.work"),
         "go 1.22\nuse (\n ./left\n ./right\n)\nreplace example.com/shared => ./shared\n",
     );
-    write(&root.path().join("left/go.mod"), "module example.com/left\ngo 1.22\nrequire example.com/shared v1.0.0\nreplace example.com/shared => ../wrong-left\n");
-    write(&root.path().join("right/go.mod"), "module example.com/right\ngo 1.22\nrequire example.com/shared v1.2.0\nreplace example.com/shared => ../wrong-right\n");
+    write(
+        &root.path().join("left/go.mod"),
+        "module example.com/left\ngo 1.22\nrequire example.com/shared v1.0.0\nreplace example.com/shared => ../wrong-left\n",
+    );
+    write(
+        &root.path().join("right/go.mod"),
+        "module example.com/right\ngo 1.22\nrequire example.com/shared v1.2.0\nreplace example.com/shared => ../wrong-right\n",
+    );
     write(
         &root.path().join("shared/go.mod"),
         "module example.com/shared\ngo 1.22\n",
@@ -2769,4 +3432,421 @@ fn go_graph_resolution_tracks_workspace_overrides_and_local_metadata_edits() {
         "{}",
         combined(&output)
     );
+}
+
+#[test]
+fn go_graph_tidy_uses_all_tags_and_test_imports_without_native_selection() {
+    let Some(go) = go() else { return };
+    let fixture = fixture(&go);
+    let root = &fixture.workspace;
+    let scratch = fixture.root.path().join("scratch");
+    for name in ["unused", "testdep"] {
+        publish(
+            &go,
+            &scratch,
+            &fixture.proxy,
+            &format!("example.com/{name}@v1.0.0"),
+            name,
+            name,
+            "",
+        );
+    }
+    write(&root.join("go.mod"), "module example.com/app\n\ngo 1.22\n\nrequire (\n example.com/alpha v1.0.0 // indirect\n example.com/beta v1.0.0 // indirect\n example.com/testdep v1.0.0 // indirect\n example.com/unused v1.0.0\n)\n");
+    write(&root.join("cmd/hello/main.go"), "package main\nimport (\"fmt\"; \"example.com/alpha\")\nfunc main() { fmt.Println(alpha.Value()) }\n");
+    write(
+        &root.join("cmd/hello/optional_windows.go"),
+        "//go:build windows && special\n\npackage main\nimport _ \"example.com/beta\"\n",
+    );
+    write(
+        &root.join("cmd/hello/main_test.go"),
+        "package main\nimport _ \"example.com/testdep\"\n",
+    );
+    write(
+        &root.join("cmd/hello/ignored.go"),
+        "//go:build ignore\n\npackage main\nimport _ \"example.com/unused\"\n",
+    );
+    write(
+        &root.join("testdata/unreachable/broken.go"),
+        "not Go source\n",
+    );
+    std::fs::create_dir_all(root.join("empty")).unwrap();
+    download_sums(
+        &go,
+        &scratch,
+        root,
+        &fixture.proxy,
+        &[
+            "example.com/alpha@v1.0.0",
+            "example.com/beta@v1.0.0",
+            "example.com/testdep@v1.0.0",
+            "example.com/unused@v1.0.0",
+        ],
+    );
+    let native = fixture.root.path().join("native-tidy");
+    for path in [
+        "go.mod",
+        "go.sum",
+        "cmd/hello/main.go",
+        "cmd/hello/optional_windows.go",
+        "cmd/hello/main_test.go",
+        "cmd/hello/ignored.go",
+        "testdata/unreachable/broken.go",
+    ] {
+        write(
+            &native.join(path),
+            &std::fs::read_to_string(root.join(path)).unwrap(),
+        );
+    }
+    run(go_env(Command::new(&go).args(["mod", "tidy"]), &scratch)
+        .current_dir(&native)
+        .env("GOPROXY", format!("file://{}", fixture.proxy.display())));
+    let wrapper = fixture.root.path().join("go-no-tidy-selection");
+    write(&wrapper, &format!("#!/bin/sh\ncase \"$1:$2\" in get:*|work:*|mod:tidy|mod:graph) exit 91 ;; esac\ncase \" $* \" in *' all '*|*'@latest '*|*'@upgrade '*) exit 92 ;; esac\nexec '{}' \"$@\"\n", go.display()));
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write(&root.join("struo.toml"), &format!("[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', '**/*.go']\n[target.attrs]\npropose_updates = true\noperation = 'tidy'\ngo = '{}'\n", wrapper.display()));
+    let original = std::fs::read_to_string(root.join("go.mod")).unwrap();
+    std::fs::remove_file(root.join("go.sum")).unwrap();
+    success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
+    let proposed = root.join(".struo/out/resolve-ready/proposed");
+    assert_eq!(
+        std::fs::read_to_string(proposed.join("go.sum")).unwrap(),
+        std::fs::read_to_string(native.join("go.sum")).unwrap()
+    );
+    write(&proposed.join("main.go"), "package main\nfunc main() {}\n");
+    let read_manifest = |path: &Path| {
+        let output = go_env(Command::new(&go).args(["mod", "edit", "-json"]), &scratch)
+            .current_dir(path)
+            .output()
+            .unwrap();
+        success(&output);
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(read_manifest(&proposed), read_manifest(&native));
+    assert_eq!(
+        std::fs::read_to_string(root.join("go.mod")).unwrap(),
+        original
+    );
+    assert!(!root.join("go.sum").exists());
+    let transaction = root.join(".struo/out/resolve-ready/transaction.json");
+    let cold = std::fs::read(&transaction).unwrap();
+    success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
+    assert_eq!(std::fs::read(&transaction).unwrap(), cold);
+    let args = [
+        "edit",
+        "sources",
+        "--file",
+        ".struo/out/resolve-ready/transaction.json",
+        "--outputs",
+        ".struo/out/resolve-ready",
+    ];
+    write(
+        &root.join("cmd/hello/new_import.go"),
+        "package main\nimport _ \"example.com/unused\"\n",
+    );
+    let rejected = struo(root, &args);
+    assert!(!rejected.status.success(), "{}", combined(&rejected));
+    assert_eq!(
+        std::fs::read_to_string(root.join("go.mod")).unwrap(),
+        original
+    );
+    std::fs::remove_file(root.join("cmd/hello/new_import.go")).unwrap();
+    write(
+        &root.join("empty/new.go"),
+        "package empty\nimport _ \"example.com/unused\"\n",
+    );
+    let rejected = struo(root, &args);
+    assert!(!rejected.status.success(), "{}", combined(&rejected));
+    assert_eq!(
+        std::fs::read_to_string(root.join("go.mod")).unwrap(),
+        original
+    );
+    std::fs::remove_file(root.join("empty/new.go")).unwrap();
+    success(&struo(root, &args));
+    let built = go_env(
+        Command::new(&go).args(["run", "-mod=readonly", "./cmd/hello"]),
+        &scratch,
+    )
+    .current_dir(root)
+    .env("GOPROXY", "off")
+    .output()
+    .unwrap();
+    success(&built);
+    assert_eq!(String::from_utf8_lossy(&built.stdout), "alpha\n");
+}
+
+#[test]
+fn go_graph_tidy_matches_native_import_reader_and_explicit_testdata_packages() {
+    let Some(go) = go() else { return };
+    let fixture = fixture(&go);
+    let root = &fixture.workspace;
+    let scratch = fixture.root.path().join("scratch");
+    let mut manifest = std::fs::read_to_string(root.join("go.mod")).unwrap();
+    for name in ["bomonly", "inline", "adjacent", "hidden"] {
+        let path = format!("testdata/deps/{name}");
+        write(
+            &root.join(&path).join("go.mod"),
+            &format!("module example.com/{name}\ngo 1.22\n"),
+        );
+        write(
+            &root.join(&path).join("source.go"),
+            &format!("package {name}\n"),
+        );
+        writeln!(
+            manifest,
+            "require example.com/{name} v1.0.0 // indirect\nreplace example.com/{name} => ./{path}"
+        )
+        .unwrap();
+    }
+    write(&root.join("go.mod"), &manifest);
+    for (path, text) in [
+        ("cmd/hello/bom.go", "\u{feff}// +build ignore\n\npackage main\nimport _ \"example.com/bomonly\"\n"),
+        ("cmd/hello/inline.go", "/* license */ //go:build ignore\n\npackage main\nimport _ \"example.com/inline\"\n"),
+        ("cmd/hello/adjacent_windows.go", "//go:build windows\n\npackage main\nimport (\"example.com/adjacent\" \"example.com/alpha\")\n"),
+        ("cmd/hello/reached_test.go", "package main\nimport _ \"example.com/app/testdata/reached\"\n"),
+        ("testdata/reached/source.go", "package reached\nimport _ \"example.com/hidden\"\n"),
+    ] {
+        write(&root.join(path), text);
+    }
+    write(
+        &root.join("testdata/unreachable/broken.go"),
+        "not Go source\n",
+    );
+    let original_sums = std::fs::read_to_string(root.join("go.sum")).unwrap();
+    run(go_env(Command::new(&go).args(["mod", "tidy"]), &scratch)
+        .current_dir(root)
+        .env("GOPROXY", format!("file://{}", fixture.proxy.display())));
+    let read_manifest = |directory: &Path| {
+        let output = go_env(Command::new(&go).args(["mod", "edit", "-json"]), &scratch)
+            .current_dir(directory)
+            .output()
+            .unwrap();
+        success(&output);
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let expected = read_manifest(root);
+    let expected_sums = std::fs::read_to_string(root.join("go.sum")).unwrap();
+    write(&root.join("go.mod"), &manifest);
+    write(&root.join("go.sum"), &original_sums);
+    write(&root.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum', '**/*.go']\n[target.attrs]\npropose_updates = true\noperation = 'tidy'\n");
+    success(&struo(root, &["build", "--sandbox", "inputs", "resolve"]));
+    let proposed = root.join(".struo/out/resolve-ready/proposed");
+    assert_eq!(read_manifest(&proposed), expected);
+    assert_eq!(
+        std::fs::read_to_string(proposed.join("go.sum")).unwrap(),
+        expected_sums
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("go.mod")).unwrap(),
+        manifest
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("go.sum")).unwrap(),
+        original_sums
+    );
+}
+
+#[test]
+fn go_graph_tidy_rejects_ambiguous_providers_even_without_buildable_files() {
+    let Some(go) = go() else { return };
+    for filename in ["source.go", "_hidden.go"] {
+        let fixture = fixture(&go);
+        let root = &fixture.workspace;
+        let scratch = fixture.root.path().join("scratch");
+        write(&root.join("greet/greet.go"), "package greet\n");
+        write(&root.join("go.mod"), "module example.com/app\ngo 1.22\nrequire (\nexample.com/parent v1.0.0\nexample.com/parent/child v1.0.0\n)\nreplace example.com/parent => ./testdata/parent\nreplace example.com/parent/child => ./testdata/child\n");
+        write(
+            &root.join("cmd/hello/main.go"),
+            "package main\nimport _ \"example.com/parent/child\"\nfunc main() {}\n",
+        );
+        write(
+            &root.join("testdata/parent/go.mod"),
+            "module example.com/parent\ngo 1.22\n",
+        );
+        write(
+            &root.join("testdata/parent/child").join(filename),
+            "//go:build ignore\n\npackage child\n",
+        );
+        write(
+            &root.join("testdata/child/go.mod"),
+            "module example.com/parent/child\ngo 1.22\n",
+        );
+        write(&root.join("testdata/child/source.go"), "package child\n");
+        let native = go_env(Command::new(&go).args(["mod", "tidy"]), &scratch)
+            .current_dir(root)
+            .env("GOPROXY", "off")
+            .output()
+            .unwrap();
+        assert!(!native.status.success(), "{}", combined(&native));
+        assert!(
+            combined(&native).contains("ambiguous import"),
+            "{}",
+            combined(&native)
+        );
+        write(&root.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', 'go.sum', '**/*.go']\n[target.attrs]\npropose_updates = true\noperation = 'tidy'\n");
+        let output = struo(root, &["build", "--sandbox", "inputs", "resolve"]);
+        assert!(!output.status.success(), "{}", combined(&output));
+        assert!(
+            combined(&output).contains("go_import_ambiguous"),
+            "{}",
+            combined(&output)
+        );
+        assert!(!root
+            .join(".struo/out/resolve-ready/transaction.json")
+            .exists());
+    }
+}
+
+#[test]
+fn go_graph_tidy_loads_lazy_transitives_and_minimizes_test_only_roots() {
+    let Some(go) = go() else { return };
+    for (tests_only, horizon) in [(false, false), (true, false), (true, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        let scratch = root.path().join("scratch");
+        let requirements = if tests_only && !horizon {
+            "require (\nexample.com/a v1.0.0\nexample.com/b v1.2.0 // indirect\nexample.com/c v1.2.0 // indirect\n)\n"
+        } else {
+            "require example.com/a v1.0.0\n"
+        };
+        let manifest = format!("module example.com/app\ngo 1.22\n{requirements}replace example.com/a => ./testdata/a\nreplace example.com/b => ./testdata/b\nreplace example.com/c => ./testdata/c\n");
+        write(&workspace.join("go.mod"), &manifest);
+        write(
+            &workspace.join("main.go"),
+            if horizon {
+                "package main\nimport (_ \"example.com/a\"; _ \"example.com/c\")\nfunc main() {}\n"
+            } else {
+                "package main\nimport _ \"example.com/a\"\nfunc main() {}\n"
+            },
+        );
+        for (name, dependency, version) in [("a", "b", "v1.0.0"), ("b", "c", "v1.2.0")] {
+            let extra = if name == "a" && horizon {
+                "require example.com/c v1.0.0\n"
+            } else {
+                ""
+            };
+            write(&workspace.join(format!("testdata/{name}/go.mod")), &format!("module example.com/{name}\ngo 1.22\nrequire example.com/{dependency} {version}\n{extra}"));
+            let source = if name == "a" && tests_only {
+                "a_test.go"
+            } else {
+                "source.go"
+            };
+            write(
+                &workspace.join(format!("testdata/{name}/{source}")),
+                &if name == "b" && horizon {
+                    "package b\n".to_string()
+                } else {
+                    format!("package {name}\nimport _ \"example.com/{dependency}\"\n")
+                },
+            );
+            write(
+                &workspace.join(format!("testdata/{name}/empty.go")),
+                &format!("package {name}\n"),
+            );
+        }
+        write(
+            &workspace.join("testdata/c/go.mod"),
+            "module example.com/c\ngo 1.22\n",
+        );
+        write(&workspace.join("testdata/c/source.go"), "package c\n");
+        let native = go_env(Command::new(&go).args(["mod", "tidy"]), &scratch)
+            .current_dir(&workspace)
+            .env("GOPROXY", "off")
+            .output()
+            .unwrap();
+        success(&native);
+        let read_manifest = |directory: &Path| {
+            let output = go_env(Command::new(&go).args(["mod", "edit", "-json"]), &scratch)
+                .current_dir(directory)
+                .output()
+                .unwrap();
+            success(&output);
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        };
+        let expected = read_manifest(&workspace);
+        write(&workspace.join("go.mod"), &manifest);
+        write(&workspace.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', '**/*.go']\n[target.attrs]\npropose_updates = true\noperation = 'tidy'\n");
+        success(&struo(
+            &workspace,
+            &["build", "--sandbox", "inputs", "resolve"],
+        ));
+        assert_eq!(
+            read_manifest(&workspace.join(".struo/out/resolve-ready/proposed")),
+            expected,
+            "tests_only={tests_only}, horizon={horizon}"
+        );
+    }
+}
+
+#[test]
+fn go_graph_tidy_prefers_explicit_roots_over_unloaded_module_prefixes() {
+    let Some(go) = go() else { return };
+    for (ambiguous_prefix, fallback) in [(false, false), (true, false), (false, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        let scratch = root.path().join("scratch");
+        let child = if fallback {
+            ""
+        } else {
+            "example.com/parent/child v1.0.0\n"
+        };
+        let manifest = format!("module example.com/app\ngo 1.22\nrequire (\nexample.com/a v1.0.0\n{child})\nreplace example.com/a => ./testdata/a\nreplace example.com/parent => ./testdata/parent\nreplace example.com/parent/child => ./testdata/child\n");
+        write(&workspace.join("go.mod"), &manifest);
+        write(&workspace.join("main.go"), "package main\nimport (_ \"example.com/a\"; _ \"example.com/parent/child\")\nfunc main() {}\n");
+        write(
+            &workspace.join("testdata/a/go.mod"),
+            if fallback {
+                "module example.com/a\ngo 1.22\nrequire (\nexample.com/parent v1.0.0\nexample.com/parent/child v1.0.0\n)\n"
+            } else {
+                "module example.com/a\ngo 1.22\nrequire example.com/parent v1.0.0\n"
+            },
+        );
+        write(&workspace.join("testdata/a/source.go"), "package a\n");
+        write(
+            &workspace.join("testdata/parent/go.mod"),
+            if ambiguous_prefix {
+                "module example.com/parent\ngo 1.22\n"
+            } else {
+                "module example.com/parent\ngo 1.22\nrequire example.com/parent/child v1.2.0\n"
+            },
+        );
+        write(
+            &workspace.join(if ambiguous_prefix {
+                "testdata/parent/child/source.go"
+            } else {
+                "testdata/parent/source.go"
+            }),
+            "package child\n",
+        );
+        write(
+            &workspace.join("testdata/child/go.mod"),
+            "module example.com/parent/child\ngo 1.22\n",
+        );
+        write(
+            &workspace.join("testdata/child/source.go"),
+            "package child\n",
+        );
+        run(go_env(Command::new(&go).args(["mod", "tidy"]), &scratch)
+            .current_dir(&workspace)
+            .env("GOPROXY", "off"));
+        let read_manifest = |directory: &Path| {
+            let output = go_env(Command::new(&go).args(["mod", "edit", "-json"]), &scratch)
+                .current_dir(directory)
+                .output()
+                .unwrap();
+            success(&output);
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        };
+        let expected = read_manifest(&workspace);
+        write(&workspace.join("go.mod"), &manifest);
+        write(&workspace.join("struo.toml"), "[[target]]\nname = 'resolve'\nkind = 'go_module_resolution'\nsrcs = ['go.mod', '**/*.go']\n[target.attrs]\npropose_updates = true\noperation = 'tidy'\n");
+        success(&struo(
+            &workspace,
+            &["build", "--sandbox", "inputs", "resolve"],
+        ));
+        assert_eq!(
+            read_manifest(&workspace.join(".struo/out/resolve-ready/proposed")),
+            expected,
+            "ambiguous_prefix={ambiguous_prefix}, fallback={fallback}"
+        );
+    }
 }

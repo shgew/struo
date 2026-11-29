@@ -1,6 +1,75 @@
 use super::*;
 
 #[test]
+fn json_order_limits_charge_escaped_pointer_paths_before_copying() {
+    for capture in ["True", "False"] {
+        let source = format!(
+            r#"
+key = "~" * (1024 * 1024)
+source = '{{"' + key + '":[' + ','.join(['{{}}'] * 10) + ']}}'
+result = repr(json_decode(source, report_order = True, capture_errors = {capture}))
+"#
+        );
+        assert!(eval_prelude_source_to_repr(source).is_err());
+    }
+}
+
+#[test]
+fn json_object_order_reports_pointer_paths_and_composes_with_existing_envelopes() {
+    let source = r#"
+def check():
+    parsed = json_decode('{"patches":{"z.patch":1,"a.patch":2},"a/b~c":[{"last":0,"first":1}],"empty":{}}', report_order = True, report_duplicates = True, capture_errors = True)
+    expected = {"": ["patches", "a/b~c", "empty"], "/patches": ["z.patch", "a.patch"], "/a~1b~0c/0": ["last", "first"], "/empty": []}
+    if parsed["object_keys"] != expected or parsed["duplicates"] != [] or parsed["error"] != None or parsed["value"]["patches"]["a.patch"] != 2:
+        fail(repr(parsed))
+    repeated = json_decode('{"z":1,"a":2,"z":3}', report_order = True, report_duplicates = True)
+    if repeated["object_keys"][""] != ["z", "a", "z"] or len(repeated["duplicates"]) != 1 or repeated["value"]["z"] != 3:
+        fail(repr(repeated))
+    invalid = json_decode('{"z":', report_order = True, capture_errors = True)
+    if invalid["value"] != None or invalid["object_keys"] != {} or not invalid["error"]:
+        fail(repr(invalid))
+    if json_decode('null', report_order = True) != {"value": None, "object_keys": {}}:
+        fail("null order")
+    return "ok"
+result = check()
+"#;
+    assert_eq!(eval_prelude_source_to_repr(source.into()).unwrap(), "ok");
+    for expression in [
+        "' ' * (16 * 1024 * 1024 + 1)",
+        "'[' + ','.join(['{}'] * 32769) + ']' ",
+    ] {
+        assert!(eval_prelude_source_to_repr(format!(
+            "result = repr(json_decode({expression}, report_order = True, capture_errors = True))"
+        ))
+        .is_err());
+    }
+}
+
+#[test]
+fn toml_decode_captures_invalid_candidates_without_hiding_source_limits() {
+    let source = r#"
+def check():
+    expected = {"package": {"name": "alpha", "version": "0.2.3"}}
+    document = '[package]\nname = "alpha"\nversion = "0.2.3"'
+    if toml_decode(document) != expected or toml_decode(document, capture_errors = True) != {"value": expected, "error": None}:
+        fail("valid TOML changed")
+    bad = toml_decode('[package\nname = "alpha"', capture_errors = True)
+    if bad["value"] != None or not bad["error"]:
+        fail(repr(bad))
+    return "ok"
+result = check()
+"#;
+    assert_eq!(eval_prelude_source_to_repr(source.into()).unwrap(), "ok");
+    assert!(eval_prelude_source_to_repr("result = repr(toml_decode('[package'))".into()).is_err());
+    for capture in ["True", "False"] {
+        assert!(eval_prelude_source_to_repr(format!(
+            "result = repr(toml_decode(' ' * (16 * 1024 * 1024 + 1), capture_errors = {capture}))"
+        ))
+        .is_err());
+    }
+}
+
+#[test]
 fn unicode_identifier_properties_distinguish_start_and_continuation() {
     let source = r#"
 def check():
@@ -110,12 +179,37 @@ fn data_codecs_reject_missing_json_values_and_colliding_yaml_keys() {
         "json_decode('{,}', trailing_commas = True)",
         r#"yaml_decode('1: first\n"1": second\n')"#,
         r#"yaml_decode('true: first\n"true": second\n')"#,
+        r#"yaml_decode('null: first\n"null": second\n')"#,
+        r#"yaml_decode('nested: {1: first, "1": second}')"#,
     ] {
         assert!(
             eval_prelude_source_to_repr(format!("result = repr({expression})")).is_err(),
             "{expression}"
         );
     }
+}
+
+#[test]
+fn yaml_decode_bounds_alias_expansion_and_preserves_small_aliases() {
+    let small = "items: &items [1, 2]\ncopies: [*items, *items]\n";
+    assert_eq!(
+        eval_prelude_source_to_repr(format!(
+            "result = repr(yaml_decode({})['copies'])",
+            serde_json::to_string(small).unwrap()
+        ))
+        .unwrap(),
+        "[[1, 2], [1, 2]]"
+    );
+    let source = format!(
+        "items: &items [{}]\ncopies: [{}]\n",
+        vec!["0"; 1024].join(","),
+        vec!["*items"; 1024].join(",")
+    );
+    let result = eval_prelude_source_to_repr(format!(
+        "result = repr(len(yaml_decode({})['copies']))",
+        serde_json::to_string(&source).unwrap()
+    ));
+    assert!(result.is_err(), "YAML alias expansion exceeded its budget");
 }
 
 #[test]

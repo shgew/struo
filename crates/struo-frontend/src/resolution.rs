@@ -303,19 +303,7 @@ where
             emitted.extend(promised);
             fallbacks.collect(&target, fallback_targets, &ids, &deferred_seeds, schemas)?;
             let roots = roots.unwrap_or_else(|| emitted_names.iter().cloned().collect());
-            for root_ref in roots {
-                let dependency = resolve_root(&target.package, &root_ref, &emitted_names)
-                    .map_err(|message| resolution_error(&target.id(), message))?;
-                if !targets[index].deps.contains(&dependency) {
-                    targets[index].deps.push(dependency);
-                }
-            }
-            for source in owner_srcs {
-                let source = glob::Pattern::escape(&source);
-                if !targets[index].srcs.contains(&source) {
-                    targets[index].srcs.push(source);
-                }
-            }
+            merge_owner_inputs(&mut targets[index], roots, owner_srcs, &emitted_names)?;
             merge_owner_attrs(
                 &mut targets[index],
                 attrs,
@@ -332,6 +320,28 @@ where
         deferred,
         record: ResolutionRecord::default(),
     })
+}
+
+fn merge_owner_inputs(
+    owner: &mut Target,
+    roots: Vec<String>,
+    sources: Vec<String>,
+    emitted_names: &BTreeSet<String>,
+) -> Result<()> {
+    for root_ref in roots {
+        let dependency = resolve_root(&owner.package, &root_ref, emitted_names)
+            .map_err(|message| resolution_error(&owner.id(), message))?;
+        if !owner.deps.contains(&dependency) {
+            owner.deps.push(dependency);
+        }
+    }
+    for source in sources {
+        let source = glob::Pattern::escape(&source);
+        if !owner.srcs.contains(&source) {
+            owner.srcs.push(source);
+        }
+    }
+    Ok(())
 }
 
 fn resolve_emitted_targets(
@@ -980,7 +990,7 @@ configured_set = target_kind(
         );
         let engine = AnalysisEngine::for_target_kinds(
             temp.path(),
-            Default::default(),
+            crate::analysis::AnalysisOptions::default(),
             &BTreeSet::from(["configured_set".into()]),
         )
         .unwrap();

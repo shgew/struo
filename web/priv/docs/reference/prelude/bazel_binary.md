@@ -12,13 +12,15 @@ rule whose class ends in `_binary` (for example `rust_binary`, `cc_binary`,
 resolver must materialize it so the `bazel_label` and `bazel_rule_kind`
 attributes stay tied to real Bazel state.
 
-Build selects the default output, runfiles and validation closure from
-Bazel's analysis and executes it in `<workspace>/.struo/bazel-actions/`.
+Build selects the default, hidden, and validation output closure from
+Bazel's pinned selected-graph analysis bridge. Struo supplies demanded
+repositories and executes supported actions without native dependency solving.
 Spawns have declared inputs, outputs and environments. Spawn caching requires
-complete `toolchain_inputs` on the workspace seed. File writes, aliases and
-manifest-mapped runfiles use cacheable Struo primitives. Unknown required
-action contracts delegate to Bazel and are recorded on the provider;
-delegated commands remain uncached by Struo.
+complete `toolchain_inputs` on the workspace seed. File writes and supported
+aliases use cacheable Struo primitives. Required runfiles-tree actions remain
+unsupported. Unknown required action contracts fail explicitly without native
+fallback. See the
+[Bazel guide](/guide/graph/bazel) for analysis prerequisites and limits.
 
 ## Attributes
 
@@ -34,16 +36,17 @@ delegated commands remain uncached by Struo.
 ## Providers and capabilities
 
 The target emits `bazel_binary` and `bazel_target` and exposes the `build`
-and `run` capabilities. It does not expose `test`.
+and `run` capabilities. Graph-owned run execution remains unsupported despite
+the declared capability. It does not expose `test`.
 
 ## Direct use
 
 ```sh
-struo bazel build //src:kura
+struo build bz_src_kura
 ```
 
-Use `struo run` when Struo should invoke the compiled binary through the
-graph after the build capability completes.
+`struo run` fails for graph-owned Bazel targets. Compatibility-wrapper
+`bazel run` calls pass through to native Bazel outside graph-owned execution.
 
 See the [`bazel_workspace`](/reference/prelude/bazel_workspace) reference for
 the workspace-level attributes that control graph enumeration.
@@ -51,4 +54,4 @@ the workspace-level attributes that control graph enumeration.
 ## Sources
 
 - [Bazel command-line reference](https://bazel.build/reference/command-line-reference)
-  documents `bazel build` and `bazel run`, which this target kind wraps.
+  describes native build and run semantics.

@@ -210,6 +210,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::decimal_bitwise_operands)]
     fn bind_only_sockets_cannot_exchange_traffic_or_delegate() {
         let arch = instructions(true).unwrap()[1].3;
         let number = |nr| u32::try_from(nr).unwrap();
@@ -255,6 +256,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::decimal_bitwise_operands)]
     fn blocks_delegation_and_abi_bypasses_but_allows_regular_children() {
         let arch = instructions(false).unwrap()[1].3;
         let number = |nr| u32::try_from(nr).unwrap();

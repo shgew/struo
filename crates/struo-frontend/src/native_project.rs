@@ -70,6 +70,8 @@ pub(crate) struct NativeProjectSchema {
     /// sources cover the primary marker suppresses the discovered seed.
     #[serde(default)]
     pub(crate) claimed_by: Vec<String>,
+    #[serde(default, deserialize_with = "crate::loading::bounded_strings")]
+    pub(crate) package_claimed_by: Vec<String>,
 }
 
 impl NativeProjectSchema {
@@ -314,25 +316,9 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         validate_marker(&name, marker)?;
     }
     let primary_json_pointer = optional_string(dict, "primary_json_pointer")?.unwrap_or_default();
-    if !primary_json_pointer.is_empty()
-        && (!primary_json_pointer.starts_with('/') || markers[0].contains('/'))
-    {
-        return Err(native_project_error(
-            &name,
-            "primary_json_pointer must start with `/` and requires a single-segment primary marker"
-                .to_string(),
-        ));
-    }
+    validate_primary_json_pointer(&name, &primary_json_pointer, &markers[0])?;
     let marker_exclude = string_list(dict, "marker_exclude")?;
-    for pattern in &marker_exclude {
-        if pattern.contains('/') {
-            return Err(native_project_error(
-                &name,
-                format!("native project marker exclusion `{pattern}` must be a file name pattern"),
-            ));
-        }
-        validate_marker(&name, pattern)?;
-    }
+    validate_marker_exclusions(&name, &marker_exclude)?;
     // Descend matching checks the primary marker against each file name
     // as the walk visits files, so a primary marker with a parent segment
     // can only be matched by the stop-mode directory pass.
@@ -387,7 +373,32 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         workspace_markers,
         enclosing_on_demand: required_bool(dict, "enclosing_on_demand")?,
         claimed_by: string_list(dict, "claimed_by")?,
+        package_claimed_by: string_list(dict, "package_claimed_by")?,
     })
+}
+
+fn validate_primary_json_pointer(name: &str, pointer: &str, primary_marker: &str) -> Result<()> {
+    if !pointer.is_empty() && (!pointer.starts_with('/') || primary_marker.contains('/')) {
+        return Err(native_project_error(
+            name,
+            "primary_json_pointer must start with `/` and requires a single-segment primary marker"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_marker_exclusions(name: &str, patterns: &[String]) -> Result<()> {
+    for pattern in patterns {
+        if pattern.contains('/') {
+            return Err(native_project_error(
+                name,
+                format!("native project marker exclusion `{pattern}` must be a file name pattern"),
+            ));
+        }
+        validate_marker(name, pattern)?;
+    }
+    Ok(())
 }
 
 fn export_roots(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {

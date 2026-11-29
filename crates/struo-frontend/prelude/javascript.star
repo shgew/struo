@@ -33,6 +33,7 @@ def _javascript_node(ctx):
     return resolved
 
 def _javascript_stage_project(ctx, dependency, files):
+    files = _unique((dependency.get("javascript_sources") or []) + files)
     stage = ctx["build_dir"] + "/project"
     copy_path(
         dependency["javascript_root"],
@@ -46,6 +47,15 @@ def _javascript_stage_project(ctx, dependency, files):
     prefix = package + "/" if package else ""
     tools = dependency.get("javascript_tools") or {}
     launcher = tools.get("staged_launcher")
+    if launcher:
+        source = prefix + launcher
+        copy_path(
+            source,
+            stage + "/" + launcher,
+            inputs = [source],
+            identifier = ctx["label"]["id"] + ":stage-package-manager",
+            source_files = _action_source_files([source]),
+        )
     for source in files:
         relative = source[len(prefix):] if prefix and source.startswith(prefix) else source
         if relative == ".yarn/install-state.gz" and tools.get("name") == "yarn" and tools.get("version") and not tools["version"].startswith("1."):
@@ -118,10 +128,13 @@ def _javascript_build_impl(ctx):
     tools = dependency["javascript_tools"]
     if not tools["executable"]:
         fail(ctx["label"]["id"] + ": package manager `" + tools["name"] + "` was not found")
-    manager_version = tools.get("version") or host_command([tools["executable"], "--version"], cwd = workspace_root() + "/" + dependency["javascript_source_root"]).strip()
-    tools = dict(tools, version = manager_version)
-    yarn_berry = tools["name"] == "yarn" and tools.get("version") and not tools["version"].startswith("1.")
     launcher = tools.get("staged_launcher")
+    node = _javascript_node(ctx)
+    version_argv = [node, tools["executable"], "--version"] if launcher else [tools["executable"], "--version"]
+    manager_version = tools.get("version") or host_command(version_argv, cwd = workspace_root() + "/" + dependency["javascript_source_root"]).strip()
+    tools = dict(tools, version = manager_version)
+    dependency = dict(dependency, javascript_tools = tools)
+    yarn_berry = tools["name"] == "yarn" and tools.get("version") and not tools["version"].startswith("1.")
     if launcher:
         for output in outputs:
             if output == launcher or launcher.startswith(output + "/") or output.startswith(launcher + "/"):
@@ -143,7 +156,6 @@ def _javascript_build_impl(ctx):
             staged_products[relative] = product
             copy_path(product, stage + "/" + relative, identifier = ctx["label"]["id"] + ":stage-product:" + relative)
     executable = execution_path(stage + "/" + launcher) if launcher else tools["executable"]
-    node = _javascript_node(ctx)
     node_version = host_command([node, "--version"], cwd = workspace_root() + "/" + ctx["label"]["package"]).strip()
     home = ctx["scratch_dir"] + "/home"
     products = [stage + "/" + path for path in outputs]
@@ -171,7 +183,7 @@ def _javascript_build_impl(ctx):
     command = _javascript_attr(ctx, "command", "")
     if bool(script) == bool(command):
         fail(ctx["label"]["id"] + ": set exactly one of `script`, a package.json script, or `command`, an installed package binary such as `expo`")
-    argv = [executable]
+    argv = [node, executable] if launcher else [executable]
     if tools["name"] == "pnpm" and tools.get("ignore_workspace", False):
         argv.append("--ignore-workspace")
     if script:

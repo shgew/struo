@@ -7,6 +7,8 @@ use crate::remote::PhasePermit;
 use crate::{Error, RemoteIoLimits, Result, WorkspacePath};
 
 mod lock;
+mod private;
+pub(crate) use private::import as import_private_outputs;
 mod publish;
 mod snapshots;
 pub(crate) use snapshots::restore as restore_output_snapshots;

@@ -15,6 +15,7 @@ use super::{
 pub(super) struct Prepared {
     pub proposal: SourceProposal,
     workspace: Directory,
+    guards: super::guards::PreparedGuards,
     pub destinations: Vec<Slot>,
     pub outputs: Vec<Option<Output>>,
 }
@@ -114,6 +115,7 @@ pub(super) fn prepare(
     super::reads::validate_states(workspace, &reads)?;
     let directories = super::directories::normalize(&transaction.directories)?;
     super::directories::validate_states(workspace, &directories)?;
+    let guards = super::guards::prepare(&transaction.guards)?;
     let mut destinations = Vec::with_capacity(updates.len());
     let mut output_files = Vec::with_capacity(updates.len());
     let mut source_files = Vec::with_capacity(updates.len());
@@ -160,10 +162,12 @@ pub(super) fn prepare(
     Ok(Prepared {
         proposal: SourceProposal {
             updates,
+            guards: transaction.guards.clone(),
             reads,
             directories,
         },
         workspace: workspace.clone(),
+        guards,
         destinations,
         outputs: output_files,
     })
@@ -232,6 +236,7 @@ pub(super) fn publish(prepared: &Prepared, active: &Active) -> SourceTransaction
     }
     super::reads::validate_states(&prepared.workspace, &prepared.proposal.reads)?;
     super::directories::validate_states(&prepared.workspace, &prepared.proposal.directories)?;
+    super::guards::validate(&prepared.guards)?;
     for (index, (destination, update)) in prepared
         .destinations
         .iter()

@@ -12,7 +12,7 @@ use download::extract_local_zip;
 mod extract;
 mod fetch_response;
 mod fs;
-mod git;
+pub(crate) mod git;
 mod sandbox;
 
 #[cfg(all(test, unix))]
@@ -477,7 +477,7 @@ async fn execute_portable_action(
             ..
         } => {
             action.validate_execution_policy()?;
-            git::acquire(
+            let sources = git::acquire(
                 url,
                 revision,
                 destination,
@@ -487,11 +487,17 @@ async fn execute_portable_action(
             )
             .await?;
             let mut result = empty_file_action_result();
-            result.outputs = outputs::capture_atomic_directories_admitted(
+            let prefix = if submodules == "recursive" {
+                git::snapshot::header(&sources)?
+            } else {
+                Vec::new()
+            };
+            result.outputs = outputs::capture_prefixed_directories_admitted(
                 std::slice::from_ref(destination),
                 workspace_root,
                 cache,
                 lease,
+                &prefix,
             )
             .await?;
             Ok(result)
@@ -612,6 +618,9 @@ async fn execute_command(
         },
         network: *network,
         read_only_workspace: *sandbox == SandboxMode::ReadOnlyWorkspace,
+        outputs,
+        success_exit_codes,
+        lease: lease.as_ref(),
         trace: None,
     };
 
@@ -660,7 +669,7 @@ async fn execute_command(
                 executor,
                 remote.as_deref().expect("remote executor has a binding"),
                 remote::PreparedCommand {
-                    lease,
+                    lease: lease.clone(),
                     argv,
                     env,
                     cwd: cwd.as_ref(),
@@ -717,7 +726,10 @@ async fn execute_command(
             None => local::execute_command(invocation, workspace_root, cache).await,
         },
     }?;
-    Ok((result, executor == Executor::Tuist))
+    Ok((
+        result,
+        executor == Executor::Tuist || *sandbox == SandboxMode::ReadOnlyWorkspace,
+    ))
 }
 
 fn copy_sandbox_output_blocking(source: &Path, destination: &Path) -> std::io::Result<()> {

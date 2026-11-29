@@ -1,4 +1,6 @@
-use super::*;
+use super::{AnalysisEngine, Result};
+#[cfg(test)]
+use super::{AnalysisFailure, Arc, BTreeMap, GraphTarget, JsonValue};
 
 impl AnalysisEngine {
     pub(super) fn validate_loading_resource_pool(&self) -> Result<()> {

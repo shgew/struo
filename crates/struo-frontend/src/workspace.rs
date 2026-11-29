@@ -112,7 +112,12 @@ pub fn load_workspace_with_configuration_recorded(
         };
         if !all[..authored].iter().any(|explicit| {
             explicit.package == target.package
-                && (explicit.kind == target.kind || explicit.name == target.name)
+                && (explicit.kind == target.kind
+                    || explicit.name == target.name
+                    || native_project_schemas.iter().any(|schema| {
+                        schema.name == matched.native_project
+                            && schema.package_claimed_by.contains(&explicit.kind)
+                    }))
         }) && !all.iter().any(|explicit| {
             (resolver_kinds.contains(&explicit.kind)
                 || native_project_schemas.iter().any(|schema| {
@@ -649,6 +654,105 @@ srcs = ["apps/**/mix.exs"]
             .collect::<Vec<_>>();
 
         assert_eq!(ids, vec!["sources", "apps/api/mix"]);
+    }
+
+    #[test]
+    fn package_claims_only_suppress_same_package_seeds_for_authored_owner_kinds() {
+        for (owner_package, expected) in [
+            (
+                Some(""),
+                vec![
+                    "locked",
+                    "ordinary",
+                    "child/native",
+                    "child/ordinary",
+                    "sibling/native",
+                    "sibling/ordinary",
+                    "unrelated",
+                ],
+            ),
+            (
+                Some("child"),
+                vec![
+                    "native",
+                    "ordinary",
+                    "generated",
+                    "child/locked",
+                    "child/ordinary",
+                    "sibling/native",
+                    "sibling/ordinary",
+                    "unrelated",
+                ],
+            ),
+            (
+                Some("sibling"),
+                vec![
+                    "native",
+                    "ordinary",
+                    "generated",
+                    "child/native",
+                    "child/ordinary",
+                    "sibling/locked",
+                    "sibling/ordinary",
+                    "unrelated",
+                ],
+            ),
+            (
+                None,
+                vec![
+                    "native",
+                    "ordinary",
+                    "generated",
+                    "child/native",
+                    "child/ordinary",
+                    "sibling/native",
+                    "sibling/ordinary",
+                    "unrelated",
+                ],
+            ),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            write(
+                &tmp.path().join("defs.star"),
+                r#"owner = target_kind(attrs = [])
+seed = target_kind(attrs = [])
+project = native_project("seed", ["native.project"], target_name = "native", package_claimed_by = ["owner"])
+ordinary = native_project("seed", ["other.project"], name = "ordinary", target_name = "ordinary", claimed_by = ["owner"])
+generated = native_project("owner", ["generated.project"], target_name = "generated")
+"#,
+            );
+            write(
+            &tmp.path().join("struo.toml"),
+            "[modules]\npaths = [\"defs.star\"]\n[[target]]\nname = \"unrelated\"\nkind = \"custom_library\"\n",
+        );
+            for package in ["", "child", "sibling"] {
+                write(&tmp.path().join(package).join("native.project"), "marker");
+                write(&tmp.path().join(package).join("other.project"), "marker");
+            }
+            write(&tmp.path().join("generated.project"), "marker");
+            if let Some(package) = owner_package {
+                use std::io::Write;
+                let path = tmp.path().join(package).join("struo.toml");
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .unwrap();
+                writeln!(
+                    file,
+                    "\n[[target]]\nname = \"locked\"\nkind = \"owner\"\nsrcs = [\"native.lock\"]"
+                )
+                .unwrap();
+            }
+
+            let targets = load_workspace(tmp.path()).unwrap();
+            let ids = targets.iter().map(Target::id).collect::<BTreeSet<_>>();
+            assert_eq!(
+                ids,
+                expected.into_iter().map(str::to_owned).collect(),
+                "owner package: {owner_package:?}"
+            );
+        }
     }
 
     #[test]

@@ -35,7 +35,9 @@ A path or pattern that matches nothing fails with the
 ## Providers
 
 The target emits `java_library` with `jars`, `transitive_compile_jars`,
-`transitive_runtime_jars`, and `transitive_data`.
+`transitive_runtime_jars`, and `transitive_data`. Android asset roots/files and
+ABI-tagged native libraries propagate from ordinary and runtime dependencies,
+so an Android consumer retains supported AAR payloads across Java imports.
 
 ## Capabilities
 

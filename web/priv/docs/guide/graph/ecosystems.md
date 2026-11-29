@@ -34,8 +34,9 @@ configured graph for queries. CMake remains authoritative in both cases.
 Each full guide starts from a first project, queries before building, and
 lists current limitations:
 
-- [Bazel](/guide/graph/bazel) builds and tests an existing Bazel workspace
-  without a Struo manifest while Bazel keeps its native graph and cache.
+- [Bazel](/guide/graph/bazel) builds supported `MODULE.bazel` action closures
+  with graph-owned dependency acquisition and a pinned analysis bridge.
+  WORKSPACE-only projects and graph-owned test/run execution are unsupported.
 - [Apple](/guide/graph/apple) covers libraries, frameworks, applications, and
   tests written in Swift, Objective-C, C, and C++.
 - [Xcode Projects](/guide/graph/apple/xcode) derives Apple targets from an
@@ -80,36 +81,41 @@ starters, and first-run commands:
 The [target kind index](/reference/prelude/) lists the schema, dependencies,
 capabilities, outputs, and limitations of every kind.
 
-## Import locked third-party graphs
+## Resolve third-party dependencies in the graph
 
-Dependency targets do not replace package managers. The native manager owns
-manifest semantics, version selection, registry policy, and lock updates.
-Struo imports the locked result, creates one queryable target per package
-instance, and connects those targets to first-party consumers.
+Struo's graph-owned adapters read native declarations and lock preferences,
+select dependencies, and acquire their sources as graph actions. Each
+consumer waits for its selected dependencies rather than an unrelated
+download. Version selection and native lock encoding live in the ecosystem's
+Starlark module.
 
-| Ecosystem | Import target | Locked input | First-party consumer |
+| Ecosystem | Graph entry point | Native inputs | First-party consumer |
 | --- | --- | --- | --- |
-| Go | [`go_dependencies`](/reference/prelude/go_dependencies) | `go.mod`, `go.sum`, and `vendor/modules.txt` | `go_library`, `go_binary`, or `go_test` |
-| Rust | [`cargo_dependencies`](/reference/prelude/cargo_dependencies) | `Cargo.lock` and Cargo metadata | `rust_library`, `rust_binary`, or `rust_test` |
-| Elixir | [`mix_dependencies`](/reference/prelude/mix_dependencies) | `mix.lock` and the active Mix graph | `elixir_library` |
-| Swift | [`swift_package_dependencies`](/reference/prelude/swift_package_dependencies) | `Package.resolved` and a package graph snapshot | Apple libraries, frameworks, applications, or tests |
-| React Native | [`react_native_dependencies`](/reference/prelude/react_native_dependencies) | `package.json`, an npm, pnpm, Yarn, or Bun lockfile, and an optional native-module snapshot | Metro bundles or Apple and Android applications |
+| Go | [`go_dependencies`](/reference/prelude/go_dependencies) or [`go_workspace`](/reference/prelude/go_workspace) | `go.mod`, `go.sum`, and workspace or vendor declarations | `go_library`, `go_binary`, or `go_test` |
+| Rust | [`cargo_workspace`](/reference/prelude/cargo_workspace) | `Cargo.toml` and optional `Cargo.lock` preferences | Derived Rust compilation targets |
+| Elixir | [`mix_dependencies`](/reference/prelude/mix_dependencies) | Mix declarations and `mix.lock` | `elixir_library` |
+| Swift | [`swift_package_workspace`](/reference/prelude/swift_package_workspace) | `Package.swift` and optional native `Package.resolved` preferences | Derived Apple libraries, frameworks, applications, or tests |
+| JavaScript | [`javascript_dependencies`](/reference/prelude/javascript_dependencies) | `package.json` and npm, pnpm, Yarn, or Bun lock state | JavaScript package consumers and Metro bundles |
+| Gradle | [`gradle_dependencies`](/reference/prelude/gradle_dependencies) or [`gradle_workspace`](/reference/prelude/gradle_workspace) | Native declarations, lock state and verification metadata | Java or Android classpaths; supported main Java compilation |
 | Zig | [`zig_dependencies`](/reference/prelude/zig_dependencies) | `build.zig.zon` package records | Zig modules, binaries, libraries, or tests |
 
-Updating dependencies is separate from an ordinary build:
+Each adapter supports a documented subset of its native manager. Unsupported
+selection rules fail with a diagnostic instead of invoking a native solver.
+Native tools can still evaluate executable manifests, verify a pinned download,
+or compile selected sources. They do not select dependencies on these paths.
+See the target-kind reference for supported declarations and update modes.
 
-1. Use the native manager to update the manifest and lock file.
-2. Fetch or vendor the exact sources and verify their native integrity values.
-3. Query the imported package targets before building a consumer.
-4. Build or run a first-party target whose `deps` includes the dependency set.
+Ordinary builds do not publish lock changes. Update targets produce proposed
+native files; inspect the proposal and apply it with `struo edit sources`.
+Struo checks the original inputs before publication. Cold or stale read-only
+queries can require a build to establish dependency graph evidence. Executable
+manifest evaluation remains uncached where Struo cannot certify all reads;
+affected-test queries reject incomplete evidence rather than omit tests.
 
-Ordinary builds never update lock files, and source contents always remain
-part of action keys. Cargo, Mix, and Zig expect exact sources to be present
-before the build. Swift supports local packages or a complete vendored
-package-manager scratch tree, which keeps network access out of compile
-actions. Inspecting an unvendored remote Swift package requires an explicit
-`allow_network = true`, and Struo does not sandbox Swift Package Manager
-network access when a vendored scratch tree is incomplete.
+Bound metadata snapshots remain available for explicit import workflows.
+Swift's legacy `swift_package_dependencies` kind permits snapshot inspection
+only. Use `swift_package_workspace` for selection and compilation; see
+[Swift packages](/guide/graph/swift-packages).
 
 ## Adopt an ecosystem incrementally
 

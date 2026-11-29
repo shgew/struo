@@ -78,6 +78,12 @@ The target emits `kotlin_jvm_library` and `java_library`.
 | `transitive_compile_jars` | list&lt;string&gt; | Compile classpath propagated to consumers |
 | `transitive_runtime_jars` | list&lt;string&gt; | Runtime classpath propagated to consumers |
 | `transitive_data` | list&lt;string&gt; | Runtime data propagated to binaries |
+| `transitive_asset_roots` | list&lt;string&gt; | Android asset directories from runtime-bearing dependency roles |
+| `transitive_asset_files` | list&lt;string&gt; | Android asset files from runtime-bearing dependency roles |
+| `transitive_android_native_libraries` | list&lt;record&gt; | Android ABI/path records from runtime-bearing dependency roles |
+
+Android payloads follow the runtime closure, including ordinary, associated,
+exported and runtime dependencies, but excluding `provided_deps`.
 
 ## Capabilities
 

@@ -139,9 +139,11 @@ resolver_inputs = [
 ]
 ```
 
-Use [`swift_package_dependencies`](/reference/prelude/swift_package_dependencies)
-when an explicit Apple target needs selected static products from a locked
-package graph rather than native first-party package lowering.
+The legacy
+[`swift_package_dependencies`](/reference/prelude/swift_package_dependencies)
+kind supports only read-only inspection of bound snapshots, not Apple linker
+products. Move package product relationships into `Package.swift` when
+migrating to this workspace kind.
 
 ## Sources
 

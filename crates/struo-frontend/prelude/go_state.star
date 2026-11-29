@@ -7,33 +7,39 @@ def _go_state_digits(value):
 def _go_state_number_key(value):
     return (len(value), value)
 
-def _go_state_semver_key(version, where):
+def _go_state_parse_semver(version):
     if not version.startswith("v"):
-        _go_state_error(where, "invalid module version " + repr(version))
+        return (None, "invalid module version " + repr(version))
     build = version[1:].split("+")
     if len(build) > 2 or (len(build) == 2 and not build[1]):
-        _go_state_error(where, "invalid module version " + repr(version))
+        return (None, "invalid module version " + repr(version))
     pieces = build[0].split("-", 1)
     numbers = pieces[0].split(".")
     if len(numbers) > 3 or not all([_go_state_digits(n) and (n == "0" or not n.startswith("0")) for n in numbers]):
-        _go_state_error(where, "invalid module version " + repr(version))
+        return (None, "invalid module version " + repr(version))
     if (len(pieces) == 2 or len(build) == 2) and len(numbers) != 3:
-        _go_state_error(where, "version suffix needs major.minor.patch")
+        return (None, "version suffix needs major.minor.patch")
     if len(build) == 2:
         for identifier in build[1].split("."):
             if not identifier or not all([c in "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-" for c in identifier.elems()]):
-                _go_state_error(where, "invalid version build metadata")
+                return (None, "invalid version build metadata")
     prerelease = []
     if len(pieces) == 2:
         for identifier in pieces[1].split("."):
             if not identifier or not all([c in "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-" for c in identifier.elems()]):
-                _go_state_error(where, "invalid version prerelease")
+                return (None, "invalid version prerelease")
             numeric = _go_state_digits(identifier)
             if numeric and len(identifier) > 1 and identifier.startswith("0"):
-                _go_state_error(where, "invalid numeric prerelease")
+                return (None, "invalid numeric prerelease")
             prerelease.append((0, len(identifier), identifier) if numeric else (1, 0, identifier))
     numbers = numbers + ["0"] * (3 - len(numbers))
-    return (_go_state_number_key(numbers[0]), _go_state_number_key(numbers[1]), _go_state_number_key(numbers[2]), 0 if len(pieces) == 2 else 1, prerelease)
+    return ((_go_state_number_key(numbers[0]), _go_state_number_key(numbers[1]), _go_state_number_key(numbers[2]), 0 if len(pieces) == 2 else 1, prerelease), None)
+
+def _go_state_semver_key(version, where):
+    key, error = _go_state_parse_semver(version)
+    if error:
+        _go_state_error(where, error)
+    return key
 
 def _go_state_go_version(value):
     end = len(value)
@@ -99,12 +105,15 @@ def _go_state_path_major(path, where):
                 _go_state_error(where, "invalid module major suffix: " + path)
     return suffix
 
-def _go_state_check_path_major(path, version, where):
+def _go_state_matches_path_major(path, version, where):
     suffix = _go_state_path_major(path, where)
     if path.startswith("gopkg.in/") and suffix == "1" and version.startswith("v0.0.0-"):
-        return
+        return True
     major = version[1:].split(".")[0]
-    if (suffix and major != suffix) or (not suffix and major not in ["0", "1"] and not version.endswith("+incompatible")):
+    return (not suffix or major == suffix) and (bool(suffix) or major in ["0", "1"] or version.endswith("+incompatible"))
+
+def _go_state_check_path_major(path, version, where):
+    if not _go_state_matches_path_major(path, version, where):
         _go_state_error(where, "module path major does not match version: " + path + " " + version)
 
 def _go_state_lax_go_version(raw):
@@ -287,6 +296,8 @@ def _go_state_directive(state, directive, tokens, comment, offset, where):
             record["indirect"] = (len(words) == 1 and words[0] == "indirect") or (len(words) > 1 and words[0] == "indirect;")
             state["requires"].append(record)
             state["_require_spans"].append([args[0], args[1], offset + tokens[1][1], offset + tokens[1][2]])
+            end = state["text"].find("\n", offset)
+            state["_require_lines"].append([record, offset, end + 1 if end >= 0 else len(state["text"]), comment, bool(state["text"][offset:offset + tokens[0][1]].strip())])
         else:
             state["excludes"].append(record)
     elif directive == "replace":
@@ -307,7 +318,7 @@ def _go_state_directive(state, directive, tokens, comment, offset, where):
         state["replacements"].append({"path": args[0], "version": old_version, "replacement_path": new_path, "replacement_version": new_version})
 
 def _go_state_parse(text, path, mode = "preserve"):
-    state = {"module": "", "go": "1.16", "toolchain": "", "requires": [], "excludes": [], "replacements": [], "uses": [], "text": text, "_path": path, "_mode": mode, "_seen": {}, "_require_spans": []}
+    state = {"module": "", "go": "1.16", "toolchain": "", "requires": [], "excludes": [], "replacements": [], "uses": [], "text": text, "_path": path, "_mode": mode, "_seen": {}, "_require_spans": [], "_require_lines": []}
     supported = ["module", "go", "toolchain", "require", "exclude", "replace", "use"]
     block = ""
     offset = 0
@@ -392,6 +403,39 @@ def _go_state_require_versions(state, versions, indirect = False):
             if result and not result.endswith("\n"):
                 result += newline
             result += "require " + _go_state_quote(path) + " " + versions[path] + (" // indirect" if indirect else "") + newline
+    return result
+
+def _go_state_set_requirements(state, versions, direct):
+    text = state["text"]
+    newline = "\r\n" if "\r\n" in text else "\n"
+    out = []
+    cursor = 0
+    seen = {}
+    for entry, start, end, comment, standalone in state["_require_lines"]:
+        out.append(text[cursor:start])
+        cursor = end
+        path = entry["path"]
+        if path not in versions or path in seen:
+            continue
+        seen[path] = True
+        if versions[path] == entry["version"] and entry["indirect"] == (path not in direct):
+            out.append(text[start:end])
+            continue
+        comment = comment.strip()
+        if comment == "indirect":
+            comment = ""
+        elif comment.startswith("indirect;"):
+            comment = comment[len("indirect;"):].strip()
+        if path not in direct:
+            comment = "indirect" + ("; " + comment if comment else "")
+        out.append(("require " if standalone else "\t") + _go_state_quote(path) + " " + versions[path] + (" // " + comment if comment else "") + newline)
+    out.append(text[cursor:])
+    result = "".join(out)
+    missing = {path: version for path, version in versions.items() if path not in seen}
+    for path in sorted(missing):
+        if result and not result.endswith("\n"):
+            result += newline
+        result += "require " + _go_state_quote(path) + " " + missing[path] + (" // indirect" if path not in direct else "") + newline
     return result
 
 def _go_state_sum_record(line, where):

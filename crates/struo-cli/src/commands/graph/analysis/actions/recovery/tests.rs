@@ -22,11 +22,13 @@ async fn missing_observation_content_never_reobserves_or_replaces_retained_ident
     std::fs::write(&source, "changed-origin").unwrap();
     let action = struo_core::Action::FetchResponse {
         url: format!("file://{}", source.display()),
+        git_revision: None,
+        git_object_prefix: false,
         destination: struo_core::WorkspacePath::try_from("response").unwrap(),
         trust_identity: "fixture".into(),
         refresh_identity: "epoch-1".into(),
         max_bytes: 1024,
-        request_headers: Default::default(),
+        request_headers: std::collections::BTreeMap::default(),
         response_headers: Vec::new(),
         allow_not_found: false,
         cache_only: false,

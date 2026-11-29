@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 use serde_json::{json, Value as Json};
 use starlark::environment::Module;
@@ -21,6 +22,7 @@ fn run(source: &str) -> Result<Json, String> {
     })
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn call(source: &str, modules: BTreeMap<String, String>) -> String {
     format!(
         "result = evaluate_starlark({}, bindings = {{}}, exports = [\"value\"], modules = {})",
@@ -29,6 +31,7 @@ fn call(source: &str, modules: BTreeMap<String, String>) -> String {
     )
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn aliased_call(source: &str, modules: BTreeMap<String, String>, aliases: Json) -> String {
     call(source, modules).replace(
         "bindings =",
@@ -194,7 +197,7 @@ fn aliases_obey_mapping_size_and_canonical_load_depth_bounds() {
     let error = run(&aliased_call(
         "value = 0",
         modules,
-        json!({"a": {"x".repeat(200000): "a"}}),
+        json!({"a": {"x".repeat(200_000): "a"}}),
     ))
     .unwrap_err();
     assert!(error.contains("JSON size exceeds"), "{error}");
@@ -612,6 +615,7 @@ fn captured_error_text_is_utf8_bounded_and_shares_the_output_budget() {
     assert!(error.contains("JSON size exceeds limit"), "{error}");
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn recording_call(
     source: &str,
     modules: BTreeMap<String, String>,
@@ -659,10 +663,7 @@ fn recording_is_opt_in_and_isolated_between_invocations_even_after_failure() {
         "",
     );
     let second = recording_call("value = recorded_intents()", BTreeMap::new(), "");
-    let source = format!(
-        "{}\nfirst = result\n{}\nresult = [first, result]",
-        first, second
-    );
+    let source = format!("{first}\nfirst = result\n{second}\nresult = [first, result]");
     assert_eq!(
         run(&source).unwrap(),
         json!([
@@ -748,7 +749,7 @@ fn common_module_preamble_has_no_host_capabilities_and_counts_per_module() {
         ("a".to_owned(), "value = 1".to_owned()),
         ("b".to_owned(), "value = 2".to_owned()),
     ]);
-    let outer = recording_call("value = 1", modules, &"#".repeat(600000));
+    let outer = recording_call("value = 1", modules, &"#".repeat(600_000));
     let error = run(&outer).unwrap_err();
     assert!(error.contains("source bytes exceed"), "{error}");
 }
@@ -783,10 +784,10 @@ fn capture_errors_propagates_scope_validation_instead_of_returning_partial_expor
 fn capture_errors_propagates_actual_call_stack_exhaustion() {
     let mut source = String::new();
     for index in 0..96 {
-        source.push_str(&format!(
+        write!(source,
             "def step_{index}(remaining):\n    if remaining == 0:\n        return {index}\n    return step_{}(remaining - 1) + 1\n",
             index + 1,
-        ));
+        ).unwrap();
     }
     source.push_str("def step_96(remaining):\n    return remaining\nvalue = step_0(96)");
     Module::with_temp_heap(|module| {

@@ -8,6 +8,7 @@ async fn ordinary_same_parent_multifile_creation_preserves_the_complete_set() {
     std::fs::write(outputs.path().join("one"), b"new").unwrap();
     std::fs::write(outputs.path().join("two"), b"checksum").unwrap();
     let transaction = SourceTransaction {
+        guards: vec![],
         directories: vec![],
         reads: vec![],
         updates: vec![
@@ -63,6 +64,7 @@ async fn absent_destinations_in_distinct_physical_parents_are_supported() {
     std::fs::create_dir(workspace.path().join("right")).unwrap();
     std::fs::write(outputs.path().join("new"), b"new").unwrap();
     let transaction = SourceTransaction {
+        guards: vec![],
         directories: vec![],
         reads: vec![],
         updates: vec![
@@ -107,6 +109,7 @@ async fn filesystem_equivalent_existing_destinations_are_rejected_on_macos() {
             std::fs::write(outputs.path().join("new"), b"new").unwrap();
             let after = replacement.then_some(("new", &b"new"[..]));
             let transaction = SourceTransaction {
+                guards: vec![],
                 directories: vec![],
                 reads: vec![],
                 updates: vec![

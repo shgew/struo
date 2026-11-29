@@ -5,7 +5,7 @@ fn candidate(value: i32) -> ActionResult {
         exit_code: value,
         stdout: Some(Digest::of_bytes(b"unavailable content")),
         stderr: None,
-        outputs: Default::default(),
+        outputs: std::collections::BTreeMap::default(),
     }
 }
 

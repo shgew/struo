@@ -136,7 +136,7 @@ where
                 positions.len().saturating_add(named.len()) <= MAX_ARGUMENTS,
                 "invocation_proxy argument count exceeds 256"
             );
-            for (key, _) in named.iter() {
+            for (key, _) in &named {
                 ensure!(
                     key.as_str().len() <= MAX_NAME_BYTES,
                     "invocation_proxy keyword name exceeds 1024 bytes"

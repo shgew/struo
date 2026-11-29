@@ -224,7 +224,7 @@ def javascript_resolve_registry_round(ctx):
     lock_target = _js_resolution_member_key(args["member"])
     for target in emitted["targets"]:
         if target["kind"] == "javascript_node_modules":
-            target["dependencies"] = {"resolution": ["./" + lock_target]}
+            target.setdefault("dependencies", {})["resolution"] = ["./" + lock_target]
     emitted["targets"].append({"name": lock_target, "kind": "javascript_lockfile", "deps": ctx["after"], "attrs": {"content": result["lockfile"], "filename": _basename(args["lockfile"])}})
     return {"targets": emitted["targets"]}
 

@@ -14,6 +14,7 @@ fn evaluate(expression: &str) -> Value {
         "common.star",
         "javascript_semver.star",
         "javascript_dependencies.star",
+        "javascript_lifecycle.star",
         "javascript_resolution.star",
         "javascript_yarn_resolution.star",
         "javascript_npm_resolution.star",
@@ -378,7 +379,7 @@ fn bun_selection_matches_native_tags_deprecation_and_engine_independence() {
         {"spec":"latest","metadata":deprecated}, {"spec":"*","metadata":prerelease},
         {"spec":"^1","metadata":prerelease}, {"spec":"3.0.0-beta.1","metadata":prerelease}
     ]);
-    let script = r#"
+    let script = r"
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path'), {spawn} = require('child_process');
 const cases = JSON.parse(process.argv[1]); let metadata;
 const server = http.createServer((req,res) => {res.setHeader('Content-Type','application/json'); res.end(JSON.stringify(metadata))});
@@ -402,7 +403,7 @@ server.listen(0,'127.0.0.1',async () => {
     process.stdout.write(JSON.stringify(results));
   } catch(error) {console.error(error); process.exitCode=1;} finally {server.close();}
 });
-"#;
+";
     let native = std::process::Command::new("node")
         .args(["-e", script])
         .arg(cases.to_string())
@@ -1105,7 +1106,7 @@ fn yarn_selection_and_normalization_match_native_yarn() {
             cases.push(json!({"manifest":manifest,"metadata":metadata}));
         }
     }
-    let script = r#"
+    let script = r"
 const fs = require('node:fs'), path = require('node:path'), Module = require('node:module'), assert = require('node:assert/strict');
 const filename = require.resolve('yarn/lib/cli.js');
 assert.equal(require('yarn/package.json').version, '1.22.22');
@@ -1136,7 +1137,7 @@ config.resolveConstraints = (versions, range) => constraints.reduce(versions, ra
   }
   console.log(JSON.stringify(results));
 })().catch(error => { console.error(error); process.exitCode = 1; });
-"#;
+";
     let output = std::process::Command::new("node")
         .args(["-e", script, &serde_json::to_string(&cases).unwrap()])
         .output()

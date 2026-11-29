@@ -4,6 +4,7 @@
 mod javascript_managers;
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
@@ -395,7 +396,7 @@ fn alias_archive_variants(manager: &str) {
                         stream.write_all(body).unwrap();
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(std::time::Duration::from_millis(5))
+                        std::thread::sleep(std::time::Duration::from_millis(5));
                     }
                     Err(error) => panic!("{error}"),
                 }
@@ -437,7 +438,7 @@ fn alias_archive_variants(manager: &str) {
             } else {
                 &sha512
             };
-            lock.push_str(&format!("\n\"right@npm:real@1.0.0\":\n  version \"1.0.0\"\n  resolved \"{origin}/{url}\"\n  integrity \"{integrity}\"\n"));
+            writeln!(lock, "\n\"right@npm:real@1.0.0\":\n  version \"1.0.0\"\n  resolved \"{origin}/{url}\"\n  integrity \"{integrity}\"").unwrap();
         }
         if manager == "bun" {
             let mut packages = json!({"a":["a@workspace:packages/a"],"b":["b@workspace:packages/b"],"a/left":["real@1.0.0",format!("{origin}/old.tgz"),{},sha512]});
@@ -632,7 +633,7 @@ fn resolution_graph(native: bool, manager: &str, http_cache: bool) {
                     stream.write_all(body).unwrap();
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(std::time::Duration::from_millis(5))
+                    std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 Err(error) => panic!("{error}"),
             }
@@ -702,7 +703,12 @@ fn resolution_graph(native: bool, manager: &str, http_cache: bool) {
             .append(true)
             .open(root.path().join("struo.toml"))
             .unwrap();
-        writeln!(manifest, "berry_yarn = {yarn:?}").unwrap();
+        writeln!(
+            manifest,
+            "berry_yarn = {}",
+            serde_json::to_string(&yarn).unwrap()
+        )
+        .unwrap();
         std::fs::write(root.path().join(".yarnrc.yml"), format!("nodeLinker: node-modules\nenableGlobalCache: false\ncompressionLevel: 0\nnpmRegistryServer: '{registry}/'\nunsafeHttpWhitelist: ['127.0.0.1']\n")).unwrap();
         source_files.push(".yarnrc.yml");
     }

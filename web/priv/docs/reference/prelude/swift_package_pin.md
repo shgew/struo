@@ -38,7 +38,10 @@ The target emits `swift_package_pin`. Its provider repeats the lock identity and
 | --- | --- |
 | `build` | none |
 
-The target has no build action. Compilation is owned by the corresponding `swift_package_dependencies` target.
+Pins support read-only snapshot inspection and have no compile action. The
+legacy `swift_package_dependencies` target also rejects builds. Use
+[`swift_package_workspace`](/reference/prelude/swift_package_workspace) for new
+package builds.
 
 ## Upstream contract
 

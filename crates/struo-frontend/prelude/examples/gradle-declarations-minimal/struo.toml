@@ -1,0 +1,7 @@
+[[target]]
+name = "declarations"
+kind = "gradle_declarations"
+srcs = ["build.gradle", "settings.gradle"]
+
+[target.attrs]
+configurations = ["compileClasspath"]

@@ -43,28 +43,21 @@ pub fn native_invocation(directory: &Path) -> Result<Option<NativeInvocation>> {
             schema
         })
         .collect::<Vec<_>>();
-    let direct =
+    let mut direct =
         synthesized_workspace_seeds_recorded(&directory, &shallow, &boundary, &mut loading)?
             .into_iter()
-            .filter(|(_, target)| target.package.is_empty())
-            .collect::<Vec<_>>();
-    if direct.len() != 1 {
+            .filter(|(_, target)| target.package.is_empty());
+    let Some((matched, _)) = direct.next() else {
+        return Ok(None);
+    };
+    if direct.next().is_some() {
         return Ok(None);
     }
-    let matched = &direct[0].0;
     let schema = schemas
         .iter()
         .find(|schema| schema.name == matched.native_project)
         .unwrap();
-    let mut workspace = directory.clone();
-    'ancestors: for ancestor in directory.ancestors() {
-        for marker in &schema.workspace_markers {
-            if loading.path_exists(&ancestor.join(marker))? {
-                workspace = ancestor.to_path_buf();
-                break 'ancestors;
-            }
-        }
-    }
+    let workspace = invocation_workspace(&directory, &schema.workspace_markers, &mut loading)?;
     for ancestor in directory
         .ancestors()
         .take_while(|ancestor| ancestor.starts_with(&workspace))
@@ -123,6 +116,21 @@ pub fn native_invocation(directory: &Path) -> Result<Option<NativeInvocation>> {
         loading,
         deferred_targets,
     }))
+}
+
+fn invocation_workspace(
+    directory: &Path,
+    markers: &[String],
+    loading: &mut crate::LoadingInputs,
+) -> Result<PathBuf> {
+    for ancestor in directory.ancestors() {
+        for marker in markers {
+            if loading.path_exists(&ancestor.join(marker))? {
+                return Ok(ancestor.to_path_buf());
+            }
+        }
+    }
+    Ok(directory.to_path_buf())
 }
 
 /// Seeds of the outermost enclosing project of `schema`'s family and of its

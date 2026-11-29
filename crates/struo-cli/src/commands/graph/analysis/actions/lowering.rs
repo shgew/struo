@@ -446,6 +446,8 @@ pub(super) fn operation_to_action(
         },
         DeclaredActionOperation::FetchResponse {
             url,
+            git_revision,
+            git_object_prefix,
             destination,
             trust_identity,
             refresh_identity,
@@ -458,6 +460,8 @@ pub(super) fn operation_to_action(
             cache_only,
         } => Action::FetchResponse {
             url,
+            git_revision,
+            git_object_prefix,
             destination: workspace_path(&destination, "fetch_response destination")?,
             trust_identity,
             refresh_identity,

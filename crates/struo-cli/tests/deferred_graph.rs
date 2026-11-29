@@ -140,6 +140,7 @@ impl Workspace {
     }
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn succeeds(output: std::process::Output) {
     assert!(
         output.status.success(),
@@ -332,6 +333,29 @@ fn build_demand_commitments_survive_continuations_and_memo_reuse() {
 }
 
 #[test]
+fn selected_promises_share_build_demand_across_independent_continuations() {
+    let module = BUILD_DEMAND
+        .replace("\"roots\": [\"./selected\"]", "\"roots\": [\"./selected\", \"./second\"]")
+        .replace("\"deferred\": [\n", r#""deferred": [
+            defer_graph(key = "second-def", after = ["./meta-a"], implementation = "define_second", promises = {"second": "product"}, build_deps = {"second": ["./a"]}),
+"#)
+        .replace(r#"touch \"$1-compiled\""#, r#"touch \"$1-compiled\"; printf '%s\\n' \"$1\" >> compiled-log"#)
+        + r#"
+def define_second(ctx):
+    if ctx["args"] != True:
+        return {"deferred": [defer_graph(key = "second-finish", after = [], implementation = "define_second", promises = {"second": "product"}, args = True, build_deps = {"second": ["./a"]})]}
+    return {"targets": [{"name": "second", "kind": "product", "deps": ["./a"], "attrs": {"value": "second"}}]}
+"#;
+    let workspace = Workspace::new(&module);
+    succeeds(workspace.invoke(&["--cpu-limit", "4", "build", "app"]));
+    assert_eq!(workspace.text(".struo/out/selected/result"), "selected:a,b");
+    assert_eq!(workspace.text(".struo/out/second/result"), "second:a");
+    let log = workspace.text("compiled-log");
+    assert_eq!(log.lines().filter(|line| *line == "a").count(), 1);
+    assert!(!workspace.root.path().join("unused-compiled").exists());
+}
+
+#[test]
 fn definition_only_discovery_does_not_execute_committed_build_dependencies() {
     let module = r#"
 def _seed(ctx):
@@ -419,55 +443,69 @@ project = target_kind(attrs = [attr("cache_only", "bool", required = True)], cap
 
 #[test]
 fn git_reference_metadata_replays_after_the_origin_and_outputs_are_removed() {
-    let origin = tempfile::tempdir().unwrap();
-    for args in [
-        vec!["init", "--quiet"],
-        vec![
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.test",
-            "commit",
-            "--allow-empty",
-            "--quiet",
-            "-m",
-            "fixture",
-        ],
-        vec!["tag", "v1.2.3"],
-    ] {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(origin.path())
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    let module = format!(
-        r#"
+    for revision in ["", "git_revision = 'v1.2.3^{commit}',"] {
+        let origin = tempfile::tempdir().unwrap();
+        for args in [
+            vec!["init", "--quiet"],
+            vec![
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "--allow-empty",
+                "--quiet",
+                "-m",
+                "fixture",
+            ],
+            vec!["tag", "v1.2.3"],
+        ] {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(origin.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let module = format!(
+            r#"
 def build(ctx):
     fetch_response(url = "git+file://{origin}", destination = declare_output("refs"),
         trust_identity = "local", refresh_identity = "first", max_bytes = 8192,
+        {revision}
         cache_only = ctx["attr"].get("offline", False))
     return {{}}
 project = target_kind(attrs = [attr("offline", "bool", default = "false")], capabilities = [capability("build", ["default"])], impl = build)
 "#,
-        origin = origin.path().display()
-    );
-    let workspace = Workspace::new(&module);
-    succeeds(workspace.invoke(&["build", "app"]));
-    let body = workspace.text(".struo/out/app/refs/body");
-    assert!(body.contains("\trefs/tags/v1.2.3\n"), "{body}");
-    origin.close().unwrap();
-    std::fs::remove_dir_all(workspace.root.path().join(".struo")).unwrap();
-    let manifest = workspace.text("struo.toml") + "[target.attrs]\noffline = true\n";
-    std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
-    succeeds(workspace.invoke(&["build", "app"]));
-    assert_eq!(workspace.text(".struo/out/app/refs/body"), body);
+            origin = origin.path().display()
+        );
+        let workspace = Workspace::new(&module);
+        succeeds(workspace.invoke(&["build", "app"]));
+        let body = workspace.text(".struo/out/app/refs/body");
+        if revision.is_empty() {
+            assert!(body.contains("\trefs/tags/v1.2.3\n"), "{body}");
+        } else {
+            let expected = Command::new("git")
+                .arg("-C")
+                .arg(origin.path())
+                .args(["rev-parse", "v1.2.3^{commit}"])
+                .output()
+                .unwrap();
+            assert!(expected.status.success());
+            assert_eq!(body.as_bytes(), expected.stdout);
+        }
+        origin.close().unwrap();
+        std::fs::remove_dir_all(workspace.root.path().join(".struo")).unwrap();
+        let manifest = workspace.text("struo.toml") + "[target.attrs]\noffline = true\n";
+        std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
+        succeeds(workspace.invoke(&["build", "app"]));
+        assert_eq!(workspace.text(".struo/out/app/refs/body"), body);
+    }
 }
 
 #[test]
@@ -770,6 +808,7 @@ fn explicit_tests_preserve_initial_resolution_evidence_for_read_only_replay() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn extraction_producers_replay_without_restoring_generated_state() {
     for mode in ["direct", "same-target", "cross-target", "uncached"] {
         let generated = mode != "direct";
@@ -991,6 +1030,66 @@ fn expansion_replay_revalidates_observed_files_and_new_directory_entries() {
 }
 
 #[test]
+fn deferred_reads_allow_only_contained_dangling_links_when_unselected() {
+    for (link, selected, success) in [
+        ("record.json/missing", false, true),
+        ("record.json/missing", true, false),
+        ("missing", false, true),
+        ("nested/missing", false, true),
+        ("absolute-missing", false, true),
+        ("absolute-record", true, true),
+        ("hop/record.json", true, true),
+        ("record.json", true, true),
+        ("missing", true, false),
+        (".", true, false),
+        ("../outside", false, false),
+        ("nested/../../outside", false, false),
+        ("hop/missing", false, false),
+        ("cycle", false, false),
+    ] {
+        let hop = match link {
+            "hop/missing" => "../outside",
+            "hop/record.json" => ".",
+            _ => "record.json",
+        };
+        let link_target = match link {
+            "absolute-missing" => r#"\"$PWD/$2-alias/missing\""#,
+            "absolute-record" => r#"\"$PWD/$2-alias/record.json\""#,
+            _ => link,
+        };
+        let mut module = CONVERGENCE
+            .replace("declare_output(\"record.json\")", "declare_output(\"metadata\")")
+            .replace(
+                "copy_path(ctx[\"attr\"][\"source\"], out)",
+                &format!(r#"run_action(argv = ["/bin/sh", "-c", "mkdir -p \"$2\"; cp \"$1\" \"$2/record.json\"; ln -s \"$PWD/$2\" \"$2-alias\"; ln -s {hop} \"$2/hop\"; ln -s {link_target} \"$2/cycle\"", "sh", ctx["attr"]["source"], out], inputs = [ctx["attr"]["source"]], outputs = [out])"#),
+            )
+            .replace("tree[\"entries\"] != [\"record.json\"]", "tree[\"entries\"] != [\"cycle\", \"hop\", \"record.json\"]");
+        if selected {
+            module = module
+                .replace(": [\"record.json\"]", ": [\"cycle\"]")
+                .replace(
+                    "tree[\"files\"][\"record.json\"]",
+                    "tree[\"files\"][\"cycle\"]",
+                );
+        }
+        let workspace = Workspace::new(&module);
+        let output = workspace.invoke(&["build", "app"]);
+        assert_eq!(
+            output.status.success(),
+            success,
+            "link={link}, selected={selected}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if success {
+            assert_eq!(
+                workspace.text(".struo/out/app/result.txt"),
+                "alpha,beta,gamma"
+            );
+        }
+    }
+}
+
+#[test]
 fn deferred_reads_reject_symlink_output_roots() {
     let workspace = Workspace::new(&CONVERGENCE.replace(
         "copy_path(ctx[\"attr\"][\"source\"], out)",
@@ -1036,8 +1135,8 @@ fn a_promised_capability_reuses_the_exact_discovery_outcomes() {
 
 #[test]
 fn an_unrelated_invalid_target_does_not_block_deferred_builds() {
-    let workspace = Workspace::new(CONVERGENCE);
     use std::io::Write;
+    let workspace = Workspace::new(CONVERGENCE);
     std::fs::OpenOptions::new().append(true).open(workspace.root.path().join("struo.toml")).unwrap()
         .write_all(b"\n[[target]]\nname = \"broken\"\nkind = \"product\"\ndeps = [\"Missing\"]\n[target.attrs]\nvalue = \"unused\"\n").unwrap();
     succeeds(workspace.invoke(&["build", "app"]));
@@ -1558,15 +1657,16 @@ project = target_kind(attrs = [attr("_default_test_roots", "list<string>", confi
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let pid = nix::unistd::Pid::from_raw(child.id().unwrap() as i32);
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id().unwrap()).unwrap());
     let mut wait = Box::pin(child.wait_with_output());
-    let output = match tokio::time::timeout(std::time::Duration::from_secs(30), &mut wait).await {
-        Ok(output) => output.unwrap(),
-        Err(_) => {
-            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGINT);
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), &mut wait).await;
-            panic!("scheduled child waited forever behind retained discovery state");
-        }
+    let output = if let Ok(output) =
+        tokio::time::timeout(std::time::Duration::from_secs(30), &mut wait).await
+    {
+        output.unwrap()
+    } else {
+        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGINT);
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), &mut wait).await;
+        panic!("scheduled child waited forever behind retained discovery state");
     };
     assert!(!output.status.success());
     let report = format!(

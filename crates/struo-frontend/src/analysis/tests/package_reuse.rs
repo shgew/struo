@@ -298,6 +298,8 @@ fn cached_discovery_revalidates_warm_inputs_with_a_shared_host_cache() {
 
 #[test]
 fn path_executable_lookup_ignores_overrides_and_preserves_relative_candidates() {
+    use std::os::unix::ffi::OsStringExt;
+
     const CHILD: &str = "STRUO_TEST_PATH_LOOKUP";
     if let Some(root) = std::env::var_os(CHILD) {
         let root = PathBuf::from(root);
@@ -380,7 +382,6 @@ fn path_executable_lookup_ignores_overrides_and_preserves_relative_candidates() 
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    use std::os::unix::ffi::OsStringExt;
     let invalid = root.join(std::ffi::OsString::from_vec(vec![0xff]));
     std::fs::create_dir(&invalid).unwrap();
     executable(&invalid.join("probe"), "#!/bin/sh\nexit 0\n");

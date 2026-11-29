@@ -14,18 +14,26 @@ pub(super) fn validate_source(src: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) fn decode(src: &str) -> anyhow::Result<(Value, Vec<Value>)> {
+pub(super) fn decode(
+    src: &str,
+    report_duplicates: bool,
+    report_order: bool,
+) -> anyhow::Result<(Value, Vec<Value>, Map<String, Value>)> {
     validate_source(src)?;
     let mut duplicates = Vec::new();
+    let mut object_keys = Map::new();
     let mut budget = MetadataBudget {
-        remaining: 16 * 1024 * 1024,
+        remaining: 16 * 1024 * 1024 - if report_order { 2 } else { 0 },
         exhausted: false,
+        ordered_records: 0,
     };
     let mut path = Vec::new();
     let mut deserializer = serde_json::Deserializer::from_str(src);
     let value = Decoder {
         path: &mut path,
         duplicates: &mut duplicates,
+        report_duplicates,
+        object_keys: report_order.then_some(&mut object_keys),
         budget: &mut budget,
     }
     .deserialize(&mut deserializer);
@@ -37,26 +45,47 @@ pub(super) fn decode(src: &str) -> anyhow::Result<(Value, Vec<Value>)> {
         }
     })?;
     deserializer.end()?;
-    Ok((value, duplicates))
+    Ok((value, duplicates, object_keys))
 }
 
 struct Decoder<'a> {
     path: &'a mut Vec<Value>,
     duplicates: &'a mut Vec<Value>,
+    report_duplicates: bool,
+    object_keys: Option<&'a mut Map<String, Value>>,
     budget: &'a mut MetadataBudget,
 }
 
 struct MetadataBudget {
     remaining: usize,
     exhausted: bool,
+    ordered_records: usize,
+}
+
+impl MetadataBudget {
+    fn charge(&mut self, bytes: usize) -> std::io::Result<()> {
+        self.remaining = self.remaining.checked_sub(bytes).ok_or_else(|| {
+            self.exhausted = true;
+            std::io::Error::other("JSON inspection metadata exceeds 16 MiB")
+        })?;
+        Ok(())
+    }
+
+    fn order_record(&mut self) -> std::io::Result<()> {
+        if self.ordered_records == 32768 {
+            self.exhausted = true;
+            return Err(std::io::Error::other(
+                "JSON object order exceeds 32768 object/member records",
+            ));
+        }
+        self.ordered_records += 1;
+        Ok(())
+    }
 }
 
 impl std::io::Write for MetadataBudget {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.remaining = self.remaining.checked_sub(bytes.len()).ok_or_else(|| {
-            self.exhausted = true;
-            std::io::Error::other("JSON duplicate metadata exceeds 16 MiB")
-        })?;
+        self.charge(bytes.len())?;
         Ok(bytes.len())
     }
 
@@ -118,13 +147,15 @@ impl<'de> Visitor<'de> for Decoder<'_> {
         Ok(Value::String(value))
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Value, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut sequence: A) -> Result<Value, A::Error> {
         let mut values = Vec::new();
         loop {
             self.path.push(values.len().into());
             let next = sequence.next_element_seed(Decoder {
                 path: self.path,
                 duplicates: self.duplicates,
+                report_duplicates: self.report_duplicates,
+                object_keys: self.object_keys.as_deref_mut(),
                 budget: self.budget,
             });
             self.path.pop();
@@ -136,19 +167,51 @@ impl<'de> Visitor<'de> for Decoder<'_> {
         Ok(Value::Array(values))
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut object: A) -> Result<Value, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(mut self, mut object: A) -> Result<Value, A::Error> {
         let mut values = Map::new();
+        let mut keys = Vec::new();
+        if self.object_keys.is_some() {
+            self.budget
+                .order_record()
+                .map_err(serde::de::Error::custom)?;
+            serde_json::to_writer(&mut *self.budget, &self.path)
+                .map_err(serde::de::Error::custom)?;
+            let escapes = self
+                .path
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|key| {
+                    key.bytes()
+                        .filter(|byte| matches!(*byte, b'~' | b'/'))
+                        .count()
+                })
+                .sum::<usize>();
+            // The encoded component array bounds a pointer before RFC 6901 expansion.
+            self.budget
+                .charge(escapes.saturating_add(5))
+                .map_err(serde::de::Error::custom)?;
+        }
         while let Some(key) = object.next_key::<String>()? {
+            if self.object_keys.is_some() {
+                self.budget
+                    .order_record()
+                    .map_err(serde::de::Error::custom)?;
+                self.budget.charge(1).map_err(serde::de::Error::custom)?;
+                serde_json::to_writer(&mut *self.budget, &key).map_err(serde::de::Error::custom)?;
+                keys.push(key.clone());
+            }
             let duplicate = values.contains_key(&key);
             self.path.push(key.clone().into());
             let value = object.next_value_seed(Decoder {
                 path: self.path,
                 duplicates: self.duplicates,
+                report_duplicates: self.report_duplicates,
+                object_keys: self.object_keys.as_deref_mut(),
                 budget: self.budget,
             });
             self.path.pop();
             let value = value?;
-            if duplicate {
+            if duplicate && self.report_duplicates {
                 if self.duplicates.len() >= 32768 {
                     self.budget.exhausted = true;
                     return Err(serde::de::Error::custom(
@@ -167,6 +230,19 @@ impl<'de> Visitor<'de> for Decoder<'_> {
                     .push(serde_json::to_value(record).map_err(serde::de::Error::custom)?);
             }
             values.insert(key, value);
+        }
+        if let Some(object_keys) = self.object_keys {
+            let mut pointer = String::new();
+            for component in self.path.iter() {
+                pointer.push('/');
+                match component {
+                    Value::String(key) => {
+                        pointer.push_str(&key.replace('~', "~0").replace('/', "~1"));
+                    }
+                    index => pointer.push_str(&index.to_string()),
+                }
+            }
+            object_keys.insert(pointer, keys.into());
         }
         Ok(Value::Object(values))
     }

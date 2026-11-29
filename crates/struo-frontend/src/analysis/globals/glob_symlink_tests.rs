@@ -209,7 +209,7 @@ fn strict_success_records_ancestors_even_when_the_glob_is_memoized() {
     for _ in 0..2 {
         let store = AnalysisStore::with_host_cache(
             workspace.path().to_path_buf(),
-            "".into(),
+            String::new(),
             "out".into(),
             cache.clone(),
         );
@@ -241,7 +241,7 @@ fn selected_link_and_ancestor_paths_are_reported_as_host_observations() {
     let cache = HostCache::default();
     let store = AnalysisStore::with_host_cache(
         workspace.path().to_path_buf(),
-        "".into(),
+        String::new(),
         "out".into(),
         cache.clone(),
     );
@@ -262,7 +262,7 @@ fn ancestor_replacement_invalidates_replay_even_if_only_the_ancestor_changed() {
     std::fs::create_dir(workspace.path().join("src")).unwrap();
     std::fs::write(workspace.path().join("src/file.ex"), "source").unwrap();
     let (store, ()) = with_active_store(
-        AnalysisStore::new(workspace.path().to_path_buf(), "".into(), "out".into()),
+        AnalysisStore::new(workspace.path().to_path_buf(), String::new(), "out".into()),
         || {
             super::super::observation::observed_paths(
                 "glob_reject_symlinks",
@@ -291,7 +291,7 @@ fn replay_rejects_a_new_dangling_match_instead_of_comparing_filtered_answers() {
     use crate::analysis::store::{with_active_store, AnalysisStore, CommandPolicy, HostCache};
     let workspace = TempDir::new().unwrap();
     let (store, ()) = with_active_store(
-        AnalysisStore::new(workspace.path().to_path_buf(), "".into(), "out".into()),
+        AnalysisStore::new(workspace.path().to_path_buf(), String::new(), "out".into()),
         || {
             super::super::observation::observed_paths(
                 "glob_reject_symlinks",
@@ -353,7 +353,7 @@ fn starlark_glob_uses_a_distinct_strict_memo_entry() {
     let workspace = TempDir::new().unwrap();
     symlink("missing", workspace.path().join("link")).unwrap();
     let (_, result) = with_active_store(
-        AnalysisStore::new(workspace.path().to_path_buf(), "".into(), "out".into()),
+        AnalysisStore::new(workspace.path().to_path_buf(), String::new(), "out".into()),
         || eval("glob(['*'])\nglob(['*'], symlinks = 'reject')"),
     );
     assert!(result.unwrap_err().to_string().contains("symlink"));

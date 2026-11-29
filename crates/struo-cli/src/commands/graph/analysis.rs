@@ -1719,6 +1719,7 @@ mod handoff_tests {
     use super::*;
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn handoff_retains_uncached_metadata_and_restores_its_outputs_without_seed_reload() {
         let workspace = tempfile::tempdir().unwrap();
         std::fs::write(workspace.path().join("struo.toml"), "").unwrap();

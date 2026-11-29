@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write;
 
 fn decode(xml: &str) -> Result<String, String> {
     eval_prelude_source_to_repr(format!(
@@ -193,9 +194,10 @@ fn xml_codec_requires_whitespace_between_attributes() {
 #[test]
 fn xml_codec_bounds_cumulative_expanded_attribute_name_work() {
     let uri = "x".repeat(1024 * 1024);
-    let attributes = (0..100_000)
-        .map(|index| format!(" p:a{index}=''"))
-        .collect::<String>();
+    let mut attributes = String::new();
+    for index in 0..100_000 {
+        write!(attributes, " p:a{index}=''").unwrap();
+    }
     let source = format!("<r xmlns:p='{uri}'{attributes}/>");
     assert!(source.len() < 4 * 1024 * 1024);
     let error = decode(&source).unwrap_err();
@@ -204,9 +206,10 @@ fn xml_codec_bounds_cumulative_expanded_attribute_name_work() {
         "{error}"
     );
 
-    let attributes = (0..8)
-        .map(|index| format!(" p:a{index}=''"))
-        .collect::<String>();
+    let mut attributes = String::new();
+    for index in 0..8 {
+        write!(attributes, " p:a{index}=''").unwrap();
+    }
     let source = format!("<r xmlns:p='{uri}'><a{attributes}/><b{attributes}/></r>");
     let error = decode(&source).unwrap_err();
     assert!(
@@ -227,8 +230,9 @@ fn xml_codec_enforces_source_depth_node_and_content_budgets() {
     assert!(decode(&format!("<r>{}</r>", "x".repeat(2 * 1024 * 1024 + 1))).is_err());
     assert!(decode(&format!("<r a='{}'>x</r>", "x".repeat(2 * 1024 * 1024))).is_err());
     assert!(decode(&format!("<r a='{}'/>", "&#65;".repeat(400_000))).is_ok());
-    let namespaces = (0..129)
-        .map(|i| format!(" xmlns:n{i}='urn:{i}'"))
-        .collect::<String>();
+    let mut namespaces = String::new();
+    for index in 0..129 {
+        write!(namespaces, " xmlns:n{index}='urn:{index}'").unwrap();
+    }
     assert!(decode(&format!("<r{namespaces}/>")).is_err());
 }

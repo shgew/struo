@@ -22,7 +22,9 @@ use crate::analysis::store::{
     analysis_active, observe, observe_unrecordable, with_store, Observation,
     HOST_COMMAND_OUTPUT_LIMIT,
 };
-use crate::analysis::values::{unpack_string_dict, unpack_string_list, value_to_json};
+use crate::analysis::values::{
+    json_to_value, unpack_string_dict, unpack_string_list, value_to_json,
+};
 
 thread_local! {
     static LOCK_SCOPE: std::cell::RefCell<()> = const { std::cell::RefCell::new(()) };
@@ -89,22 +91,74 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         Ok(host_os_str().to_string())
     }
 
-    /// Read one host environment variable. Missing variables return
-    /// `""`. Schema parsing returns `""`.
+    /// Read one host environment variable, optionally preserving absence as None.
     #[allow(clippy::unnecessary_wraps)]
-    fn host_env(name: &str) -> anyhow::Result<String> {
+    fn host_env<'v>(
+        name: &str,
+        #[starlark(require = named, default = false)] preserve_absence: bool,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
         if !analysis_active() {
-            return Ok(String::new());
+            return Ok(if preserve_absence {
+                Value::new_none()
+            } else {
+                eval.heap().alloc("")
+            });
         }
         let value = with_store(|store| -> Result<Option<String>> {
             let store = store.ok_or_else(|| anyhow!("host_env called outside analysis"))?;
-            Ok(store.host_cache.env(name))
+            store.host_cache.env(name)
         })?;
         observe(Observation::Env {
             name: name.to_string(),
             value: value.clone(),
         });
-        Ok(value.unwrap_or_default())
+        Ok(match value {
+            Some(value) => eval.heap().alloc(value),
+            None if preserve_absence => Value::new_none(),
+            None => eval.heap().alloc(""),
+        })
+    }
+
+    fn host_env_snapshot<'v>(
+        name: &str,
+        #[starlark(require = named, default = false)] include_value: bool,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        anyhow::ensure!(
+            !name.is_empty() && !name.contains(['=', '\0']),
+            "environment snapshot requires a nonempty variable name"
+        );
+        let raw = if analysis_active() {
+            with_store(|store| {
+                store
+                    .context("host_env_snapshot called outside analysis")?
+                    .host_cache
+                    .raw_env(name)
+            })?
+        } else {
+            None
+        };
+        let state = raw
+            .as_ref()
+            .map_or(struo_core::SourceState::Absent, |value| {
+                struo_core::SourceState::of_bytes(value.as_encoded_bytes())
+            });
+        if analysis_active() {
+            observe(Observation::EnvState {
+                name: name.to_owned(),
+                state,
+            });
+        }
+        let value = if include_value {
+            raw.as_ref().and_then(|value| value.to_str())
+        } else {
+            None
+        };
+        Ok(json_to_value(
+            eval.heap(),
+            &serde_json::json!({"state": state, "value": value}),
+        ))
     }
 
     #[allow(clippy::unnecessary_wraps)]
@@ -301,6 +355,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     /// part of the recorded observation, so a later validation re-runs the
     /// command under the same bound.
     /// Schema parsing returns `""`.
+    #[allow(clippy::too_many_arguments)]
     fn host_command<'v>(
         argv: Value<'v>,
         env: Option<Value<'v>>,
@@ -325,6 +380,17 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             .transpose()?
             .unwrap_or_default();
         let merge_stderr = merge_stderr.unwrap_or(false);
+        anyhow::ensure!(
+            read_only_workspace
+                || !argv
+                    .iter()
+                    .chain(env.keys())
+                    .chain(env.values())
+                    .map(String::as_str)
+                    .chain(cwd)
+                    .any(|value| value.contains("{{struo.private_root}}")),
+            "private paths require read_only_workspace"
+        );
         let check = check.unwrap_or(true);
         let max_output_bytes = match max_output_bytes {
             None => HOST_COMMAND_OUTPUT_LIMIT,
@@ -487,7 +553,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         let resolved = observed_which(program, "host_cached_command")?
             .context("host_cached_command executable not found")?;
         let mut resolved_argv = argv.clone();
-        resolved_argv[0] = resolved.clone();
+        resolved_argv[0].clone_from(&resolved);
         let executable = crate::analysis::store::executable_access(Path::new(&resolved));
         observe(Observation::ExecutableAccess {
             path: resolved.clone(),
@@ -774,17 +840,32 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     }
 
     /// Read one host file as UTF-8 text.
-    fn host_file_read(path: &str) -> anyhow::Result<String> {
-        if !analysis_active() {
-            return Ok(String::new());
+    fn host_file_read<'v>(
+        path: &str,
+        #[starlark(require = named, default = false)] capture_errors: bool,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        let bytes = if analysis_active() {
+            observe_host_path(Path::new(path))?;
+            let bytes = read_bounded_host_file(path)?;
+            observe(Observation::FileText {
+                path: path.to_string(),
+                sha256: sha256_hex(&bytes),
+            });
+            bytes
+        } else {
+            Vec::new()
+        };
+        let text = String::from_utf8(bytes)
+            .with_context(|| format!("host file `{path}` is not UTF-8 text"));
+        if !capture_errors {
+            return Ok(eval.heap().alloc(text?));
         }
-        observe_host_path(Path::new(path))?;
-        let bytes = read_bounded_host_file(path)?;
-        observe(Observation::FileText {
-            path: path.to_string(),
-            sha256: sha256_hex(&bytes),
-        });
-        String::from_utf8(bytes).with_context(|| format!("host file `{path}` is not UTF-8 text"))
+        let envelope = match text {
+            Ok(value) => serde_json::json!({"value": value, "error": null}),
+            Err(error) => serde_json::json!({"value": null, "error": error.to_string()}),
+        };
+        Ok(json_to_value(eval.heap(), &envelope))
     }
 
     /// Read the encapsulated content of one host CMS `SignedData` file, such

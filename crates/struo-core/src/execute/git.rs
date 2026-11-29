@@ -7,6 +7,8 @@ use crate::{Error, ExecutionPermit, RemoteIoLimits, Result, WorkspacePath};
 
 mod local;
 mod process;
+pub(crate) mod snapshot;
+mod submodules;
 mod tree;
 
 #[cfg(test)]
@@ -24,8 +26,8 @@ pub(super) fn validate_request(url: &str, revision: &str, submodules: &str) -> R
     if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(invalid("revision must be a full hexadecimal commit ID"));
     }
-    if submodules != "reject" {
-        return Err(invalid("only submodules = 'reject' is supported"));
+    if !matches!(submodules, "reject" | "recursive") {
+        return Err(invalid("submodules must be 'reject' or 'recursive'"));
     }
     validate_repository_url(url)
 }
@@ -63,8 +65,37 @@ pub(super) fn validate_repository_url(url: &str) -> Result<()> {
     }
 }
 
+pub(super) fn validate_revision_expression(revision: &str) -> Result<()> {
+    if revision.is_empty()
+        || revision.len() > 4096
+        || revision.starts_with('-')
+        || revision.contains(':')
+        || revision.chars().any(char::is_whitespace)
+        || revision.chars().any(char::is_control)
+    {
+        return Err(invalid(
+            "revision must be a bounded commit expression without options, paths or whitespace",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn object_prefix_parts(revision: &str) -> Result<(&str, &str)> {
+    let boundary = revision.find(['~', '^']).unwrap_or(revision.len());
+    let parts = revision.split_at(boundary);
+    if !(4..=64).contains(&parts.0.len()) || !parts.0.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(invalid(
+            "object prefix must contain 4 to 64 hexadecimal digits",
+        ));
+    }
+    Ok(parts)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn reference_response(
     url: &str,
+    revision: Option<&str>,
+    object_prefix: bool,
     output: std::fs::File,
     max_bytes: u64,
     parent: &Path,
@@ -75,12 +106,19 @@ pub(super) async fn reference_response(
     let cancellation = CancellationToken::new();
     let _cancel_on_drop = cancellation.clone().drop_guard();
     let url = url.to_owned();
+    let revision = revision.map(str::to_owned);
     let parent = parent.to_path_buf();
     tokio::spawn(async move {
         let _output_owner = output_owner;
-        let limits = lease
+        let mut limits = lease
             .as_ref()
             .map_or_else(RemoteIoLimits::default, ExecutionPermit::io_limits);
+        if revision.is_some() {
+            limits.max_staging_bytes = limits
+                .max_staging_bytes
+                .checked_sub(max_bytes.saturating_add(128))
+                .ok_or_else(|| invalid("response and history exceed staging allowance"))?;
+        }
         let source_url = url.clone();
         let scratch = super::spawn_admitted(lease.as_ref(), move || {
             let parsed =
@@ -97,7 +135,8 @@ pub(super) async fn reference_response(
         .map_err(|_| invalid("reference staging task failed"))??;
         let scratch = Arc::new(scratch);
         let git = process::Git::new(Arc::clone(&scratch), limits, cancellation, lease);
-        git.references(&url, output, max_bytes).await
+        git.references(&url, revision.as_deref(), object_prefix, output, max_bytes)
+            .await
     })
     .await
     .map_err(|_| invalid("reference observation task failed"))?
@@ -149,7 +188,7 @@ pub(super) async fn acquire(
     submodules: &str,
     workspace: &Path,
     lease: Option<&ExecutionPermit>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     validate_workspace(url, revision, destination, submodules, workspace)?;
     tracing::debug!(
         destination = destination.as_str(),
@@ -160,6 +199,7 @@ pub(super) async fn acquire(
     let _cancel_on_drop = cancellation.clone().drop_guard();
     let url = url.to_string();
     let revision = revision.to_ascii_lowercase();
+    let submodules = submodules.to_owned();
     let destination = destination.clone();
     let workspace = workspace.to_path_buf();
     let lease = lease.cloned();
@@ -202,73 +242,19 @@ pub(super) async fn acquire(
             cancellation.clone(),
             lease.clone(),
         );
-        let repository = scratch.path().join("repository");
-        tokio::fs::create_dir(&repository)
-            .await
-            .map_err(|_| invalid("cannot create private repository"))?;
-        let format = if revision.len() == 64 {
-            "--object-format=sha256"
-        } else {
-            "--object-format=sha1"
-        };
-        git.capture(
-            &repository,
-            &["init", "--bare", "--quiet", "--template=", format],
-            limits.control_bytes(),
-        )
-        .await?;
-        git.capture(
-            &repository,
-            &[
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "--no-recurse-submodules",
-                "--depth=1",
-                "--",
-                &url,
-                &revision,
-            ],
-            limits.control_bytes(),
-        )
-        .await?;
-        let kind = git
-            .capture(
-                &repository,
-                &["cat-file", "-t", &revision],
-                limits.control_bytes(),
-            )
-            .await?;
-        if kind != b"commit\n" {
-            return Err(invalid(
-                "pinned object must itself be a commit, not a tag, tree or blob",
-            ));
-        }
-        let actual = git
-            .capture(
-                &repository,
-                &["rev-parse", "--verify", &revision],
-                limits.control_bytes(),
-            )
-            .await?;
-        if actual != format!("{revision}\n").as_bytes() {
-            return Err(invalid("commit ID verification failed"));
-        }
-        git.capture(
-            &repository,
-            &[
-                "fsck",
-                "--strict",
-                "--no-reflogs",
-                "--no-dangling",
-                &revision,
-            ],
-            limits.control_bytes(),
-        )
-        .await?;
         let output = scratch.path().join("output");
-        tree::materialize(&git, &repository, &revision, &output, limits).await?;
-        validate_workspace(&url, &revision, &destination, "reject", &workspace)?;
+        let sources = submodules::materialize(
+            &git,
+            scratch.path(),
+            &url,
+            &revision,
+            &output,
+            &destination_path,
+            &submodules,
+            limits,
+        )
+        .await?;
+        validate_workspace(&url, &revision, &destination, &submodules, &workspace)?;
         publish(
             output,
             destination_path,
@@ -276,7 +262,8 @@ pub(super) async fn acquire(
             cancellation,
             lease.as_ref(),
         )
-        .await
+        .await?;
+        Ok(sources)
     })
     .await
     .map_err(|_| invalid("acquisition task failed"))?

@@ -675,7 +675,7 @@ demo_kind = target_kind(docs = "Demo")
         std::fs::write(temp.path().join("defs.star"), "def _custom(ctx):\n    return isolated_test_coverage_plan(ctx)\ncustom_kind = target_kind(impl = _custom)\n").unwrap();
         let engine = crate::analysis::AnalysisEngine::for_target_kinds(
             temp.path(),
-            Default::default(),
+            crate::analysis::AnalysisOptions::default(),
             &BTreeSet::from(["custom_kind".into()]),
         )
         .unwrap();

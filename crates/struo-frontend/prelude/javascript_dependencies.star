@@ -81,6 +81,64 @@ def _js_declared(manifest, fields = _JS_DEP_FIELDS):
 def _js_owner_path(ctx, relative):
     return workspace_root() + "/" + _js_join(ctx["label"]["package"], relative)
 
+def _javascript_configuration_contains_credentials(value):
+    lowered = value.lower()
+    markers = ["_authtoken", "_password", "_auth=", "npmauthtoken", "npmauthident", "token =", "token=", "password =", "password="]
+    return any([marker in lowered for marker in markers])
+
+def _javascript_url_contains_credentials(url):
+    if type(url) != "string":
+        return False
+    authority = url.replace("\\", "/").split("://", 1)[-1].lstrip("/").split("/", 1)[0]
+    return "@" in authority
+
+def _javascript_validate_configuration(ctx, path, contents):
+    credentials = False
+    config = {}
+    if _basename(path) == ".yarnrc.yml":
+        config = yaml_decode(contents) or {}
+        auth_keys = ["npmAuthToken", "npmAuthIdent"]
+        url_keys = ["httpProxy", "httpsProxy", "npmRegistryServer", "npmPublishRegistry", "npmAuditRegistry"]
+        for raw_line in contents.split("\n"):
+            line = raw_line.lstrip()
+            if line.startswith("#"):
+                assignment = line[1:].strip().split(":", 1)
+                if len(assignment) == 2:
+                    key = assignment[0].strip().strip("\"'")
+                    value = assignment[1].strip().strip("\"'")
+                    credentials = credentials or (key in auth_keys and bool(value)) or (key in url_keys and _javascript_url_contains_credentials(value))
+        settings = [config]
+        for section in ["npmRegistries", "npmScopes", "networkSettings"]:
+            entries = config.get(section)
+            if type(entries) == "dict":
+                settings.extend([entry for entry in entries.values() if type(entry) == "dict"])
+        for entry in settings:
+            credentials = credentials or any([key in entry for key in auth_keys])
+            credentials = credentials or any([_javascript_url_contains_credentials(entry.get(key)) for key in url_keys])
+    else:
+        credentials = _javascript_configuration_contains_credentials(contents)
+    if credentials:
+        fail(ctx["label"]["id"] + ": " + path + " must not contain authentication tokens or passwords because dependency inputs may be stored in a shared cache")
+    return config
+
+def _js_yarn_launcher(ctx):
+    config = yaml_decode((ctx.get("files") or {}).get(".yarnrc.yml") or "{}") or {}
+    path = config.get("yarnPath") or ""
+    if not path:
+        return ""
+    if type(path) != "string" or path.startswith("/") or "\\" in path or ":" in path:
+        fail(ctx["label"]["id"] + ": yarnPath must be a relative path inside its package")
+    if ".." in path.split("/"):
+        fail(ctx["label"]["id"] + ": yarnPath cannot contain `..`")
+    path = "/".join([part for part in path.split("/") if part and part != "."])
+    absolute = _js_owner_path(ctx, path)
+    if not path or not host_file_exists(absolute) or host_symlink_target(absolute) or not host_path_is_within(absolute, _js_owner_path(ctx, "")):
+        fail(ctx["label"]["id"] + ": yarnPath must be a regular file inside its package, not a symlink")
+    if path == "node_modules" or path.startswith("node_modules/"):
+        fail(ctx["label"]["id"] + ": yarnPath must not overlap node_modules")
+    _js_record_read(ctx, path, host_file_read(absolute))
+    return path
+
 def _js_record_read(ctx, relative, text):
     if "_source_reads" in ctx:
         ctx["_source_reads"][_js_join(ctx["label"]["package"], relative)] = {"kind": "absent"} if text == None else {"kind": "sha256", "digest": content_digest(text, "sha256")}
@@ -282,6 +340,23 @@ def _js_check_workspace_link(ctx, manager, member, alias, spec, target):
 def _js_read_pnpm(ctx, text, registries, platform):
     lock = yaml_decode(text) or {}
     workspace_config = yaml_decode((ctx.get("files") or {}).get("pnpm-workspace.yaml") or "{}") or {}
+    unsupported = ["nodeLinker", "hoistPattern", "publicHoistPattern", "shamefullyHoist", "packageExtensions", "overrides", "patchedDependencies", "injectWorkspacePackages", "pnpmfile", "globalPnpmfile", "supportedArchitectures"]
+    policies = [key for key in unsupported if key in workspace_config]
+    manifest_config = (_js_read_manifest(ctx, "") or {}).get("pnpm") or {}
+    policies.extend(["package.json#pnpm." + key for key in unsupported if key in manifest_config])
+    policies.extend(["pnpm-lock.yaml#" + key for key in ["overrides", "packageExtensions", "packageExtensionsChecksum"] if key in lock])
+    files = ctx.get("files") or {}
+    policies.extend([path for path in [".pnpmfile.cjs", ".pnpmfile.mjs"] if files.get(path) != None])
+    ini_keys = {key.lower(): True for key in unsupported}
+    for raw in (files.get(".npmrc") or "").replace("\r", "\n").split("\n"):
+        line = raw.strip().strip("\ufeff").strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        key = _js_pnpm_ini_text(_js_pnpm_ini_text(line.split("=", 1)[0]).removesuffix("[]")).removesuffix("[]").replace("-", "").lower()
+        if key in ini_keys:
+            policies.append(key)
+    if policies:
+        _diagnostic_fail("javascript.resolution_configuration", "lockfile", "The pnpm graph reader does not implement these native layout policies or hooks: " + ", ".join(sorted(_unique(policies))) + ".", ["Remove unsupported policies and regenerate a compatible native lock, or resolve this workspace outside Struo"])
     if lock.get("catalogs") or workspace_config.get("catalog") or workspace_config.get("catalogs"):
         _diagnostic_fail("javascript.pnpm_catalog", "lockfile", "pnpm catalogs require native catalog freshness checks not implemented by this reader.", ["Use the native pnpm installer for catalog workspaces"])
     version = str(lock.get("lockfileVersion") or "")
@@ -694,7 +769,7 @@ def _js_read_berry(ctx, text, registries, platform, manifest):
             _diagnostic_fail("javascript.yarn_cache_missing", "lockfile", ctx["label"]["id"] + ": `" + resolution + "` is not in " + cache_dir + ". Yarn's lockfile checksum covers Yarn's cache archive, not the registry tarball, so Struo fetches Berry packages only from a committed cache.", ["Commit the Yarn cache (zero-installs): set `enableGlobalCache: false` in .yarnrc.yml and run `yarn install`"])
         key = _js_add_package(model, name, version, _js_join(cache_dir, file), "sha512:" + checksum)
         model["packages"][key]["strip_components"] = 1 + len(name.split("/"))
-        model["nodes"][key] = {"package": key, "name": name, "deps": {}, "peers": entry.get("peerDependencies") or {}, "peer_meta": entry.get("peerDependenciesMeta") or {}, "optional": {alias: True for alias, meta in (entry.get("dependenciesMeta") or {}).items() if meta.get("optional")}}
+        model["nodes"][key] = {"package": key, "name": name, "locator": resolution, "deps": {}, "peers": entry.get("peerDependencies") or {}, "peer_meta": entry.get("peerDependenciesMeta") or {}, "optional": {alias: True for alias, meta in (entry.get("dependenciesMeta") or {}).items() if meta.get("optional")}}
         raw_edges[key] = entry.get("dependencies") or {}
         for descriptor in descriptors.split(", "):
             by_descriptor[descriptor] = "node:" + key
@@ -959,11 +1034,15 @@ def _js_package_target(model, key):
     return "js." + _js_safe(package["name"]) + "@" + package["version"] + suffix
 
 def _javascript_dependencies_resolver(ctx):
+    graph, _ = _js_resolve_dependencies(ctx)
+    return graph
+
+def _js_resolve_dependencies(ctx):
     files = dict(ctx.get("files") or {})
     attrs = ctx.get("attrs") or {}
     native_attrs = sorted([name for name in _JS_NATIVE_INSTALL_ATTRS if name in attrs])
     if native_attrs:
-        _diagnostic_fail("javascript.native_install_attribute", native_attrs[0], "Graph-owned javascript_dependencies does not execute a native installer; unsupported native-install attributes: " + ", ".join(native_attrs) + ".", ["Remove these attributes and use the root package.json, native lockfile and supported registry/workspace configuration", "Use the separate react_native_dependencies kind only for a React Native installation that needs native lifecycle behavior"])
+        _diagnostic_fail("javascript.native_install_attribute", native_attrs[0], "Graph-owned javascript_dependencies does not execute a native installer; unsupported native-install attributes: " + ", ".join(native_attrs) + ".", ["Remove these attributes and use the root package.json, native lockfile and supported registry/workspace configuration"])
     ctx = dict(ctx, _source_reads = {}, _source_directories = {})
     for path in ["package.json", "pnpm-workspace.yaml", ".pnpmfile.cjs", ".pnpmfile.mjs", ".yarnrc", ".yarnrc.yml", ".npmrc", "bunfig.toml"] + [name for name, _ in _JS_LOCKFILES]:
         if path not in files and host_file_exists(_js_owner_path(ctx, path)):
@@ -984,9 +1063,12 @@ def _javascript_dependencies_resolver(ctx):
     _js_record_read(ctx, lockfile, text)
     mode = attrs.get("resolution") or "frozen"
     if mode == "update":
-        return _js_registry_resolution(ctx, lockfile, text)
+        return (_js_registry_resolution(ctx, lockfile, text), None)
     if mode != "frozen":
         _diagnostic_fail("javascript.resolution_mode", "resolution", "Unknown JavaScript resolution mode `" + mode + "`.", ["Use `frozen` or `update`"])
+    for path in [".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml"]:
+        if files.get(path) != None:
+            _javascript_validate_configuration(ctx, path, files[path])
     if text == None:
         fail(ctx["label"]["id"] + ": lockfile `" + lockfile + "` must be included in resolver_inputs")
     registries = _js_registries(files.get(".npmrc") or "")
@@ -1014,27 +1096,45 @@ def _javascript_dependencies_resolver(ctx):
     else:
         fail(ctx["label"]["id"] + ": unsupported lockfile `" + lockfile + "`")
     if model["unsupported"]:
-        _diagnostic_fail("javascript.unsupported_source", "lockfile", ctx["label"]["id"] + ": these locked packages come from sources Struo cannot fetch by content hash yet (git, local file, or no integrity): " + ", ".join(sorted(model["unsupported"])[:10]), ["Depend on registry releases, or keep these packages on the native install path (`react_native_dependencies`)"])
+        _diagnostic_fail("javascript.unsupported_source", "lockfile", ctx["label"]["id"] + ": these locked packages come from sources Struo cannot fetch by content hash yet (git, local file, or no integrity): " + ", ".join(sorted(model["unsupported"])[:10]), ["Depend on supported registry releases or resolve this workspace outside Struo"])
     _js_validate_edges(ctx, model)
-    return _js_dependency_targets(ctx, model, lockfile)
+    return (_js_dependency_targets(ctx, model, lockfile), model)
 
 def _js_dependency_targets(ctx, model, lockfile, only_member = None):
     targets = []
     roots = []
     used = {}
+    selected = {}
     for member in sorted(model["importers"].keys()):
         if only_member != None and member != only_member:
             continue
         nodes, members = _js_closure(model, member)
+        selected.update({key: True for key in nodes})
         for linked_member in members:
-            scripts = (_js_read_manifest(ctx, linked_member) or {}).get("scripts") or {}
+            manifest = _js_read_manifest(ctx, linked_member) or {}
+            scripts = manifest.get("scripts") or {}
             hooks = ["preinstall", "install", "postinstall", "prepare"] + (["prepublish"] if model["manager"] in ["yarn", "npm"] and not linked_member else [])
-            if any([scripts.get(name) for name in hooks]):
-                _diagnostic_fail("javascript.lifecycle_scripts", "lockfile", "Workspace lifecycle scripts need the native installer; this graph path only assembles locked packages.", ["Use react_native_dependencies for native lifecycle installation"])
+            if model["manager"] == "pnpm" or model["manager"] in ["npm", "bun"] and not linked_member:
+                hooks.extend(["preprepare", "postprepare"])
+            if model["manager"] == "pnpm" and not linked_member:
+                hooks.append("pnpm:devPreinstall")
+            declared_hooks = [name for name in hooks if scripts.get(name)]
+            if declared_hooks:
+                _diagnostic_fail("javascript.lifecycle_scripts", "lockfile", "Workspace lifecycle scripts in `" + _js_join(linked_member, "package.json") + "` are not implemented by graph-owned package materialization: " + ", ".join(declared_hooks) + ".", ["Model the required build as an explicit target or resolve this workspace outside Struo"])
+            binding = _js_join(linked_member, "binding.gyp")
+            exists = host_path_exists(_js_owner_path(ctx, binding)) if model["manager"] == "pnpm" else host_file_exists(_js_owner_path(ctx, binding))
+            if exists:
+                if not scripts.get("preinstall") and not scripts.get("install") and not (model["manager"] == "npm" and manifest.get("gypfile") == False):
+                    _diagnostic_fail("javascript.implicit_node_gyp", "lockfile", "Workspace package `" + _js_join(linked_member, "package.json") + "` has binding.gyp and may require an implicit node-gyp build; native toolchain inputs and workspace output ownership are not modeled.", ["Model the native build as an explicit target with declared tools and outputs before using this workspace"])
+            elif not host_path_exists(_js_owner_path(ctx, binding)):
+                _js_record_read(ctx, binding, None)
         if model["layout"] == "isolated":
             copies, links, bins = _js_isolated_plan(model, nodes, members)
+            copy_nodes = {"node_modules/.pnpm/" + _js_store_dir(key) + "/node_modules/" + model["nodes"][key]["name"]: key for key in nodes}
         else:
             copies, links, bins = _js_hoisted_plan(model, nodes, members)
+            positions = model["positions"] or _js_hoist(model, nodes, members)
+            copy_nodes = {path: ref[len("node:"):] for path, ref in positions.items() if ref.startswith("node:")}
         links = links + _js_member_bins(ctx, model, members, links, bins)
         plan = []
         deps = []
@@ -1044,6 +1144,8 @@ def _js_dependency_targets(ctx, model, lockfile, only_member = None):
             used[package] = target
             deps.append(target)
             plan.append("C\t" + path + "\t" + target)
+            if model["manager"] == "berry":
+                plan.append("Y\t" + path + "\t" + _json_encode(model["nodes"][copy_nodes[path]]["locator"]))
         for path, target in links:
             _js_check_path(ctx, path)
             plan.append("L\t" + path + "\t" + target)
@@ -1061,8 +1163,11 @@ def _js_dependency_targets(ctx, model, lockfile, only_member = None):
                 "package_manager": model["manager"],
                 "_installation": ctx["label"]["id"],
                 "_plan": plan,
+                "_copy_nodes": copy_nodes,
                 "_affected_srcs": [lockfile, ".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml", "bunfig.toml"] + [_js_join(path, "package.json") for path in members],
                 "_workspace_bins": sorted(_unique([_js_join(path, file) for path in members for file in _js_bin_entries(_js_read_manifest(ctx, path) or {}).values()])),
+                "_workspace_manifests": [_js_join(path, "package.json") for path in members],
+                "_yarn_launcher": _js_yarn_launcher(ctx) if model["manager"] in ["yarn", "berry"] else "",
             },
         })
     for package, target in sorted(used.items()):
@@ -1082,6 +1187,22 @@ def _js_dependency_targets(ctx, model, lockfile, only_member = None):
                 "strip_components": entry.get("strip_components", 1),
             },
         })
+    build_targets, builds = _js_lifecycle_targets(ctx, model, sorted(selected))
+    for target in targets:
+        if target["kind"] != "javascript_node_modules":
+            continue
+        paths = target["attrs"].pop("_copy_nodes")
+        required = {}
+        plan = []
+        for line in target["attrs"]["_plan"]:
+            if line.startswith("C\t"):
+                key = paths[line.split("\t")[1]]
+                required[builds[key]] = True
+                line = line + "\t" + builds[key] + "\t" + key
+            plan.append(line)
+        target["attrs"]["_plan"] = plan
+        target["dependencies"] = {"builds": ["./" + name for name in sorted(required)]}
+    targets.extend(build_targets)
     return {"targets": targets, "roots": roots, "attrs": {"_package_manager": model["manager"], "_lockfile": lockfile}}
 
 def _js_node(ctx):
@@ -1103,6 +1224,9 @@ def _js_fetch(ctx, url, integrity, destination, strip_components):
         format = "zip"
     elif integrity.startswith("sha1-hex:"):
         integrity = {"sha1": integrity[len("sha1-hex:"):]}
+    if url.startswith("file:") and not url.startswith("file://"):
+        path = url[len("file:"):]
+        url = "file://" + (path if path.startswith("/") else _js_owner_path(ctx, path))
     if not (url.startswith("http:") or url.startswith("https:") or url.startswith("file:")):
         url = "file://" + _js_owner_path(ctx, url)
     download(
@@ -1118,23 +1242,12 @@ def _js_fetch(ctx, url, integrity, destination, strip_components):
 def _javascript_package_impl(ctx):
     root = ctx["build_dir"] + "/package"
     _js_fetch(ctx, _configured_attr(ctx, "url", ""), _configured_attr(ctx, "integrity", ""), root, _configured_attr(ctx, "strip_components", 1))
-    return {"label_id": ctx["label"]["id"], "target_kind": "javascript_package", "javascript_package_root": root}
+    return {"label_id": ctx["label"]["id"], "target_kind": "javascript_package", "javascript_package_root": root, "materialize_before_dependent_analysis": True}
 
 def _javascript_node_modules_impl(ctx):
-    roots = {dep["label_id"]: dep["javascript_package_root"] for dep in ctx["deps"] if dep.get("javascript_package_root")}
     package = ctx["label"]["package"]
-    lines = []
-    inputs = [dep["javascript_lockfile"] for dep in ctx["deps_by_role"].get("resolution", [])]
-    for line in _configured_attr(ctx, "_plan", []):
-        if line.startswith("C\t"):
-            kind, path, target = line.split("\t")
-            label = _js_join(package, target) if package else target
-            root = roots.get(label)
-            if root == None:
-                fail(ctx["label"]["id"] + ": layout plan names `" + target + "`, which is not a dependency")
-            inputs.append(root)
-            line = "C\t" + path + "\t" + root
-        lines.append(line)
+    lines, inputs = _js_materialization_lines(ctx)
+    inputs.extend([dep["javascript_lockfile"] for dep in ctx["deps_by_role"].get("resolution", [])])
     node = _js_node(ctx)
     root = ctx["build_dir"] + "/root"
     plan = ctx["scratch_dir"] + "/layout.tsv"
@@ -1143,7 +1256,7 @@ def _javascript_node_modules_impl(ctx):
     write_path(script, _JS_LAYOUT_SCRIPT)
     run_action(
         display_name = "Link node_modules · " + (_configured_attr(ctx, "member", "") or "root"),
-        argv = [node, script, plan, execution_path(root)],
+        argv = [node, script, plan, execution_path(root)] + (["--lifecycle"] if ctx["deps_by_role"].get("builds") else []),
         inputs = _unique([plan, script] + inputs),
         outputs = [root],
         clean_paths = [root],
@@ -1152,14 +1265,24 @@ def _javascript_node_modules_impl(ctx):
     )
     manager = _configured_attr(ctx, "package_manager", "npm")
     executable_name = "yarn" if manager == "berry" else manager
-    executable = _resolve_host_executable(executable_name) or ""
+    launcher = _configured_attr(ctx, "_yarn_launcher", "")
+    if launcher:
+        absolute = _js_owner_path(ctx, launcher)
+        if not host_file_exists(absolute) or host_symlink_target(absolute) or not host_path_is_within(absolute, _js_owner_path(ctx, "")):
+            fail(ctx["label"]["id"] + ": yarnPath must be a regular file inside its package, not a symlink")
+        executable = absolute
+        identity = "struo.javascript.manager\x00yarn\x00" + launcher + "\x00" + host_file_sha256(executable)
+    else:
+        executable = _resolve_host_executable(executable_name) or ""
+        identity = "struo.javascript.manager\x00" + executable_name + "\x00" + executable
     return {
         "label_id": ctx["label"]["id"],
         "target_kind": "javascript_node_modules",
         "javascript_root": root,
         "javascript_source_root": package,
         "node_modules": _js_join(root, _js_join(_configured_attr(ctx, "member", ""), "node_modules")),
-        "javascript_tools": {"name": executable_name, "executable": executable, "identity": "struo.javascript.manager\x00" + executable_name + "\x00" + executable},
+        "javascript_tools": {"name": executable_name, "executable": executable, "staged_launcher": launcher, "identity": identity},
+        "javascript_sources": [_js_join(package, path) for path in _configured_attr(ctx, "_workspace_manifests", [])],
         "javascript_workspace_bins": _configured_attr(ctx, "_workspace_bins", []),
         "installation": _configured_attr(ctx, "_installation", "") or ctx["label"]["id"],
         "javascript_dependency_set": True,
@@ -1171,7 +1294,7 @@ def _javascript_dependencies_impl(ctx):
 _JS_LAYOUT_SCRIPT = '''import fs from "node:fs"
 import path from "node:path"
 
-const [planFile, root] = process.argv.slice(2)
+const [planFile, root, lifecycle] = process.argv.slice(2)
 const plan = fs.readFileSync(planFile, "utf8").split("\\n").filter(Boolean).map(line => line.split("\\t"))
 
 function copyTree(from, to) {
@@ -1205,9 +1328,9 @@ fs.mkdirSync(root, { recursive: true })
 for (const [kind, file, source] of plan) {
   if (kind !== "C") continue
   const manifest = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"))
-  if (["preinstall", "install", "postinstall"].some(name => manifest.scripts?.[name]))
+  if (lifecycle !== "--lifecycle" && ["preinstall", "install", "postinstall"].some(name => manifest.scripts?.[name]))
     throw Error(`Package ${manifest.name} requires lifecycle scripts; use the native installer`)
-  if (fs.existsSync(path.join(source, "binding.gyp")))
+  if (lifecycle !== "--lifecycle" && fs.existsSync(path.join(source, "binding.gyp")))
     throw Error(`Package ${manifest.name} requires a native build; use the native installer`)
   copyTree(source, path.join(root, file))
 }
@@ -1228,6 +1351,20 @@ for (const [kind, directory, alias] of plan) {
     const resolved = path.join(root, directory, alias, file)
     if (fs.existsSync(resolved) && fs.realpathSync(resolved).startsWith(fs.realpathSync(root) + path.sep)) fs.chmodSync(resolved, 0o755)
   }
+}
+const yarnLocations = new Map()
+for (const [kind, location, encodedLocator] of plan) {
+  if (kind !== "Y") continue
+  const locator = JSON.parse(encodedLocator)
+  if (!yarnLocations.has(locator)) yarnLocations.set(locator, new Set())
+  yarnLocations.get(locator).add(location)
+}
+if (yarnLocations.size) {
+  let state = "__metadata:\\n  version: 1\\n  nmMode: classic\\n"
+  for (const [locator, locations] of [...yarnLocations].sort(([a], [b]) => a < b ? -1 : 1))
+    state += `${JSON.stringify(locator)}:\\n  locations:\\n${[...locations].sort().map(location => `    - ${JSON.stringify(location)}\\n`).join("")}`
+  fs.mkdirSync(path.join(root, "node_modules"), {recursive:true})
+  fs.writeFileSync(path.join(root, "node_modules/.yarn-state.yml"), state)
 }
 '''
 
@@ -1294,8 +1431,10 @@ javascript_node_modules = target_kind(
         attr("_installation", "string", default = "\"\"", docs = "Resolver-owned dependency graph identity shared by compatible member layouts for build-product staging.", configurable = False),
         attr("_affected_srcs", "list<string>", default = "[]", docs = "Resolver-owned native manifest and configuration paths used for conservative affected-test selection, separate from fetch action inputs.", configurable = False),
         attr("_workspace_bins", "list<string>", default = "[]", docs = "Resolver-owned workspace bin files made executable after source staging.", configurable = False),
+        attr("_workspace_manifests", "list<string>", default = "[]", docs = "Resolver-owned manifests required by scripts in this member's closure.", configurable = False),
+        attr("_yarn_launcher", "string", default = "\"\"", docs = "Resolver-owned portable yarnPath relative to the module package.", configurable = False),
     ],
-    deps = [dep("deps", ["javascript_package"], "Fetched packages in this member's closure."), dep("resolution", ["javascript_resolution"], "Metadata provenance and selected native lock for this member.")],
+    deps = [dep("deps", ["javascript_package"], "Fetched packages in this member's closure."), dep("builds", ["javascript_built_packages"], "Dependency-context build outputs."), dep("resolution", ["javascript_resolution"], "Metadata provenance and selected native lock for this member.")],
     providers = ["javascript_dependency_set"],
     capabilities = [capability("build", ["default", "node_modules"])],
     tools = [_JS_DEPS_NODE_TOOL],

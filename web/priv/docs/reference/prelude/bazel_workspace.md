@@ -1,152 +1,94 @@
 # `bazel_workspace`
 
-Native [Bazel](https://bazel.build) workspace seed.
+Experimental [Bazel](https://bazel.build) MODULE workspace seed.
 
 ## Description
 
-`bazel_workspace` reads the Bazel graph through
-[`bazel query`](https://bazel.build/query/language) and materializes every
-rule the query returns as a `bazel_target` graph node. When a graph target
-is built, Struo reads Bazel's action graph for that target through
-[`bazel aquery`](https://bazel.build/query/aquery). A configured query selects
-the default outputs, runfiles and validation closure. Struo executes that closure
-in `<workspace>/.struo/bazel-actions/`, with declared source copies and
-content-verified external repository files. Bazel supplies analysis and
-external repository downloads; Struo supplies execution.
-`bazel build` is not invoked in the ownership path.
+`bazel_workspace` selects modules in Struo's graph and creates demanded
+repository producers for supported local modules, registry archives, direct
+repository rules, and regular module extensions. A pinned Bazel 9.3.3 analysis
+bridge loads the selected graph and supplies rule enumeration and per-target
+action analysis. It cannot invoke native module selection.
 
-Unsupported internal actions fall back to `bazel <capability>` for the
-target. This includes opaque file writes and stamped build information when
-required by the selected outputs. The provider records unsupported mnemonics.
-Struo decides this from an action graph without file contents or parameter
-files, before requesting the full graph. Delegated commands use the
-workspace's own Bazel configuration, so native and delegated builds share
-Bazel's caches. They remain uncached by Struo, with Bazel owning their outputs.
-They are not cacheable native-action ownership.
+Configure the installation, compiled bridge, driver, and real Python interpreter
+through `native_tool` or its environment defaults. Native evaluation runs
+uncached under OS-enforced read-only-workspace confinement with denied network;
+unsupported executors reject it. Ordinary Bazel or Bazelisk installation alone
+is insufficient. See the [Bazel guide](/guide/graph/bazel) for prerequisites,
+environment variables, explicit configuration, and current limits.
 
-Owned spawn actions declare their actual inputs, outputs and environment.
-They are cacheable only with explicit `toolchain_inputs`; this declaration must
-cover every implicit host dependency, including compiler subprocesses, system
-headers and link libraries. Contents participate in action identity. Merely
-declaring the compiler executable is insufficient. Without this declaration,
-spawns bypass the cache. External-file staging, file writes, materialized
-aliases and manifest-mapped runfiles remain cacheable. Aliases and runfiles are
-copied by value rather than linked into mutable native outputs.
+Struo discovers `MODULE.bazel` without writing a manifest when discovery tools
+and analysis prerequisites are available. WORKSPACE-only seeds fail with
+`bazel_workspace_resolution_unsupported` before native discovery or resolution.
+Migrate declarations to `MODULE.bazel` and include it in `resolver_inputs`.
+Include existing lockfiles and each local module's declaration too.
 
-Owned tests use the exposed test launcher and manifest mapping, rule arguments,
-environment, size, timeout and shard count. Test execution intentionally bypasses
-the cache; compilation and runfiles preparation remain cacheable. Declare
-additional native test command environment through `test_env`. Struo does not
-infer `.bazelrc` test command options or implement flaky-test retries. Unsupported
-test action shapes delegate. These contracts do not imply hermetic remote
-execution or cross-host cache portability: host tool paths, native action
-arguments and runfiles manifests can contain absolute paths.
+For selected outputs, Struo executes supported actions with declared inputs,
+outputs, and environments. Complete `toolchain_inputs` enable spawn caching;
+they must cover implicit host dependencies such as system headers, compiler
+subprocesses, and link libraries. Without that declaration, spawns run uncached.
+File writes and supported aliases use cacheable primitives. Required
+runfiles-tree actions remain unsupported.
+Unsupported required action contracts fail explicitly, without native fallback.
 
-Struo discovers a Bazel workspace automatically from `MODULE.bazel`,
-`WORKSPACE.bazel`, or `WORKSPACE`. A repository without `struo.toml` can
-therefore query, build, and test its rules with `struo` as soon as its native
-workspace file is checked in. Discovery skips generated directories such as
-`bazel-bin`, `bazel-out`, and `bazel-testlogs`.
-
-The default query is `kind("rule", //...)`, which returns every buildable
-rule the workspace exposes. The `query` attribute overrides that expression
-when only a subset of the graph should reach Struo. The `exclude_packages`
-attribute drops named package prefixes from the default query without
-rewriting it.
-
-`test_query` independently selects default test roots from that graph. It does
-not remove build targets or change explicit `struo test <target>` requests.
-Struo does not infer Bazel test command filters from `.bazelrc`; declare the
-matching query when the native suite excludes tagged tests. For example,
-`tests(//...) except attr("tags", "benchmark", //...)` excludes benchmark-tagged
-tests from targetless testing while keeping them available to build.
-
-Each rule becomes one of three target kinds so the graph advertises only
-the capabilities the underlying rule actually supports: `_test` rules become
-[`bazel_test`](/reference/prelude/bazel_test) (build + test), `_binary`
-rules become [`bazel_binary`](/reference/prelude/bazel_binary) (build + run),
-and everything else becomes [`bazel_target`](/reference/prelude/bazel_target)
-(build only). Every generated target records the original Bazel label on
-`bazel_label` and its rule class on `bazel_rule_kind`. The graph node name
-folds `/` and `:` into `_` and adds a `bz_` prefix so the label survives
-Struo's target-name grammar; two Bazel labels that would collide in that
-mapping are reported as a resolver error instead of silently deduplicated.
-`struo query targets` prints the label-to-name mapping.
+Graph-owned test, run, and coverage execution remain unsupported, including
+when `coverage_per_test` is enabled. Declared capabilities and test selection
+metadata do not certify execution support. Native analysis remains uncached,
+affected selection remains conservative, and builds never write the native
+source lockfile. These contracts do not provide hermetic remote execution,
+cross-host cache portability, or portable graph replay.
 
 ## Attributes
 
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `bazel` | string | no | `bazel` | Bazel executable name or workspace-relative path. Resolves through [`bazelisk`](https://github.com/bazelbuild/bazelisk) when installed. |
-| `env` | map&lt;string,string&gt; | no | `{}` | Declared environment for discovery, analysis, and execution. Empty values override inherited host variables. Native action environments reported by `aquery` take precedence. |
-| `toolchain_inputs` | list&lt;string&gt; | no | `[]` | Absolute host files and trees covering implicit toolchain inputs. Contents fingerprint owned spawn actions. Required for spawn caching, not a remote execution declaration. |
-| `test_env` | map&lt;string,string&gt; | no | `{}` | Additional declared test runtime environment. Overrides rule environment. |
-| `coverage_per_test` | bool | no | `false` | Measure generated native test rules as atomic invocations using Bazel coverage |
-| `coverage_sources` | list&lt;string&gt; | no | `[]` | Product source globs expected in each test rule's native instrumentation universe |
-| `query` | string | no | `kind("rule", //...)` | Bazel query expression used to enumerate rules. |
-| `test_query` | string | no | All enumerated test rules | Bazel query selecting default test roots from the enumerated graph, independently of build selection. |
-| `exclude_packages` | list&lt;string&gt; | no | `[]` | Package prefixes to strip from the default query. Each entry excludes both `//<prefix>/...` and `//<prefix>:*`. |
-| `resolver_inputs` | list&lt;string&gt; | no | `srcs` | Package-relative source globs supplied during graph loading. |
+| `native_tool` | map&lt;string,string&gt; | no | `{}` | Pinned Bazel 9.3.3 `install_base`, compiled `bridge`, `driver`, and real `python`. Environment defaults can fill missing entries. Required for analysis. |
+| `native_flags` | list&lt;string&gt; | no | `[]` | Explicit allowlisted analysis flags. Nonempty package `.bazelrc` files and output protocol overrides are unsupported. |
+| `bazel` | string | no | `bazel` | Legacy executable setting. It does not replace `native_tool` or authorize native solving. |
+| `env` | map&lt;string,string&gt; | no | `{}` | Declared analysis and execution environment. Native action environments take precedence. Inherited `--repo_env=NAME` reads this map, not ambient host values. |
+| `toolchain_inputs` | list&lt;string&gt; | no | `[]` | Absolute host files and trees covering implicit toolchain inputs. Required for spawn caching, not a remote execution declaration. |
+| `test_env` | map&lt;string,string&gt; | no | `{}` | Retained runtime configuration; graph-owned tests remain unsupported. |
+| `coverage_per_test` | bool | no | `false` | Legacy coverage setting; does not enable graph-owned coverage. |
+| `coverage_sources` | list&lt;string&gt; | no | `[]` | Retained coverage source configuration; does not enable graph-owned coverage. |
+| `query` | string | no | `kind("rule", //...)` | Rule enumeration query. |
+| `test_query` | string | no | All enumerated test rules | Test-root selection metadata; does not enable graph-owned test execution. |
+| `exclude_packages` | list&lt;string&gt; | no | `[]` | Package prefixes to strip from the default query. |
+| `resolver_inputs` | list&lt;string&gt; | no | `srcs` | Package-relative text globs for MODULE declarations and existing native lockfile. |
 
 ## Providers and capabilities
 
-The workspace target emits `bazel_workspace` and exposes the `build`
-capability. The resolver emits one `bazel_target` per rule; those children
-carry the actual build, test, and run capabilities.
+The seed emits `bazel_workspace` and exposes `build`. Deferred resolution
+materializes library-style `bazel_target`, binary `bazel_binary`, and test
+`bazel_test` rules. Generated names fold label separators into underscores with
+a `bz_` prefix, for example `//src:kura` becomes `bz_src_kura`. Fresh selectors
+can demand deferred discovery; the initial query need not list all rules.
 
 ## Direct use
 
-Discover and use the workspace without writing a manifest:
-
-```sh
-struo query targets
-struo build
-struo test
-```
-
-Targetless build selects the single discovered workspace seed. Targetless
-test selects the first-party Bazel test rules reported by its resolver.
-Discovery does not create `struo.toml`.
-
-To declare a portable environment, add an explicit workspace seed. For example,
-clear an unrelated host SDK installation during repository discovery and analysis:
+With analysis tools configured, declare an explicit seed:
 
 ```toml
 [[target]]
 name = "bazel"
 kind = "bazel_workspace"
-srcs = ["MODULE.bazel"]
 
-[target.attrs.env]
-ANDROID_HOME = ""
-ANDROID_SDK_ROOT = ""
+[target.attrs]
+resolver_inputs = ["MODULE.bazel", "MODULE.bazel.lock", "**/MODULE.bazel"]
+native_flags = ["--compilation_mode=fastbuild"]
 ```
 
-The environment is forwarded to every generated target, including tests and
-delegated Bazel commands. Owned actions do not inherit the caller's environment.
-Environment declaration alone does not enable caching for actions that depend
-on undeclared host state.
+Omit the lockfile input only when no lockfile exists. Then request a supported
+rule build:
 
-## Coexistence with Struo outputs
-
-Struo writes its own cache and outputs under `.struo/`. When Bazel walks the
-workspace for a query, it also visits that directory unless the repository
-lists it in a
-[`.bazelignore`](https://bazel.build/reference/command-line-reference#flag--noenable_bzlmod)
-file. Add a single line to `.bazelignore` alongside `MODULE.bazel`:
-
-```
-.struo
+```sh
+struo query targets
+struo build bz_src_kura
 ```
 
-Without that entry, a checked-in `BUILD.bazel` created by another native
-integration can be picked up by `bazel query` and fail the resolver with a
-missing rule loader.
+The [Bazel guide](/guide/graph/bazel) distinguishes compatibility-wrapper
+passthrough from graph execution. A graph failure does not delegate to Bazel.
 
 ## Sources
 
-- [Bazel query language](https://bazel.build/query/language) describes the
-  expressions used to enumerate rules during graph loading.
-- [Bazel command-line reference](https://bazel.build/reference/command-line-reference)
-  documents the `bazel build`, `bazel test`, and `bazel run` commands the
-  target kind delegates to.
+- [Bazel query language](https://bazel.build/query/language) describes rule enumeration.
+- [Bazel action queries](https://bazel.build/query/aquery) describe action analysis.

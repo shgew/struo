@@ -51,7 +51,7 @@ def host_file_exists(path):
     return False
 def host_file_read(path):
     return ""
-def _xcode_swift_package_target_sources(package_path, target):
+def _xcode_swift_package_target_sources(package_path, target, files = None):
     return ["Sources/" + target["name"] + ".swift"]
 packages = [{"identity": "kit", "path": "", "info": {
     "platforms": [{"platformName": "ios", "version": "17.0"}],

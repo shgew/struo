@@ -12,3 +12,4 @@ srcs = [
 
 [target.attrs]
 package_json = "package.json"
+member = "apps/mobile"

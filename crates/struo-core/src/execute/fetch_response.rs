@@ -28,6 +28,8 @@ struct StagedResponse {
 pub(super) fn validate_request(action: &Action) -> Result<Option<&str>> {
     let Action::FetchResponse {
         url,
+        git_revision,
+        git_object_prefix,
         allow_not_found,
         integrity,
         authorization_env,
@@ -40,6 +42,18 @@ pub(super) fn validate_request(action: &Action) -> Result<Option<&str>> {
     };
     transfer::validate_headers(request_headers, response_headers)?;
     let source = url.strip_prefix("git+");
+    if *git_object_prefix && git_revision.is_none() {
+        return Err(failed("git_object_prefix requires git_revision"));
+    }
+    if let Some(revision) = git_revision {
+        if source.is_none() {
+            return Err(failed("git_revision requires a git+ source"));
+        }
+        super::git::validate_revision_expression(revision)?;
+        if *git_object_prefix {
+            super::git::object_prefix_parts(revision)?;
+        }
+    }
     if !(url.starts_with("http://")
         || url.starts_with("https://")
         || request_headers.is_empty() && response_headers.is_empty())
@@ -127,6 +141,7 @@ fn validate_source<'a>(
     Ok((git_source, parsed, source_file))
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn fetch_response(
     action: &Action,
     workspace: &Path,
@@ -135,6 +150,8 @@ pub(super) async fn fetch_response(
     let (git_source, parsed, source_file) = validate_source(action, workspace)?;
     let Action::FetchResponse {
         destination,
+        git_revision,
+        git_object_prefix,
         max_bytes,
         allow_not_found,
         integrity,
@@ -161,7 +178,11 @@ pub(super) async fn fetch_response(
     let staged = stage_response(
         destination.as_str(),
         parent,
-        bound.saturating_add(metadata_bound),
+        if git_revision.is_some() {
+            limits.max_staging_bytes
+        } else {
+            bound.saturating_add(metadata_bound)
+        },
         lease,
     )
     .await?;
@@ -170,10 +191,9 @@ pub(super) async fn fetch_response(
         if let Some(source) = git_source {
             super::git::reference_response(
                 source,
-                staged
-                    .body
-                    .try_clone()
-                    .map_err(|_| failed("cannot clone response body"))?,
+                git_revision.as_deref(),
+                *git_object_prefix,
+                staged.body.try_clone().map_err(|e| failed(e.to_string()))?,
                 bound,
                 staged.directory.path(),
                 lease.cloned(),

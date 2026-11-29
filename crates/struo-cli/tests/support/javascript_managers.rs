@@ -31,7 +31,7 @@ impl NativeManagerGuard {
                 .arg("install")
                 .output()
                 .unwrap();
-            guard.assert_rejected(output);
+            guard.assert_rejected(&output);
         }
         guard
     }
@@ -62,7 +62,7 @@ impl NativeManagerGuard {
             .arg("install")
             .output()
             .unwrap();
-        self.assert_rejected(output);
+        self.assert_rejected(&output);
         path
     }
 
@@ -82,7 +82,7 @@ impl NativeManagerGuard {
         )
     }
 
-    fn assert_rejected(&self, output: std::process::Output) {
+    fn assert_rejected(&self, output: &std::process::Output) {
         assert_eq!(
             output.status.code(),
             Some(97),

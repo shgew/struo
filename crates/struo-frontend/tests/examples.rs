@@ -26,7 +26,164 @@ use struo_frontend::{
 use struo_frontend::{AttrValue, GraphTarget};
 use tempfile::TempDir;
 
-#[test]
+fn main() -> std::process::ExitCode {
+    use clap::{CommandFactory, FromArgMatches};
+
+    if let Some(code) = struo_core::maybe_run_read_only_helper() {
+        return std::process::ExitCode::from(u8::try_from(code).unwrap_or(126));
+    }
+
+    macro_rules! cases {
+        ($($case:ident),* $(,)?) => {
+            vec![$(libtest_mimic::Trial::test(stringify!($case), || {
+                $case();
+                Ok(())
+            })),*]
+        };
+    }
+    let mut matches = libtest_mimic::Arguments::command()
+        .mut_arg("filter", |arg| {
+            arg.num_args(0..).action(clap::ArgAction::Append)
+        })
+        .get_matches();
+    let filters = matches
+        .remove_many::<String>("filter")
+        .map(Iterator::collect::<Vec<_>>)
+        .unwrap_or_default();
+    let mut arguments =
+        libtest_mimic::Arguments::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    let tests = cases![
+        read_only_helper_dispatches_before_the_test_harness,
+        example_harness_preserves_filter_unions_and_skip,
+        every_schema_example_materializes,
+        every_schema_example_loads_without_diagnostics,
+        linux_apple_starter_loads_native_device_targets_without_diagnostics,
+        every_schema_example_carries_meta,
+        every_impl_backed_target_kind_has_a_schema_example,
+        cargo_native_project_loads_without_a_struo_manifest,
+        eslint_starter_includes_a_flat_configuration,
+        native_mobile_shared_code_example_wires_cross_platform_apps,
+    ];
+    #[cfg(unix)]
+    let tests = {
+        let mut tests = tests;
+        tests.extend(cases![
+            read_only_helper_preserves_program_output_and_exit_status,
+            go_native_project_loads_through_a_symlinked_workspace_path,
+            mix_native_project_lints_in_the_development_environment,
+            native_mobile_shared_code_example_declares_android_native_packaging_actions,
+        ]);
+        tests
+    };
+    #[cfg(target_os = "macos")]
+    let tests = {
+        let mut tests = tests;
+        tests.extend(cases![
+            xcode_asset_symbols_setting_preserves_catalog_compilation,
+            swift_package_native_project_loads_without_a_struo_manifest,
+            swift_package_workspace_keeps_all_targets_of_a_library_product,
+            swift_package_workspace_includes_symbolic_link_sources,
+            swift_package_workspace_respects_declared_source_subdirectories,
+            swift_package_workspace_enables_default_package_traits,
+            swift_package_workspace_lowers_executable_products_to_applications,
+            swift_package_workspace_links_the_cxx_runtime_for_cxx_targets,
+            swift_package_workspace_preserves_root_c_target_modulemaps,
+            swift_package_native_project_lowers_remote_packages_directly,
+            swift_package_native_project_resolves_a_pin_the_manifest_no_longer_allows,
+        ]);
+        tests
+    };
+    arguments.skip = tests
+        .iter()
+        .filter(|test| {
+            let matches = |filter: &str| {
+                if arguments.exact {
+                    test.name() == filter
+                } else {
+                    test.name().contains(filter)
+                }
+            };
+            (!filters.is_empty() && !filters.iter().any(|filter| matches(filter)))
+                || arguments.skip.iter().any(|filter| matches(filter))
+        })
+        .map(|test| test.name().to_owned())
+        .collect();
+    arguments.exact = true;
+    libtest_mimic::run(&arguments, tests).exit_code()
+}
+
+fn example_harness_preserves_filter_unions_and_skip() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--list",
+            "--exact",
+            "every_schema_example_materializes",
+            "eslint_starter_includes_a_flat_configuration",
+            "--skip",
+            "every_schema_example_materializes",
+            "--test-threads",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "eslint_starter_includes_a_flat_configuration: test"
+    );
+    let all = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .output()
+        .unwrap();
+    assert!(all.status.success());
+    let total = String::from_utf8(all.stdout).unwrap().lines().count();
+    let selected = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "read_only_helper_dispatches_before_the_test_harness",
+        ])
+        .output()
+        .unwrap();
+    assert!(selected.status.success(), "{selected:?}");
+    assert!(String::from_utf8(selected.stdout)
+        .unwrap()
+        .contains(&format!("{} filtered out", total - 1)));
+}
+
+#[cfg(unix)]
+fn read_only_helper_preserves_program_output_and_exit_status() {
+    let root = TempDir::new().unwrap();
+    let spec = root.path().join("spec.json");
+    fs::write(
+        &spec,
+        serde_json::to_vec(&json!({
+            "scratch": root.path(), "program": "/bin/sh",
+            "args": ["-c", "printf helper-marker; exit 37"], "env": {},
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("__struo-original-path-read-only")
+        .arg(spec)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(37), "{output:?}");
+    assert_eq!(output.stdout, b"helper-marker");
+}
+
+fn read_only_helper_dispatches_before_the_test_harness() {
+    let root = TempDir::new().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["__struo-original-path-read-only"])
+        .arg(root.path().join("missing-spec.json"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(126), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("read-only confinement failed"));
+    assert!(output.stdout.is_empty());
+}
+
 fn every_schema_example_materializes() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     let mut examples = 0;
@@ -44,7 +201,6 @@ fn every_schema_example_materializes() {
     assert!(examples > 0, "no bundled examples found");
 }
 
-#[test]
 fn every_schema_example_loads_without_diagnostics() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     for schema in &schemas {
@@ -117,7 +273,6 @@ fn every_schema_example_loads_without_diagnostics() {
     }
 }
 
-#[test]
 fn linux_apple_starter_loads_native_device_targets_without_diagnostics() {
     let schema = struo_frontend::built_in_target_kind_schema("apple_application").unwrap();
     let bundle = load_target_kind_example(&schema, "apple-application-linux").unwrap();
@@ -140,7 +295,6 @@ fn linux_apple_starter_loads_native_device_targets_without_diagnostics() {
     }
 }
 
-#[test]
 fn every_schema_example_carries_meta() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     for schema in &schemas {
@@ -184,7 +338,6 @@ fn every_schema_example_carries_meta() {
     }
 }
 
-#[test]
 fn every_impl_backed_target_kind_has_a_schema_example() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     for schema in &schemas {
@@ -204,7 +357,6 @@ fn every_impl_backed_target_kind_has_a_schema_example() {
 // macOS temporary directories live under `/var`, a symbolic link to
 // `/private/var`, so the workspace path differs from the one Go reports.
 #[cfg(unix)]
-#[test]
 fn go_native_project_loads_through_a_symlinked_workspace_path() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     let schema = schemas
@@ -227,11 +379,37 @@ fn go_native_project_loads_through_a_symlinked_workspace_path() {
         .map(|target| (target.label.id.as_str(), target.kind.as_str()))
         .collect::<BTreeMap<_, _>>();
 
-    assert_eq!(kinds_by_id.get("go_greeting"), Some(&"go_library"));
-    assert_eq!(kinds_by_id.get("go_greeting_test"), Some(&"go_test"));
+    assert_eq!(
+        kinds_by_id,
+        BTreeMap::from([
+            ("go", "go_workspace"),
+            ("go-ready", "go_resolved_graph"),
+            ("go-ready-packages", "go_package_probe"),
+        ])
+    );
+    assert!(graph.iter().all(|target| target.diagnostics.is_empty()));
+    let ready = graph
+        .iter()
+        .find(|target| target.label.id == "go-ready")
+        .unwrap();
+    let expansion = ready.deferred.as_ref().expect("lazy package discovery");
+    assert_eq!(expansion.request.implementation, "go_discover_packages");
+    assert_eq!(expansion.request.after, ["go-ready-packages"]);
+    assert_eq!(
+        expansion.request.read["go-ready-packages"],
+        ["packages.json"]
+    );
+    assert_eq!(expansion.request.selectors["go_"], "go-ready");
+    let inventory = expansion.request.args["inventory"].as_array().unwrap();
+    for path in ["greeting/greeting.go", "greeting/greeting_test.go"] {
+        assert!(inventory.contains(&serde_json::Value::from(path)));
+    }
+    assert_eq!(
+        graph,
+        struo_frontend::load_graph_workspace(&real).expect("canonical Go workspace graph")
+    );
 }
 
-#[test]
 fn cargo_native_project_loads_without_a_struo_manifest() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     let schema = schemas
@@ -263,7 +441,6 @@ fn cargo_native_project_loads_without_a_struo_manifest() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn xcode_asset_symbols_setting_preserves_catalog_compilation() {
     let project = "Assets.xcodeproj/project.pbxproj";
     for enabled in [false, true] {
@@ -332,7 +509,6 @@ fn xcode_asset_symbols_setting_preserves_catalog_compilation() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn swift_package_native_project_loads_without_a_struo_manifest() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     let schema = schemas
@@ -374,7 +550,6 @@ fn swift_package_native_project_loads_without_a_struo_manifest() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn swift_package_workspace_keeps_all_targets_of_a_library_product() {
     let tmp = TempDir::new().expect("tempdir");
     fs::create_dir_all(tmp.path().join("Sources/First")).expect("first source directory");
@@ -420,7 +595,6 @@ let package = Package(
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn swift_package_workspace_includes_symbolic_link_sources() {
     use std::os::unix::fs::symlink;
 
@@ -464,7 +638,6 @@ let package = Package(
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn swift_package_workspace_respects_declared_source_subdirectories() {
     let tmp = TempDir::new().expect("tempdir");
     fs::create_dir_all(tmp.path().join("Sources/Service/Included"))
@@ -513,7 +686,6 @@ let package = Package(
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn swift_package_workspace_enables_default_package_traits() {
     let tmp = TempDir::new().expect("tempdir");
     fs::create_dir_all(tmp.path().join("Sources/Feature")).expect("feature source directory");
@@ -555,7 +727,6 @@ let package = Package(
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn swift_package_workspace_lowers_executable_products_to_applications() {
     let tmp = TempDir::new().expect("tempdir");
     fs::create_dir_all(tmp.path().join("Sources/Tool")).expect("tool source directory");
@@ -595,7 +766,6 @@ let package = Package(
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn swift_package_workspace_links_the_cxx_runtime_for_cxx_targets() {
     let tmp = TempDir::new().expect("tempdir");
     fs::create_dir_all(tmp.path().join("Sources/Cxx")).expect("C++ source directory");
@@ -634,7 +804,6 @@ let package = Package(
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn swift_package_workspace_preserves_root_c_target_modulemaps() {
     let tmp = TempDir::new().expect("tempdir");
     fs::create_dir_all(tmp.path().join("Sources/CModule/include"))
@@ -749,7 +918,6 @@ let package = Package(
 }
 
 #[cfg(target_os = "macos")]
-#[test]
 fn swift_package_native_project_lowers_remote_packages_directly() {
     let tmp = TempDir::new().expect("tempdir");
     let (remote_url, revision) = local_swift_package(tmp.path());
@@ -852,8 +1020,75 @@ let package = Package(
     assert!(tests.deps.contains(&app.label.id));
 }
 
+#[cfg(target_os = "macos")]
+fn swift_package_native_project_resolves_a_pin_the_manifest_no_longer_allows() {
+    let tmp = TempDir::new().expect("tempdir");
+    let (remote_url, first) = local_swift_package(tmp.path());
+    let remote = tmp.path().join("remote-support");
+    run_git(&remote, &["tag", "1.0.0"]);
+    fs::write(
+        remote.join("Sources/RemoteSupport/RemoteSupport.swift"),
+        "public func remoteValue() -> Int { 2 }\n",
+    )
+    .expect("second remote source");
+    run_git(&remote, &["commit", "--quiet", "-am", "second"]);
+    run_git(&remote, &["tag", "2.0.0"]);
+
+    fs::create_dir_all(tmp.path().join("Sources/App")).expect("source directory");
+    fs::write(
+        tmp.path().join("Sources/App/App.swift"),
+        "import RemoteSupport\n",
+    )
+    .expect("source file");
+    fs::write(
+        tmp.path().join("Package.swift"),
+        format!(
+            r#"// swift-tools-version: 6.1
+import PackageDescription
+
+let package = Package(
+    name: "BumpedRemote",
+    dependencies: [.package(url: "{remote_url}", from: "2.0.0")],
+    targets: [.target(name: "App", dependencies: [.product(name: "RemoteSupport", package: "remote-support")])]
+)
+"#
+        ),
+    )
+    .expect("package manifest");
+    fs::write(
+        tmp.path().join("Package.resolved"),
+        serde_json::to_vec(&serde_json::json!({
+            "version": 3,
+            "pins": [{
+                "identity": "remote-support",
+                "kind": "remoteSourceControl",
+                "location": remote_url,
+                "state": {"revision": first, "version": "1.0.0"},
+            }],
+        }))
+        .expect("package lock encoding"),
+    )
+    .expect("package lock");
+
+    struo_frontend::load_graph_workspace(tmp.path())
+        .expect("native graph loads after resolving the outdated pin");
+    let lockfile: serde_json::Value = serde_json::from_slice(
+        &fs::read(tmp.path().join("Package.resolved")).expect("resolved lockfile"),
+    )
+    .expect("lockfile is JSON");
+    assert_eq!(lockfile["pins"][0]["state"]["version"], "2.0.0");
+    assert_eq!(
+        fs::read_to_string(
+            tmp.path()
+                .join(".struo/swift-package-packages/remote-support/Sources/RemoteSupport/RemoteSupport.swift")
+        )
+        .expect("checked out remote source"),
+        "public func remoteValue() -> Int { 2 }\n",
+        "the build must compile the version the manifest requires, not the outdated pin"
+    );
+}
+
 #[cfg(unix)]
-#[test]
 fn mix_native_project_lints_in_the_development_environment() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     let schema = schemas
@@ -877,7 +1112,6 @@ fn mix_native_project_lints_in_the_development_environment() {
     );
 }
 
-#[test]
 fn eslint_starter_includes_a_flat_configuration() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     let schema = schemas
@@ -893,7 +1127,6 @@ fn eslint_starter_includes_a_flat_configuration() {
         .any(|file| file.path == "eslint.config.mjs"));
 }
 
-#[test]
 fn native_mobile_shared_code_example_wires_cross_platform_apps() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     for kind in [
@@ -972,7 +1205,6 @@ fn native_mobile_shared_code_example_wires_cross_platform_apps() {
 }
 
 #[cfg(unix)]
-#[test]
 fn native_mobile_shared_code_example_declares_android_native_packaging_actions() {
     let tmp = TempDir::new().expect("tempdir");
     let android_app = native_mobile_android_app(tmp.path());

@@ -107,7 +107,6 @@ impl<'de> Deserialize<'de> for LoadingMembership {
 
 impl<'de> Deserialize<'de> for LoadingInputs {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let admission = super::reserve().map_err(D::Error::custom)?;
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Wire {
@@ -115,6 +114,7 @@ impl<'de> Deserialize<'de> for LoadingInputs {
             paths: BoundedMap<bool>,
             membership: BoundedSequence<LoadingMembership, MAX_MEMBERSHIPS>,
         }
+        let admission = super::reserve().map_err(D::Error::custom)?;
         let wire = Wire::deserialize(deserializer)?;
         let mut result = LoadingInputs(Arc::new(LoadingData {
             files: wire
@@ -228,7 +228,7 @@ pub(super) fn bounded_native_schemas(
 ) -> crate::Result<Vec<crate::native_project::NativeProjectSchema>> {
     serde_json::from_str::<BoundedSequence<crate::native_project::NativeProjectSchema, MAX_ENTRIES>>(source)
         .map(|schemas| schemas.0)
-        .map_err(super::serialization_error)
+        .map_err(|error| super::serialization_error(&error))
 }
 
 pub(super) fn bounded_json(value: &(impl Serialize + ?Sized)) -> crate::Result<String> {
@@ -249,7 +249,8 @@ pub(super) fn bounded_json(value: &(impl Serialize + ?Sized)) -> crate::Result<S
         }
     }
     let mut writer = Writer(Vec::new());
-    serde_json::to_writer(&mut writer, value).map_err(super::serialization_error)?;
+    serde_json::to_writer(&mut writer, value)
+        .map_err(|error| super::serialization_error(&error))?;
     Ok(String::from_utf8(writer.0).expect("JSON is UTF-8"))
 }
 

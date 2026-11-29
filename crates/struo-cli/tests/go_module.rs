@@ -362,3 +362,106 @@ fn go_module_tracks_cgo_headers_outside_the_module() {
         .status
         .success());
 }
+
+#[test]
+fn go_module_ignores_binary_go_fixtures_but_rejects_selected_invalid_sources() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("go.mod"),
+        "module example.com/ignored\n\ngo 1.26.0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("main.go"),
+        "package main\nfunc main() {}\n",
+    )
+    .unwrap();
+    std::fs::create_dir(root.path().join("testdata")).unwrap();
+    let invalid = b"package main\nvar _ = \"../data\"\n\xff";
+    std::fs::write(root.path().join("testdata/ignored.go"), invalid).unwrap();
+    let native = || {
+        Command::new("go")
+            .args(["build", "-o", "native-check", "."])
+            .current_dir(root.path())
+            .env("GOENV", "off")
+            .env("GOWORK", "off")
+            .env("GOTOOLCHAIN", "local")
+            .env("GOPROXY", "off")
+            .output()
+            .unwrap()
+    };
+    success(&native());
+    success(&struo(
+        root.path(),
+        &["build", "go_ignored", "--sandbox", "copied-inputs"],
+    ));
+    std::fs::write(root.path().join("broken.go"), invalid).unwrap();
+    assert!(!native().status.success());
+    let output = struo(
+        root.path(),
+        &["build", "go_ignored", "--sandbox", "copied-inputs"],
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("UTF-8"));
+}
+
+#[cfg(unix)]
+#[test]
+fn go_graph_starters_build_and_discover_packages_through_a_symlink() {
+    for (kind, slug) in [
+        ("go_module_resolution", "go-module-resolution"),
+        ("go_workspace", "go-module-native-project"),
+    ] {
+        let schema = struo_frontend::built_in_target_kind_schema(kind).unwrap();
+        let bundle = struo_frontend::load_target_kind_example(&schema, slug).unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let real = parent.path().join("real");
+        for file in bundle.files {
+            let path = real.join(&file.path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, file.decoded_contents().unwrap()).unwrap();
+        }
+        let link = parent.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        if kind == "go_module_resolution" {
+            for target in ["metadata", "resolve", "packages", "dependencies"] {
+                success(&struo(
+                    &link,
+                    &["build", target, "--sandbox", "copied-inputs"],
+                ));
+            }
+            assert_eq!(
+                std::fs::read(real.join(".struo/out/metadata/module.mod")).unwrap(),
+                std::fs::read(real.join("go.mod")).unwrap()
+            );
+            let resolution: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(real.join(".struo/out/resolve-ready/resolution.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(resolution["settled"], true);
+            let packages: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(real.join(".struo/out/packages/packages.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(packages["ImportPath"], "example.com/struo-go-resolution");
+            assert_eq!(packages["GoFiles"], serde_json::json!(["hello.go"]));
+        } else {
+            std::fs::remove_file(real.join("struo.toml")).unwrap();
+            success(&struo(
+                &link,
+                &["build", "go_greeting", "--sandbox", "copied-inputs"],
+            ));
+            assert!(real
+                .join(".struo/out/go_greeting/libgo_greeting.a")
+                .is_file());
+            let output = struo(&link, &["test", "--sandbox", "copied-inputs"]);
+            success(&output);
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["runs"][0]["results"]["summary"]["passed"], 1);
+            assert_eq!(
+                affected(&link, "greeting/greeting.go"),
+                ["go_greeting_test"]
+            );
+        }
+    }
+}

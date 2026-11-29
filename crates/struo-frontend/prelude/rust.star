@@ -2971,23 +2971,13 @@ def _cargo_dependencies_impl(ctx):
         "workspace_package_env": _rust_attr(ctx, "_cargo_workspace_package_env", {}),
     }
 
-def _cargo_feature_args(ctx):
-    args = []
-    if _rust_attr(ctx, "no_default_features", False):
-        args.append("--no-default-features")
-    if _rust_attr(ctx, "all_features", False):
-        args.append("--all-features")
-    features = _rust_attr(ctx, "features", [])
-    if features:
-        args.extend(["--features", ",".join(features)])
-    return args
-
 def _cargo_resolved_metadata(ctx, default_vendor_dir = "third_party/rust/vendor", materialize_sources = False):
     manifest = _package_relative(ctx, _rust_attr(ctx, "manifest", "Cargo.toml"))
     vendor_dir = _trim_trailing_slash(_rust_attr(ctx, "vendor_dir", default_vendor_dir))
     target = _rust_target(ctx)
     metadata_file = _rust_attr(ctx, "metadata_file", "")
     host_metadata_file = _rust_attr(ctx, "host_metadata_file", "")
+    local = None
     if metadata_file:
         if target and not host_metadata_file:
             fail(ctx["label"]["id"] + ": host_metadata_file is required when metadata_file is used with an explicit target so procedural macros and build dependencies use the execution-host graph")
@@ -3003,18 +2993,18 @@ def _cargo_resolved_metadata(ctx, default_vendor_dir = "third_party/rust/vendor"
             _cargo_validate_metadata_snapshot(ctx, host_metadata, host_metadata_file, True, snapshot_host_triple)
             _cargo_drop_feature_disabled_deps(host_metadata)
     else:
-        _, _, host_triple = _rustc_toolchain(target)
-        cargo = host_which("cargo")
-        filter_platform = target or host_triple
-        metadata = _cargo_metadata_for_platform(ctx, cargo, manifest, filter_platform)
-        host_metadata = None
-        if target and target != host_triple:
-            host_metadata = _cargo_metadata_for_platform(ctx, cargo, manifest, host_triple)
-    lock = _cargo_lock_document(ctx, metadata)
+        rustc, _, host_triple = _rustc_toolchain(target)
+        local = _cargo_local_metadata(ctx, manifest, rustc, host_triple)
+        if local != None:
+            metadata = local["metadata"]
+            host_metadata = local["host_metadata"]
+        else:
+            fail(ctx["label"]["id"] + ": native Cargo dependency selection is disabled; use cargo_workspace without vendor_dir for supported registry/Git dependencies, or set metadata_file to a provenance-bound snapshot included in resolver_inputs; patch/replace requires a bound metadata_file snapshot until graph resolution supports it")
+    lock = local["lock"] if local != None else _cargo_lock_document(ctx, metadata)
     _cargo_attach_locked_checksums(metadata, lock)
     if host_metadata != None:
         _cargo_attach_locked_checksums(host_metadata, lock)
-    split_host = _cargo_requires_host_variants(ctx, target, host_triple)
+    split_host = _cargo_requires_host_variants(ctx, target, host_triple) or (local != None and local["split_host"])
     resolver_attrs = {
         "vendor_dir": vendor_dir,
         "split_host_variants": split_host,
@@ -3030,6 +3020,7 @@ def _cargo_resolved_metadata(ctx, default_vendor_dir = "third_party/rust/vendor"
     resolution = _cargo_metadata_resolution(resolver_ctx, metadata, host_metadata, materialize_sources)
     return {
         "metadata": metadata,
+        "host_metadata": host_metadata,
         "specs": resolution["specs"],
         "workspace_deps": resolution["workspace_deps"],
         "workspace_dev_deps": resolution["workspace_dev_deps"],
@@ -3067,8 +3058,6 @@ def _cargo_build_script_tools(ctx):
 # Cargo reads the extensionless `.cargo/config` first and only falls back to
 # `.cargo/config.toml`, so a repository migrating between the two keeps the
 # settings Cargo itself applies.
-_CARGO_CONFIG_PATHS = [".cargo/config", ".cargo/config.toml"]
-
 def _cargo_config_document(ctx):
     files = ctx.get("files") or {}
     for path in _CARGO_CONFIG_PATHS:
@@ -3431,144 +3420,6 @@ def _cargo_dependencies_resolver(ctx):
         },
     }
 
-def _cargo_metadata_for_platform(ctx, cargo, manifest, platform):
-    def cargo_argv(subcommand, platform_flag):
-        argv = [cargo]
-        config = _cargo_resolver_config(ctx)
-        if config:
-            argv.extend(["--config", _workspace_absolute(config)])
-        argv.extend(subcommand + ["--manifest-path", _workspace_absolute(manifest)])
-        lockfile = _rust_attr(ctx, "lockfile", "Cargo.lock")
-        lockfile_key = lockfile[2:] if lockfile.startswith("./") else lockfile
-        if (ctx.get("files") or {}).get(lockfile_key) != None:
-            argv.append("--locked")
-        if platform:
-            argv.extend([platform_flag, platform])
-        argv.extend(_cargo_feature_args(ctx))
-        return argv
-
-    metadata_env = {}
-    for name in [
-        "CARGO_HOME",
-        "RUSTUP_HOME",
-        "RUSTUP_TOOLCHAIN",
-        "RUSTFLAGS",
-        "CARGO_ENCODED_RUSTFLAGS",
-        "CARGO_TARGET_DIR",
-    ]:
-        value = host_env(name)
-        if value:
-            metadata_env[name] = value
-    metadata = json_decode(host_command(
-        cargo_argv(["metadata", "--format-version", "1"], "--filter-platform"),
-        env = metadata_env,
-        cwd = workspace_root(),
-    ))
-    if not platform:
-        return metadata
-
-    # `cargo metadata` resolves features across every platform even with
-    # `--filter-platform`, so a crate whose per-platform features are mutually
-    # exclusive receives all of them, and optional dependencies that only
-    # another platform activates stay in the graph. `cargo tree` runs the
-    # feature resolver for the selected platform; its packages, edges, and
-    # per-package feature union replace what metadata reports.
-    tree = host_command(
-        cargo_argv(
-            ["tree", "--color", "never", "--workspace", "--edges", "normal,build,dev", "--prefix", "indent", "--charset", "ascii", "--format", "{p}|{f}"],
-            "--target",
-        ),
-        env = metadata_env,
-        cwd = workspace_root(),
-    )
-    versions = {
-        package.get("id"): package.get("name") + "@" + package.get("version")
-        for package in metadata.get("packages") or []
-    }
-    resolve = metadata.get("resolve") or {}
-
-    # Proc macros, build dependencies, and everything below them compile for
-    # the execution host. Cargo unifies their features separately from the
-    # target graph, so the host-context features and edges seen here are kept
-    # apart and merged into the host graph by the resolver. The indented tree
-    # labels build and dev dependencies with section headers, which is the
-    # only way to tell an edge's kind when one dependency is both normal and
-    # build.
-    platform_features = {}
-    platform_edges = {}
-    host_features = {}
-    host_edges = {}
-    ancestors = []
-    host_context = []
-    sections = []
-    for line in tree.splitlines():
-        content = line.lstrip("|`- ")
-        depth = (len(line) - len(content)) // 4
-        if content in ["[build-dependencies]", "[dev-dependencies]"]:
-            sections = sections[:depth] + [content]
-            continue
-        package, separator, features = content.partition("|")
-        words = package.split(" ")
-        if not separator or len(words) < 2:
-            continue
-        if features.endswith(" (*)"):
-            features = features[:-len(" (*)")]
-        key = words[0] + "@" + words[1].removeprefix("v")
-        ancestors = ancestors[:depth] + [key]
-        host = len(words) > 2 and words[2] == "(proc-macro)"
-        if depth > 0:
-            edge = ancestors[depth - 1] + "\x00" + key
-            platform_edges[edge] = True
-            host = host or host_context[depth - 1] or sections[depth - 1] == "[build-dependencies]"
-            if host:
-                host_edges[edge] = True
-        host_context = host_context[:depth] + [host]
-        sections = sections[:depth] + [""]
-        enabled = platform_features.setdefault(key, {})
-        host_enabled = host_features.setdefault(key, {}) if host else {}
-        for feature in features.split(","):
-            if feature:
-                enabled[feature] = True
-                host_enabled[feature] = True
-    nodes = []
-    for node in resolve.get("nodes") or []:
-        key = versions.get(node.get("id")) or ""
-        enabled = platform_features.get(key)
-        if enabled == None:
-            continue
-        node["features"] = sorted(enabled.keys())
-        node["deps"] = [
-            dep
-            for dep in node.get("deps") or []
-            if platform_edges.get(key + "\x00" + (versions.get(dep.get("pkg")) or ""))
-        ]
-        node["dependencies"] = [
-            dep
-            for dep in node.get("dependencies") or []
-            if platform_edges.get(key + "\x00" + (versions.get(dep) or ""))
-        ]
-        if key in host_features:
-            node["_struo_host"] = {
-                "features": sorted(host_features[key].keys()),
-                "deps": [dep for dep in node["deps"] if host_edges.get(key + "\x00" + (versions.get(dep.get("pkg")) or ""))],
-            }
-        nodes.append(node)
-    resolve["nodes"] = nodes
-    metadata["packages"] = [
-        package
-        for package in metadata.get("packages") or []
-        if versions.get(package.get("id")) in platform_features
-    ]
-    return metadata
-
-def _cargo_resolver_config(ctx):
-    files = ctx.get("files") or {}
-    for path in _CARGO_CONFIG_PATHS:
-        if path in files:
-            package = ctx["label"]["package"]
-            return package + "/" + path if package else path
-    return ""
-
 def _cargo_ref_name(ref):
     if ref.startswith("./"):
         return ref[2:]
@@ -3762,17 +3613,6 @@ def _cargo_host_dependency_ids(packages, nodes, host_nodes = None, workspace_mem
         package_id = package.get("id")
         if not package_id:
             continue
-        if workspace_member_ids.get(package_id):
-            if _cargo_build_script_target(package) != None:
-                node = nodes.get(package_id) or {}
-                for dep in node.get("deps") or []:
-                    if not _cargo_dep_is_build(dep):
-                        continue
-                    dep_id = dep.get("pkg")
-                    dep_package = package_by_id.get(dep_id)
-                    if dep_package != None and not workspace_member_ids.get(dep_id):
-                        stack.append(dep_id)
-            continue
         if _cargo_package_is_proc_macro(package):
             stack.append(package_id)
         if _cargo_build_script_target(package) != None:
@@ -3781,7 +3621,7 @@ def _cargo_host_dependency_ids(packages, nodes, host_nodes = None, workspace_mem
                 if _cargo_dep_is_build(dep):
                     dep_id = dep.get("pkg")
                     dep_package = package_by_id.get(dep_id)
-                    if dep_package != None and not workspace_member_ids.get(dep_id):
+                    if dep_package != None:
                         stack.append(dep_id)
     for _ in range(len(packages) + 1):
         if len(stack) == 0:
@@ -3790,7 +3630,7 @@ def _cargo_host_dependency_ids(packages, nodes, host_nodes = None, workspace_mem
         stack = []
         for package_id in current:
             package = package_by_id.get(package_id)
-            if package == None or workspace_member_ids.get(package_id) or package_id in needed:
+            if package == None or package_id in needed:
                 continue
             needed[package_id] = True
             node = host_nodes.get(package_id) or nodes.get(package_id) or {}
@@ -3800,7 +3640,7 @@ def _cargo_host_dependency_ids(packages, nodes, host_nodes = None, workspace_mem
                     continue
                 dep_id = dep.get("pkg")
                 dep_package = package_by_id.get(dep_id)
-                if dep_package != None and not workspace_member_ids.get(dep_id) and dep_id not in needed:
+                if dep_package != None and dep_id not in needed:
                     stack.append(dep_id)
     return needed
 
@@ -3813,7 +3653,7 @@ def _cargo_dependency_name_maps(packages, duplicate_counts, host_dependency_ids,
             continue
         target_name = _cargo_target_name(package, duplicate_counts, target)
         target_names[package_id] = target_name
-        if not split_host or _cargo_package_is_proc_macro(package):
+        if not split_host or _cargo_package_is_proc_macro(package) or package.get("_graph_share_host", False):
             host_names[package_id] = target_name
         elif host_dependency_ids.get(package_id):
             host_names[package_id] = _cargo_host_variant_name(package, duplicate_counts, target)
@@ -4214,6 +4054,9 @@ def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_
     for package_id, name in workspace_names.items():
         id_to_target_name[package_id] = name
         id_to_host_name[package_id] = name
+    for package in packages:
+        if workspace_member_ids.get(package.get("id")) and package.get("_graph_member_host", False):
+            id_to_host_name[package["id"]] = workspace_names[package["id"]] + "-host"
     targets = []
     for package in packages:
         if workspace_member_ids.get(package.get("id")):
@@ -4224,8 +4067,8 @@ def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_
         package_id = package.get("id")
         name = id_to_target_name.get(package_id) or _cargo_target_name(package, duplicate_counts, rust_target)
         kind = _cargo_kind_for_target(target)
-        host_source_root = _cargo_package_root(package) if materialize_sources else ""
-        source_root = _cargo_materialized_source_root(ctx, name) if materialize_sources else _cargo_vendor_source_root(ctx, vendor_dir, package, _cargo_target_name(package, duplicate_counts))
+        host_source_root = _cargo_package_root(package) if materialize_sources else (package.get("_graph_host_source_root") or "")
+        source_root = _cargo_materialized_source_root(ctx, name) if host_source_root else _cargo_vendor_source_root(ctx, vendor_dir, package, _cargo_target_name(package, duplicate_counts))
         rel_root = _cargo_source_rel(package, target)
         crate_root = source_root + "/" + rel_root
         node = nodes.get(package_id) or {}
@@ -4239,13 +4082,14 @@ def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_
             continue
 
         if target_package_ids.get(package_id):
-            deps, aliases = _cargo_metadata_deps(node, id_to_target_name, False, True)
+            host_only = node.get("_graph_host_only", False)
+            deps, aliases = _cargo_metadata_deps(node, id_to_host_name if host_only else id_to_target_name, False, True)
             build_deps, build_aliases = _cargo_metadata_build_deps(node, id_to_host_name, True) if has_build_script else ([], {})
-            targets.append(_cargo_metadata_target_spec(ctx, package, target, node, source_root, crate_root, name, kind, deps, build_deps, _cargo_merge_aliases(aliases, build_aliases), rust_target, host_source_root = host_source_root, source_files = source_files.get(package_id) or {}))
+            targets.append(_cargo_metadata_target_spec(ctx, package, target, node, source_root, crate_root, name, kind, deps, build_deps, _cargo_merge_aliases(aliases, build_aliases), "" if host_only else rust_target, host_tool = host_only, host_source_root = host_source_root, source_files = source_files.get(package_id) or {}))
 
         host_name = id_to_host_name.get(package_id)
         if host_name and host_name != name:
-            host_materialized_source_root = _cargo_materialized_source_root(ctx, host_name) if materialize_sources else source_root
+            host_materialized_source_root = _cargo_materialized_source_root(ctx, host_name) if host_source_root else source_root
             host_deps, host_aliases = _cargo_metadata_deps(host_node, id_to_host_name, False, True)
             host_build_deps, host_build_aliases = _cargo_metadata_build_deps(host_node, id_to_host_name, True) if has_build_script else ([], {})
             targets.append(_cargo_metadata_target_spec(ctx, package, target, host_node, host_materialized_source_root, host_materialized_source_root + "/" + rel_root, host_name, kind, host_deps, host_build_deps, _cargo_merge_aliases(host_aliases, host_build_aliases), "", host_tool = True, host_source_root = host_source_root, source_files = source_files.get(package_id) or {}))
@@ -4265,6 +4109,8 @@ def _cargo_metadata_targets(ctx, metadata, host_metadata = None):
     return _cargo_metadata_resolution(ctx, metadata, host_metadata)["specs"]
 
 def _cargo_vendor_source_root(ctx, vendor_dir, package, target_name):
+    if package.get("_graph_source_root"):
+        return package["_graph_source_root"]
     versioned = vendor_dir + "/" + target_name
     if _cargo_vendor_candidate_matches(ctx, versioned, package["version"]):
         return versioned
@@ -4681,8 +4527,14 @@ def _cargo_join_relative(base, relative):
 
 def _cargo_workspace_resolver(ctx):
     _cargo_require_resolver_file(ctx, "manifest", "Cargo.toml")
+    graph = _cargo_graph_resolver(ctx)
+    if graph != None:
+        return graph
     vendor_dir = _rust_attr(ctx, "vendor_dir", "")
     resolved = _cargo_resolved_metadata(ctx, vendor_dir, not vendor_dir)
+    return _cargo_workspace_emit(ctx, resolved)
+
+def _cargo_workspace_emit(ctx, resolved):
     metadata = resolved["metadata"]
     packages = metadata.get("packages") or []
     workspace_member_ids = _cargo_workspace_member_ids(metadata, packages)
@@ -4697,8 +4549,9 @@ def _cargo_workspace_resolver(ctx):
     }
     duplicate_counts = _cargo_duplicate_counts(packages, workspace_member_ids)
     nodes = _cargo_resolve_nodes(metadata)
+    host_nodes = _cargo_resolve_nodes(resolved.get("host_metadata") or metadata)
     split_host = resolved["split_host"]
-    host_dependency_ids = _cargo_host_dependency_ids(packages, nodes, workspace_member_ids = workspace_member_ids) if split_host else {}
+    host_dependency_ids = _cargo_host_dependency_ids(packages, nodes, host_nodes, workspace_member_ids) if split_host else {}
     external_names, host_external_names = _cargo_dependency_name_maps(
         packages,
         duplicate_counts,
@@ -4712,6 +4565,9 @@ def _cargo_workspace_resolver(ctx):
     host_target_names = _cargo_workspace_dep_maps(metadata, external_names, library_names)
     for package_id, name in host_external_names.items():
         host_target_names[package_id] = name
+    for package in workspace_packages:
+        if package.get("_graph_member_host", False):
+            host_target_names[package["id"]] = library_names[package["id"]] + "-host"
     targets = _cargo_resolver_target_specs(ctx, resolved["specs"])
     shared_attrs = _cargo_shared_attrs(ctx)
     profile = _cargo_profile(ctx)
@@ -4783,6 +4639,14 @@ def _cargo_workspace_resolver(ctx):
                 test_roots.extend([spec["name"] for spec in specs])
             if kind != "test" and default_member_ids.get(package.get("id")):
                 roots.extend([spec["name"] for spec in specs])
+
+            if kind == "library" and package.get("_graph_member_host", False):
+                host_specs = _cargo_workspace_target_specs(package, target, host_nodes.get(package["id"]) or {}, kind, source_root, host_target_names, host_target_names, host_target_names[package["id"]])
+                for spec in host_specs:
+                    spec["attrs"]["_cargo_host_tool"] = True
+                    _cargo_apply_shared_attrs(spec["attrs"], shared_attrs)
+                    _cargo_apply_package_attrs(spec["attrs"], package_attrs, profile, package, True)
+                targets.extend(host_specs)
 
             if kind != "test" and target.get("test"):
                 test_spec = _cargo_workspace_target_spec(
@@ -4931,6 +4795,9 @@ _RUST_NAMED_DEP_ROLES = [
 # than being reserved for the packages the Cargo resolver generates.
 _RUST_CARGO_DEP_ROLES = [
     dep("build_deps", _RUST_DEP_PROVIDERS, "Rust crates and procedural macros compiled for a Cargo build script and passed to its rustc invocation."),
+    dep("source_deps", ["cargo_source"], "Content-pinned Cargo source producers retained as compile inputs."),
+    dep("resolution_deps", ["cargo_graph_definitions"], "Cargo definition-only completion retained for complete read-only graph replay."),
+    dep("readiness_deps", ["cargo_compile_unit"], "Selected Cargo compile units reachable before their consumer definition settles."),
 ] + _RUST_NAMED_DEP_ROLES
 
 cargo_workspace = target_kind(
@@ -4941,7 +4808,7 @@ cargo_workspace = target_kind(
         attr("resolver_inputs", "list<string>", default = "[]", docs = "Package-relative text globs supplied to native integration resolution. Defaults to srcs when empty.", configurable = False),
         attr("metadata_file", "string", docs = "Optional checked-in JavaScript Object Notation output from cargo metadata.", configurable = False),
         attr("host_metadata_file", "string", docs = "Optional checked-in host Cargo metadata snapshot.", configurable = False),
-        attr("vendor_dir", "string", docs = "Optional package-relative directory containing pre-vendored crate sources. When omitted, Struo snapshots locked sources from Cargo's local cache into target outputs.", configurable = False),
+        attr("vendor_dir", "string", docs = "Optional package-relative directory containing pre-vendored crate sources. External dependencies require an explicitly bound metadata_file snapshot; omit vendor_dir to use graph-owned acquisition and selection.", configurable = False),
         attr("build_script_sources", "map<string, map<string, string>>", default = "{}", docs = "External build-script consumer package selector to sibling destination (../sibling/path) to locked source (package@version/path). Package names must resolve uniquely. Files are content-addressed inputs in a per-target layout, not Rust link dependencies.", configurable = False),
         attr("build_script_data", "map<string, list<string>>", default = "{}", docs = "Workspace package name to globs, relative to the Cargo workspace root, of files outside that package which its build script reads, such as shared protobuf definitions. Struo adds the workspace paths the build script names in string literals, so this is needed only for paths it builds another way. A declared path is staged for sandboxed and remote runs, reruns the build script when it changes, and selects the package's tests in `struo query affected-tests`.", configurable = False),
         attr("features", "list<string>", default = "[]", docs = "Cargo features passed to `cargo metadata --features`.", configurable = True),
@@ -4995,7 +4862,7 @@ cargo = native_project(
 )
 
 cargo_dependencies = target_kind(
-    docs = "Cargo dependency graph consumed by Rust targets. Graph loading runs `cargo metadata --locked`, lowers every resolved external package to a synthetic Rust target, and aggregates the resulting providers for first-party workspace packages.",
+    docs = "Cargo dependency graph consumed by Rust targets. Local path dependencies resolve in Starlark; external packages require an explicitly bound metadata_file snapshot. Native Cargo selection is never invoked.",
     attrs = [
         attr("manifest", "string", default = "Cargo.toml", docs = "Package-relative Cargo manifest path passed to `cargo metadata --manifest-path`.", configurable = False),
         attr("lockfile", "string", default = "Cargo.lock", docs = "Package-relative Cargo lockfile path read as a declared resolver input.", configurable = False),

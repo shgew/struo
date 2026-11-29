@@ -19,6 +19,8 @@ pub(super) fn fetch_response_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] trust_identity: &str,
         #[starlark(require = named)] refresh_identity: &str,
         #[starlark(require = named)] max_bytes: i64,
+        #[starlark(require = named)] git_revision: Option<String>,
+        #[starlark(require = named, default = false)] git_object_prefix: bool,
         #[starlark(require = named)] request_headers: Option<Value<'v>>,
         #[starlark(require = named)] response_headers: Option<Value<'v>>,
         #[starlark(require = named, default = false)] allow_not_found: bool,
@@ -55,6 +57,31 @@ pub(super) fn fetch_response_globals(builder: &mut GlobalsBuilder) {
             "fetch_response authorization_env must not be blank"
         );
         let git_source = url.strip_prefix("git+");
+        ensure!(
+            git_revision.is_none() || git_source.is_some(),
+            "git_revision requires a git+ source"
+        );
+        ensure!(
+            !git_object_prefix || git_revision.is_some(),
+            "git_object_prefix requires git_revision"
+        );
+        if let Some(revision) = &git_revision {
+            ensure!(
+                !revision.is_empty() && revision.len() <= 4096
+                    && !revision.starts_with('-') && !revision.contains(':')
+                    && !revision.chars().any(char::is_whitespace)
+                    && !revision.chars().any(char::is_control),
+                "git_revision must be a bounded commit expression without options, paths or whitespace"
+            );
+            if git_object_prefix {
+                let prefix = revision.split(['~', '^']).next().unwrap_or_default();
+                ensure!(
+                    (4..=64).contains(&prefix.len())
+                        && prefix.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                    "git_object_prefix requires an initial 4 to 64 hexadecimal digits"
+                );
+            }
+        }
         let parsed =
             url::Url::parse(git_source.unwrap_or(url)).context("fetch_response invalid URL")?;
         if git_source.is_some() {
@@ -64,7 +91,7 @@ pub(super) fn fetch_response_globals(builder: &mut GlobalsBuilder) {
                     && !url.contains('\\') && !url.chars().any(char::is_control),
                 "Git reference observations require anonymous HTTPS or absolute file URLs without queries, controls or backslashes"
             );
-            ensure!(!allow_not_found && integrity.is_none_or(|value| value.is_none()) && authorization_env.is_none(),
+            ensure!(!allow_not_found && integrity.is_none_or(Value::is_none) && authorization_env.is_none(),
                 "Git reference observations do not support allow_not_found, integrity or authorization_env");
         }
         ensure!(
@@ -100,6 +127,8 @@ pub(super) fn fetch_response_globals(builder: &mut GlobalsBuilder) {
             resources: struo_core::ResourceRequest::default(),
             operation: Some(DeclaredActionOperation::FetchResponse {
                 url: url.to_owned(),
+                git_revision,
+                git_object_prefix,
                 destination: destination.to_owned(),
                 trust_identity: trust_identity.to_owned(),
                 refresh_identity: refresh_identity.to_owned(),

@@ -12,30 +12,23 @@ rule whose class does not end in `_test` or `_binary`. Direct authoring of
 so the `bazel_label` and `bazel_rule_kind` attributes stay tied to real
 Bazel state.
 
-`bazel_target` reads the action graph for its label through
-`bazel aquery` and executes the selected default output, runfiles and validation
-closure from `<workspace>/.struo/bazel-actions/`. Bazel supplies analysis and
-external repository downloads. `bazel build` is not invoked in the ownership
-path. Owned spawns have explicit environments and declared inputs and outputs;
-spawn caching additionally requires complete `toolchain_inputs`. File writes,
-aliases and manifest-mapped runfiles use cacheable Struo primitives.
+`bazel_target` uses the pinned selected-graph analysis bridge to obtain the
+default, hidden, and validation output closure for its label. Struo supplies
+demanded repository producers and executes supported actions without native
+dependency selection. Owned spawns have explicit environments and declared
+inputs and outputs. Spawn caching additionally requires complete
+`toolchain_inputs`. File writes and supported aliases use cacheable Struo
+primitives. Required runfiles-tree
+actions remain unsupported.
 
 Before a spawn executes on a cache miss, Struo removes its declared outputs,
 matching Bazel's clean-output contract. Warm hits restore those outputs instead
 of rerunning the command.
 
-Unknown required action contracts fall back to `bazel build <label>` and
-record the unsupported mnemonics on the provider. Struo settles this from an
-action graph without file contents or parameter files before it requests the
-full graph, which for a large workspace can be hundreds of mebibytes.
-Delegated commands run with the workspace's own configuration, so they share
-Bazel's caches and outputs with native `bazel build` invocations, and remain
-uncached by Struo.
-
-Ownership-mode outputs land under `<workspace>/.struo/bazel-actions/bazel-out/`.
-Fallback-mode outputs land in Bazel's output tree, reported by
-`bazel info output_path`. Struo leaves the `bazel-bin` and `bazel-out`
-convenience links untouched.
+Unknown required action contracts fail explicitly. Graph-owned execution
+does not fall back to `bazel build` or reuse a native output base as a dependency
+source. Native analysis remains uncached and requires the prerequisites in the
+[Bazel guide](/guide/graph/bazel).
 
 ## Attributes
 
@@ -56,8 +49,8 @@ The target emits `bazel_target` and exposes only the `build` capability. Use
 
 ## Direct use
 
-`bazel_target` is discovered through its workspace seed. Query the graph to
-list the materialized rules and their labels:
+`bazel_target` is discovered through its workspace seed. Query the initial
+graph, which may contain only the seed and deferred promises:
 
 ```sh
 struo query targets
@@ -66,7 +59,7 @@ struo query targets
 Build one label without leaving the Struo command surface:
 
 ```sh
-struo bazel build //src:kura_lib
+struo build bz_src_kura_lib
 ```
 
 See the [`bazel_workspace`](/reference/prelude/bazel_workspace) reference for
@@ -75,4 +68,4 @@ the workspace-level attributes that control graph enumeration.
 ## Sources
 
 - [Bazel command-line reference](https://bazel.build/reference/command-line-reference)
-  documents the `bazel build` invocation this target kind wraps.
+  describes native build semantics, not a fallback execution path.

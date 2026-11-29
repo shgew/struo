@@ -7,7 +7,7 @@ fn cache_only(action: &mut Action) {
     }
 }
 
-fn assert_refusal(action: &Action, error: crate::Error) {
+fn assert_refusal(action: &Action, error: &crate::Error) {
     let message = error.to_string();
     assert!(message.contains(&action.digest().to_string()), "{message}");
     assert!(message.contains("cache_only = false"), "{message}");
@@ -46,7 +46,7 @@ async fn cache_only_execution_refuses_before_path_validation_staging_and_auth() 
     .await;
     assert_refusal(
         &requested,
-        execute(&requested, workspace.path(), &permit)
+        &execute(&requested, workspace.path(), &permit)
             .await
             .unwrap_err(),
     );
@@ -83,7 +83,7 @@ async fn cache_only_miss_and_fresh_execution_make_no_source_request_or_output_ch
     let miss = tokio::time::timeout(std::time::Duration::from_secs(2), runner.run(&requested))
         .await
         .expect("cache-only miss waited for admission");
-    assert_refusal(&requested, miss.unwrap_err());
+    assert_refusal(&requested, &miss.unwrap_err());
     let fresh = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         runner.run_fresh(&requested, false),
@@ -132,7 +132,7 @@ async fn evicted_cache_only_response_fails_without_reading_origin_or_changing_de
     std::fs::write(workspace.path().join("response/sentinel"), b"keep").unwrap();
     std::fs::remove_file(&source).unwrap();
     cache_only(&mut requested);
-    assert_refusal(&requested, runner.run(&requested).await.unwrap_err());
+    assert_refusal(&requested, &runner.run(&requested).await.unwrap_err());
     assert_eq!(
         std::fs::read(workspace.path().join("response/sentinel")).unwrap(),
         b"keep"

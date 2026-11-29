@@ -270,6 +270,7 @@ mod tests {
             workspace_markers: Vec::new(),
             enclosing_on_demand: false,
             claimed_by: Vec::new(),
+            package_claimed_by: Vec::new(),
             manifests: Vec::new(),
         }
     }

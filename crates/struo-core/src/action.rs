@@ -321,6 +321,10 @@ pub enum Action {
     /// authorization reference and cache-only execution policy are excluded.
     FetchResponse {
         url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git_revision: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        git_object_prefix: bool,
         destination: WorkspacePath,
         trust_identity: String,
         refresh_identity: String,
@@ -660,12 +664,16 @@ impl Action {
     /// domain partitions old and new cache entries cleanly instead of
     /// silently colliding.
     pub fn digest(&self) -> Digest {
-        if let Action::GitAcquire { .. } = self {
+        if let Action::GitAcquire { submodules, .. } = self {
             let mut keyed = self.clone();
             if let Action::GitAcquire { cache_only, .. } = &mut keyed {
                 *cache_only = false;
             }
-            return keyed.digest_in(b"struo.action.git_acquire.v2\0");
+            return keyed.digest_in(if submodules == "recursive" {
+                b"struo.action.git_acquire.recursive.v3\0"
+            } else {
+                b"struo.action.git_acquire.v2\0"
+            });
         }
         if let Action::FetchResponse { .. } = self {
             let mut keyed = self.clone();
@@ -748,6 +756,28 @@ impl Action {
     /// Enforce execution-only policy after cache lookup and before miss setup.
     pub fn validate_execution_policy(&self) -> crate::Result<()> {
         if let Action::RunCommand {
+            argv,
+            env,
+            cwd,
+            sandbox,
+            ..
+        } = self
+        {
+            if *sandbox != SandboxMode::ReadOnlyWorkspace
+                && argv
+                    .iter()
+                    .chain(env.keys())
+                    .chain(env.values())
+                    .map(String::as_str)
+                    .chain(cwd.iter().map(WorkspacePath::as_str))
+                    .any(|value| value.contains("{{struo.private_root}}"))
+            {
+                return Err(
+                    crate::Executor::Local.unsupported("private paths require read-only-workspace")
+                );
+            }
+        }
+        if let Action::RunCommand {
             network: NetworkPolicy::BindOnly,
             sandbox,
             ..
@@ -774,17 +804,21 @@ impl Action {
                 || outputs
                     .iter()
                     .any(|path| !path.as_str().starts_with(".struo/out/"))
-                || outputs.iter().any(|path| {
-                    stdout_path.as_deref() != Some(path) && stderr_path.as_deref() != Some(path)
-                })
                 || stdout_path
                     .iter()
                     .chain(stderr_path.iter())
                     .any(|path| !outputs.contains(path.as_ref()))
                 || stdout_path.is_some() && stdout_path == stderr_path
+                || stdout_path.iter().chain(stderr_path.iter()).any(|pipe| {
+                    outputs.iter().any(|output| {
+                        output != pipe.as_ref()
+                            && (std::path::Path::new(output.as_str()).starts_with(pipe.as_str())
+                                || std::path::Path::new(pipe.as_str()).starts_with(output.as_str()))
+                    })
+                })
             {
                 return Err(crate::Executor::Local.unsupported(
-                    "read-only-workspace requires local network-denied execution with distinct pipe-only outputs under .struo/out/",
+                    "read-only-workspace requires local network-denied execution with outputs under .struo/out/ and non-overlapping pipe destinations",
                 ));
             }
         }
@@ -1118,7 +1152,7 @@ mod tests {
     }
 
     #[test]
-    fn bind_only_requires_original_path_confinement_and_pipe_outputs() {
+    fn bind_only_requires_original_path_confinement_and_owned_outputs() {
         for sandbox in [
             SandboxMode::Off,
             SandboxMode::Inputs,
@@ -1146,9 +1180,60 @@ mod tests {
                 }
                 assert_eq!(
                     requested.validate_execution_policy().is_ok(),
-                    sandbox == SandboxMode::ReadOnlyWorkspace && piped
+                    sandbox == SandboxMode::ReadOnlyWorkspace
                 );
             }
+        }
+    }
+
+    #[test]
+    fn confined_outputs_cannot_overlap_pipe_destinations() {
+        for (file, pipe) in [
+            (".struo/out/tree", ".struo/out/tree/log"),
+            (".struo/out/tree/log", ".struo/out/tree"),
+        ] {
+            let mut requested = action(OutputSymlinkMode::default());
+            if let Action::RunCommand {
+                network,
+                sandbox,
+                outputs,
+                stdout_path,
+                ..
+            } = &mut requested
+            {
+                *network = NetworkPolicy::Deny;
+                *sandbox = SandboxMode::ReadOnlyWorkspace;
+                *outputs = vec![
+                    WorkspacePath::try_from(file).unwrap(),
+                    WorkspacePath::try_from(pipe).unwrap(),
+                ];
+                *stdout_path = Some(Box::new(WorkspacePath::try_from(pipe).unwrap()));
+            }
+            assert!(
+                requested.validate_execution_policy().is_err(),
+                "accepted {file} and {pipe}"
+            );
+        }
+    }
+
+    #[test]
+    fn private_paths_require_confinement() {
+        for field in ["argv", "env", "cwd"] {
+            let mut requested = action(OutputSymlinkMode::default());
+            if let Action::RunCommand { argv, env, cwd, .. } = &mut requested {
+                let private = crate::private_path("work").unwrap();
+                match field {
+                    "argv" => argv.push(private),
+                    "env" => {
+                        env.insert("OUTPUT".into(), private);
+                    }
+                    _ => *cwd = Some(WorkspacePath::try_from(private.as_str()).unwrap()),
+                }
+            }
+            assert!(
+                requested.validate_execution_policy().is_err(),
+                "accepted private {field}"
+            );
         }
     }
 

@@ -12,13 +12,33 @@ struct Entry<'a> {
     path: &'a str,
 }
 
+#[derive(Default)]
+pub(super) struct Budget {
+    bytes: u64,
+    entries: usize,
+    metadata: u64,
+}
+
+impl Budget {
+    pub(super) fn charge_metadata(&mut self, bytes: u64, limits: RemoteIoLimits) -> Result<()> {
+        self.metadata = self.metadata.saturating_add(bytes);
+        if self.metadata > limits.max_metadata_bytes / 2 {
+            return Err(invalid("recursive source metadata limit exceeded"));
+        }
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn materialize(
     git: &Git,
     repository: &Path,
     revision: &str,
     output: &Path,
     limits: RemoteIoLimits,
-) -> Result<()> {
+    recursive: bool,
+    budget: &mut Budget,
+) -> Result<Vec<(String, String)>> {
     let metadata = git
         .capture(
             repository,
@@ -26,12 +46,17 @@ pub(super) async fn materialize(
             limits.max_metadata_bytes / 4,
         )
         .await?;
-    let entries = parse(&metadata, revision.len(), limits)?;
+    let entries = parse_entries(&metadata, revision.len(), limits, recursive, budget)?;
+    let mut links = Vec::new();
     tokio::fs::create_dir(output)
         .await
         .map_err(|_| invalid("cannot create source tree"))?;
     normalize_directory(output).await?;
     for entry in entries {
+        if entry.mode == "160000" {
+            links.push((entry.path.to_owned(), entry.oid.to_owned()));
+            continue;
+        }
         let path = output.join(entry.path);
         let parent = path
             .parent()
@@ -75,10 +100,10 @@ pub(super) async fn materialize(
             }
         }
     }
-    Ok(())
+    Ok(links)
 }
 
-async fn normalize_directory(path: &Path) -> Result<()> {
+pub(super) async fn normalize_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -91,30 +116,38 @@ async fn normalize_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn parse(metadata: &[u8], oid_length: usize, limits: RemoteIoLimits) -> Result<Vec<Entry<'_>>> {
+fn parse_entries<'a>(
+    metadata: &'a [u8],
+    oid_length: usize,
+    limits: RemoteIoLimits,
+    recursive: bool,
+    budget: &mut Budget,
+) -> Result<Vec<Entry<'a>>> {
     let mut entries = Vec::new();
     let mut trees = Vec::new();
     let mut names = BTreeMap::<String, (String, bool)>::new();
-    let mut total = 0_u64;
-    let mut metadata_used = 0_u64;
+    let mut total = budget.bytes;
+    let mut metadata_used = budget.metadata;
+    let mut entry_count = budget.entries;
     if !metadata.is_empty() && metadata.last() != Some(&0) {
         return Err(invalid("unterminated Git tree metadata"));
     }
-    for (index, record) in metadata
+    for record in metadata
         .split(|byte| *byte == 0)
         .filter(|record| !record.is_empty())
-        .enumerate()
     {
-        if index >= limits.max_archive_entries {
+        if entry_count >= limits.max_archive_entries {
             return Err(invalid("source tree entry limit exceeded"));
         }
+        entry_count = entry_count.saturating_add(1);
         let record = std::str::from_utf8(record)
             .map_err(|_| invalid("non-UTF-8 source paths are unsupported"))?;
         let (header, path) = record
             .split_once('\t')
             .ok_or_else(|| invalid("invalid Git tree record"))?;
         let fields: Vec<_> = header.split_ascii_whitespace().take(5).collect();
-        if fields.first() == Some(&"160000") {
+        let gitlink = fields.first() == Some(&"160000");
+        if gitlink && !recursive {
             return Err(invalid(
                 "source tree contains a submodule; submodules = 'reject' forbids gitlinks",
             ));
@@ -123,6 +156,8 @@ fn parse(metadata: &[u8], oid_length: usize, limits: RemoteIoLimits) -> Result<V
         if fields.len() != 4
             || if tree {
                 fields[1] != "tree" || fields[3] != "-"
+            } else if gitlink {
+                fields[1] != "commit" || fields[3] != "-"
             } else {
                 fields[1] != "blob" || !matches!(fields[0], "100644" | "100755" | "120000")
             }
@@ -133,7 +168,7 @@ fn parse(metadata: &[u8], oid_length: usize, limits: RemoteIoLimits) -> Result<V
         if oid.len() != oid_length || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(invalid("invalid Git tree entry object ID"));
         }
-        let size: u64 = if tree {
+        let size: u64 = if tree || gitlink {
             0
         } else {
             fields[3]
@@ -172,6 +207,9 @@ fn parse(metadata: &[u8], oid_length: usize, limits: RemoteIoLimits) -> Result<V
             return Err(invalid("source tree contains an unsupported empty subtree"));
         }
     }
+    budget.bytes = total;
+    budget.metadata = metadata_used;
+    budget.entries = entry_count;
     Ok(entries)
 }
 
@@ -213,7 +251,7 @@ fn register_path(
     Ok(())
 }
 
-fn validate_path(path: &str) -> Result<()> {
+pub(super) fn validate_path(path: &str) -> Result<()> {
     if path.is_empty() || path.len() > 4096 {
         return Err(invalid("invalid source path length"));
     }
@@ -266,6 +304,10 @@ async fn create_link(target: &[u8], path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(metadata: &[u8], oid_length: usize, limits: RemoteIoLimits) -> Result<Vec<Entry<'_>>> {
+        parse_entries(metadata, oid_length, limits, false, &mut Budget::default())
+    }
 
     #[test]
     fn hostile_git_tree_records_are_rejected() {

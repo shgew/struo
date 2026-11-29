@@ -1,14 +1,17 @@
 use super::*;
+use std::collections::BTreeMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn observation(url: String) -> Action {
     Action::FetchResponse {
         url,
+        git_revision: None,
+        git_object_prefix: false,
         destination: "response".try_into().unwrap(),
         trust_identity: "public".into(),
         refresh_identity: "first".into(),
         max_bytes: 1024,
-        request_headers: Default::default(),
+        request_headers: BTreeMap::default(),
         response_headers: Vec::new(),
         allow_not_found: true,
         cache_only: false,
@@ -78,7 +81,7 @@ async fn simultaneous_observations_restore_the_shared_store_winner() {
         for _ in 0..2 {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0; 4096];
-            socket.read(&mut request).await.unwrap();
+            assert_ne!(socket.read(&mut request).await.unwrap(), 0);
             sockets.push(socket);
         }
         for (mut socket, response) in sockets.into_iter().zip([
@@ -269,7 +272,7 @@ async fn shared_workspace_observations_do_not_publish_speculative_losers() {
     let server = tokio::spawn(async move {
         let (mut first, _) = listener.accept().await.unwrap();
         let mut request = [0; 4096];
-        first.read(&mut request).await.unwrap();
+        assert_ne!(first.read(&mut request).await.unwrap(), 0);
         let second =
             tokio::time::timeout(std::time::Duration::from_millis(250), listener.accept()).await;
         first
@@ -277,7 +280,7 @@ async fn shared_workspace_observations_do_not_publish_speculative_losers() {
             .await
             .unwrap();
         if let Ok(Ok((mut second, _))) = second {
-            second.read(&mut request).await.unwrap();
+            assert_ne!(second.read(&mut request).await.unwrap(), 0);
             second
                 .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 6\r\n\r\nsecond")
                 .await

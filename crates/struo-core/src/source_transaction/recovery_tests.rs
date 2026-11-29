@@ -10,6 +10,7 @@ fn staged(workspace: &TempDir, outputs: &TempDir) -> (Directory, Active, prepare
     std::fs::write(workspace.path().join("c"), b"deleted").unwrap();
     std::fs::write(outputs.path().join("new"), b"new").unwrap();
     let transaction = SourceTransaction {
+        guards: vec![],
         directories: vec![],
         reads: vec![],
         updates: vec![
@@ -190,6 +191,7 @@ async fn check_and_apply_reject_insufficient_admission_before_filesystem_work() 
     let workspace = TempDir::new().unwrap();
     let missing_outputs = workspace.path().join("missing");
     let transaction = SourceTransaction {
+        guards: vec![],
         updates: vec![],
         reads: vec![],
         directories: vec![],

@@ -123,6 +123,43 @@ fn cargo_feature_resolution_is_independent_of_terminal_color() {
 }
 
 #[test]
+#[cfg(unix)]
+fn cargo_workspace_resolves_without_invoking_native_cargo_or_writing_a_lock() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = workspace();
+    let tools = tempfile::tempdir().unwrap();
+    let cargo = tools.path().join("cargo");
+    std::fs::write(
+        &cargo,
+        "#!/bin/sh\nprintf 'native Cargo selection forbidden\\n' >&2\nexit 87\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+        .current_dir(root.path())
+        .args(["--format", "json", "query", "target", "cargo_shared"])
+        .env("PATH", path)
+        .env("CARGO", &cargo)
+        .env("STRUO_CACHE_PROVIDER", "local")
+        .env("STRUO_CHANGE_TRACKER", "0")
+        .output()
+        .unwrap();
+    success(&output);
+    let target: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        target["attrs"]["features"],
+        serde_json::json!(["default", "extra"])
+    );
+    assert!(!root.path().join("Cargo.lock").exists());
+}
+
+#[test]
 fn cargo_proc_macro_unit_tests_can_import_the_compiler_builtin() {
     let root = workspace();
     let output = struo(
@@ -221,6 +258,107 @@ fn write_files(root: &std::path::Path, files: &[(&str, &str)]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
     }
+}
+
+#[test]
+fn cargo_local_custom_library_names_compile_and_replay() {
+    let root = tempfile::tempdir().unwrap();
+    write_files(root.path(), &[
+        ("Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\nautolib=false\n[[bin]]\nname='renamed'\npath='./src/main.rs'\n[dependencies]\nhelper-pkg={path='dep'}\nother_alias={package='other',path='other'}\n"),
+        ("src/lib.rs", "compile_error!(\"autolib=false must suppress this library\");"),
+        ("src/main.rs", "fn main() { println!(\"{}\", helper_library::value() + other_alias::value()); }"),
+        ("dep/Cargo.toml", "[package]\nname='helper-pkg'\nversion='1.0.0'\n[lib]\nname='helper_library'\n"),
+        ("dep/src/lib.rs", "pub fn value() -> u32 { 17 }"),
+        ("other/Cargo.toml", "[package]\nname='other'\nversion='1.0.0'\n[lib]\nname='other_library'\n"),
+        ("other/src/lib.rs", "pub fn value() -> u32 { 25 }"),
+    ]);
+    for attempt in 0..2 {
+        let output = struo(root.path(), "never", &["build", "cargo_app_bin_renamed"]);
+        success(&output);
+        if attempt == 1 {
+            assert_eq!(cache_state(&output, "cargo_app_bin_renamed"), "hit");
+        }
+        let binary = Command::new(root.path().join(".struo/out/cargo_app_bin_renamed/renamed"))
+            .output()
+            .unwrap();
+        success(&binary);
+        assert_eq!(String::from_utf8(binary.stdout).unwrap().trim(), "42");
+        assert!(!root.path().join("Cargo.lock").exists());
+    }
+}
+
+#[test]
+fn cargo_local_workspace_host_features_compile_and_replay() {
+    let root = tempfile::tempdir().unwrap();
+    write_files(root.path(), &[
+        ("Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[workspace]\nmembers=['helper','leaf']\nresolver='2'\n[dependencies]\nhelper={path='helper',features=['target-api']}\n[build-dependencies]\nhelper={path='helper',features=['host-api']}\n"),
+        ("src/main.rs", "fn main() { println!(\"{}\", helper::target_api()); }\n"),
+        ("build.rs", "fn main() { helper::host_api(); }\n"),
+        ("helper/Cargo.toml", "[package]\nname='helper'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nleaf={path='../leaf'}\n[features]\ntarget-api=['leaf/target-api']\nhost-api=['leaf/host-api']\n"),
+        ("helper/src/lib.rs", "#[cfg(all(feature=\"host-api\",feature=\"target-api\"))] compile_error!(\"merged helper features\");\n#[cfg(feature=\"target-api\")] pub fn target_api() -> u32 { leaf::target_api() }\n#[cfg(feature=\"host-api\")] pub fn host_api() { leaf::host_api(); }\n"),
+        ("leaf/Cargo.toml", "[package]\nname='leaf'\nversion='1.0.0'\nedition='2021'\n[features]\ntarget-api=[]\nhost-api=[]\n"),
+        ("leaf/src/lib.rs", "#[cfg(all(feature=\"host-api\",feature=\"target-api\"))] compile_error!(\"merged leaf features\");\n#[cfg(feature=\"target-api\")] pub fn target_api() -> u32 { 42 }\n#[cfg(feature=\"host-api\")] pub fn host_api() {}\n"),
+    ]);
+    for attempt in 0..2 {
+        let output = struo(root.path(), "never", &["build", "cargo_app_bin_app"]);
+        success(&output);
+        if attempt == 1 {
+            assert_eq!(cache_state(&output, "cargo_app_bin_app"), "hit");
+        }
+        let output = Command::new(root.path().join(".struo/out/cargo_app_bin_app/app"))
+            .output()
+            .unwrap();
+        success(&output);
+        assert_eq!(output.stdout, b"42\n");
+        assert!(!root.path().join("Cargo.lock").exists());
+        std::fs::remove_dir_all(root.path().join(".struo/out")).unwrap();
+    }
+}
+
+#[test]
+fn cargo_host_dependencies_share_types_across_workspace_boundaries() {
+    let root = tempfile::tempdir().unwrap();
+    write_files(root.path(), &[
+        ("Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[workspace]\nmembers=['helper','shared']\nexclude=['bridge']\nresolver='2'\n[build-dependencies]\nhelper={path='helper'}\nbridge={path='bridge'}\n"),
+        ("src/main.rs", "fn main() { println!(\"42\"); }\n"),
+        ("build.rs", "fn main() { let _: bridge::Token = helper::token(); }\n"),
+        ("helper/Cargo.toml", "[package]\nname='helper'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nshared={path='../shared'}\n"),
+        ("helper/src/lib.rs", "pub fn token() -> shared::Token { shared::Token }\n"),
+        ("bridge/Cargo.toml", "[package]\nname='bridge'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nshared={path='../shared'}\n"),
+        ("bridge/src/lib.rs", "pub use shared::Token;\n"),
+        ("shared/Cargo.toml", "[package]\nname='shared'\nversion='1.0.0'\nedition='2021'\n"),
+        ("shared/src/lib.rs", "pub struct Token;\n"),
+    ]);
+    success(&struo(
+        root.path(),
+        "never",
+        &["build", "cargo_app_bin_app"],
+    ));
+    let output = Command::new(root.path().join(".struo/out/cargo_app_bin_app/app"))
+        .output()
+        .unwrap();
+    success(&output);
+    assert_eq!(output.stdout, b"42\n");
+    write_files(root.path(), &[
+        ("Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[workspace]\nmembers=['helper','shared']\nexclude=['bridge']\nresolver='2'\n[dependencies]\nshared={path='shared',features=['target-api']}\n[build-dependencies]\nhelper={path='helper',features=['host-api']}\nbridge={path='bridge'}\n"),
+        ("src/main.rs", "fn main() { println!(\"{}\", shared::target_api()); }\n"),
+        ("build.rs", "fn main() { let _: bridge::Token = helper::token(); helper::host_api(); bridge::host_api(); }\n"),
+        ("helper/Cargo.toml", "[package]\nname='helper'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nshared={path='../shared'}\n[features]\nhost-api=['shared/host-api']\n"),
+        ("helper/src/lib.rs", "pub fn token() -> shared::Token { shared::Token }\n#[cfg(feature=\"host-api\")] pub fn host_api() { shared::host_api(); }\n"),
+        ("bridge/src/lib.rs", "pub use shared::Token;\npub fn host_api() { shared::host_api(); }\n"),
+        ("shared/Cargo.toml", "[package]\nname='shared'\nversion='1.0.0'\nedition='2021'\n[features]\ntarget-api=[]\nhost-api=[]\n"),
+        ("shared/src/lib.rs", "pub struct Token;\n#[cfg(all(feature=\"target-api\",feature=\"host-api\"))] compile_error!(\"merged shared features\");\n#[cfg(feature=\"host-api\")] pub fn host_api() {}\n#[cfg(feature=\"target-api\")] pub fn target_api() -> u32 { 42 }\n"),
+    ]);
+    success(&struo(
+        root.path(),
+        "never",
+        &["build", "cargo_app_bin_app"],
+    ));
+    let output = Command::new(root.path().join(".struo/out/cargo_app_bin_app/app"))
+        .output()
+        .unwrap();
+    success(&output);
+    assert_eq!(output.stdout, b"42\n");
 }
 
 fn cache_state(output: &Output, target: &str) -> String {
@@ -840,27 +978,30 @@ fn shared_files_a_build_script_joins_select_its_dependents_tests() {
     assert!(selected("target/debug/app").is_empty());
 }
 
-/// Each target's action digest from a build of a fresh copy of `files` at
-/// `root`, with its own cache, after checking that a second build reuses
-/// every action.
+/// Library and test action digests from a fresh checkout, with its own
+/// cache, after checking that a second build reuses both actions.
 fn action_digests(
     root: &std::path::Path,
     files: &[(&str, &str)],
 ) -> std::collections::BTreeMap<String, String> {
     write_files(root, files);
     let build = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_struo"))
-            .current_dir(root)
-            .args(["--format", "json", "--cpu-limit", "1", "build"])
-            .env("CARGO", env!("CARGO"))
-            .env("STRUO_CACHE_PROVIDER", "local")
-            .env("STRUO_CHANGE_TRACKER", "0")
-            .env("XDG_CACHE_HOME", root.join("../cache"))
-            .env("XDG_STATE_HOME", root.join("../state"))
-            .output()
-            .unwrap();
-        success(&output);
-        String::from_utf8_lossy(&output.stdout)
+        let mut records = String::new();
+        for target in ["cargo_app", "cargo_app_unit_tests"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+                .current_dir(root)
+                .args(["--format", "json", "--cpu-limit", "1", "build", target])
+                .env("CARGO", env!("CARGO"))
+                .env("STRUO_CACHE_PROVIDER", "local")
+                .env("STRUO_CHANGE_TRACKER", "0")
+                .env("XDG_CACHE_HOME", root.join("../cache"))
+                .env("XDG_STATE_HOME", root.join("../state"))
+                .output()
+                .unwrap();
+            success(&output);
+            records.push_str(&String::from_utf8(output.stdout).unwrap());
+        }
+        records
             .lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .map(|record| {
@@ -961,7 +1102,52 @@ fn action_keys_do_not_depend_on_the_checkout_path() {
     let first = action_digests(&parent.path().join("a/ws"), &files);
     let second = action_digests(&parent.path().join("b/nested/checkout/ws"), &files);
     assert!(first.contains_key("cargo_app"), "{first:?}");
+    assert!(first.contains_key("cargo_app_unit_tests"), "{first:?}");
     assert_eq!(first, second);
+}
+
+#[test]
+fn default_build_materializes_runnable_cargo_products_and_restores_them() {
+    let root = tempfile::tempdir().unwrap();
+    write_files(
+        root.path(),
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[workspace]\n",
+            ),
+            ("src/lib.rs", "pub fn value() -> u8 { 42 }\n"),
+            (
+                "src/main.rs",
+                "fn main() { println!(\"{}\", app::value()); }\n",
+            ),
+        ],
+    );
+    for restore in [false, true] {
+        if restore {
+            std::fs::remove_dir_all(root.path().join(".struo/out")).unwrap();
+        }
+        success(&struo(root.path(), "never", &["build"]));
+        let binary = root.path().join(format!(
+            ".struo/out/cargo_app_bin_app/app{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        let output = Command::new(binary).output().unwrap();
+        success(&output);
+        assert_eq!(output.stdout, b"42\n");
+        assert!(root
+            .path()
+            .join(".struo/out/cargo_app")
+            .read_dir()
+            .unwrap()
+            .any(|entry| {
+                entry
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "rlib")
+            }));
+    }
 }
 
 #[cfg(unix)]

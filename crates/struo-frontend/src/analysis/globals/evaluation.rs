@@ -65,12 +65,13 @@ pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
 
     /// Evaluate supplied text with JSON bindings and explicitly supplied loads.
     /// Define declaration functions in `preamble`; outer functions are not accepted.
-    /// Only the root receives bindings and preamble; module_preamble applies to
+    /// Only the root receives bindings and preamble; `module_preamble` applies to
     /// supplied loads. Recording uses invocation-local JSON state, not frozen
     /// module state. Limits are best-effort evaluator safeguards, not an
     /// operating-system sandbox for hostile code.
     /// `load_aliases` maps source IDs (root: `<source>`) and literal loads to
     /// supplied module IDs, with exact string lookup and no path interpretation.
+    #[allow(clippy::too_many_arguments)]
     fn evaluate_starlark<'v>(
         source: &str,
         #[starlark(require = named)] bindings: Value<'v>,
@@ -285,6 +286,18 @@ impl Session {
         for dependency in dependencies {
             self.evaluate(&dependency, bindings, &[])?;
         }
+        let output = self.evaluate_module(name, bindings, exports, ast)?;
+        self.stack.pop();
+        Ok(output)
+    }
+
+    fn evaluate_module(
+        &mut self,
+        name: &str,
+        bindings: &serde_json::Map<String, Json>,
+        exports: &[String],
+        ast: AstModule,
+    ) -> Result<Json> {
         let (frozen, output, ticks, heap) = Module::with_temp_heap(|module| -> Result<_> {
             if name == "<source>" {
                 for (key, value) in bindings {
@@ -323,33 +336,7 @@ impl Session {
                 anyhow::bail!(message.0);
             }
             let capture = self.capture_errors && name == "<source>";
-            if let Err(error) = &evaluated {
-                if capture
-                    && !matches!(
-                        error.kind(),
-                        starlark::ErrorKind::Fail(_)
-                            | starlark::ErrorKind::Value(_)
-                            | starlark::ErrorKind::Function(_)
-                            | starlark::ErrorKind::Native(_)
-                    )
-                {
-                    anyhow::bail!("evaluate_starlark: evaluation `{name}`: {error}");
-                }
-            }
-            let error = if capture {
-                evaluated.err().map(|error| {
-                    let mut message = BoundedError(String::new());
-                    let _ = write!(
-                        &mut message,
-                        "evaluate_starlark: evaluation `{name}`: {error}"
-                    );
-                    message.0
-                })
-            } else {
-                evaluated
-                    .map_err(|error| anyhow!("evaluate_starlark: evaluation `{name}`: {error}"))?;
-                None
-            };
+            let error = evaluation_error(name, evaluated, capture)?;
             let mut state = self.intents.0.borrow_mut();
             let budget = &mut state.budget;
             if capture || (self.recording && name == "<source>") {
@@ -400,11 +387,43 @@ impl Session {
         })?;
         self.ticks -= ticks;
         self.heap -= heap;
-        self.stack.pop();
         if let Some(frozen) = frozen {
             self.loaded.insert(name.to_owned(), frozen);
         }
         Ok(output)
+    }
+}
+
+fn evaluation_error(
+    name: &str,
+    evaluated: starlark::Result<Value<'_>>,
+    capture: bool,
+) -> Result<Option<String>> {
+    if let Err(error) = &evaluated {
+        if capture
+            && !matches!(
+                error.kind(),
+                starlark::ErrorKind::Fail(_)
+                    | starlark::ErrorKind::Value(_)
+                    | starlark::ErrorKind::Function(_)
+                    | starlark::ErrorKind::Native(_)
+            )
+        {
+            anyhow::bail!("evaluate_starlark: evaluation `{name}`: {error}");
+        }
+    }
+    if capture {
+        Ok(evaluated.err().map(|error| {
+            let mut message = BoundedError(String::new());
+            let _ = write!(
+                &mut message,
+                "evaluate_starlark: evaluation `{name}`: {error}"
+            );
+            message.0
+        }))
+    } else {
+        evaluated.map_err(|error| anyhow!("evaluate_starlark: evaluation `{name}`: {error}"))?;
+        Ok(None)
     }
 }
 

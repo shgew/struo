@@ -11,6 +11,9 @@ use crate::{NetworkPolicy, Result};
 
 mod capture;
 pub use capture::capture_read_only_command;
+mod paths;
+pub(crate) use paths::cwd as private_cwd;
+pub use paths::private_path;
 
 #[cfg(unix)]
 #[allow(unsafe_code)]
@@ -67,9 +70,15 @@ pub(crate) fn command(
         )?;
         let spec = spec::Spec {
             scratch: scratch_root.into(),
-            program: program.into(),
-            args: args.into(),
-            env: env.clone(),
+            program: paths::expand(program, scratch_root),
+            args: args
+                .iter()
+                .map(|value| paths::expand(value, scratch_root))
+                .collect(),
+            env: env
+                .iter()
+                .map(|(key, value)| (key.clone(), paths::expand(value, scratch_root)))
+                .collect(),
         };
         spec::write(&spec_path, &spec)?;
         command.env_clear();

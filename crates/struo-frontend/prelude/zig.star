@@ -2051,7 +2051,9 @@ def _zig_graph_packages_round(ctx, records, files, options, ready, lazy_ready):
         main = options["module_paths"].get(record["identity"]) or options["module_paths"].get(record["alias"]) or _zig_package_module_root(ctx, record, fields.get("name") or record["alias"], files)
         if record.get("producer_root") and not main.startswith(record["producer_root"] + "/") and not (options["module_paths"].get(record["identity"]) or options["module_paths"].get(record["alias"])):
             fail(ctx["label"]["id"] + ": Zig module root for `" + record["alias"] + "` escapes its verified package source tree")
-        targets.append({
+        source_files = [path for path in record.get("source_files", []) if path.startswith(record["source_root"] + "/")]
+        owner_prefix = "../" * len(ctx["label"]["package"].split("/")) if ctx["label"]["package"] else ""
+        target = {
             "name": record["target_name"],
             "kind": "zig_package",
             "deps": _unique(deps),
@@ -2059,7 +2061,7 @@ def _zig_graph_packages_round(ctx, records, files, options, ready, lazy_ready):
             "srcs": [] if record.get("producer_root") else [record["source_root"] + "/**/*"],
             "attrs": {
                 "main": main,
-                "_source_files": [path for path in record.get("source_files", []) if path.startswith(record["source_root"] + "/")],
+                "_source_files": source_files,
                 "_module_names": [module["name"] for module in _zig_build_exported_modules(files.get(record["source_root"] + "/build.zig") or "") if module["root"] != ""],
                 "import_name": record["alias"],
                 "import_names": names,
@@ -2073,7 +2075,10 @@ def _zig_graph_packages_round(ctx, records, files, options, ready, lazy_ready):
                 "source_path": dependency.get("path") or "",
                 "lazy": dependency.get("lazy") or False,
             },
-        })
+        }
+        if record.get("producer_root"):
+            target["attrs"]["_affected_srcs"] = [owner_prefix + path for path in source_files]
+        targets.append(target)
     if cursor < len(queue):
         fail(ctx["label"]["id"] + ": Zig dependency graph exceeds the package limit of 10000")
     return {"targets": targets, "pending": pending, "known": {record["identity"]: record for record in seen.values()}}
@@ -2332,6 +2337,7 @@ zig_package = target_kind(
         attr("source_root", "string", required = True, docs = "Materialized package source directory.", configurable = False),
         attr("_verified_identity", "string", docs = "Resolver-owned verified native hash, with a normalized contained path for local children. Unverified trees keep physical module identity.", configurable = False),
         attr("_source_files", "list<string>", default = "[]", docs = "Resolver-owned workspace-relative files enumerated from verified package outputs, including imported helpers and embedded data.", configurable = False),
+        attr("_affected_srcs", "list<string>", docs = "Resolver-owned package-relative verified sources for affected-test ownership without reading generated outputs during graph replay.", configurable = False),
         attr("_module_names", "list<string>", default = "[]", docs = "Resolver-owned public module names used to preserve module selection when promoting lazy aliases.", configurable = False),
         attr("source_url", "string", docs = "Source location recorded by the root package manifest.", configurable = False),
         attr("source_hash", "string", docs = "Zig content multihash recorded by the declaring manifest. Source verification remains the responsibility of Zig's fetch workflow.", configurable = False),

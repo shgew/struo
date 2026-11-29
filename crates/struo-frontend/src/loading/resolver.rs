@@ -1,4 +1,4 @@
-use super::*;
+use super::{absolute, LoadingInputs, LoadingMembership, Path, Result};
 
 impl LoadingInputs {
     pub(crate) fn record_resolver_files(
@@ -50,7 +50,7 @@ mod tests {
         let mut loading = LoadingInputs::default();
         let targets = crate::load_workspace_with_configuration_recorded(
             root.path(),
-            &Default::default(),
+            &crate::BuildConfiguration::default(),
             &mut loading,
         )
         .unwrap();

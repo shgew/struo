@@ -14,6 +14,9 @@ use struo_frontend::analysis::{
 use struo_frontend::{built_in_target_kind_schema, graph_from_targets, Target};
 use tempfile::TempDir;
 
+#[path = "prelude/host_queries.rs"]
+mod host_queries;
+
 #[path = "prelude/text_codecs.rs"]
 mod text_codecs;
 
@@ -50,6 +53,12 @@ mod elixir_coverage;
 #[path = "prelude/elixir_execution.rs"]
 mod elixir_execution;
 
+#[path = "prelude/mix_resolution.rs"]
+mod mix_resolution;
+
+#[path = "prelude/mix_solver.rs"]
+mod mix_solver;
+
 #[path = "prelude/rust_test_results.rs"]
 mod rust_test_results;
 
@@ -71,8 +80,29 @@ mod zig_manifest;
 #[path = "prelude/bazel_coverage.rs"]
 mod bazel_coverage;
 
+#[path = "prelude/bazel_dependencies.rs"]
+mod bazel_dependencies;
+
 #[path = "prelude/shellspec_coverage.rs"]
 mod shellspec_coverage;
+
+#[path = "prelude/gradle_dependencies.rs"]
+mod gradle_dependencies;
+
+#[path = "prelude/gradle_selection.rs"]
+mod gradle_selection;
+
+#[path = "prelude/gradle_variants.rs"]
+mod gradle_variants;
+
+#[path = "prelude/gradle_discovery.rs"]
+mod gradle_discovery;
+
+#[path = "prelude/gradle_pom.rs"]
+mod gradle_pom;
+
+#[path = "prelude/gradle_repositories.rs"]
+mod gradle_repositories;
 
 #[path = "prelude/android_archives.rs"]
 mod android_archives;
@@ -120,6 +150,21 @@ mod cargo_paths;
 #[path = "prelude/cargo_sources.rs"]
 mod cargo_sources;
 
+#[path = "prelude/cargo_lock.rs"]
+mod cargo_lock;
+
+#[path = "prelude/cargo_solver.rs"]
+mod cargo_solver;
+
+#[path = "prelude/cargo_features.rs"]
+mod cargo_features;
+
+#[path = "prelude/cargo_contexts.rs"]
+mod cargo_contexts;
+
+#[path = "prelude/cargo_local.rs"]
+mod cargo_local;
+
 #[path = "prelude/go_resolution.rs"]
 mod go_resolution;
 
@@ -135,6 +180,12 @@ mod swift_package_artifact_bundles;
 #[cfg(unix)]
 #[path = "prelude/swift_package_git.rs"]
 mod swift_package_git;
+
+#[cfg(unix)]
+#[path = "prelude/swift_package_git_protocol.rs"]
+mod swift_package_git_protocol;
+#[path = "prelude/swift_package_static.rs"]
+mod swift_package_static;
 
 #[path = "prelude/xcode_scripts.rs"]
 mod xcode_scripts;
@@ -268,6 +319,16 @@ fn react_native_prelude_source() -> String {
         include_str!("../prelude/common.star"),
         include_str!("../prelude/test_coverage.star"),
         include_str!("../prelude/javascript_coverage.star"),
+        include_str!("../prelude/javascript_semver.star"),
+        include_str!("../prelude/javascript_resolution.star"),
+        include_str!("../prelude/javascript_yarn_resolution.star"),
+        include_str!("../prelude/javascript_npm_resolution.star"),
+        include_str!("../prelude/javascript_bun_resolution.star"),
+        include_str!("../prelude/javascript_dependencies.star"),
+        include_str!("../prelude/javascript_lifecycle.star"),
+        include_str!("../prelude/javascript_berry_resolution.star"),
+        include_str!("../prelude/javascript_berry.star"),
+        include_str!("../prelude/javascript_registry.star"),
         include_str!("../prelude/javascript.star"),
         include_str!("../prelude/jvm_test_runner.star"),
         include_str!("../prelude/jvm_coverage.star"),
@@ -285,15 +346,39 @@ fn go_prelude_source() -> String {
         include_str!("../prelude/go_resolution.star"),
         include_str!("../prelude/go_graph.star"),
         include_str!("../prelude/go_packages.star"),
+        include_str!("../prelude/go_import_reader.star"),
+        include_str!("../prelude/go_update.star"),
     ]
     .join("\n")
 }
 
+const SWIFT_NATIVE_OBSERVATION_FIXTURE: &str = r#"
+def host_env_snapshot(name, include_value = False):
+    return {"state": {"kind": "sha256", "digest": "a" * 64}, "value": "/fixture/home"} if name == "HOME" else {"state": {"kind": "absent"}, "value": None}
+def _swiftpm_native_observation(swift, environment, request):
+    if request["operation"] == "locations":
+        return {"schema": 1, "home": "/fixture/home", "library": None, "cache": None}
+    return {"files": {path: None for path in request["files"]}, "directories": {path: None for path in request["directories"]}}
+"#;
+
 fn xcode_prelude_source() -> String {
     format!(
-        "{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{SWIFT_NATIVE_OBSERVATION_FIXTURE}",
         apple_prelude_source(),
-        include_str!("../prelude/xcode.star")
+        include_str!("../prelude/swift_package_traits.star"),
+        include_str!("../prelude/xcode.star"),
+        include_str!("../prelude/swift_package_resolution_manifests.star"),
+        include_str!("../prelude/swift_package_resolution.star"),
+        include_str!("../prelude/swift_package_git_protocol.star"),
+        include_str!("../prelude/swift_package_git_metadata.star"),
+        include_str!("../prelude/swift_package_lock.star"),
+        include_str!("../prelude/swift_package_static.star"),
+        include_str!("../prelude/swift_package_locations.star"),
+        include_str!("../prelude/swift_package_registry.star"),
+        include_str!("../prelude/swift_package_metadata.star"),
+        include_str!("../prelude/swift_package_aliases.star"),
+        include_str!("../prelude/swift_package_graph.star"),
+        include_str!("../prelude/xcode_packages.star")
     )
 }
 
@@ -648,19 +733,19 @@ fn react_native_resolver_accepts_version_ranges_and_nested_hermes() {
     let source = format!(
         r#"{}
 ctx = {{
-    "label": {{"id": "Dependencies"}},
+    "label": {{"id": "Dependencies", "name": "Dependencies", "package": ""}},
     "attrs": {{
         "package_json": "package.json",
         "lockfile": "package-lock.json",
     }},
     "files": {{
         "package.json": "{{\"dependencies\":{{\"react-native\":\"^0.86.0\"}}}}",
-        "package-lock.json": "{{\"packages\":{{\"node_modules/react-native\":{{\"version\":\"0.86.0\"}},\"node_modules/react-native/node_modules/hermes-compiler\":{{\"version\":\"250829098.0.14\"}}}}}}",
+        "package-lock.json": "{{\"lockfileVersion\":3,\"packages\":{{\"\":{{\"dependencies\":{{\"react-native\":\"^0.86.0\"}}}},\"node_modules/react-native\":{{\"version\":\"0.86.0\",\"resolved\":\"https://example.test/rn.tgz\",\"integrity\":\"sha512-dGVzdA==\",\"dependencies\":{{\"hermes-compiler\":\"250829098.0.14\"}}}},\"node_modules/react-native/node_modules/hermes-compiler\":{{\"version\":\"250829098.0.14\",\"resolved\":\"https://example.test/hermes.tgz\",\"integrity\":\"sha512-dGVzdA==\"}}}}}}",
     }},
 }}
 result = repr(_react_native_dependencies_resolver(ctx))
 "#,
-        react_native_prelude_source()
+        format_args!("{}\ndef host_file_exists(path):\n    return False\ndef workspace_root():\n    return '/test'\n", react_native_prelude_source())
     );
 
     let result = eval_prelude_source_to_repr(source).unwrap();
@@ -677,38 +762,38 @@ fn react_native_resolver_supports_pnpm_yarn_and_bun_lockfiles() {
         (
             "pnpm",
             "pnpm-lock.yaml",
-            "lockfileVersion: '9.0'\npackages:\n  hermes-compiler@250829098.0.14:\n    resolution: {}\n  react-native@0.86.0:\n    resolution: {}\n  react-native-safe-area-context@5.8.0:\n    resolution: {}\n",
+            "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react-native: {specifier: ^0.86.0, version: 0.86.0}\n      hermes-compiler: {specifier: 250829098.0.14, version: 250829098.0.14}\n      react-native-safe-area-context: {specifier: 5.8.0, version: 5.8.0}\npackages:\n  hermes-compiler@250829098.0.14:\n    resolution: {integrity: sha512-dGVzdA==}\n  react-native@0.86.0:\n    resolution: {integrity: sha512-dGVzdA==}\n  react-native-safe-area-context@5.8.0:\n    resolution: {integrity: sha512-dGVzdA==}\nsnapshots:\n  hermes-compiler@250829098.0.14: {}\n  react-native@0.86.0: {}\n  react-native-safe-area-context@5.8.0: {}\n",
         ),
         (
             "yarn",
             "yarn.lock",
-            "__metadata:\n  version: 8\n\"hermes-compiler@npm:250829098.0.14\":\n  version: 250829098.0.14\n\"react-native@npm:0.86.0\":\n  version: 0.86.0\n\"react-native-safe-area-context@npm:^5.5.2\":\n  version: 5.8.0\n",
+            "\"hermes-compiler@250829098.0.14\":\n  version \"250829098.0.14\"\n  resolved \"https://example.test/hermes.tgz\"\n  integrity sha512-dGVzdA==\n\"react-native@^0.86.0\":\n  version \"0.86.0\"\n  resolved \"https://example.test/rn.tgz\"\n  integrity sha512-dGVzdA==\n\"react-native-safe-area-context@5.8.0\":\n  version \"5.8.0\"\n  resolved \"https://example.test/safe.tgz\"\n  integrity sha512-dGVzdA==\n",
         ),
         (
             "bun",
             "bun.lock",
-            "{\n  \"lockfileVersion\": 1,\n  \"packages\": {\n    \"hermes-compiler\": [\"hermes-compiler@250829098.0.14\", \"\", {}],\n    \"react-native\": [\"react-native@0.86.0\", \"\", {}],\n    \"react-native-safe-area-context\": [\"react-native-safe-area-context@5.8.0\", \"\", {}],\n  },\n}\n",
+            "{\n  \"lockfileVersion\": 1,\n  \"workspaces\": {\"\": {\"dependencies\": {\"react-native\":\"^0.86.0\",\"hermes-compiler\":\"250829098.0.14\",\"react-native-safe-area-context\":\"5.8.0\"}}},\n  \"packages\": {\n    \"hermes-compiler\": [\"hermes-compiler@250829098.0.14\", \"\", {}, \"sha512-dGVzdA==\"],\n    \"react-native\": [\"react-native@0.86.0\", \"\", {}, \"sha512-dGVzdA==\"],\n    \"react-native-safe-area-context\": [\"react-native-safe-area-context@5.8.0\", \"\", {}, \"sha512-dGVzdA==\"],\n  },\n}\n",
         ),
     ];
     for (manager, lockfile, contents) in cases {
         let source = format!(
             r#"{}
 ctx = {{
-    "label": {{"id": "Dependencies"}},
+    "label": {{"id": "Dependencies", "name": "Dependencies", "package": ""}},
     "attrs": {{
         "package_json": "package.json",
         "lockfile": "{lockfile}",
         "modules_snapshot": "react-native-modules.json",
     }},
     "files": {{
-        "package.json": "{{\"dependencies\":{{\"react-native\":\"^0.86.0\"}}}}",
+        "package.json": "{{\"dependencies\":{{\"react-native\":\"^0.86.0\",\"hermes-compiler\":\"250829098.0.14\",\"react-native-safe-area-context\":\"5.8.0\"}}}}",
         "{lockfile}": {contents:?},
         "react-native-modules.json": "{{\"schema\":\"struo.react_native.modules.v1\",\"react_native_version\":\"0.86.0\",\"modules\":[{{\"name\":\"react-native-safe-area-context\"}}]}}",
     }},
 }}
 result = repr(_react_native_dependencies_resolver(ctx))
 "#,
-            react_native_prelude_source()
+            format_args!("{}\ndef host_file_exists(path):\n    return False\ndef workspace_root():\n    return '/test'\n", react_native_prelude_source())
         );
 
         let result = eval_prelude_source_to_repr(source).unwrap();
@@ -737,18 +822,18 @@ fn react_native_resolver_detects_yarn_classic_from_package_manager() {
     let source = format!(
         r#"{}
 ctx = {{
-    "label": {{"id": "Dependencies"}},
+    "label": {{"id": "Dependencies", "name": "Dependencies", "package": ""}},
     "attrs": {{
         "package_json": "package.json",
     }},
     "files": {{
-        "package.json": "{{\"packageManager\":\"yarn@1.22.22\",\"dependencies\":{{\"react-native\":\"0.86.0\"}}}}",
-        "yarn.lock": "\"hermes-compiler@250829098.0.14\":\n  version \"250829098.0.14\"\n\"react-native@0.86.0\":\n  version \"0.86.0\"\n",
+        "package.json": "{{\"packageManager\":\"yarn@1.22.22\",\"dependencies\":{{\"react-native\":\"0.86.0\",\"hermes-compiler\":\"250829098.0.14\"}}}}",
+        "yarn.lock": "\"hermes-compiler@250829098.0.14\":\n  version \"250829098.0.14\"\n  resolved \"https://example.test/hermes.tgz\"\n  integrity sha512-dGVzdA==\n\"react-native@0.86.0\":\n  version \"0.86.0\"\n  resolved \"https://example.test/rn.tgz\"\n  integrity sha512-dGVzdA==\n",
     }},
 }}
 result = repr(_react_native_dependencies_resolver(ctx))
 "#,
-        react_native_prelude_source()
+        format_args!("{}\ndef host_file_exists(path):\n    return False\ndef workspace_root():\n    return '/test'\n", react_native_prelude_source())
     );
 
     let result = eval_prelude_source_to_repr(source).unwrap();
@@ -769,7 +854,7 @@ result = repr(_react_native_dependencies_resolver(ctx))
 }
 
 #[test]
-fn react_native_resolver_rejects_credentials_in_package_manager_configuration() {
+fn react_native_resolver_rejects_native_configuration_overrides() {
     let source = format!(
         r#"{}
 ctx = {{
@@ -793,13 +878,13 @@ result = repr(_react_native_dependencies_resolver(ctx))
     let error = eval_prelude_source_to_repr(source).unwrap_err();
 
     assert!(
-        error.contains("must not contain authentication tokens"),
+        error.contains("javascript.native_install_attribute"),
         "{error}"
     );
 }
 
 #[test]
-fn react_native_dependency_install_does_not_stage_the_module_snapshot() {
+fn react_native_dependency_provider_preserves_its_graph_layout() {
     let workspace = TempDir::new().unwrap();
     let package = workspace.path().join("app");
     std::fs::create_dir_all(&package).unwrap();
@@ -813,17 +898,6 @@ fn react_native_dependency_install_does_not_stage_the_module_snapshot() {
     let prelude = react_native_prelude_source();
     let source = format!(
         r#"{prelude}
-def _react_native_tools(ctx, include_package_manager = False, standalone_pnpm = False):
-    return {{
-        "node": "/tools/node",
-        "node_version": "v24.0.0",
-        "package_manager": "/tools/npm",
-        "package_manager_source": "",
-        "package_manager_name": "npm",
-        "package_manager_version": "11.0.0",
-        "identity": "node-v24-npm-v11",
-    }}
-
 ctx = {{
     "label": {{"package": "app", "name": "Dependencies", "id": "app/Dependencies"}},
     "attr": {{
@@ -833,10 +907,14 @@ ctx = {{
         "_react_native_version": "0.86.0",
         "_hermes_version": "250829098.0.14",
         "modules_snapshot": "react-native-modules.json",
-        "allow_network": True,
     }},
     "configuration": {{"tokens": []}},
-    "deps": [],
+    "deps": [{{
+        "javascript_dependency_set": True,
+        "javascript_root": ".struo/out/app/Dependencies.js.node_modules/javascript",
+        "javascript_source_root": "app",
+        "node_modules": ".struo/out/app/Dependencies.js.node_modules/javascript/node_modules",
+    }}],
     "srcs": ["package.json", "package-lock.json", "react-native-modules.json"],
     "build_dir": ".struo/out/app/Dependencies",
     "scratch_dir": ".struo/tmp/analysis/app/Dependencies",
@@ -853,80 +931,26 @@ result = repr(_react_native_dependencies_impl(ctx))
 
     let (store, result) = with_active_store(store, || eval_prelude_source_to_repr(source));
 
-    assert!(result
-        .unwrap()
-        .contains("\"react_native_dependency_set\": True"));
-    assert!(!store.actions.iter().any(|action| {
-        action
-            .identifier
-            .as_deref()
-            .is_some_and(|identifier| identifier.contains("react-native-modules.json"))
-    }));
-    let install = action_by_identifier(&store, "app/Dependencies:package-install");
-    assert!(!install
-        .inputs
-        .iter()
-        .any(|input| input.ends_with("react-native-modules.json")));
+    let result = result.unwrap();
+    assert!(result.contains("\"react_native_dependency_set\": True"));
+    assert!(result.contains("Dependencies.js.node_modules/javascript"));
+    assert!(store.actions.is_empty());
 }
 
 #[test]
-fn react_native_package_managers_use_frozen_offline_install_plans() {
-    let cases = [
-        ("npm", "11.0.0", &["\"ci\"", "\"--offline\""][..]),
-        (
-            "pnpm",
-            "11.0.0",
-            &[
-                "\"--frozen-lockfile\"",
-                "\"--public-hoist-pattern\"",
-                "\"@react-native/*\"",
-                "\"--store-dir\"",
-                "\"--offline\"",
-            ],
-        ),
-        (
-            "yarn",
-            "1.22.22",
-            &["\"--frozen-lockfile\"", "\"--offline\""],
-        ),
-        (
-            "yarn",
-            "4.17.1",
-            &[
-                "\"--immutable\"",
-                "\"YARN_NODE_LINKER\": \"node-modules\"",
-                "\"YARN_ENABLE_NETWORK\": \"0\"",
-            ],
-        ),
-        (
-            "bun",
-            "1.3.11",
-            &[
-                "\"--frozen-lockfile\"",
-                "\"--linker\"",
-                "\"hoisted\"",
-                "\"--prefer-offline\"",
-            ],
-        ),
-    ];
-    for (manager, version, expected) in cases {
+fn react_native_package_managers_cannot_dispatch_native_installers() {
+    for manager in ["npm", "pnpm", "yarn", "bun"] {
         let source = format!(
             r#"{}
-tools = {{
-    "package_manager": "/tools/{manager}",
-    "package_manager_name": "{manager}",
-    "package_manager_version": "{version}",
-}}
-result = repr(_javascript_install_plan(tools, False, ".struo/cache", react_native = True))
+result = repr(_react_native_dependencies_resolver({{"label": {{"id": "Dependencies"}}, "attrs": {{"package_manager_executable": "{manager}"}}}}))
 "#,
             react_native_prelude_source()
         );
-
-        let result = eval_prelude_source_to_repr(source).unwrap();
-
-        for value in expected {
-            assert!(result.contains(value), "{manager}: {result}");
-        }
+        let error = eval_prelude_source_to_repr(source).unwrap_err();
+        assert!(
+            error.contains("javascript.native_install_attribute"),
+            "{manager}: {error}"
+        );
     }
 }
 
@@ -6271,6 +6295,7 @@ result = repr(provider["framework_path"])
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn prelude_kotlin_jvm_library_separates_compile_and_runtime_roles() {
     let prelude = all_prelude_source();
     let workspace = TempDir::new().unwrap();
@@ -6310,6 +6335,9 @@ ctx = {{
         "label_id": "libs/core",
         "transitive_compile_jars": [".struo/out/libs/core/Core.jar"],
         "transitive_runtime_jars": [".struo/out/libs/core/Core.jar"],
+        "transitive_asset_roots": ["core/assets"],
+        "transitive_asset_files": ["core/assets/message.txt"],
+        "transitive_android_native_libraries": [{{"abi": "arm64-v8a", "path": "core/lib.so"}}],
     }}],
     "deps_by_role": {{
         "deps": [],
@@ -6327,11 +6355,16 @@ ctx = {{
             "label_id": "libs/provided",
             "transitive_compile_jars": [".struo/out/libs/provided/Provided.jar"],
             "transitive_runtime_jars": [".struo/out/libs/provided/Provided.jar"],
+            "transitive_asset_files": ["provided.asset"],
+            "transitive_android_native_libraries": [{{"abi": "x86_64", "path": "provided.so"}}],
         }}],
         "runtime_deps": [{{
             "label_id": "libs/runtime",
             "transitive_compile_jars": [".struo/out/libs/runtime/Runtime.jar"],
             "transitive_runtime_jars": [".struo/out/libs/runtime/Runtime.jar"],
+            "transitive_asset_roots": ["runtime/assets"],
+            "transitive_asset_files": ["runtime/assets/message.txt"],
+            "transitive_android_native_libraries": [{{"abi": "x86", "path": "runtime/lib.so"}}],
         }}],
     }},
     "srcs": ["src/**/*.kt"],
@@ -6349,6 +6382,16 @@ result = repr(_kotlin_jvm_library_impl(ctx))
     let out = out.unwrap();
     assert!(out.contains("libs/runtime/Runtime.jar"), "{out}");
     assert!(!out.contains("libs/provided/Provided.jar\", \".struo/out/libs/runtime"));
+    for path in [
+        "core/assets/message.txt",
+        "runtime/assets/message.txt",
+        "core/lib.so",
+        "runtime/lib.so",
+    ] {
+        assert!(out.contains(path), "{out}");
+    }
+    assert!(!out.contains("provided.asset"), "{out}");
+    assert!(!out.contains("provided.so"), "{out}");
     let compile = action_by_identifier(&store, "kotlin_jvm_compile:apps/hello/Greeting");
     let classpath = compile
         .argv
@@ -10628,39 +10671,6 @@ fn prelude_cargo_dependencies_declares_graph_resolver() {
     );
 }
 
-#[test]
-fn prelude_cargo_metadata_uses_declared_cargo_config() {
-    let prelude = all_prelude_source();
-    let source = format!(
-        r#"{prelude}
-def workspace_root():
-    return "/workspace"
-
-commands = []
-def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
-    commands.append([argv, env, cwd])
-    return "{{\"argv\": []}}"
-
-ctx = {{
-    "label": {{"package": "examples/rust", "name": "deps", "id": "examples/rust/deps"}},
-    "attr": {{}},
-    "files": {{".cargo/config.toml": "[source.crates-io]\nreplace-with = 'vendored'\n"}},
-}}
-_cargo_metadata_for_platform(ctx, "cargo", "examples/rust/Cargo.toml", "x86_64-unknown-linux-gnu")
-result = repr(commands[0])
-"#
-    );
-    let out = eval_prelude_source_to_repr(source).unwrap();
-
-    assert!(
-        out.contains(
-            "[[\"cargo\", \"--config\", \"/workspace/examples/rust/.cargo/config.toml\", \"metadata\""
-        ),
-        "{out}"
-    );
-    assert!(out.ends_with(", \"/workspace\"]"), "{out}");
-}
-
 fn wasm_host_context_metadata() -> serde_json::Value {
     let registry = "registry+https://github.com/rust-lang/crates.io-index";
     let git = "git+https://github.com/wasm-bindgen/wasm-bindgen?rev=0123abcd#0123abcd";
@@ -10729,82 +10739,6 @@ fn wasm_host_context_metadata() -> serde_json::Value {
             node("wasm-bindgen-macro-support", "0.2.130", vec![dep("syn", "3.0.10", &[None])]),
         ]},
     })
-}
-
-#[test]
-fn prelude_cargo_host_tools_keep_features_of_proc_macros_only_the_target_reaches() {
-    let metadata = wasm_host_context_metadata();
-    // `cargo tree --prefix indent --charset ascii` output for each platform.
-    // `serde_derive` is a unix-only dependency and `wasm-bindgen` a wasm-only
-    // one, so on wasm32 `syn` is reached only through a git-sourced proc
-    // macro, whose source Cargo prints after `(proc-macro)`. `getrandom` is
-    // both a normal and a build dependency; only its build occurrence runs on
-    // the host, so the wasm-only `js` feature must not reach the host build.
-    let wasm_tree = "app v0.1.0 (/workspace/app)|
-|-- getrandom v0.2.17|js,js-sys
-|   `-- js-sys v0.3.107|default
-`-- wasm-bindgen v0.2.130|default
-    `-- wasm-bindgen-macro v0.2.130 (proc-macro) (https://github.com/wasm-bindgen/wasm-bindgen?rev=0123abcd#0123abcd)|
-        `-- wasm-bindgen-macro-support v0.2.130 (https://github.com/wasm-bindgen/wasm-bindgen?rev=0123abcd#0123abcd)|
-            `-- syn v3.0.10|derive,full,parsing,visit-mut
-[build-dependencies]
-`-- getrandom v0.2.17|
-";
-    let host_tree = "app v0.1.0 (/workspace/app)|
-|-- getrandom v0.2.17|
-`-- serde_derive v1.0.229 (proc-macro)|default
-    `-- syn v3.0.10|derive,parsing
-[build-dependencies]
-`-- getrandom v0.2.17| (*)
-";
-    let prelude = all_prelude_source();
-    let source = format!(
-        r#"{prelude}
-def workspace_root():
-    return "/workspace"
-
-def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
-    if "metadata" in argv:
-        return {metadata:?}
-    return {wasm_tree:?} if "wasm32-unknown-unknown" in argv else {host_tree:?}
-
-ctx = {{
-    "label": {{"package": "", "name": "deps", "id": "deps"}},
-    "attr": {{}},
-    "attrs": {{"target": "wasm32-unknown-unknown", "vendor_dir": "vendor"}},
-    "files": {{}},
-}}
-target_metadata = _cargo_metadata_for_platform(ctx, "cargo", "Cargo.toml", "wasm32-unknown-unknown")
-host_metadata = _cargo_metadata_for_platform(ctx, "cargo", "Cargo.toml", "x86_64-unknown-linux-gnu")
-specs = _cargo_metadata_targets(ctx, target_metadata, host_metadata)
-result = repr({{spec["name"]: [spec["attrs"]["features"], spec["deps"]] for spec in specs if spec.get("host_tool")}})
-"#,
-        metadata = metadata.to_string(),
-    );
-    let out = eval_prelude_source_to_repr(source).unwrap();
-    let host_tools: serde_json::Value = serde_json::from_str(&out).unwrap();
-
-    assert_eq!(
-        host_tools["syn-3.0.10-wasm32-unknown-unknown-host"][0],
-        serde_json::json!(["derive", "full", "parsing", "visit-mut"]),
-        "{out}"
-    );
-    assert_eq!(
-        host_tools["wasm-bindgen-macro-support-0.2.130-wasm32-unknown-unknown-host"][1],
-        serde_json::json!(["./syn-3.0.10-wasm32-unknown-unknown-host"]),
-        "{out}"
-    );
-    assert_eq!(
-        host_tools["getrandom-0.2.17-wasm32-unknown-unknown-host"],
-        serde_json::json!([[], []]),
-        "{out}"
-    );
-    assert!(
-        host_tools
-            .get("js-sys-0.3.107-wasm32-unknown-unknown-host")
-            .is_none(),
-        "{out}"
-    );
 }
 
 #[test]
@@ -11722,7 +11656,7 @@ fn prelude_swift_package_resolved_supports_legacy_and_current_schemas() {
         })"#,
     )
     .unwrap();
-    assert!(legacy.contains("\"identity\": \"nio\""), "{legacy}");
+    assert!(legacy.contains("\"identity\": \"swift-nio\""), "{legacy}");
     assert!(legacy.contains("\"branch\": \"main\""), "{legacy}");
     assert!(
         legacy.contains("\"location\": \"https://github.com/apple/swift-nio.git\""),
@@ -11937,23 +11871,6 @@ result = repr(_swift_package_dependencies_resolver(ctx))
 }
 
 #[test]
-fn prelude_swift_package_build_directory_uses_canonical_triple() {
-    let macos = eval_prelude_string_function(
-        "_swiftpm_build_triple_dir",
-        r#"("macos", "simulator", "arm64")"#,
-    )
-    .unwrap();
-    assert_eq!(macos, "arm64-apple-macosx");
-
-    let ios = eval_prelude_string_function(
-        "_swiftpm_build_triple_dir",
-        r#"("ios", "simulator", "arm64")"#,
-    )
-    .unwrap();
-    assert_eq!(ios, "arm64-apple-ios-simulator");
-}
-
-#[test]
 fn prelude_apple_swiftmodule_triple_uses_framework_module_layout() {
     let ios = eval_prelude_string_function(
         "_apple_swiftmodule_triple",
@@ -12044,9 +11961,9 @@ fn prelude_swift_package_example_expands_local_dependency_pin() {
 
 #[test]
 fn prelude_cargo_dependencies_expands_locked_packages_into_graph_targets() {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("prelude/examples/rust-binary-with-crate");
-    let graph = struo_frontend::load_graph_workspace(&root).expect("Cargo example graph loads");
+    let workspace = cargo_sources::bound_cargo_example();
+    let graph =
+        struo_frontend::load_graph_workspace(workspace.path()).expect("Cargo example graph loads");
     let owner = graph
         .iter()
         .find(|target| target.label.id == "cargo_dependencies")
@@ -16964,7 +16881,7 @@ fn prelude_xcode_lowers_swift_macros_as_transitive_host_tools() {
     let prelude = xcode_prelude_source();
     let source = format!(
         r#"{prelude}
-def _xcode_package_files(pattern):
+def _xcode_package_files(pattern, files = None):
     if "AppMacros" in pattern:
         return ["Packages/AppMacros/Sources/AppMacros/Plugin.swift"]
     if "SyntaxSupport" in pattern:
@@ -17041,7 +16958,7 @@ fn prelude_xcode_package_configuration_matches_defines_and_conditional_settings(
     ] {
         let source = format!(
             r#"{prelude}
-def _xcode_swift_package_target_sources(package_path, target):
+def _xcode_swift_package_target_sources(package_path, target, files = None):
     return ["Sources/" + target["name"] + ".swift"]
 
 def host_file_read(path):
@@ -18891,7 +18808,7 @@ result = repr([
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["Sparkle", "MASShortcut", ["Sparkle@Sparkle", "MASShortcut@MASShortcut"]]"#
+        r#"["Sparkle", "MASShortcut", ["Sparkle@sparkle", "MASShortcut@masshortcut"]]"#
     );
 }
 

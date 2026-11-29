@@ -203,7 +203,7 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
         ],
         native_project_contract: vec![
             entry(
-                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = \"\")",
+                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = \"\", package_claimed_by = [])",
                 "Declare how Struo recognizes native project roots and maps each match to one ordinary seed target.",
             ),
             entry(
@@ -225,6 +225,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "claimed_by",
                 "Authored target kinds without a resolver that already describe the project. An authored target of one of these kinds whose srcs cover the first marker suppresses the discovered seed.",
+            ),
+            entry(
+                "package_claimed_by",
+                "Authored target kinds that own the project in their exact package, regardless of marker coverage. These targets suppress only that package's discovered seed, never parent, child, or sibling packages. Defaults to an empty list.",
             ),
             entry(
                 "target_name",
@@ -350,7 +354,11 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             ),
             entry("host_arch()", "Read the normalized host architecture."),
             entry("host_os()", "Read the normalized host operating system."),
-            entry("host_env(name)", "Read one host environment variable."),
+            entry("host_env(name, preserve_absence = False)", "Read one UTF-8 host environment variable. Preserve absence as None when requested; otherwise unset returns an empty string. Non-UTF-8 values fail."),
+            entry(
+                "host_env_snapshot(name, include_value = False)",
+                "Capture one named raw environment state as an absent marker or SHA-256 digest, with optional UTF-8 value from the same read. Retain only name and state for replay and source-publication guards; this does not certify native configuration discovery or arbitrary executable inputs.",
+            ),
             entry(
                 "host_environment_sha256()",
                 "Record a digest of the complete inherited host environment without storing its names or values. Use before discovery commands whose results depend on arbitrary environment variables; any environment change invalidates reuse.",

@@ -107,6 +107,8 @@ async fn capture_one<R: AsyncRead + Unpin>(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use std::fmt::Write;
+    use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
     #[tokio::test]
@@ -127,10 +129,10 @@ mod tests {
                 bytes.extend_from_slice(&0o755_u32.to_le_bytes());
                 bytes.extend_from_slice(b"payload\x00\xFF");
             }
-            let escaped = bytes
-                .iter()
-                .map(|byte| format!("\\{byte:03o}"))
-                .collect::<String>();
+            let mut escaped = String::new();
+            for byte in &bytes {
+                write!(escaped, "\\{byte:03o}").unwrap();
+            }
             let mut child = tokio::process::Command::new("/bin/sh")
                 .args(["-c", &format!("printf '{escaped}'; printf '{escaped}' >&2")])
                 .stdout(Stdio::piped())
@@ -164,7 +166,6 @@ mod tests {
                     std::fs::read(destination.resolve(root.path())).unwrap(),
                     bytes
                 );
-                use std::os::unix::fs::PermissionsExt;
                 assert_eq!(
                     std::fs::metadata(destination.resolve(root.path()))
                         .unwrap()

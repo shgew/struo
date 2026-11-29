@@ -77,7 +77,7 @@ def source_reference(system, symbol, url, use_when, content_digest = None):
         "content_digest": content_digest,
     }
 
-def native_project(target_kind, markers, name = None, target_name = None, docs = "", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = "descend", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = ""):
+def native_project(target_kind, markers, name = None, target_name = None, docs = "", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = "descend", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = "", package_claimed_by = []):
     return {
         "_struo_native_project": True,
         "target_kind": target_kind,
@@ -100,6 +100,7 @@ def native_project(target_kind, markers, name = None, target_name = None, docs =
         "workspace_markers": workspace_markers,
         "enclosing_on_demand": enclosing_on_demand,
         "claimed_by": claimed_by,
+        "package_claimed_by": package_claimed_by,
     }
 
 # Version managers that put a shim named after each tool on PATH, a symbolic
@@ -185,6 +186,9 @@ def _filter_by_extensions(paths, extensions):
                 out.append(path)
                 break
     return out
+
+def _glob_literal(path):
+    return "".join(["[" + character + "]" if character in "[]*?" else character for character in path.elems()])
 
 def _file_globs(patterns, exclude = [], ignore_symlinks = False):
     expanded = []
@@ -405,6 +409,16 @@ def _collect_transitive(deps, key, own_values):
         for value in _transitive_list(dep.get(key)):
             out.append(value)
     return _unique(out)
+
+def _with_android_runtime(provider, deps):
+    for key in ["transitive_asset_roots", "transitive_asset_files", "transitive_android_native_libraries"]:
+        values = []
+        for dep in deps:
+            for value in _transitive_list(dep.get(key)):
+                if value not in values:
+                    values.append(value)
+        provider[key] = values
+    return provider
 
 def _unique_args(values, option_arity = {}, forwarder = "", forwarded_option_arity = {}):
     seen = {}

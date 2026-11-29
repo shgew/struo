@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
+#[path = "support/javascript_packages.rs"]
+mod javascript_packages;
+
 use std::process::{Command, Output};
 
 // Mirrors the React Native 0.86 install layout: `react-native` no longer pulls
@@ -112,13 +114,6 @@ impl Workspace {
             .expect("Node.js required for React Native CLI plugin regression");
         assert!(node.status.success(), "{node:?}");
         let node = String::from_utf8(node.stdout).unwrap().trim().to_string();
-        let manager = root.path().join("npm");
-        std::fs::write(
-            &manager,
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 11.0.0; else node install.js; fi\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o755)).unwrap();
         for (path, contents) in [
             ("package.json", "{}\n"),
             ("package-lock.json", lock),
@@ -130,6 +125,27 @@ impl Workspace {
         ] {
             std::fs::write(root.path().join(path), contents).unwrap();
         }
+        let output = Command::new(&node)
+            .arg("install.js")
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let lock: serde_json::Value = serde_json::from_str(lock).unwrap();
+        for (path, entry) in lock["packages"].as_object().unwrap() {
+            let directory = root.path().join(path);
+            if !directory.join("package.json").exists() {
+                std::fs::create_dir_all(&directory).unwrap();
+                let name = path.strip_prefix("node_modules/").unwrap();
+                std::fs::write(
+                    directory.join("package.json"),
+                    serde_json::json!({"name":name,"version":entry["version"]}).to_string(),
+                )
+                .unwrap();
+            }
+        }
+        javascript_packages::seal_npm_tree(root.path());
+        std::fs::remove_file(root.path().join("install.js")).unwrap();
         std::fs::write(
             root.path().join("struo.toml"),
             format!(
@@ -137,13 +153,9 @@ impl Workspace {
 [[target]]
 name = "Dependencies"
 kind = "react_native_dependencies"
-srcs = ["install.js"]
 [target.attrs]
 resolver_inputs = ["package.json", "package-lock.json"]
-node = {node:?}
-package_manager_executable = {manager:?}
 {targets}"#,
-                manager = manager.to_string_lossy(),
                 targets = targets.replace("{node}", &format!("{node:?}")),
             ),
         )
@@ -168,7 +180,7 @@ package_manager_executable = {manager:?}
         Command::new(env!("CARGO_BIN_EXE_struo"))
             .arg("-C")
             .arg(self.root.path())
-            .args(["--memory-limit", "512MiB"])
+            .args(["--memory-limit", "6GiB"])
             .args(args)
             .env("HOME", self.home.path())
             .env("XDG_CACHE_HOME", self.home.path().join("cache"))
@@ -283,6 +295,103 @@ node = {node}
             "clientLogs": false,
         })
     );
+}
+
+#[test]
+fn pnpm_member_metro_watches_virtual_store_and_workspace_sources() {
+    let install = INSTALL.to_owned()
+        + r#"
+write('node_modules/@react-native/metro-config/package.json', JSON.stringify({name:'@react-native/metro-config',version:'0.86.0',main:'index.js'}));
+write('node_modules/@react-native/metro-config/index.js', 'exports.getDefaultConfig = () => ({}); exports.mergeConfig = (...configs) => Object.assign({}, ...configs);');
+const plugin = 'node_modules/@react-native/community-cli-plugin/dist/index.js';
+fs.writeFileSync(plugin, fs.readFileSync(plugin, 'utf8').replaceAll("if (!fs.existsSync(args.config)) throw new Error('missing config');", `
+const config = require(args.config);
+const roots = [config.projectRoot, ...config.watchFolders].map(root => path.resolve(root));
+const load = require('node:module').createRequire(path.join(process.cwd(), 'package.json'));
+for (const specifier of ['react-native/package.json', 'local']) {
+  const file = fs.realpathSync(load.resolve(specifier));
+  if (!roots.some(root => file === root || file.startsWith(root + path.sep))) throw new Error('Metro cannot watch ' + specifier + ': ' + file);
+}
+if (!config.watchFolders.includes('user-watch-folder')) throw new Error('Lost user watchFolders');
+`));
+"#;
+    let workspace = Workspace::with_install(
+        LOCK,
+        &install,
+        r#"
+[[target]]
+name = "Bundle"
+kind = "react_native_bundle"
+srcs = ["apps/mobile/index.js", "apps/mobile/metro.config.js"]
+deps = ["./Dependencies"]
+[target.attrs]
+entry = "apps/mobile/index.js"
+metro_config = "apps/mobile/metro.config.js"
+platform = "android"
+hermes = false
+node = {node}
+
+[[target]]
+name = "Metro"
+kind = "react_native_metro"
+srcs = ["apps/mobile/index.js", "apps/mobile/metro.config.js"]
+deps = ["./Dependencies"]
+[target.attrs]
+metro_config = "apps/mobile/metro.config.js"
+node = {node}
+"#,
+    );
+    let root = workspace.root.path();
+    std::fs::create_dir_all(root.join("apps/mobile")).unwrap();
+    std::fs::create_dir_all(root.join("packages/local")).unwrap();
+    std::fs::rename(root.join("index.js"), root.join("apps/mobile/index.js")).unwrap();
+    std::fs::write(
+        root.join("apps/mobile/metro.config.js"),
+        "module.exports = {watchFolders:['user-watch-folder']};",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/local/package.json"),
+        r#"{"name":"local","version":"1.0.0","main":"index.js"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("packages/local/index.js"), "module.exports = 42;").unwrap();
+    let mut app: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("package.json")).unwrap()).unwrap();
+    app["dependencies"]["local"] = "workspace:*".into();
+    std::fs::write(root.join("apps/mobile/package.json"), app.to_string()).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"workspace","packageManager":"pnpm@10.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("pnpm-workspace.yaml"),
+        "packages: ['apps/*', 'packages/*']\n",
+    )
+    .unwrap();
+    let lock: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("package-lock.json")).unwrap()).unwrap();
+    let mut dependencies = serde_json::Map::new();
+    let mut packages = serde_json::Map::new();
+    let mut snapshots = serde_json::Map::new();
+    for (name, version) in app["dependencies"].as_object().unwrap() {
+        dependencies.insert(name.clone(), serde_json::json!({"specifier":version,"version":if name == "local" { "link:../../packages/local" } else { version.as_str().unwrap() }}));
+        if name == "local" {
+            continue;
+        }
+        let key = format!("{name}@{}", version.as_str().unwrap());
+        let package = &lock["packages"][format!("node_modules/{name}")];
+        packages.insert(key.clone(), serde_json::json!({"resolution":{"tarball":package["resolved"],"integrity":package["integrity"]}}));
+        snapshots.insert(key, serde_json::json!({"dependencies":package.get("dependencies").cloned().unwrap_or(serde_json::json!({}))}));
+    }
+    std::fs::write(root.join("pnpm-lock.yaml"), serde_json::json!({"lockfileVersion":"9.0","importers":{".":{},"apps/mobile":{"dependencies":dependencies},"packages/local":{}},"packages":packages,"snapshots":snapshots}).to_string()).unwrap();
+    std::fs::remove_file(root.join("package-lock.json")).unwrap();
+    let manifest = root.join("struo.toml");
+    let targets = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, targets.replace("kind = \"react_native_dependencies\"", "kind = \"react_native_dependencies\"\nsrcs = ['**/package.json', 'packages/local/index.js']").replace("resolver_inputs = [\"package.json\", \"package-lock.json\"]", "member = 'apps/mobile'\nresolver_inputs = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']")).unwrap();
+    workspace.struo(&["build", "Bundle"]);
+    workspace.struo(&["run", "Metro"]);
 }
 
 // Through React Native 0.82, `hermesc` ships inside `react-native/sdks/hermesc`

@@ -109,38 +109,7 @@ fn decode(source: &str, preserve_comments: bool) -> Result<JsonValue> {
             }
             Event::Decl(declaration) => {
                 ensure!(first, "XML declaration must be first");
-                let tag = BytesStart::from_content(declaration.as_ref(), 3);
-                validate_attribute_separators(&tag)?;
-                let mut position = 0;
-                for attribute in tag.attributes().with_checks(false) {
-                    let attribute = attribute?;
-                    match attribute.key.as_ref() {
-                        "version" => {
-                            ensure!(
-                                position == 0 && attribute.value == "1.0",
-                                "only XML 1.0 is supported"
-                            );
-                            position = 1;
-                        }
-                        "encoding" => {
-                            ensure!(
-                                position == 1 && attribute.value.eq_ignore_ascii_case("UTF-8"),
-                                "only UTF-8 encoding is supported"
-                            );
-                            position = 2;
-                        }
-                        "standalone" => {
-                            ensure!(
-                                (position == 1 || position == 2)
-                                    && matches!(attribute.value.as_ref(), "yes" | "no"),
-                                "invalid standalone declaration"
-                            );
-                            position = 3;
-                        }
-                        _ => anyhow::bail!("unsupported XML declaration attribute"),
-                    }
-                }
-                ensure!(position != 0, "missing XML version");
+                validate_declaration(declaration.as_ref())?;
             }
             Event::PI(instruction) => {
                 validate_name(instruction.target())?;
@@ -166,6 +135,42 @@ fn decode(source: &str, preserve_comments: bool) -> Result<JsonValue> {
     }
     ensure!(stack.is_empty(), "incomplete XML document");
     root.context("missing root element")
+}
+
+fn validate_declaration(declaration: &str) -> Result<()> {
+    let tag = BytesStart::from_content(declaration, 3);
+    validate_attribute_separators(&tag)?;
+    let mut position = 0;
+    for attribute in tag.attributes().with_checks(false) {
+        let attribute = attribute?;
+        match attribute.key.as_ref() {
+            "version" => {
+                ensure!(
+                    position == 0 && attribute.value == "1.0",
+                    "only XML 1.0 is supported"
+                );
+                position = 1;
+            }
+            "encoding" => {
+                ensure!(
+                    position == 1 && attribute.value.eq_ignore_ascii_case("UTF-8"),
+                    "only UTF-8 encoding is supported"
+                );
+                position = 2;
+            }
+            "standalone" => {
+                ensure!(
+                    (position == 1 || position == 2)
+                        && matches!(attribute.value.as_ref(), "yes" | "no"),
+                    "invalid standalone declaration"
+                );
+                position = 3;
+            }
+            _ => anyhow::bail!("unsupported XML declaration attribute"),
+        }
+    }
+    ensure!(position != 0, "missing XML version");
+    Ok(())
 }
 
 fn attach(element: Element, stack: &mut [Element], root: &mut Option<JsonValue>) {

@@ -123,16 +123,19 @@ you already have.
 - [`swift_package_workspace`](/reference/prelude/swift_package_workspace):
   native Swift Package Manager workspace lowered into first-party Apple targets
 - [`swift_package_dependencies`](/reference/prelude/swift_package_dependencies):
-  locked Swift package graph and selected static products exposed to Apple
-  targets
+  read-only inspection of bound legacy Swift package graph snapshots
 - [`swift_package_pin`](/reference/prelude/swift_package_pin): one synthetic
-  locked Swift package identity and its transitive edges
+  inspection-only locked Swift package identity and its transitive edges
 - [`swift_android_library`](/reference/prelude/swift_android_library):
   Swift shared library compiled for Android and packaged through Android
   native-library providers
 
 ## Kotlin target kinds
 
+- [`gradle_workspace`](/reference/prelude/gradle_workspace): native main Java
+  compilation discovery with graph-owned Maven resolution
+- [`gradle_java_compile`](/reference/prelude/gradle_java_compile): direct Java
+  compilation into a deterministic classes-only archive
 - [`kotlin_jvm_library`](/reference/prelude/kotlin_jvm_library): Kotlin
   library compiled into a Java archive with typed classpath roles
 - [`kotlin_jvm_binary`](/reference/prelude/kotlin_jvm_binary): runnable Kotlin
@@ -235,6 +238,16 @@ you already have.
   module graph imported as queryable targets
 - [`go_module`](/reference/prelude/go_module): one generated checksum-bound Go
   module and its complete vendored source tree
+- [`go_module_resolution`](/reference/prelude/go_module_resolution): graph-owned
+  native requirement resolution and guarded update proposals
+- [`go_module_metadata`](/reference/prelude/go_module_metadata): generated
+  authenticated metadata for one exact version or local replacement
+- [`go_resolved_graph`](/reference/prelude/go_resolved_graph): generated settled
+  module selection and optional native-file proposals
+- [`go_package_probe`](/reference/prelude/go_package_probe): generated offline
+  package and import evaluation against settled versions
+- [`go_package_dependencies`](/reference/prelude/go_package_dependencies):
+  generated consumer-scoped native module cache and dependency inputs
 - [`go_source`](/reference/prelude/go_source): reusable Go package sources,
   embedded files, data, and dependency metadata
 - [`go_library`](/reference/prelude/go_library): Go package archive with cgo,

@@ -1,0 +1,136 @@
+_SWIFTPM_NATIVE_OBSERVATION = """
+import Foundation
+
+do {
+let request = try JSONSerialization.jsonObject(with: Data(ProcessInfo.processInfo.environment["STRUO_SWIFT_NATIVE_OBSERVATION_REQUEST"]!.utf8)) as! [String: Any]
+let manager = FileManager.default
+var capturedBytes = 0
+func admit(_ text: String) throws {
+    capturedBytes += text.utf8.count
+    guard capturedBytes <= 262144 else { throw CocoaError(.fileReadTooLarge) }
+}
+func attributes(_ path: String) throws -> [FileAttributeKey: Any]? {
+    do { return try manager.attributesOfItem(atPath: path) }
+    catch let error as NSError {
+        if error.domain == NSCocoaErrorDomain && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { return nil }
+        throw error
+    }
+}
+func inspect(_ path: String) throws -> [FileAttributeKey: Any]? {
+    guard path.hasPrefix("/"), !path.unicodeScalars.contains(where: { $0.value == 0 }) else { throw CocoaError(.fileReadInvalidFileName) }
+    let components = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+    guard components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { throw CocoaError(.fileReadInvalidFileName) }
+    var current = ""
+    for component in components {
+        current += "/" + component
+        guard let info = try attributes(current) else { return nil }
+        guard info[.type] as? FileAttributeType != .typeSymbolicLink else {
+            throw NSError(domain: "StruoNativeConfiguration", code: 1, userInfo: [NSLocalizedDescriptionKey: "native configuration aliases are unsupported: " + current])
+        }
+    }
+    return try attributes(path)
+}
+var result: [String: Any] = [:]
+if request["operation"] as? String == "locations" {
+    result = ["schema": 1, "home": NSHomeDirectory(), "library": (manager.urls(for: .libraryDirectory, in: .userDomainMask).first?.path).map { $0 as Any } ?? NSNull(), "cache": (manager.urls(for: .cachesDirectory, in: .userDomainMask).first?.path).map { $0 as Any } ?? NSNull()]
+} else {
+    var files: [String: Any] = [:]
+    var directories: [String: Any] = [:]
+    for path in request["files"] as! [String] {
+        try admit(path)
+        guard let info = try inspect(path) else { files[path] = NSNull(); continue }
+        guard info[.type] as? FileAttributeType == .typeRegular else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+        defer { try? file.close() }
+        var data = Data()
+        while data.count <= 65536 {
+            let chunk = try file.read(upToCount: min(8192, 65537 - data.count)) ?? Data()
+            if chunk.isEmpty { break }
+            data.append(chunk)
+        }
+        guard data.count <= 65536, let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        try admit(text)
+        files[path] = ["contents": text, "mode": info[.posixPermissions] as! NSNumber]
+    }
+    for path in request["directories"] as! [String] {
+        try admit(path)
+        guard let info = try inspect(path) else { directories[path] = NSNull(); continue }
+        guard info[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadUnsupportedScheme) }
+        var enumerationError: Error?
+        guard let iterator = manager.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: [], options: [.skipsSubdirectoryDescendants], errorHandler: { _, error in enumerationError = error; return false }) else { throw CocoaError(.fileReadUnknown) }
+        var names: [String] = []
+        for case let child as URL in iterator {
+            guard names.count < 4096 else { throw CocoaError(.fileReadTooLarge) }
+            try admit(child.lastPathComponent)
+            names.append(child.lastPathComponent)
+        }
+        if let enumerationError { throw enumerationError }
+        names.sort()
+        var entries: [[String: String]] = []
+        for name in names {
+            guard let child = try attributes(path + "/" + name), let kind = child[.type] as? FileAttributeType else { throw CocoaError(.fileReadUnknown) }
+            entries.append(["name": name, "kind": kind.rawValue])
+        }
+        directories[path] = ["entries": entries, "mode": info[.posixPermissions] as! NSNumber]
+    }
+    result = ["files": files, "directories": directories]
+}
+let encoded = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+FileHandle.standardOutput.write(encoded)
+} catch {
+    FileHandle.standardError.write(Data(("Swift native configuration capture failed: " + error.localizedDescription + "\\n").utf8))
+    exit(1)
+}
+"""
+
+def _swiftpm_native_observation(swift, environment, request):
+    return json_decode(host_command(
+        [swift, "-module-cache-path", private_path("module-cache"), "-e", _SWIFTPM_NATIVE_OBSERVATION],
+        env = dict(environment, STRUO_SWIFT_NATIVE_OBSERVATION_REQUEST = _json_encode(request)), read_only_workspace = True, max_output_bytes = 2 * 1024 * 1024,
+        cwd = private_path("native-observation"),
+    ))
+
+def _swiftpm_native_context(swift, environment):
+    environment = dict(environment)
+    if any([environment.get(name) for name in ["SWIFTPM_SOURCE_CONTROL_TOKEN", "SWIFTPM_NETRC_DATA", "SWIFTPM_REGISTRY_TOKEN", "SWIFTPM_REGISTRY_LOGIN", "SWIFTPM_REGISTRY_PASSWORD"]]):
+        fail("Swift native evaluation cannot consume ambient credentials or keychain authority")
+    guards = []
+    for name in ["HOME", "XDG_CONFIG_HOME", "CFFIXED_USER_HOME", "SWIFTPM_MIRROR_CONFIG"]:
+        if name in environment:
+            continue
+        snapshot = host_env_snapshot(name, include_value = True)
+        guards.append({"kind": "environment", "name": name, "expected": snapshot["state"]})
+        if snapshot["state"]["kind"] != "absent":
+            if snapshot["value"] == None:
+                fail("Swift native evaluation requires UTF-8 environment variable `" + name + "`")
+            environment[name] = snapshot["value"]
+    if "HOME" not in environment:
+        fail("Swift native evaluation requires an explicit HOME to share the probe environment; native locations are not inferred from it")
+    locations = _swiftpm_native_observation(swift, environment, {"operation": "locations"})
+    if locations.get("schema") != 1:
+        fail("unsupported Swift native location probe schema")
+    for key in ["home", "library", "cache"]:
+        path = locations.get(key)
+        if path == None and key != "home":
+            continue
+        if type(path) != "string" or not path.startswith("/") or (path != "/" and any([part in ["", ".", ".."] for part in path[1:].split("/")])):
+            fail("invalid Swift native location `" + key + "`")
+    return {"swift": swift, "environment": environment, "locations": locations, "guards": guards}
+
+def _swiftpm_capture_configuration(context, files = [], directories = []):
+    if not files and not directories:
+        return {"files": {}, "directories": {}, "guards": []}
+    result = _swiftpm_native_observation(context["swift"], context["environment"], {"operation": "inspect", "files": sorted(_unique(files)), "directories": sorted(_unique(directories))})
+    guards = []
+    for kind, paths in [("files", files), ("directories", directories)]:
+        for path in sorted(_unique(paths)):
+            if path not in result[kind]:
+                fail("Swift native configuration observation omitted a requested path")
+            captured = result[kind][path]
+            if captured == None:
+                guards.append({"kind": "file", "root": "/", "read": {"path": path[1:], "expected": {"kind": "absent"}}})
+            elif kind == "files":
+                guards.append({"kind": "file", "root": "/", "read": {"path": path[1:], "expected": {"kind": "sha256", "digest": content_digest(captured["contents"], "sha256")}, "mode": captured["mode"]}})
+            else:
+                guards.append({"kind": "directory", "root": "/", "directory": {"path": path[1:], "entries": [entry["name"] for entry in captured["entries"]], "exclude": [], "mode": captured["mode"]}})
+    return dict(result, guards = guards)

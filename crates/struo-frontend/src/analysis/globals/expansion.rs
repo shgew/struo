@@ -299,27 +299,7 @@ fn collect_glob_matches(
         )
         .into_iter()
         .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            let Ok(logical) = entry.path().strip_prefix(workspace_root) else {
-                return true;
-            };
-            if logical.components().any(|component| {
-                let name = component.as_os_str();
-                (!include_runtime && name == ".struo") || is_disposable_scratch(name)
-            }) {
-                return false;
-            }
-            if !entry.file_type().is_dir() {
-                return true;
-            }
-            let Ok(ws_rel) = normalize_logical_workspace_path(logical) else {
-                return true;
-            };
-            let package_relative = workspace_path_relative_to_package(package, &ws_rel);
-            let descendant = format!("{package_relative}/__struo_glob_descendant__");
-            !excludes.iter().any(|p| pattern_matches(p, &descendant))
+            glob_walk_entry(entry, workspace_root, package, excludes, include_runtime)
         });
     for entry in walker {
         let entry = entry.with_context(|| {
@@ -424,6 +404,36 @@ fn collect_glob_matches(
         }
     }
     Ok((out, external_links))
+}
+
+fn glob_walk_entry(
+    entry: &walkdir::DirEntry,
+    workspace_root: &Path,
+    package: &str,
+    excludes: &[glob::Pattern],
+    include_runtime: bool,
+) -> bool {
+    if entry.depth() == 0 {
+        return true;
+    }
+    let Ok(logical) = entry.path().strip_prefix(workspace_root) else {
+        return true;
+    };
+    if logical.components().any(|component| {
+        let name = component.as_os_str();
+        (!include_runtime && name == ".struo") || is_disposable_scratch(name)
+    }) {
+        return false;
+    }
+    if !entry.file_type().is_dir() {
+        return true;
+    }
+    let Ok(ws_rel) = normalize_logical_workspace_path(logical) else {
+        return true;
+    };
+    let package_relative = workspace_path_relative_to_package(package, &ws_rel);
+    let descendant = format!("{package_relative}/__struo_glob_descendant__");
+    !excludes.iter().any(|p| pattern_matches(p, &descendant))
 }
 
 pub(super) fn observe_glob_symlink_paths(workspace_root: &Path, paths: &[String]) -> Result<()> {

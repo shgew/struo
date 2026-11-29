@@ -530,7 +530,7 @@ def _kotlin_jvm_compile(ctx, target_kind):
         )
     transitive_compile_jars = _unique([output] + compile_jars)
     transitive_runtime_jars = _unique([output, tools["kotlin_stdlib"]] + runtime_jars)
-    return {
+    return _with_android_runtime({
         "label_id": ctx["label"]["id"],
         "target_kind": target_kind,
         "compile_jar": output,
@@ -541,7 +541,7 @@ def _kotlin_jvm_compile(ctx, target_kind):
         "transitive_multi_release_jars": _collect_transitive(compile_deps + runtime_deps, "transitive_multi_release_jars", [output] if versioned else []),
         "transitive_data": _kotlin_jvm_data(ctx),
         "affected_inputs": _unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars) + packaging_sources),
-    }
+    }, runtime_deps)
 
 def _kotlin_jvm_library_impl(ctx):
     return _kotlin_jvm_compile(ctx, "kotlin_jvm_library")
@@ -913,7 +913,7 @@ def _java_import_impl(ctx):
         _diagnostic_fail("java_import_jars_required", "jars", "java_import needs at least one Java archive", "Add package-relative or absolute .jar paths to jars")
     jars = _unique(jars)
     runtime_deps = _kotlin_jvm_dependency_role(ctx, "runtime_deps")
-    return {
+    return _with_android_runtime({
         "label_id": ctx["label"]["id"],
         "target_kind": "java_import",
         "jars": jars,
@@ -923,7 +923,7 @@ def _java_import_impl(ctx):
         "transitive_multi_release_jars": _collect_transitive(ctx["deps"] + runtime_deps, "transitive_multi_release_jars", []),
         "transitive_data": _collect_transitive(ctx["deps"] + runtime_deps, "transitive_data", []),
         "affected_inputs": _kotlin_jvm_workspace_inputs(jars),
-    }
+    }, ctx["deps"] + runtime_deps)
 
 java_import = target_kind(
     docs = "Imports prebuilt Java archives, such as Maven artifacts, as a java_library provider for Kotlin, Java, and Android consumers.",

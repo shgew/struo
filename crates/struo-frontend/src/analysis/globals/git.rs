@@ -31,8 +31,8 @@ pub(super) fn git_globals(builder: &mut GlobalsBuilder) {
             "git_acquire revision must be a full hexadecimal commit ID"
         );
         ensure!(
-            submodules == "reject",
-            "git_acquire only supports submodules = 'reject'"
+            matches!(submodules, "reject" | "recursive"),
+            "git_acquire submodules must be 'reject' or 'recursive'"
         );
         let remainder = url
             .strip_prefix("https://")
@@ -146,12 +146,12 @@ mod tests {
     }
 
     #[test]
-    fn git_acquire_rejects_unpinned_credentialed_and_recursive_requests() {
+    fn git_acquire_rejects_unpinned_credentialed_and_unknown_policy_requests() {
         for arguments in [
             "url = 'https://example.test/source', revision = 'HEAD', destination = 'out', submodules = 'reject'",
             "url = 'https://user:secret@example.test/source', revision = 'ab' * 20, destination = 'out', submodules = 'reject'",
             "url = 'ssh://example.test/source', revision = 'ab' * 20, destination = 'out', submodules = 'reject'",
-            "url = 'https://example.test/source', revision = 'ab' * 20, destination = 'out', submodules = 'recursive'",
+            "url = 'https://example.test/source', revision = 'ab' * 20, destination = 'out', submodules = 'branch'",
             "url = 'https://example.test/source', revision = 'ab' * 20, destination = 'out'",
             "url = 'https://example.test/source', revision = 'ab' * 20, destination = '../out', submodules = 'reject'",
         ] {

@@ -151,6 +151,7 @@ printf scratch > "$2/result"
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn seccomp_and_descriptor_layer_blocks_delegation() {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;

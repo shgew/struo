@@ -139,9 +139,27 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
     /// Decode TOML into Starlark dictionaries/lists/scalars. This is a
     /// generic data-format primitive used by dependency resolvers; the
     /// ecosystem-specific interpretation stays in Starlark.
-    fn toml_decode<'v>(src: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
-        let value: toml::Value = toml::from_str(src)?;
-        Ok(toml_value_to_starlark(eval, value))
+    fn toml_decode<'v>(
+        src: &str,
+        #[starlark(require = named, default = false)] capture_errors: bool,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        anyhow::ensure!(src.len() <= 16 * 1024 * 1024, "TOML source exceeds 16 MiB");
+        let parsed = toml::from_str::<toml::Value>(src);
+        if !capture_errors {
+            return Ok(toml_value_to_starlark(eval, parsed?));
+        }
+        let (value, error) = match parsed {
+            Ok(value) => (toml_value_to_starlark(eval, value), Value::new_none()),
+            Err(_) => (
+                Value::new_none(),
+                eval.heap().alloc("could not decode TOML"),
+            ),
+        };
+        Ok(eval.heap().alloc(starlark::values::dict::AllocDict([
+            ("value", value),
+            ("error", error),
+        ])))
     }
 
     /// Decode a YAML document into Starlark dictionaries/lists/scalars.
@@ -172,9 +190,10 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = false)] trailing_commas: bool,
         #[starlark(require = named, default = false)] capture_errors: bool,
         #[starlark(require = named, default = false)] report_duplicates: bool,
+        #[starlark(require = named, default = false)] report_order: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
-        if report_duplicates {
+        if report_duplicates || report_order {
             json::validate_source(src)?;
         }
         let cleaned;
@@ -184,15 +203,17 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
         } else {
             src
         };
-        let parsed = if report_duplicates {
-            json::decode(src)
+        let parsed = if report_duplicates || report_order {
+            json::decode(src, report_duplicates, report_order)
         } else {
             serde_json::from_str(src)
-                .map(|value| (value, Vec::new()))
+                .map(|value| (value, Vec::new(), serde_json::Map::new()))
                 .map_err(anyhow::Error::from)
         };
         let value = match parsed {
-            Ok((value, duplicates)) if capture_errors || report_duplicates => {
+            Ok((value, duplicates, object_keys))
+                if capture_errors || report_duplicates || report_order =>
+            {
                 let mut envelope = serde_json::json!({"value": value});
                 if capture_errors {
                     envelope["error"] = JsonValue::Null;
@@ -200,13 +221,19 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
                 if report_duplicates {
                     envelope["duplicates"] = duplicates.into();
                 }
+                if report_order {
+                    envelope["object_keys"] = object_keys.into();
+                }
                 envelope
             }
-            Ok((value, _)) => value,
+            Ok((value, _, _)) => value,
             Err(error) if capture_errors && !error.is::<json::ResourceLimit>() => {
                 let mut envelope = serde_json::json!({"value": null, "error": error.to_string()});
                 if report_duplicates {
                     envelope["duplicates"] = serde_json::json!([]);
+                }
+                if report_order {
+                    envelope["object_keys"] = serde_json::json!({});
                 }
                 envelope
             }
@@ -214,16 +241,13 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
         };
         Ok(json_to_value(eval.heap(), &value))
     }
-
-    fn yaml_decode<'v>(src: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
-        let value: JsonValue = serde_saphyr::from_str(src)
-            .map_err(|_| anyhow::anyhow!("could not decode YAML as JSON-compatible data"))?;
-        Ok(json_to_value(eval.heap(), &value))
-    }
 }
 
 fn yaml_to_json(src: &str) -> anyhow::Result<JsonValue> {
-    let value: serde_yaml::Value = serde_yaml::from_str(src)?;
+    let mut options = serde_saphyr::Options::default();
+    options.strict_booleans = true;
+    let value: serde_yaml::Value = serde_saphyr::from_str_with_options(src, options)
+        .map_err(|_| anyhow::anyhow!("could not decode YAML as JSON-compatible data"))?;
     yaml_value_to_json(value)
 }
 

@@ -12,6 +12,9 @@ use crate::{ExecutionPermit, RemoteIoLimits, Result};
 
 use super::invalid;
 
+#[path = "references.rs"]
+mod references;
+
 pub(super) struct Git {
     scratch: Arc<tempfile::TempDir>,
     limits: RemoteIoLimits,
@@ -45,34 +48,6 @@ impl Git {
         let mut bytes = Vec::new();
         self.run(repository, args, &mut bytes, limit).await?;
         Ok(bytes)
-    }
-
-    pub(super) async fn references(
-        &self,
-        url: &str,
-        output: std::fs::File,
-        max_bytes: u64,
-    ) -> Result<()> {
-        let mut discard = tokio::io::sink();
-        self.run(
-            self.scratch.path(),
-            &["init", "--bare", "--quiet", "--template="],
-            &mut discard,
-            self.limits.control_bytes(),
-        )
-        .await?;
-        let mut output = tokio::fs::File::from_std(output);
-        self.run(
-            self.scratch.path(),
-            &["ls-remote", "--symref", "--", url],
-            &mut output,
-            max_bytes,
-        )
-        .await?;
-        output
-            .flush()
-            .await
-            .map_err(|_| invalid("cannot flush reference response"))
     }
 
     pub(super) async fn blob(

@@ -6,6 +6,7 @@
 
 mod capture;
 pub(crate) mod isolation;
+mod private_outputs;
 pub(crate) mod process_group;
 pub(crate) mod read_only;
 mod supervise;
@@ -54,6 +55,9 @@ pub(crate) struct Invocation<'a> {
     pub redirect: Redirect<'a>,
     pub network: NetworkPolicy,
     pub read_only_workspace: bool,
+    pub outputs: &'a [WorkspacePath],
+    pub success_exit_codes: &'a [i32],
+    pub lease: Option<&'a crate::ExecutionPermit>,
     /// Run under the file access trace helper.
     pub trace: Option<&'a crate::access_trace::Wrapper>,
 }
@@ -198,12 +202,12 @@ async fn spawn_and_capture(
     let Invocation {
         argv,
         env,
-        cwd,
         timeout_ms,
         redirect,
         network,
         read_only_workspace,
         trace,
+        ..
     } = invocation;
     let argv = resolve_execution_argv(argv, workspace_root);
     let mut env = resolve_execution_env(env, workspace_root);
@@ -242,10 +246,7 @@ async fn spawn_and_capture(
         },
         workspace_root,
     )?;
-    let command_cwd = cwd.map_or_else(
-        || workspace_root.to_path_buf(),
-        |c| c.resolve(workspace_root),
-    );
+    let command_cwd = private_outputs::prepare(invocation, workspace_root, scratch_path, program)?;
     command.current_dir(&command_cwd);
     debug!(
         program = %program,
@@ -274,6 +275,14 @@ async fn spawn_and_capture(
         restore_redirects(redirect, &mut stdout, &mut stderr, workspace_root, cache).await?;
     }
     let exit_code = status.code().unwrap_or(-1);
+    let captured_outputs = private_outputs::capture(
+        invocation,
+        scratch.as_ref().map(|(owner, _)| owner),
+        workspace_root,
+        cache,
+        exit_code,
+    )
+    .await?;
     debug!(
         program = %program,
         exit_code,
@@ -286,11 +295,13 @@ async fn spawn_and_capture(
         exit_code,
         stdout,
         stderr,
-        outputs: BTreeMap::new(),
+        outputs: captured_outputs,
     })
 }
 
-fn read_only_scratch(program: &str) -> Result<(tempfile::TempDir, std::path::PathBuf)> {
+fn read_only_scratch(
+    program: &str,
+) -> Result<(std::sync::Arc<tempfile::TempDir>, std::path::PathBuf)> {
     let spawn_error = |source| Error::Spawn {
         program: program.to_string(),
         source,
@@ -303,7 +314,7 @@ fn read_only_scratch(program: &str) -> Result<(tempfile::TempDir, std::path::Pat
     }
     let scratch = builder.tempdir().map_err(spawn_error)?;
     let path = std::fs::canonicalize(scratch.path()).map_err(spawn_error)?;
-    Ok((scratch, path))
+    Ok((std::sync::Arc::new(scratch), path))
 }
 
 fn read_only_command(

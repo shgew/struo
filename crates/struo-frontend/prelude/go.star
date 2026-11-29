@@ -416,7 +416,11 @@ def _go_toolchain(ctx):
     driver = goroot + ("/bin/go.exe" if host_os() == "windows" else "/bin/go")
     if not goroot or not host_file_exists(driver):
         fail(ctx["label"]["id"] + ": Go bootstrap requires an installed GOROOT with its native go driver; set GOROOT to that installation")
-    identity = "struo.go.v1\x00" + executable + "\x00" + version + "\x00" + goroot + "\x00" + host_file_sha256(driver)
+    sdk = []
+    for name in host_read_dir(goroot):
+        path = host_path_canonicalize(goroot + "/" + name)
+        sdk.append([name, host_path_mode(path) if host_os() != "windows" else None, host_file_sha256(path) if host_file_exists(path) else host_tree_sha256(path)])
+    identity = "struo.go.v2\x00" + executable + "\x00" + version + "\x00" + goroot + "\x00" + host_file_sha256(executable) + "\x00" + content_sha256(_json_encode(sdk))
     return {
         "go": executable,
         "version": version,
@@ -1887,15 +1891,17 @@ def _go_fetch_module(ctx, cached, destination):
     path = _go_attr(ctx, "replacement_path", "") or _go_attr(ctx, "module_path", "")
     version = _go_attr(ctx, "replacement_version", "") or _go_attr(ctx, "version", "")
     sums = {}
+    records = list(_go_attr(ctx, "_go_checksums", []))
     for sum_path in _go_attr(ctx, "_go_sum_files", [_go_join(ctx["label"]["package"], "go.sum")]):
         if not host_file_exists(workspace_root() + "/" + sum_path):
             continue
-        for line in host_file_read(workspace_root() + "/" + sum_path).split("\n"):
-            fields = line.split()
-            if len(fields) == 3 and fields[2].startswith("h1:") and fields[0] == path:
-                if fields[1] in sums and sums[fields[1]] != fields[2]:
-                    fail("conflicting Go checksums for " + path + " " + fields[1])
-                sums[fields[1]] = fields[2]
+        records.extend(host_file_read(workspace_root() + "/" + sum_path).split("\n"))
+    for line in records:
+        fields = line.split()
+        if len(fields) == 3 and fields[2].startswith("h1:") and fields[0] == path:
+            if fields[1] in sums and sums[fields[1]] != fields[2]:
+                fail("conflicting Go checksums for " + path + " " + fields[1])
+            sums[fields[1]] = fields[2]
     if not sums.get(version) or not sums.get(version + "/go.mod"):
         fail("missing supported Go checksum for " + path + "@" + version + "; run go mod download " + path + "@" + version)
     scratch = ctx["scratch_dir"] + "/fetch"
@@ -2906,6 +2912,7 @@ go_module = target_kind(
         attr("packages", "list<string>", default = "[]", docs = "Vendored import paths owned by this module.", configurable = False),
         attr("_go_locked", "bool", default = "false", docs = "Resolver-owned marker proving locked generation.", configurable = False),
         attr("_go_sum_files", "list<string>", docs = "Resolver-owned workspace-relative checksum files authenticating a native module fetch, including go.work.sum and workspace member sums.", configurable = False),
+        attr("_go_checksums", "list<string>", default = "[]", docs = "Resolver-owned authenticated checksum records acquired while proposing native updates, before publication.", configurable = False),
         attr("_go_source_files", "list<string>", default = "[]", docs = "Resolver-owned workspace-relative source files of a workspace member, vendored or locally replaced module found by native Go discovery.", configurable = False),
         attr("_go_cache_module", "string", docs = "Resolver-owned escaped `path@version` cache directory fetched and authenticated by native Go, then copied into source_root.", configurable = False),
     ],

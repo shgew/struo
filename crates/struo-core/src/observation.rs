@@ -9,6 +9,8 @@ const OUTPUT: &str = "response";
 pub(crate) fn key(action: &Action) -> Result<Digest> {
     let Action::FetchResponse {
         url,
+        git_revision,
+        git_object_prefix,
         trust_identity,
         refresh_identity,
         max_bytes,
@@ -39,6 +41,13 @@ pub(crate) fn key(action: &Action) -> Result<Digest> {
             &serde_json::to_vec(&(request_headers, response_headers))
                 .expect("header identity is serializable"),
         );
+    }
+    if let Some(revision) = git_revision {
+        digest.push_bytes(b"git-revision-v1");
+        digest.push_bytes(revision.as_bytes());
+    }
+    if *git_object_prefix {
+        digest.push_bytes(b"git-object-prefix-v1");
     }
     Ok(digest.finish())
 }

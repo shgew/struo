@@ -25,6 +25,7 @@ dependency, and schema queries, but should not be declared manually.
 | `_go_locked` | bool | resolver-owned | Proves that `go_dependencies` generated the target |
 | `_go_cache_module` | string | resolver-owned | Escaped `path@version` cache directory fetched and authenticated by native Go, then copied into `source_root` |
 | `_go_sum_files` | list&lt;string&gt; | resolver-owned | Workspace-relative checksum files authenticating the fetch, including member sums and `go.work.sum` |
+| `_go_checksums` | list&lt;string&gt; | resolver-owned | Authenticated checksum records acquired by an update operation before native files are published |
 | `_go_source_files` | list&lt;string&gt; | resolver-owned | Workspace-relative files of a workspace member, vendored or locally replaced module found by native discovery |
 
 ## Providers and Capabilities

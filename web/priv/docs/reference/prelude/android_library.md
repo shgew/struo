@@ -46,7 +46,7 @@ Tool override attrs are also available for `javac`, `jar`, `java`,
 
 | Edge | Accepts | Description |
 | --- | --- | --- |
-| `deps` | `android_library`, `android_resource`, `android_native_library` | Android libraries, resources, and native libraries consumed by this library |
+| `deps` | `android_library`, `android_resource`, `android_native_library`, `java_library` | Android and Java libraries, resources, and native libraries consumed by this library |
 
 ## Providers
 

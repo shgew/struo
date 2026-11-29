@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -44,6 +45,7 @@ fn action(root: &Path, revision: &str) -> Action {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn git_reference_observation_retains_authority_across_ref_changes_and_eviction() {
     let origin = tempfile::tempdir().unwrap();
     let revision = repository(origin.path());
@@ -61,9 +63,9 @@ async fn git_reference_observation_retains_authority_across_ref_changes_and_evic
                 "url.{}.insteadOf",
                 reqwest::Url::from_file_path(replacement.path()).unwrap()
             ),
-            &reqwest::Url::from_file_path(origin.path())
+            reqwest::Url::from_file_path(origin.path())
                 .unwrap()
-                .to_string(),
+                .as_ref(),
         ],
     );
     let storage = tempfile::tempdir().unwrap();
@@ -77,11 +79,13 @@ async fn git_reference_observation_retains_authority_across_ref_changes_and_evic
             "git+{}",
             reqwest::Url::from_file_path(origin.path()).unwrap()
         ),
+        git_revision: None,
+        git_object_prefix: false,
         destination: "refs".try_into().unwrap(),
         trust_identity: "local-test-source".into(),
         refresh_identity: "first".into(),
         max_bytes: 8192,
-        request_headers: Default::default(),
+        request_headers: BTreeMap::default(),
         response_headers: Vec::new(),
         allow_not_found: false,
         cache_only: false,
@@ -280,9 +284,7 @@ fn git_acquire_is_repository_keyed_and_requires_a_commit_pin() {
         assert!(super::validate_request(url, &revision, "reject").is_err());
     }
     assert!(super::validate_request("https://example.test/source", "HEAD", "reject").is_err());
-    assert!(
-        super::validate_request("https://example.test/source", &revision, "recursive").is_err()
-    );
+    assert!(super::validate_request("https://example.test/source", &revision, "recursive").is_ok());
 }
 
 #[path = "export_tests.rs"]
@@ -303,3 +305,9 @@ mod fallbacks;
 #[cfg(unix)]
 #[path = "url_tests.rs"]
 mod urls;
+
+#[path = "submodule_tests.rs"]
+mod submodules;
+
+#[path = "revision_tests.rs"]
+mod revisions;

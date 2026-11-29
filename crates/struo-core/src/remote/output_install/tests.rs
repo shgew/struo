@@ -188,6 +188,77 @@ async fn rejects_publication_beneath_a_host_symlink() {
 }
 
 #[test]
+fn cancelled_capture_keeps_staging_and_transfer_budget_until_producer_finishes() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        for (directory, scoped) in [(false, false), (true, false), (false, true), (true, true)] {
+            let workspace = tempfile::tempdir().unwrap();
+            let storage = tempfile::tempdir().unwrap();
+            let cache = struo_cas::CacheProvider::open_local(storage.path());
+            let resources = ExecutorResources::new(Arc::new(ResourcePool::new(
+                ResourceLimits::new(2, 1024 * 1024 * 1024),
+            )));
+            let lease = resources
+                .acquire(Executor::Local, &ResourceRequest::default())
+                .await;
+            let phase =
+                crate::remote::phase_permit(Some(&lease), lease.io_limits().max_staging_bytes)
+                    .await
+                    .unwrap();
+            let staging = OutputStaging::create(workspace.path()).unwrap();
+            let path = staging.files().join("out");
+            if directory {
+                std::fs::create_dir(&path).unwrap();
+                std::fs::write(path.join("file"), b"owned bytes").unwrap();
+            } else {
+                std::fs::write(&path, b"owned bytes").unwrap();
+            }
+            let staging_path = staging.root.clone();
+            let (arrival, release) = crate::outputs::producer_tests::pause_capture(path);
+            let capture_lease = lease.clone();
+            let capture = tokio::spawn(async move {
+                let outputs = [WorkspacePath::try_from("out").unwrap()];
+                let work = staging.capture_owned(&outputs, &outputs, &cache, phase);
+                if scoped {
+                    crate::with_execution_permit(capture_lease, work).await
+                } else {
+                    work.await
+                }
+            });
+            arrival.await.unwrap();
+            capture.abort();
+            assert!(matches!(capture.await, Err(error) if error.is_cancelled()));
+            assert!(
+                staging_path.exists(),
+                "cancelled capture removed active producer input"
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), lease.acquire_staging(1))
+                    .await
+                    .is_err(),
+                "cancelled capture released active transfer reservation"
+            );
+            release.send(()).unwrap();
+            let _next = tokio::time::timeout(Duration::from_secs(5), lease.acquire_staging(1))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                !staging_path.exists(),
+                "completed producer retained staging"
+            );
+            assert!(
+                !workspace.path().join("out").exists(),
+                "cancelled capture published outputs"
+            );
+        }
+    });
+}
+
+#[test]
 fn cancelled_installer_keeps_staging_and_admission_until_blocking_work_finishes() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -2515,7 +2515,7 @@ android_library = target_kind(
         attr("proguard_specs", "list<string>", default = "[]", docs = "Reserved for consumer ProGuard specs.", configurable = False, implemented = False),
     ],
     deps = [
-        dep("deps", ["android_library", "android_resource", "android_native_library"], "Android libraries, resources, and native libraries consumed by this library."),
+        dep("deps", ["android_library", "android_resource", "android_native_library", "java_library"], "Android and Java libraries, resources, and native libraries consumed by this library."),
     ],
     providers = ["android_library", "android_archive", "java_library"],
     capabilities = [capability("build", ["default", "jar", "aar", "resources"])],
@@ -2601,7 +2601,7 @@ android_binary = target_kind(
         attr("native_target", "target", docs = "Reserved for native Android split support.", configurable = False, implemented = False),
     ],
     deps = [
-        dep("deps", ["android_library", "android_resource", "android_native_library"], "Android libraries, resources, and native shared libraries packaged into the APK."),
+        dep("deps", ["android_library", "android_resource", "android_native_library", "java_library"], "Android and Java libraries, resources, and native shared libraries packaged into the APK."),
     ],
     providers = ["android_application", "android_apk", "struo_artifact_info"],
     capabilities = [

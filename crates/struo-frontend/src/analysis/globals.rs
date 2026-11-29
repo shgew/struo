@@ -184,12 +184,21 @@ fn git_checkouts(repositories: &[super::repository::Checkout], cache_root: &str)
 }
 
 fn read_bounded_host_file(path: &str) -> Result<Vec<u8>> {
-    let metadata =
-        std::fs::metadata(path).with_context(|| format!("reading host file `{path}`"))?;
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).with_context(|| format!("reading host file `{path}`"))?;
+    let metadata = file.metadata()?;
     if metadata.len() > MAX_HOST_FILE_READ_BYTES {
         anyhow::bail!("host file `{path}` exceeds the 16 mebibyte analysis limit");
     }
-    std::fs::read(path).with_context(|| format!("reading host file `{path}`"))
+    let mut bytes = Vec::new();
+    file.take(MAX_HOST_FILE_READ_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading host file `{path}`"))?;
+    if bytes.len() as u64 > MAX_HOST_FILE_READ_BYTES {
+        anyhow::bail!("host file `{path}` exceeds the 16 mebibyte analysis limit");
+    }
+    Ok(bytes)
 }
 
 struct ActionArgv {
@@ -750,6 +759,7 @@ mod observation_completeness_tests {
         "plist_decode",
         "plist_encode",
         "prepare_path",
+        "private_path",
         "run_action",
         "starlark_loads",
         "toml_decode",
@@ -776,6 +786,7 @@ mod observation_completeness_tests {
         "host_git_checkout",
         "host_git_checkouts",
         "host_env",
+        "host_env_snapshot",
         "host_environment_sha256",
         "host_file_cms_content",
         "host_file_contains",

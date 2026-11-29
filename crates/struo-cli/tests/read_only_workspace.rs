@@ -3,10 +3,109 @@
 use std::process::Command;
 
 #[test]
+#[allow(clippy::too_many_lines)]
+fn private_paths_publish_only_accepted_owned_outputs() {
+    for (exit, write_file) in [(2, true), (0, true), (2, false)] {
+        let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".struo/out/probe/tree")).unwrap();
+        std::fs::write(root.path().join(".struo/out/probe/tree/old"), "original").unwrap();
+        std::fs::write(root.path().join("sentinel"), "source").unwrap();
+        let script = format!(
+            r#"
+set -eu
+umask 022
+test "$PWD" = "$1/work"
+test "$PRIVATE_ROOT" = "$1"
+test "$(cat "$SOURCE_ROOT/sentinel")" = source
+if printf changed > "$SOURCE_ROOT/sentinel"; then exit 99; fi
+mkdir -p "$2"
+printf generated > "$2/data"
+if {write_file}; then printf file > "$3"; fi
+printf stream
+printf diagnostic >&2
+exit {exit}
+"#
+        );
+        std::fs::write(root.path().join("probe.star"), format!(r#"
+def _run(ctx):
+    host = host_command(["/bin/sh", "-c", "test \"$PWD\" = \"$1/work\" && test \"$ROOT\" = \"$1\" && printf host-private", "sh", private_path("")], env = {{"ROOT": private_path("")}}, cwd = private_path("work"), read_only_workspace = True)
+    write_path(declare_output("host"), host)
+    tree = declare_output("tree")
+    file = declare_output("nested/file")
+    log = declare_output("log")
+    errors = declare_output("errors")
+    run_action(argv = ["/bin/sh", "-c", {}, "sh", private_path(""), private_path(tree), private_path(file)], env = {{"PATH": "/usr/bin:/bin", "PRIVATE_ROOT": private_path(""), "SOURCE_ROOT": workspace_root()}}, cwd = private_path("work"), outputs = [tree, file, log, errors], stdout = log, stderr = errors, sandbox = "read-only-workspace", network = "deny", cacheable = False, success_exit_codes = [2])
+    return {{}}
+probe = target_kind(capabilities = [capability("build", ["default"])], impl = _run)
+"#, serde_json::to_string(&script).unwrap())).unwrap();
+        std::fs::write(
+            root.path().join("struo.toml"),
+            "[modules]\npaths = [\"probe.star\"]\n[[target]]\nname = \"probe\"\nkind = \"probe\"\n",
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+            .current_dir(root.path())
+            .args(["--format", "json", "build", "probe"])
+            .env("HOME", home.path())
+            .env("XDG_CACHE_HOME", home.path().join("cache"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env("STRUO_CHANGE_TRACKER", "0")
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("sentinel")).unwrap(),
+            "source"
+        );
+        if cfg!(target_os = "linux") && error.contains("Landlock") {
+            assert!(!output.status.success());
+            assert_eq!(
+                std::fs::read_to_string(root.path().join(".struo/out/probe/tree/old")).unwrap(),
+                "original"
+            );
+            continue;
+        }
+        assert_eq!(output.status.success(), exit == 2 && write_file, "{error}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(".struo/out/probe/host")).unwrap(),
+            "host-private"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(".struo/out/probe/log")).unwrap(),
+            "stream"
+        );
+        let diagnostic =
+            std::fs::read_to_string(root.path().join(".struo/out/probe/errors")).unwrap();
+        assert!(diagnostic.ends_with("diagnostic"), "{diagnostic}");
+        if exit == 2 && write_file {
+            assert_eq!(
+                std::fs::read_to_string(root.path().join(".struo/out/probe/nested/file")).unwrap(),
+                "file"
+            );
+            assert_eq!(
+                std::fs::read_to_string(root.path().join(".struo/out/probe/tree/data")).unwrap(),
+                "generated"
+            );
+            assert!(!root.path().join(".struo/out/probe/tree/old").exists());
+        } else {
+            assert_eq!(
+                std::fs::read_to_string(root.path().join(".struo/out/probe/tree/old")).unwrap(),
+                "original"
+            );
+            assert!(!root.path().join(".struo/out/probe/tree/data").exists());
+            assert!(!root.path().join(".struo/out/probe/nested/file").exists());
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
 fn bind_only_analysis_preserves_traffic_and_inherited_socket_denial() {
     let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     std::fs::write(root.path().join("sentinel"), "original").unwrap();
-    let script = r#"
+    let script = r"
 import os, socket, subprocess, sys
 fd = int(sys.argv[1])
 try:
@@ -43,8 +142,8 @@ else:
 child = subprocess.run(['/bin/sh', '-c', 'printf altered > sentinel'], capture_output=True)
 assert child.returncode != 0, 'child mutation succeeded'
 print('bind-confined', end='')
-"#;
-    let wrapper = r#"
+";
+    let wrapper = r"
 import os, socket, subprocess, sys
 tcp = socket.socket(); tcp.bind(('127.0.0.1', 0)); tcp.listen(1)
 control = socket.create_connection(tcp.getsockname()); tcp.accept()[0].close(); control.close()
@@ -72,7 +171,7 @@ else:
     raise AssertionError('confined peer sent bytes')
 os.unlink('peer.sock')
 sys.exit(result.returncode)
-"#;
+";
     std::fs::write(
         root.path().join("struo.toml"),
         "[modules]\npaths = [\"probe.star\"]\n[[target]]\nname = \"probe\"\nkind = \"probe\"\n",

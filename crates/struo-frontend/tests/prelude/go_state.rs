@@ -20,7 +20,7 @@ fn parse(text: &str, path: &str) -> Result<Value, String> {
     ))
 }
 
-fn update(text: &str, versions: Value) -> Result<Value, String> {
+fn update(text: &str, versions: &Value) -> Result<Value, String> {
     run(&format!(
         "_go_state_require_versions(_go_state_parse({}, 'go.mod'), json_decode({}))",
         starlark_string_literal(text),
@@ -38,6 +38,30 @@ fn sums(text: &str, records: &[String]) -> Result<Value, String> {
 
 fn sum(path: &str, version: &str, letter: char) -> String {
     format!("{path} {version} h1:{}A=", letter.to_string().repeat(42))
+}
+
+#[test]
+fn go_state_tidy_sets_complete_requirements_and_directness() {
+    let text = "// heading\nmodule example.com/app\ngo 1.22\nrequire (\n example.com/unused v1.0.0\n example.com/a v1.0.0 // indirect; retain explanation\n example.com/b v1.1.0 // explanation\n)\nreplace example.com/a => ./local\n";
+    let expression = format!(
+        "_go_state_set_requirements(_go_state_parse({}, 'go.mod'), {{'example.com/a': 'v1.2.0', 'example.com/b': 'v1.1.0', 'example.com/new': 'v1.0.0'}}, {{'example.com/a': True}})",
+        starlark_string_literal(text)
+    );
+    let changed = run(&expression).unwrap();
+    let changed = changed.as_str().unwrap();
+    assert!(changed.starts_with("// heading\nmodule example.com/app\ngo 1.22\n"));
+    assert!(changed.ends_with("require example.com/new v1.0.0 // indirect\n"));
+    assert!(changed.contains("replace example.com/a => ./local\n"));
+    assert!(changed.contains("example.com/a v1.2.0 // retain explanation\n"));
+    assert!(changed.contains("example.com/b v1.1.0 // indirect; explanation\n"));
+    assert_eq!(
+        parse(changed, "go.mod").unwrap()["requires"],
+        json!([
+            {"path": "example.com/a", "version": "v1.2.0", "indirect": false},
+            {"path": "example.com/b", "version": "v1.1.0", "indirect": true},
+            {"path": "example.com/new", "version": "v1.0.0", "indirect": true}
+        ])
+    );
 }
 
 #[test]
@@ -69,9 +93,9 @@ fn go_state_parses_module_blocks_quotes_and_opaque_directives() {
             {"path": "example.com/b", "version": "v2.0.0+incompatible", "replacement_path": "example.net/b", "replacement_version": "v2.1.0+incompatible"}
         ])
     );
-    assert_eq!(update(text, json!({})).unwrap(), text);
+    assert_eq!(update(text, &json!({})).unwrap(), text);
     assert_eq!(
-        update(text, json!({"example.com/a": "v1.4.0"})).unwrap(),
+        update(text, &json!({"example.com/a": "v1.4.0"})).unwrap(),
         text.replace("\"v1.2.3\"", "\"v1.4.0\"")
     );
 }
@@ -96,22 +120,22 @@ fn go_state_workspace_replacements_are_asymmetric() {
 fn go_state_updates_only_requested_version_spans_and_appends_missing_requires() {
     let text = "module example.com/m\r\nrequire (\r\n\t\"example.com/a\"  \"v1.0.0\"\t// indirect\r\n example.com/untouched v1.0.0\r\n)\r\n// tail";
     assert_eq!(
-        update(text, json!({"example.com/a": "v1.0.0"})).unwrap(),
+        update(text, &json!({"example.com/a": "v1.0.0"})).unwrap(),
         text
     );
-    assert_eq!(update(text, json!({})).unwrap(), text);
+    assert_eq!(update(text, &json!({})).unwrap(), text);
     let changed = update(
         text,
-        json!({"example.com/a": "v1.2.0", "example.com/new": "v0.1.0"}),
+        &json!({"example.com/a": "v1.2.0", "example.com/new": "v0.1.0"}),
     )
     .unwrap();
     let expected =
         text.replace("\"v1.0.0\"", "\"v1.2.0\"") + "\r\nrequire example.com/new v0.1.0\r\n";
     assert_eq!(changed, expected);
     let selected = json!({"example.com/a": "v1.2.0", "example.com/new": "v0.1.0"});
-    assert_eq!(update(&expected, selected).unwrap(), expected);
-    assert!(update(text, json!({"example.com/a": ""})).is_err());
-    assert!(update(text, json!({"example.com/a": null})).is_err());
+    assert_eq!(update(&expected, &selected).unwrap(), expected);
+    assert!(update(text, &json!({"example.com/a": ""})).is_err());
+    assert!(update(text, &json!({"example.com/a": null})).is_err());
 }
 
 #[test]
@@ -215,7 +239,7 @@ fn go_state_decodes_go_quoted_escapes_without_rewriting_them() {
     assert_eq!(state["module"], "example.com/main");
     assert_eq!(state["uses"], json!(["./café/😀"]));
     assert_eq!(state["requires"][0]["indirect"], false);
-    assert_eq!(update(text, json!({})).unwrap(), text);
+    assert_eq!(update(text, &json!({})).unwrap(), text);
     for text in ["module \"a\"suffix\n", "use \"\\q\"\n", "use \"\\uD800\"\n"] {
         assert!(parse(text, "go.mod").is_err());
     }
@@ -263,7 +287,7 @@ fn go_state_matches_native_readers_and_native_accepts_edited_module() {
     );
     let edited = update(
         module,
-        json!({"example.com/a": "v1.2.3", "example.com/b": "v1.0.0"}),
+        &json!({"example.com/a": "v1.2.3", "example.com/b": "v1.0.0"}),
     )
     .unwrap();
     std::fs::write(directory.path().join("go.mod"), edited.as_str().unwrap()).unwrap();
@@ -294,7 +318,7 @@ fn go_state_canonicalizes_interpreted_versions_without_rewriting_native_text() {
     assert_eq!(
         update(
             text,
-            json!({"example.com/b":"v1.2.0", "example.com/c":"v1.0.0"})
+            &json!({"example.com/b":"v1.2.0", "example.com/c":"v1.0.0"})
         )
         .unwrap(),
         text
@@ -334,7 +358,7 @@ fn go_state_distinguishes_dependency_policy_from_main_and_workspace_syntax() {
 #[test]
 fn go_state_require_updates_reject_path_major_mismatch_and_keep_native_exceptions() {
     let text = "module example.com/app\nrequire example.com/a/v2 v2.0.0\n";
-    assert!(update(text, json!({"example.com/a/v2":"v1.0.0"})).is_err());
+    assert!(update(text, &json!({"example.com/a/v2":"v1.0.0"})).is_err());
     assert!(parse("require example.com/a v2.0.0\n", "go.mod").is_err());
     assert!(parse("require example.com/a/v1 v1.0.0\n", "go.mod").is_err());
     assert!(parse("replace example.com/a/v1 => ./local\n", "go.mod").is_err());

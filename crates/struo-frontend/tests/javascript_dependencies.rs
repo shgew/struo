@@ -1,11 +1,73 @@
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
+use struo_frontend::analysis::AnalysisOptions;
 use struo_frontend::{AttrValue, GraphTarget};
 use tempfile::TempDir;
 
 const MANAGERS: [&str; 5] = ["pnpm", "npm", "bun", "yarn1", "berry"];
+
+#[test]
+fn lifecycle_kind_is_discoverable_and_selectively_executable() {
+    let schemas = struo_frontend::built_in_target_kind_schemas_result().unwrap();
+    let schema = schemas
+        .iter()
+        .find(|schema| schema.kind == "javascript_package_build")
+        .expect("lifecycle kind must be publicly discoverable");
+    assert!(!schema.examples.is_empty());
+    for example in &schema.examples {
+        struo_frontend::load_target_kind_example(schema, &example.slug).unwrap();
+    }
+    let workspace = TempDir::new().unwrap();
+    let engine = struo_frontend::analysis::AnalysisEngine::for_target_kinds(
+        workspace.path(),
+        AnalysisOptions::default(),
+        &BTreeSet::from([schema.kind.clone()]),
+    )
+    .unwrap();
+    assert!(engine.target_kind_has_impl(&schema.kind));
+}
+
+#[test]
+fn lifecycle_context_expansion_has_a_bounded_failure() {
+    let workspace = TempDir::new().unwrap();
+    fs::write(
+        workspace.path().join("struo.toml"),
+        "[[target]]\nname = 'deps'\nkind = 'javascript_dependencies'\n",
+    )
+    .unwrap();
+    let manifest = serde_json::json!({"name":"app","dependencies":{"chain0":"1.0.0"}});
+    fs::write(workspace.path().join("package.json"), manifest.to_string()).unwrap();
+    let mut packages = serde_json::Map::new();
+    packages.insert(String::new(), manifest);
+    for index in 0..400 {
+        let mut entry = serde_json::json!({"version":"1.0.0","resolved":format!("https://registry.example/chain{index}.tgz"),"integrity":"sha512-dGVzdA=="});
+        if index < 399 {
+            entry["dependencies"] = serde_json::json!({format!("chain{}",index + 1):"1.0.0"});
+        }
+        packages.insert(format!("node_modules/chain{index}"), entry);
+    }
+    fs::write(
+        workspace.path().join("package-lock.json"),
+        serde_json::json!({"lockfileVersion":3,"packages":packages}).to_string(),
+    )
+    .unwrap();
+    let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+    let owner = graph
+        .iter()
+        .find(|target| target.label.id == "deps")
+        .unwrap();
+    assert!(
+        owner
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "javascript.lifecycle_context_limit"),
+        "{:?}",
+        owner.diagnostics
+    );
+}
 
 fn workspace(manager: &str) -> TempDir {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -56,9 +118,9 @@ fn locked_closure(graph: &[GraphTarget], id: &str) -> BTreeSet<String> {
     target
         .deps
         .iter()
-        .map(|dep| {
-            let package = graph.iter().find(|target| &target.label.id == dep).unwrap();
-            assert_eq!(package.kind, "javascript_package");
+        .map(|dep| graph.iter().find(|target| &target.label.id == dep).unwrap())
+        .filter(|target| target.kind == "javascript_package")
+        .map(|package| {
             format!(
                 "{}@{}",
                 string_attr(package, "package_name"),
@@ -70,6 +132,29 @@ fn locked_closure(graph: &[GraphTarget], id: &str) -> BTreeSet<String> {
 
 fn set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn react_native_identity_uses_its_selected_hermes_not_an_unrelated_root_version() {
+    let workspace = TempDir::new().unwrap();
+    let manifest = serde_json::json!({"name":"app","dependencies":{"react-native":"0.86.0","hermes-compiler":"0.13.0"}});
+    fs::write(workspace.path().join("package.json"), manifest.to_string()).unwrap();
+    let package = |version: &str, dependencies: serde_json::Value| serde_json::json!({"version":version,"resolved":"https://registry.example/package.tgz","integrity":"sha512-dGVzdA==","dependencies":dependencies});
+    fs::write(workspace.path().join("package-lock.json"), serde_json::json!({"lockfileVersion":3,"packages":{
+        "":manifest,
+        "node_modules/react-native":package("0.86.0",serde_json::json!({"hermes-compiler":"0.14.0"})),
+        "node_modules/hermes-compiler":package("0.13.0",serde_json::json!({})),
+        "node_modules/react-native/node_modules/hermes-compiler":package("0.14.0",serde_json::json!({}))
+    }}).to_string()).unwrap();
+    fs::write(workspace.path().join("struo.toml"), "[[target]]\nname = 'Dependencies'\nkind = 'react_native_dependencies'\n[target.attrs]\nresolver_inputs = ['package.json', 'package-lock.json']\n").unwrap();
+    let graph = load(&workspace);
+    let target = graph
+        .iter()
+        .find(|target| target.label.id == "Dependencies")
+        .unwrap();
+    assert_eq!(string_attr(target, "_react_native_version"), "0.86.0");
+    assert_eq!(string_attr(target, "_hermes_version"), "0.14.0");
+    assert_eq!(target.deps, vec!["Dependencies.js.node_modules"]);
 }
 
 #[test]
@@ -106,38 +191,121 @@ fn later_react_native_loading_cannot_replace_graph_dependency_resolution() {
 }
 
 #[test]
-fn native_installer_attributes_are_rejected_before_graph_selection() {
-    for attribute in [
-        "allow_network = true",
-        "install_args = ['--ignore-scripts']",
-        "package_manager_files = ['custom.npmrc']",
-        "package_manager_executable = 'vendored.cjs'",
-        "package_json = 'custom.json'",
-        "npmrc = 'custom.npmrc'",
-    ] {
-        let workspace = workspace("pnpm");
+fn react_native_pnpm_exposes_native_plugin_paths_without_arbitrary_version_selection() {
+    for ambiguous in [false, true] {
+        let workspace = TempDir::new().unwrap();
         fs::write(
-            workspace.path().join("struo.toml"),
-            format!("[[target]]\nname = 'deps'\nkind = 'javascript_dependencies'\n[target.attrs]\n{attribute}\n"),
+            workspace.path().join("package.json"),
+            r#"{"dependencies":{"react-native":"0.82.0"}}"#,
         )
         .unwrap();
+        let extra_package = if ambiguous {
+            "  '@react-native/gradle-plugin@0.81.0':\n    resolution: {integrity: sha512-dGVzdA==}\n"
+        } else {
+            ""
+        };
+        let extra_snapshot = if ambiguous {
+            "  '@react-native/gradle-plugin@0.81.0': {}\n"
+        } else {
+            ""
+        };
+        let extra_edge = if ambiguous {
+            "      old-plugin: '@react-native/gradle-plugin@0.81.0'\n"
+        } else {
+            ""
+        };
+        fs::write(workspace.path().join("pnpm-lock.yaml"), format!("lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react-native: {{specifier: 0.82.0, version: 0.82.0}}\npackages:\n  react-native@0.82.0:\n    resolution: {{integrity: sha512-dGVzdA==}}\n  '@react-native/gradle-plugin@0.82.0':\n    resolution: {{integrity: sha512-dGVzdA==}}\n{extra_package}snapshots:\n  react-native@0.82.0:\n    dependencies:\n      '@react-native/gradle-plugin': 0.82.0\n{extra_edge}  '@react-native/gradle-plugin@0.82.0': {{}}\n{extra_snapshot}")).unwrap();
+        fs::write(workspace.path().join("struo.toml"), "[[target]]\nname = 'Dependencies'\nkind = 'react_native_dependencies'\n[target.attrs]\nresolver_inputs = ['package.json', 'pnpm-lock.yaml']\n").unwrap();
         let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
-        let target = graph
-            .iter()
-            .find(|target| target.label.id == "deps")
-            .unwrap();
-        let diagnostic = target
-            .diagnostics
-            .iter()
-            .find(|diagnostic| diagnostic.code == "javascript.native_install_attribute")
-            .unwrap_or_else(|| panic!("{:?}", target.diagnostics));
-        assert!(diagnostic
-            .repairs
-            .iter()
-            .any(|repair| repair.contains("Remove")));
+        if ambiguous {
+            assert!(
+                graph
+                    .iter()
+                    .flat_map(|target| &target.diagnostics)
+                    .any(|diagnostic| diagnostic.code == "javascript.react_native_hoist"),
+                "{graph:?}"
+            );
+        } else {
+            let layout = graph
+                .iter()
+                .find(|target| target.label.id == "Dependencies.js.node_modules")
+                .unwrap();
+            let Some(AttrValue::List(plan)) = layout.attrs.get("_plan") else {
+                panic!("missing layout plan")
+            };
+            assert!(plan.iter().any(|line| matches!(line, AttrValue::String(line) if line.starts_with("L\tnode_modules/@react-native/gradle-plugin\t"))), "{plan:?}");
+        }
+    }
+}
+
+#[test]
+fn frozen_pnpm_layout_policies_and_hooks_are_not_silently_ignored() {
+    for (path, contents) in [
+        (".npmrc", "node-linker=hoisted\n"),
+        (".npmrc", "\"public-hoist-pattern\"[]=*\n"),
+        (".pnpmfile.cjs", "module.exports = {}"),
+        (
+            "package.json",
+            "{\"pnpm\":{\"overrides\":{\"foo\":\"2.0.0\"}}}",
+        ),
+        ("package.json", "{\"pnpm\":{\"packageExtensions\":{}}}"),
+        ("package.json", "{\"pnpm\":{\"patchedDependencies\":{}}}"),
+        ("package.json", "{\"pnpm\":{\"supportedArchitectures\":{}}}"),
+    ] {
+        let workspace = workspace("pnpm");
+        fs::write(workspace.path().join(path), contents).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        assert!(
+            graph
+                .iter()
+                .flat_map(|target| &target.diagnostics)
+                .any(|diagnostic| diagnostic.code == "javascript.resolution_configuration"),
+            "{path}: {graph:?}"
+        );
         assert!(!graph
             .iter()
             .any(|target| target.kind == "javascript_package"));
+    }
+}
+
+#[test]
+fn native_installer_attributes_are_rejected_before_graph_selection() {
+    for kind in ["javascript_dependencies", "react_native_dependencies"] {
+        for attribute in [
+            "allow_network = true",
+            "install_args = ['--ignore-scripts']",
+            "package_manager_files = ['custom.npmrc']",
+            "package_manager_executable = 'vendored.cjs'",
+            "package_json = 'custom.json'",
+            "npmrc = 'custom.npmrc'",
+            "node = '/custom/node'",
+        ] {
+            let workspace = workspace("pnpm");
+            fs::write(
+                workspace.path().join("struo.toml"),
+                format!(
+                    "[[target]]\nname = 'deps'\nkind = '{kind}'\n[target.attrs]\n{attribute}\n"
+                ),
+            )
+            .unwrap();
+            let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+            let target = graph
+                .iter()
+                .find(|target| target.label.id == "deps")
+                .unwrap();
+            let diagnostic = target
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.code == "javascript.native_install_attribute")
+                .unwrap_or_else(|| panic!("{:?}", target.diagnostics));
+            assert!(diagnostic
+                .repairs
+                .iter()
+                .any(|repair| repair.contains("Remove")));
+            assert!(!graph
+                .iter()
+                .any(|target| target.kind == "javascript_package"));
+        }
     }
 }
 
@@ -318,7 +486,7 @@ fn yarn_aliases_share_archives_without_losing_distinct_locked_children() {
     let path = workspace.path().join("yarn.lock");
     let mut lock = fs::read_to_string(&path).unwrap();
     for (alias, range) in [("left", "^0.1.2"), ("right", "^3.0.1")] {
-        lock.push_str(&format!("\n\"{alias}@npm:is-number@6.0.0\":\n  version \"6.0.0\"\n  resolved \"https://registry.yarnpkg.com/is-number/-/is-number-6.0.0.tgz\"\n  integrity sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\n  dependencies:\n    is-odd \"{range}\"\n"));
+        writeln!(lock, "\n\"{alias}@npm:is-number@6.0.0\":\n  version \"6.0.0\"\n  resolved \"https://registry.yarnpkg.com/is-number/-/is-number-6.0.0.tgz\"\n  integrity sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\n  dependencies:\n    is-odd \"{range}\"").unwrap();
     }
     fs::write(path, lock).unwrap();
     let graph = load(&workspace);
@@ -737,7 +905,7 @@ fn bun_patches_are_not_silently_ignored() {
     let workspace = workspace("bun");
     let path = workspace.path().join("bun.lock");
     let text = fs::read_to_string(&path).unwrap().replacen(
-        "{",
+        '{',
         "{\n  \"patchedDependencies\": {\"is-number@6.0.0\": \"patches/number.patch\"},",
         1,
     );

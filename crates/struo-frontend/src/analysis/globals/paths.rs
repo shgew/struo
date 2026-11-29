@@ -13,6 +13,10 @@ use crate::analysis::values::unpack_string_list;
 
 #[starlark_module]
 pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
+    fn private_path(path: &str) -> anyhow::Result<String> {
+        Ok(struo_core::private_path(path)?)
+    }
+
     fn glob_components<'v>(
         pattern: &str,
         eval: &mut Evaluator<'v, '_, '_>,

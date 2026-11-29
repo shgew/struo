@@ -23,7 +23,7 @@ pub async fn capture_read_only_command(
         program: program.clone(),
         source,
     };
-    if timeout_ms == 0 || !cwd.is_absolute() {
+    if timeout_ms == 0 {
         return Err(spawn_error(std::io::Error::other(
             "read-only probe requires an absolute cwd and positive timeout",
         )));
@@ -54,7 +54,16 @@ pub async fn capture_read_only_command(
         &env,
         allow_network_bind,
     )?;
-    command.current_dir(cwd);
+    let resolved_cwd = super::private_cwd(cwd, &scratch_path).map_err(spawn_error)?;
+    if !resolved_cwd.is_absolute() {
+        return Err(spawn_error(std::io::Error::other(
+            "read-only probe requires an absolute or private cwd",
+        )));
+    }
+    if resolved_cwd.starts_with(&scratch_path) {
+        std::fs::create_dir_all(&resolved_cwd).map_err(spawn_error)?;
+    }
+    command.current_dir(resolved_cwd);
     let mut group = GroupChild::spawn(&mut command).map_err(spawn_error)?;
     let stdout = group
         .take_stdout()

@@ -2110,6 +2110,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dea2df4cf52843e0452895c455a1a2cfbb842a1e7329671acf418fdc53ed4c59"
 
 [[package]]
+name = "escape8259"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f1f0d310082fd5de539d4f41601182241147498444a7695c520288a0cdbead6"
+
+[[package]]
 name = "etcetera"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3359,6 +3365,18 @@ dependencies = [
  "cc",
  "pkg-config",
  "vcpkg",
+]
+
+[[package]]
+name = "libtest-mimic"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14e6ba06f0ade6e504aff834d7c34298e5155c6baca353cc6a4aaff2f9fd7f33"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "clap",
+ "escape8259",
 ]
 
 [[package]]
@@ -6654,6 +6672,7 @@ dependencies = [
  "usage-rs",
  "uuid",
  "walkdir",
+ "zip",
  "zstd 0.14.4",
 ]
 
@@ -6732,15 +6751,18 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "buildid",
+ "clap",
  "futures",
  "glob",
  "hex",
  "ignore",
  "include_dir",
+ "libtest-mimic",
  "percent-encoding",
  "plist",
  "quick-xml 0.42.0",
  "rustix 1.1.4",
+ "semver",
  "serde",
  "serde-saphyr",
  "serde_json",

@@ -11,11 +11,13 @@ use crate::{
 pub(super) fn action(url: String) -> Action {
     Action::FetchResponse {
         url,
+        git_revision: None,
+        git_object_prefix: false,
         destination: WorkspacePath::try_from("response").unwrap(),
         trust_identity: "public-source-v1".into(),
         refresh_identity: "observation-1".into(),
         max_bytes: 1024,
-        request_headers: Default::default(),
+        request_headers: std::collections::BTreeMap::default(),
         response_headers: Vec::new(),
         allow_not_found: false,
         cache_only: false,

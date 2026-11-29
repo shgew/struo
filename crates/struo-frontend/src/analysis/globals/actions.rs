@@ -266,6 +266,16 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         let cacheable = cacheable.unwrap_or(true);
         let inherit_parent_env = inherit_parent_env.unwrap_or(false);
         anyhow::ensure!(
+            sandbox.as_deref() == Some("read-only-workspace")
+                || !env
+                    .keys()
+                    .chain(env.values())
+                    .map(String::as_str)
+                    .chain(cwd.as_deref())
+                    .any(|value| value.contains("{{struo.private_root}}")),
+            "private paths require read-only-workspace"
+        );
+        anyhow::ensure!(
             network.as_deref() != Some("bind-only")
                 || sandbox.as_deref() == Some("read-only-workspace"),
             "bind-only requires read-only-workspace"
@@ -278,9 +288,13 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
                     && argv.arg_files.is_empty()
                     && !(stdout.is_some() && stdout == stderr)
                     && stdout.iter().chain(stderr.iter()).all(|path| outputs.contains(path))
-                    && outputs.iter().all(|path| path.starts_with(".struo/out/"))
-                    && outputs.iter().all(|path| stdout.as_ref() == Some(path) || stderr.as_ref() == Some(path)),
-                "read-only-workspace requires cacheable = False, network = \"deny\" or \"bind-only\", explicit environment, pipe-only outputs under .struo/out/, and no filesystem setup or intermediate outputs"
+                    && stdout.iter().chain(stderr.iter()).all(|pipe| {
+                        outputs.iter().all(|output| output == pipe
+                            || !(std::path::Path::new(output).starts_with(pipe)
+                                || std::path::Path::new(pipe).starts_with(output)))
+                    })
+                    && outputs.iter().all(|path| path.starts_with(".struo/out/")),
+                "read-only-workspace requires cacheable = False, network = \"deny\" or \"bind-only\", explicit environment, outputs under .struo/out/, and no filesystem setup or intermediate outputs"
             );
         }
         if inherit_parent_env && sandbox.as_deref().is_some_and(|mode| mode != "off") {

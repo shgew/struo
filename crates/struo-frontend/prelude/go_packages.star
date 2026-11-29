@@ -172,6 +172,8 @@ def _go_package_cache(ctx, state):
     return cache, inputs
 
 def _go_package_probe_impl(ctx):
+    if ctx["attr"].get("all_tags"):
+        return _go_update_probe_impl(ctx)
     state = json_decode(ctx["attr"]["state"])
     cache, metadata = _go_package_cache(ctx, state)
     out = declare_output("packages.json")
@@ -389,11 +391,12 @@ def _go_package_lower(state, records):
 
 go_package_probe = target_kind(
     docs = "Resolver-owned offline package evaluation against a settled Go module selection.",
-    attrs = [attr("state", "string", required = True), attr("pattern", "string", required = True), attr("tests", "bool", default = "false"), attr("go", "string"), attr("cgo", "bool", default = "false"), attr("_go_toolchain", "map<string,string>", default = "{}"), attr("_affected_srcs", "list<string>", default = "[]", docs = "Resolver-owned manifest inputs for conservative graph-wide test selection. Generated package targets own precise source, embed and runtime-data selection.")],
+    attrs = [attr("state", "string", required = True), attr("pattern", "string", required = True), attr("tests", "bool", default = "false"), attr("all_tags", "bool", default = "false", docs = "Resolver-owned import inventory mode for update proposals. Scans main roots and explicitly requested package directories under native AnyTags rules, without native version selection."), attr("go", "string"), attr("cgo", "bool", default = "false"), attr("_go_toolchain", "map<string,string>", default = "{}"), attr("_affected_srcs", "list<string>", default = "[]", docs = "Resolver-owned manifest inputs for conservative graph-wide test selection. Generated package targets own precise source, embed and runtime-data selection.")],
     deps = [dep("deps", ["go_module"])],
     providers = ["go_metadata"],
     capabilities = [capability("build", ["default"])],
     tools = [_GO_TOOL],
+    examples = _GO_GRAPH_EXAMPLES,
     impl = _go_package_probe_impl,
 )
 
@@ -403,5 +406,6 @@ go_package_dependencies = target_kind(
     deps = [dep("deps", ["go_module"])],
     providers = ["go_dependency_set"],
     capabilities = [capability("build", ["default"])],
+    examples = _GO_GRAPH_EXAMPLES,
     impl = _go_package_dependencies_impl,
 )

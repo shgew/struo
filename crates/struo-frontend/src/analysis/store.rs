@@ -84,6 +84,10 @@ pub enum DeclaredActionOperation {
     },
     FetchResponse {
         url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git_revision: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        git_object_prefix: bool,
         destination: String,
         trust_identity: String,
         refresh_identity: String,
@@ -356,6 +360,10 @@ pub enum Observation {
     Env {
         name: String,
         value: Option<String>,
+    },
+    EnvState {
+        name: String,
+        state: struo_core::SourceState,
     },
     EnvironmentDigest {
         sha256: String,
@@ -650,7 +658,7 @@ struct GlobKey {
     excludes: Vec<String>,
 }
 
-type HostEnvLookup = dyn Fn(&str) -> Option<String> + Send + Sync;
+type HostEnvLookup = dyn Fn(&str) -> Result<Option<std::ffi::OsString>> + Send + Sync;
 
 /// A lookup that is computed at most once for its key, however many callers ask
 /// at once.
@@ -800,12 +808,14 @@ impl Clone for HostCache {
 
 impl Default for HostCache {
     fn default() -> Self {
-        Self::with_env_lookup(|name| std::env::var(name).ok())
+        Self::with_env_lookup(|name| Ok(std::env::var_os(name)))
     }
 }
 
 impl HostCache {
-    fn with_env_lookup(host_env: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+    pub(super) fn with_env_lookup(
+        host_env: impl Fn(&str) -> Result<Option<std::ffi::OsString>> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             source_files: Arc::new(super::presentation::SourceFileCache::default()),
             resources: super::resources::analysis_resource_pool(),
@@ -854,16 +864,27 @@ impl HostCache {
     #[cfg(test)]
     pub(super) fn with_env(vars: BTreeMap<String, String>) -> Self {
         let vars = Arc::new(vars);
-        Self::with_env_lookup(move |name| vars.get(name).cloned())
+        Self::with_env_lookup(move |name| Ok(vars.get(name).map(std::ffi::OsString::from)))
     }
 
-    pub(super) fn env(&self, name: &str) -> Option<String> {
-        let value = (self.host_env)(name);
+    pub(super) fn raw_env(&self, name: &str) -> Result<Option<std::ffi::OsString>> {
+        (self.host_env)(name)
+    }
+
+    pub(super) fn env(&self, name: &str) -> Result<Option<String>> {
+        let value = self
+            .raw_env(name)?
+            .map(|value| {
+                value
+                    .into_string()
+                    .map_err(|_| anyhow!("host environment variable `{name}` is not UTF-8"))
+            })
+            .transpose()?;
         self.environment
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(name.to_string(), value.clone());
-        value
+        Ok(value)
     }
 
     pub(super) fn observed_environment(&self) -> BTreeMap<String, Option<String>> {

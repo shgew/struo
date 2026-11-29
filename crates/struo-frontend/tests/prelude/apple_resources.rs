@@ -15,13 +15,7 @@ fn swift_package_coverage_instruments_only_reachable_product_sources() {
     }
     let source = format!(
         r#"{}
-def _resolve_swiftc(platform, variant, developer):
-    return {{"swiftc_path": "/swiftc", "env": {{}}}}
-def _swiftpm_absolute_package_path(ctx, path):
-    return workspace_root()
-def _swift_package_metadata(argv, absolute, env = {{}}, check = True):
-    return '{{"name":"Coverage","targets":[]}}'
-def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None):
+def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None, target_prefix = "", resolved_traits = None, module_aliases = {{}}, host_module_aliases = None):
     return {{"products": {{}}, "modules": {{}}, "specs": [
         {{"name":"Product", "kind":"apple_library", "srcs":["Product/**/*"], "deps":["Native", "Macro"], "attrs":{{"swift_flags":["-DKEEP"]}}}},
         {{"name":"Native", "kind":"apple_library", "srcs":["Native/**/*"], "deps":[], "attrs":{{}}}},
@@ -31,10 +25,11 @@ def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, varian
     ]}}
 def configurations():
     results = []
+    pin = {{"identity": "coverage", "root": True, "package_name": "Coverage", "path": workspace_root(), "manifest": {{"name": "Coverage", "targets": [], "products": []}}}}
+    selection = {{"status": "resolved", "pins": [pin], "traits": {{"coverage": []}}, "sources": {{_swiftpm_source_key(pin): {{"path": "", "local": True}}}}}}
     for enabled in [False, True]:
-        graph = _swift_package_workspace_resolver({{"attrs":{{"coverage_per_test":enabled}},
-            "files":{{"Package.swift":"manifest"}}, "label":{{"package":"", "name":"root", "id":"root"}}}})
-        results.append([target["attrs"] for target in graph["targets"]])
+        graph = swift_package_workspace_lower({{"args":{{"attrs":{{"coverage_per_test":enabled}}, "selection": selection, "root_identity": "coverage", "catalog": "catalog"}}, "label":{{"package":"", "name":"root", "id":"root"}}}})
+        results.append([target["attrs"] for target in graph["targets"] if target["kind"] != "swift_package_catalog"])
     return results
 result = repr(configurations())
 "#,
@@ -81,16 +76,10 @@ fn native_package_root_generates_bundle_accessors_for_implicit_catalogs() {
     std::fs::write(sources.join("Lib.swift"), "import Foundation").unwrap();
     let source = format!(
         r#"{}
-def _resolve_swiftc(platform, variant, developer):
-    return {{"swiftc_path": "/swiftc", "env": {{}}}}
-def _swiftpm_absolute_package_path(ctx, path):
-    return workspace_root()
-def host_command(argv, env = None):
-    return '{{"name":"Resources","targets":[{{"name":"Lib","type":"regular"}}]}}'
-def _swift_package_metadata(argv, absolute, env = {{}}, check = True):
-    return host_command(argv, env = env)
-graph = _swift_package_workspace_resolver({{
-    "attrs": {{}}, "files": {{"Package.swift": "manifest"}},
+pin = {{"identity": "resources", "root": True, "package_name": "Resources", "path": workspace_root(), "manifest": {{"name": "Resources", "products": [], "targets": [{{"name": "Lib", "type": "regular"}}]}}}}
+selection = {{"status": "resolved", "pins": [pin], "traits": {{"resources": []}}, "sources": {{_swiftpm_source_key(pin): {{"path": "", "local": True}}}}}}
+graph = swift_package_workspace_lower({{
+    "args": {{"attrs": {{}}, "selection": selection, "root_identity": "resources", "catalog": "SwiftPackage"}},
     "label": {{"package": "", "name": "root", "id": "root"}},
 }})
 lib = [target for target in graph["targets"] if target["name"] == "SwiftPackage_Resources_Lib"][0]

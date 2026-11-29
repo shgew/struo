@@ -61,7 +61,7 @@ def _go_graph_result_impl(ctx):
             if expected == {"kind": "sha256", "digest": content_digest(text, "sha256")}:
                 continue
             updates.append({"destination": path, "expected": expected, "change": {"kind": "output", "path": "proposed/" + path, "digest": content_digest(text, "blake3")}})
-        write_path(declare_output("transaction.json"), _json_encode({"reads": [{"path": path, "expected": guards[path]} for path in sorted(guards)], "updates": updates}))
+        write_path(declare_output("transaction.json"), _json_encode({"reads": [{"path": path, "expected": guards[path]} for path in sorted(guards)], "directories": json_decode(ctx["attr"].get("source_directories", "[]")), "updates": updates}))
     return {"go_resolution": True, "resolution": out}
 
 def _go_graph_request_name(key):
@@ -97,10 +97,19 @@ def _go_graph_round(args):
     args = dict(args)
     reconciled = False
     for _ in range(10001):
-        resolved = _go_resolve_versions(args["roots"], args["summaries"], args["workspace"])
-        if not args.get("propose_updates") or not resolved["settled"]:
+        resolved = _go_resolve_versions(args.get("update_loader_roots", args["roots"]), args["summaries"], args["workspace"])
+        if not args.get("propose_updates") or not resolved["settled"] or args.get("operation") == "tidy":
             reconciled = True
             break
+        if args.get("upgrade_original_graph"):
+            state = args["roots"][0]
+            versions = {path: version for path, version in resolved["selected"].items() if version}
+            versions.update(args["upgrades"])
+            updated = _go_state_parse(_go_state_require_versions(state, versions, indirect = True), state["_path"], mode = "module")
+            updated["root"] = state["root"]
+            args["roots"] = [_go_graph_local_state(updated, workspace_root())]
+            args["upgrade_original_graph"] = False
+            continue
         roots = []
         changed = False
         for state in args["roots"]:
@@ -116,13 +125,33 @@ def _go_graph_round(args):
         args["roots"] = roots
     if not reconciled:
         fail("Go requirement proposal exceeds the bounded metadata work limit")
+    if resolved["settled"]:
+        for path, version in args.get("upgrades", {}).items():
+            if resolved["selected"].get(path) != version:
+                _diagnostic_fail("go_upgrade_conflict", "upgrade_versions", "Requested Go upgrade " + path + "@" + version + " conflicts with the selected dependency graph", "Choose a compatible exact version; downgrading reverse dependencies is not supported.")
+    metadata_requests = dict(resolved["requests"])
     source_requests = {}
     if resolved["settled"] and args.get("propose_updates"):
-        for key, source in resolved["sources"].items():
+        sources = resolved["sources"]
+        if args.get("operation") == "tidy":
+            mains = {state["module"]: state for state in args["roots"]}
+            policies = _go_resolution_policies(args["roots"], args["workspace"], mains)
+            sources = {_go_resolution_key(path, version): _go_resolution_source(path, version, policies, mains, args["workspace"]) for path, version in resolved["selected"].items()}
+            for path in args.get("update_manifests", []):
+                source = sources.get(_go_resolution_key(path, resolved["selected"].get(path, "")))
+                if source:
+                    key = "local:" + source["local"] if source["local"] else _go_resolution_key(source["path"], source["version"])
+                    if key not in args["summaries"]:
+                        metadata_requests[key] = source
+        for key, source in sources.items():
             path, version = key.rsplit("@", 1)
-            if version == resolved["selected"].get(path) and source["version"] and not _go_graph_checksum(args["checksums"], source["path"], source["version"], required = False):
+            if args.get("operation") == "tidy" and not any([path in candidates for candidates in args.get("update_candidates", {}).values()]):
+                continue
+            if version == resolved["selected"].get(path) and source["version"] and any([not _go_graph_checksum(args["checksums"], source["path"], source["version"] + suffix, required = False) for suffix in ["", "/go.mod"]]):
                 source_requests[_go_resolution_key(source["path"], source["version"])] = source
-    if resolved["settled"] and not source_requests:
+    if resolved["settled"] and not source_requests and not metadata_requests:
+        if args.get("operation") == "tidy":
+            return _go_update_seed(args, resolved)
         if not args["workspace"] and _go_prunes_graph(args["roots"][0]):
             for entry in args["roots"][0]["requires"]:
                 selected = resolved["selected"][entry["path"]]
@@ -133,6 +162,17 @@ def _go_graph_round(args):
         proposed = dict(args.get("native_files") or {}) if args.get("propose_updates") else {}
         if proposed:
             for state in args["roots"]:
+                if args["workspace"] and proposed[state["_path"]] != state["text"]:
+                    records = []
+                    for path, version in _go_graph_member_versions(state, resolved).items():
+                        source = resolved["sources"].get(_go_resolution_key(path, version))
+                        if source and source["version"]:
+                            for suffix in ["", "/go.mod"]:
+                                records.append(_go_graph_checksum(args["checksums"], source["path"], source["version"] + suffix).strip())
+                    member_sum_path = _go_native_join(state["root"], "go.sum")
+                    member_sums = _go_state_update_sums(proposed.get(member_sum_path, ""), records)
+                    if member_sums:
+                        proposed[member_sum_path] = member_sums
                 proposed[state["_path"]] = state["text"]
             sum_path = args["workspace"]["_path"] + ".sum" if args["workspace"] else _go_native_join(args["roots"][0]["root"], "go.sum")
             sums = _go_state_update_sums(proposed.get(sum_path, ""), args.get("acquired_checksums", []))
@@ -143,7 +183,7 @@ def _go_graph_round(args):
     after = []
     read = {}
     pending = {}
-    for key, source in (source_requests or resolved["requests"]).items():
+    for key, source in (source_requests or metadata_requests).items():
         name = args["result"] + "-" + _go_graph_request_name(key) + ("-source-sum" if source_requests else "")
         target = "./" + name
         attrs = {
@@ -288,6 +328,35 @@ def _go_graph_seed(ctx, packages = None):
             records.extend([line for line in content.split("\n") if line.strip()])
             if attrs.get("propose_updates"):
                 native_files[path] = content
+    upgrades = attrs.get("upgrade_versions") or {}
+    operation = attrs.get("operation") or "reconcile"
+    if operation not in ["reconcile", "tidy"]:
+        _diagnostic_fail("go_update_operation", "operation", "Unsupported Go update operation: " + operation, "Use operation = 'reconcile' or operation = 'tidy'.")
+    if operation == "tidy":
+        if not attrs.get("propose_updates") or work or upgrades or _go_language_key(roots[0]["go"]) < _go_language_key("1.18"):
+            _diagnostic_fail("go_tidy_unsupported", "operation", "Go tidy currently requires a standalone Go 1.18+ module, propose_updates = true and no upgrade_versions", "Use a standalone module with propose_updates = true; legacy compatibility and workspace import reconciliation are not implemented.")
+        for line in roots[0]["text"].split("\n"):
+            tokens, _ = _go_state_tokens(line, manifest)
+            if tokens and tokens[0][0] in ["tool", "ignore"]:
+                _diagnostic_fail("go_tidy_unsupported", "operation", "Go tidy does not yet support tool or ignore directives", "Reconcile declared requirements without operation = 'tidy' until these import roots are supported.")
+        packages = {"cgo": False}
+    if upgrades:
+        if not attrs.get("propose_updates") or work:
+            _diagnostic_fail("go_upgrade_unsupported", "upgrade_versions", "Go exact upgrades require a standalone module and propose_updates = true", "Use a standalone go_module_resolution target with propose_updates = true; workspace get operations are not supported.")
+        state = roots[0]
+        declared = {entry["path"]: entry["version"] for entry in state["requires"]}
+        for path, version in upgrades.items():
+            if path not in declared:
+                _diagnostic_fail("go_upgrade_undeclared", "upgrade_versions", "Go upgrade requires an already declared module: " + path, "Declare the requirement in go.mod first; import-driven dependency addition is not supported.")
+            _, error = _go_state_parse_semver(version)
+            if error or version != _go_state_canonical_version(version, manifest) or not _go_state_matches_path_major(path, version, manifest):
+                _diagnostic_fail("go_upgrade_version", "upgrade_versions", "Go upgrades require canonical exact versions matching the module path: " + path + "@" + version, "Specify a full module version such as v1.2.3 with a matching module path major; version queries are not supported.")
+            if _go_version_greater(declared[path], version):
+                _diagnostic_fail("go_upgrade_downgrade", "upgrade_versions", "Go requirement downgrade is not supported: " + path + "@" + version, "Choose the declared version or an upgrade; reverse-dependency downgrades require a separate operation.")
+        if _go_prunes_graph(state):
+            updated = _go_state_parse(_go_state_require_versions(state, upgrades), manifest, mode = "module")
+            updated["root"] = state["root"]
+            roots[0] = _go_graph_local_state(updated, root)
     tool_ctx = {"label": ctx["label"], "attr": attrs}
     toolchain = _go_toolchain(tool_ctx)
     toolchain["identity"] += "\x00" + host_file_sha256(toolchain["go"])
@@ -322,7 +391,10 @@ def _go_graph_seed(ctx, packages = None):
         for path in packages["inventory"]:
             if not path.endswith(".go") or not host_file_exists(root + "/" + path):
                 continue
-            source = {path: host_file_read(root + "/" + path)}
+            text = host_file_read(root + "/" + path, capture_errors = True)["value"]
+            if text == None:
+                continue
+            source = {path: text}
             directory = _parent_dir(path) or "."
             reads = _go_native_relative_reads(source, [path], directory)
             if reads:
@@ -342,12 +414,18 @@ def _go_graph_seed(ctx, packages = None):
         "result": ctx["label"]["name"] + "-ready",
         "package": package,
         "packages": packages,
+        "operation": operation,
         "propose_updates": attrs.get("propose_updates") or False,
+        "upgrades": upgrades,
+        "upgrade_original_graph": bool(upgrades) and not _go_prunes_graph(roots[0]),
         "native_files": native_files,
         "source_guards": guards,
         "toolchain": toolchain,
         "download_policy": download_policy,
     }
+    if operation == "tidy":
+        args["update_roots"] = [entry["path"] for entry in roots[0]["requires"]]
+        _go_update_observe(args)
     if packages != None and packages.get("vendor"):
         selected = {state["module"]: "" for state in roots}
         mains = dict(selected)
@@ -360,6 +438,14 @@ def _go_graph_seed(ctx, packages = None):
         result = _go_graph_round(args)
     result["roots"] = ["./" + ctx["label"]["name"] + "-ready"]
     return result
+
+_GO_GRAPH_EXAMPLES = [
+    example(
+        "go-module-resolution",
+        name = "Offline Go module resolution and package metadata",
+        use_when = "Inspect the graph-owned metadata, settled resolution, offline package probe and consumer cache for a module without remote dependencies.",
+    ),
+]
 
 go_module_metadata = target_kind(
     docs = "Resolver-owned authenticated metadata for one explicitly selected Go module version or local replacement.",
@@ -376,15 +462,17 @@ go_module_metadata = target_kind(
     providers = ["go_metadata"],
     capabilities = [capability("build", ["default"])],
     tools = [_GO_TOOL],
+    examples = _GO_GRAPH_EXAMPLES,
     impl = _go_graph_metadata_impl,
 )
 
 go_resolved_graph = target_kind(
     docs = "Resolver-owned settled Go module graph. Provisional version choices never produce this target.",
-    attrs = [attr("resolution", "string", required = True), attr("proposed_files", "map<string,string>", default = "{}"), attr("source_guards", "string", default = "\"{}\""), attr("_default_test_roots", "list<string>", default = "[]")],
+    attrs = [attr("resolution", "string", required = True), attr("proposed_files", "map<string,string>", default = "{}"), attr("source_guards", "string", default = "\"{}\""), attr("source_directories", "string", default = "\"[]\""), attr("_default_test_roots", "list<string>", default = "[]")],
     deps = [dep("deps", ["go_package"])],
     providers = ["go_resolution"],
     capabilities = [capability("build", ["default"])],
+    examples = _GO_GRAPH_EXAMPLES,
     impl = _go_graph_result_impl,
 )
 
@@ -395,10 +483,13 @@ go_module_resolution = target_kind(
         attr("workspace_file", "string"),
         attr("go", "string"),
         attr("propose_updates", "bool", default = "false", docs = "Emit native module/workspace requirement and checksum proposals, plus an explicitly applicable source transaction. Native requests acquire and verify exact versions; Starlark owns selection. Builds never apply source changes."),
+        attr("operation", "string", default = "\"reconcile\"", docs = "Reconcile declared requirements, or tidy known import providers for a standalone Go 1.18+ module. Tidy requires propose_updates and does not support tool/ignore directives, version discovery or workspace sync yet."),
+        attr("upgrade_versions", "map<string,string>", default = "{}", docs = "Canonical exact upgrades of already declared standalone module requirements. Requires propose_updates; rejects downgrades, version queries, workspace operations and graphs that select a different requested version."),
     ],
     deps = [dep("deps", ["go_resolution"])],
     providers = ["go_resolution"],
     capabilities = [capability("build", [])],
+    examples = _GO_GRAPH_EXAMPLES,
     resolver = _go_graph_seed,
     impl = _go_workspace_impl,
 )

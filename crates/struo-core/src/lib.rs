@@ -104,6 +104,7 @@ pub use local::process_group::GroupChild as ActionProcessGroup;
 pub use local::read_only::capture_read_only_command;
 #[doc(hidden)]
 pub use local::read_only::maybe_run_helper as maybe_run_read_only_helper;
+pub use local::read_only::private_path;
 pub use path::{WorkspacePath, WorkspacePathError};
 pub use plan::{BuiltPlan, NodeInfo, Plan, PlanError, PlanNode, PlanOutcome};
 pub use reproducibility::{
@@ -119,8 +120,8 @@ pub use runner::{
     run_with_cache, run_with_cache_streaming, CacheState, Outcome, RunOpts, Runner,
 };
 pub use source_transaction::{
-    SourceChange, SourceDirectory, SourceProposal, SourceRead, SourceState, SourceTransaction,
-    SourceTransactionError, SourceTransactionResult, SourceUpdate,
+    SourceChange, SourceDirectory, SourceGuard, SourceProposal, SourceRead, SourceState,
+    SourceTransaction, SourceTransactionError, SourceTransactionResult, SourceUpdate,
 };
 pub use store::WorkspaceStore;
 pub use stream::{ActionOutputObserver, ActionOutputStream};

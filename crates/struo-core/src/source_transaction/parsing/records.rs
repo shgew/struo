@@ -1,11 +1,15 @@
 use serde::{Deserialize, Deserializer};
 
-use super::super::{SourceDirectory, SourceProposal, SourceRead, SourceTransaction, SourceUpdate};
+use super::super::{
+    SourceDirectory, SourceGuard, SourceProposal, SourceRead, SourceTransaction, SourceUpdate,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
     updates: Vec<SourceUpdate>,
+    #[serde(default)]
+    guards: Vec<SourceGuard>,
     #[serde(default)]
     reads: Vec<SourceRead>,
     #[serde(default)]
@@ -40,6 +44,7 @@ impl<'de> Deserialize<'de> for SourceTransaction {
         let record: Record = super::deserialize(deserializer)?;
         let transaction = Self {
             updates: record.updates,
+            guards: record.guards,
             reads: record.reads,
             directories: record.directories,
         };
@@ -55,6 +60,7 @@ impl<'de> Deserialize<'de> for SourceProposal {
         let transaction = SourceTransaction::deserialize(deserializer)?;
         Ok(Self {
             updates: transaction.updates,
+            guards: transaction.guards,
             reads: transaction.reads,
             directories: transaction.directories,
         })

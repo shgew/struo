@@ -16,14 +16,14 @@ package = {{
     "manifest_path": {manifest:?},
     "targets": [{{"name": "app", "kind": ["lib"], "src_path": {src:?}}}],
 }}
-def _cargo_resolved_metadata(ctx, default_vendor_dir, materialize_sources):
+def resolved_metadata():
     return {{"metadata": {{"packages": [package], "workspace_members": ["app"]}}, "specs": [], "split_host": False}}
 
 ctx = {{
     "label": {{"package": {owner:?}, "name": "cargo", "id": "cargo"}},
     "attr": {{}}, "files": {{"Cargo.toml": "[workspace]"}},
 }}
-target = _cargo_workspace_resolver(ctx)["targets"][0]
+target = _cargo_workspace_emit(ctx, resolved_metadata())["targets"][0]
 result = repr([target["srcs"], target["attrs"]["crate_root"]])
 "#,
         all_prelude_source(),
@@ -43,7 +43,7 @@ package = {{
     "manifest_path": "/workspace/Cargo.toml",
     "targets": [{{"name": "app", "kind": ["lib"], "src_path": "/workspace/src/lib.rs", "test": True}}],
 }}
-def _cargo_resolved_metadata(ctx, default_vendor_dir, materialize_sources):
+def resolved_metadata():
     return {{"metadata": {{"packages": [package], "workspace_members": ["app"]}}, "specs": [], "split_host": False}}
 def configurations():
     results = []
@@ -51,7 +51,7 @@ def configurations():
         ctx = {{"label": {{"package": "", "name": "cargo", "id": "cargo"}},
             "attr": {{"coverage_per_test": enabled, "coverage_sources": ["src/product.rs"], "llvm_cov": "cov", "llvm_profdata": "profdata"}},
             "files": {{"Cargo.toml": "[workspace]"}}}}
-        targets = _cargo_workspace_resolver(ctx)["targets"]
+        targets = _cargo_workspace_emit(ctx, resolved_metadata())["targets"]
         results.append([[target["kind"], target["attrs"].get("coverage"), target["attrs"].get("coverage_per_test"),
             target["attrs"].get("coverage_sources"), target["attrs"].get("llvm_cov"), target["attrs"].get("llvm_profdata")] for target in targets])
     return results
@@ -152,12 +152,30 @@ result = repr([attrs["_cargo_source_root"], attrs["crate_root"]])
 fn cargo_workspace_loads_path_dependencies_from_a_canonical_root() {
     let workspace = TempDir::new().unwrap();
     for (path, contents) in [
-        ("Cargo.toml", "[workspace]\nmembers = ['crates/*']\nresolver = '2'\n"),
-        ("crates/app/Cargo.toml", "[package]\nname = 'app'\nversion = '0.1.0'\n[dependencies]\ncredentials = { path = '../credentials' }\n"),
-        ("crates/credentials/Cargo.toml", "[package]\nname = 'credentials'\nversion = '0.1.0'\n"),
-        ("crates/app/src/lib.rs", "pub fn answer() -> u32 { credentials::answer() }\n"),
-        ("crates/credentials/src/lib.rs", "pub fn answer() -> u32 { 42 }\n"),
-        ("struo.toml", "[workspace]\ninclude = ['struo.toml']\nexclude = ['**/Cargo.toml']\n[[target]]\nname = 'Desktop'\nkind = 'cargo_workspace'\nsrcs = ['Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml', 'crates/*/src/**/*.rs']\n"),
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = ['crates/*']\nresolver = '2'\n",
+        ),
+        (
+            "crates/app/Cargo.toml",
+            "[package]\nname = 'app'\nversion = '0.1.0'\n[dependencies]\ncredentials = { path = '../credentials' }\n",
+        ),
+        (
+            "crates/credentials/Cargo.toml",
+            "[package]\nname = 'credentials'\nversion = '0.1.0'\n",
+        ),
+        (
+            "crates/app/src/lib.rs",
+            "pub fn answer() -> u32 { credentials::answer() }\n",
+        ),
+        (
+            "crates/credentials/src/lib.rs",
+            "pub fn answer() -> u32 { 42 }\n",
+        ),
+        (
+            "struo.toml",
+            "[workspace]\ninclude = ['struo.toml']\nexclude = ['**/Cargo.toml']\n[[target]]\nname = 'Desktop'\nkind = 'cargo_workspace'\nsrcs = ['Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml', 'crates/*/src/**/*.rs']\n",
+        ),
     ] {
         let path = workspace.path().join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -261,7 +279,7 @@ packages = [
     package("leaf", "crates/util/leaf/", [("lib", "src/lib.rs")]),
     package("derive", "crates/derive/", [("proc-macro", "src/lib.rs")]),
 ]
-def _cargo_resolved_metadata(ctx, default_vendor_dir, materialize_sources):
+def resolved_metadata():
     return {{
         "metadata": {{"packages": packages, "workspace_members": ["app", "util", "leaf", "derive"], "target_directory": "/workspace/build/cargo"}},
         "specs": [
@@ -283,7 +301,7 @@ ctx = {{
 }}
 result = repr([
     [target["name"], target["attrs"].get("srcs_exclude"), target["attrs"].get("_cargo_profile_flags"), target["attrs"].get("build_script_data")]
-    for target in _cargo_workspace_resolver(ctx)["targets"]
+    for target in _cargo_workspace_emit(ctx, resolved_metadata())["targets"]
 ])
 "#,
         all_prelude_source(),

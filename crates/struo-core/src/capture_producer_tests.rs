@@ -2,6 +2,37 @@ use super::*;
 use crate::{with_resource_permit, ResourceLimits, ResourcePool, ResourceRequest};
 use std::sync::Arc;
 
+type CaptureGate = (
+    tokio::sync::oneshot::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+static CAPTURE_GATES: std::sync::LazyLock<std::sync::Mutex<BTreeMap<PathBuf, CaptureGate>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+
+pub(crate) fn pause_capture(
+    path: PathBuf,
+) -> (
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (arrived, arrival) = tokio::sync::oneshot::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    assert!(CAPTURE_GATES
+        .lock()
+        .unwrap()
+        .insert(path, (arrived, gate))
+        .is_none());
+    (arrival, release)
+}
+
+pub(super) fn before_capture(path: &Path) {
+    let gate = CAPTURE_GATES.lock().unwrap().remove(path);
+    if let Some((arrived, gate)) = gate {
+        let _ = arrived.send(());
+        let _ = gate.recv_timeout(std::time::Duration::from_secs(5));
+    }
+}
+
 #[tokio::test]
 async fn admitted_direct_capture_preserves_staged_directory_and_file_identity() {
     let root = tempfile::tempdir().unwrap();

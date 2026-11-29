@@ -46,27 +46,67 @@ fn yaml_decode_reads_structured_values_without_echoing_invalid_input() {
 }
 
 #[test]
-fn bazel_test_query_selects_roots_without_removing_build_targets() {
+fn bazel_workspace_only_rejects_native_selection_before_host_access() {
+    for marker in ["WORKSPACE", "WORKSPACE.bazel"] {
+        let source = format!(
+            r#"{}
+def host_which_optional(name):
+    fail("NATIVE_TOOL_LOOKUP_MUST_NOT_RUN")
+def host_command(*args, **kwargs):
+    fail("NATIVE_SELECTION_MUST_NOT_RUN")
+result = repr(bazel_workspace["resolver"]({{"label": {{"id": "app/native", "name": "native", "package": "app"}}, "files": {{{marker:?}: "workspace(name='app')"}}, "attr": {{}}}}))
+"#,
+            all_prelude_source(),
+        );
+        let error = eval_prelude_source_to_repr(source).unwrap_err();
+        assert!(
+            error.contains("bazel_workspace_resolution_unsupported"),
+            "{error}"
+        );
+        assert!(error.contains(marker), "{error}");
+        assert!(error.contains("MODULE.bazel"), "{error}");
+        assert!(error.contains("struo.diagnostic.v1"), "{error}");
+    }
+}
+
+#[test]
+fn bazel_graph_coverage_cannot_bypass_graph_capability_rejection() {
     let source = format!(
         r#"{}
 def host_which_optional(name):
-    return "/tools/bazel"
-def host_command(argv, cwd = None, env = None):
-    if argv[1] == "--version":
-        return "bazel 9"
-    if "manual" in argv[2]:
-        return ""
-    if argv[2] == "selected":
-        return "cc_test rule //:unit\ncc_test rule //:outside_graph"
-    return "cc_library rule //:library\ncc_test rule //:unit\ncc_test rule //:benchmark"
-graph = bazel_workspace["resolver"]({{"label": {{"id": "bazel", "package": ""}}, "attr": {{"test_query": "selected"}}}})
-result = repr([graph["roots"], graph["attrs"]["_default_test_roots"], [target["name"] for target in graph["targets"]]])
+    fail("NATIVE_COVERAGE_SELECTION_MUST_NOT_RUN")
+ctx = {{"label": {{"id": "app/bz_tests", "name": "bz_tests", "package": "app"}}, "capability": "test", "attr": {{"_bazel_resolved": True, "_graph_actions": '{{"actions": []}}', "_graph_outputs": [], "coverage_per_test": True, "bazel_label": "//:tests", "bazel_rule_kind": "custom_test"}}}}
+result = repr(bazel_test["impl"](ctx))
+"#,
+        all_prelude_source(),
+    );
+    let error = eval_prelude_source_to_repr(source).unwrap_err();
+    assert!(error.contains("bazel_graph_capability_pending"), "{error}");
+    assert!(
+        !error.contains("NATIVE_COVERAGE_SELECTION_MUST_NOT_RUN"),
+        "{error}"
+    );
+}
+
+#[test]
+fn bazel_test_query_selects_roots_without_removing_build_targets() {
+    let source = format!(
+        r#"{}
+def _bazel_native_record(ctx, producer):
+    rules = [("unit", "cc_test"), ("outside_graph", "cc_test")] if producer.endswith("_tests") else [("library", "cc_library"), ("unit", "cc_test"), ("benchmark", "cc_test"), ("manual", "cc_test")]
+    text = "\n".join([_json_encode({{"rule": {{"name": "//:" + name, "ruleClass": kind, "attribute": [{{"name": "tags", "stringListValue": ["manual"] if name == "manual" else []}}]}}}}) for name, kind in rules])
+    return {{"files": {{"stdout.txt": text}}}}, {{"exit_code": 0}}
+def _bazel_native_discovery(state):
+    return {{"targets": [], "deferred": []}}
+graph = bazel_workspace_rules_ready({{"args": {{"name": "bazel", "query": "query", "attrs": {{"test_query": "selected"}}, "files": {{}}, "tool": {{}}, "selected": {{}}}}}})
+ready = graph["targets"][-1]
+result = repr([ready["deps"], ready["attrs"]["_default_test_roots"], [item["promises"].keys()[0] for item in graph["deferred"]]])
 "#,
         all_prelude_source(),
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["bz_library", "bz_unit", "bz_benchmark"], ["bz_unit"], ["bz_library", "bz_unit", "bz_benchmark"]]"#
+        r#"[["./bz_library", "./bz_unit", "./bz_benchmark"], ["bz_unit"], ["bz_library", "bz_unit", "bz_benchmark", "bz_manual"]]"#
     );
 }
 
@@ -74,31 +114,19 @@ result = repr([graph["roots"], graph["attrs"]["_default_test_roots"], [target["n
 fn bazel_workspace_forwards_declared_environment_to_generated_targets() {
     let source = format!(
         r#"{}
-def host_env(name):
-    return {{"HOME": "/home/test", "PATH": "/tools"}}.get(name)
-def host_which_optional(name):
-    return "/tools/bazelisk" if name == "bazelisk" else ""
-def host_file_exists(path):
-    return False
-def workspace_root():
-    return "/workspace"
-def host_command(argv, cwd = None, env = None):
-    if env.get("SDK_ROOT") != "" or env.get("CUSTOM") != "declared":
-        fail("missing declared environment")
-    if argv[0] != "/tools/bazelisk" or cwd != "/workspace/project":
-        fail("wrong tool or workspace")
-    if argv[1] == "query" and "manual" in argv[2]:
-        return ""
-    return "bazel 9" if argv[1] == "--version" else "cc_library rule //lib:core\ncc_test rule //lib:core_test"
-ctx = {{"label": {{"id": "project/bazel", "package": "project"}}, "attr": {{"env": {{"SDK_ROOT": "", "CUSTOM": "declared"}}}}}}
-graph = _bazel_workspace_resolver(ctx)
-result = repr([graph["roots"], graph["attrs"]["_default_test_roots"], [target["attrs"]["env"] for target in graph["targets"]]])
+def _bazel_native_record(ctx, producer):
+    return {{"files": {{"stdout.txt": '{{"actions": []}}' if producer == "./analysis" else ""}}}}, {{"exit_code": 0}}
+def _bazel_graph_file(ctx, producer, name):
+    return "{{}}"
+ctx = {{"args": {{"analysis": "analysis", "outputs": "outputs", "target": "bz_lib_core", "attrs": {{"env": {{"SDK_ROOT": "", "CUSTOM": "declared"}}}}, "rule": {{"label": "//lib:core", "kind": "cc_library"}}}}}}
+graph = bazel_workspace_actions_ready(ctx)
+result = repr(graph["targets"][0]["attrs"]["env"])
 "#,
         all_prelude_source(),
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["bz_lib_core", "bz_lib_core_test"], ["bz_lib_core_test"], [{"SDK_ROOT": "", "CUSTOM": "declared"}, {"SDK_ROOT": "", "CUSTOM": "declared"}]]"#
+        r#"{"SDK_ROOT": "", "CUSTOM": "declared"}"#
     );
 }
 
@@ -217,8 +245,9 @@ result = repr([mode, len([argv for argv in calls if "--include_param_files" in a
 
 fn package_source(source: &str) -> String {
     format!(
-        "{}\n{}\n{source}",
+        "{}\n{}\n{}\n{source}",
         xcode_prelude_source(),
+        include_str!("../../prelude/swift_package_workspace.star"),
         include_str!("../../prelude/swift_package.star")
     )
 }
@@ -227,21 +256,19 @@ fn package_source(source: &str) -> String {
 fn native_package_options_propagate_without_inferred_dependencies() {
     let source = package_source(
         r#"
-def _resolve_swiftc(platform, variant, developer):
-    return {"swiftc_path": "/swiftc", "env": {}}
-def _swiftpm_absolute_package_path(ctx, path):
-    return "/workspace"
 def host_command(argv, env = None):
-    return '{"name": "Root", "dependencies": [], "products": [], "targets": []}'
-def _swift_package_metadata(argv, absolute, env = {}, check = True):
-    return host_command(argv, env = env)
-def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None):
-    return {"specs": [{"name": "Library", "kind": "apple_library", "attrs": {}, "deps": ["./Declared"]}, {"name": "Download", "kind": "archive_download", "attrs": {}}], "products": {}, "modules": {}}
-graph = _swift_package_workspace_resolver({
-    "attrs": {"explicit_modules": True, "dependency_check": "error"},
-    "files": {"Package.swift": "manifest"}, "label": {"id": "root", "name": "root", "package": ""},
+    fail("lowering must not resolve or evaluate native packages")
+def walk_workspace_files(path):
+    return []
+def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None, resolved_traits = None, module_aliases = None, host_module_aliases = None, target_prefix = ""):
+    return {"specs": [{"name": "library", "kind": "apple_library", "attrs": {}, "deps": ["./Declared"]}, {"name": "archive", "kind": "archive_download", "attrs": {}}], "products": {}, "modules": {}}
+pin = {"identity": "root", "root": True, "package_name": "Root", "path": ".", "manifest": {"products": [], "targets": [], "dependencies": []}}
+selection = {"status": "resolved", "pins": [pin], "traits": {"root": []}, "sources": {_swiftpm_source_key(pin): {"local": True, "path": ""}}}
+graph = swift_package_workspace_lower({
+    "label": {"id": "root", "name": "root", "package": ""},
+    "args": {"attrs": {"explicit_modules": True, "dependency_check": "error"}, "selection": selection, "root_identity": "root", "catalog": "catalog"},
 })
-result = repr([[spec["attrs"], spec.get("deps")] for spec in graph["targets"]])
+result = repr([[spec["attrs"], spec.get("deps")] for spec in graph["targets"] if spec["kind"] != "swift_package_catalog"])
 "#,
     );
     assert_eq!(
@@ -251,29 +278,559 @@ result = repr([[spec["attrs"], spec.get("deps")] for spec in graph["targets"]])
 }
 
 #[test]
-fn native_package_roots_skip_plugins_and_unsupported_implicit_executables() {
+fn registered_swift_package_declares_metadata_authority_options() {
+    let source = package_source(
+        r#"result = repr(sorted([attribute["name"] for attribute in swift_package_workspace["attrs"] if attribute["name"].startswith("dependency_")]))"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["dependency_cache_only", "dependency_check", "dependency_refresh_identity", "dependency_trust_identity"]"#
+    );
+}
+
+#[test]
+fn local_package_metadata_uses_the_working_tree_without_git_or_native_resolution() {
     let source = package_source(
         r#"
-def _resolve_swiftc(platform, variant, developer):
-    return {"swiftc_path": "/swiftc", "env": {}}
-def _swiftpm_absolute_package_path(ctx, path):
+def workspace_root():
     return "/workspace"
-def _swift_package_metadata(argv, absolute, env = {}, check = True):
-    return '{"name":"Root","products":[{"name":"Plugin","type":{"plugin":null}},{"name":"Library","type":{"library":["automatic"]}}],"targets":[{"name":"SwiftTool","type":"executable"},{"name":"CTool","type":"executable"}]}'
-def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None):
-    return {"specs": [
-        {"name": "SwiftPackage_Root_SwiftTool", "kind": "apple_application", "srcs": ["main.swift"], "attrs": {}},
-        {"name": "SwiftPackage_Root_CTool", "kind": "apple_application", "srcs": ["main.c"], "attrs": {}},
-    ], "products": {"Root\x1fPlugin": "Plugin", "Root\x1fLibrary": "Library"}}
-graph = _swift_package_workspace_resolver({
-    "attrs": {}, "files": {"Package.swift": "manifest"}, "label": {"id": "root", "name": "root", "package": ""},
-})
-result = repr(graph["roots"])
+def walk_workspace_files(path):
+    if path != "Packages/Local":
+        fail("wrong local source tree")
+    return ["Packages/Local/Package.swift", "Packages/Local/selection.txt"]
+def host_command(argv, env = None):
+    fail("local dependency discovery must not run host commands")
+state = {"roots": [{"identity": "local", "requirement": {"unversioned": "/workspace/Packages/Local"}}], "selection_name": "selection", "swift": "/swift", "toolchain_identity": "swift-6.4", "tools_version": "6.4.0"}
+first = swift_package_resolution_round({"args": state, "label": {"package": ""}, "after": [], "inputs": {}})
+second = swift_package_resolution_round({"args": first["deferred"][0]["args"], "label": {"package": ""}, "after": [], "inputs": {}})
+target = second["targets"][0]
+result = repr([first["targets"], target["attrs"]["operation"], target["attrs"]["source"], target["attrs"]["source_inputs"], target["deps"]])
 "#,
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["SwiftPackage_Root_SwiftTool", "Library"]"#
+        r#"[[], "tools", "Packages/Local", ["Packages/Local/Package.swift", "Packages/Local/selection.txt"], []]"#
+    );
+}
+
+#[test]
+fn registered_workspace_defers_manifest_evaluation_and_keeps_opaque_tool_identity() {
+    let source = package_source(
+        r#"
+def _resolve_swiftc(platform, variant, developer):
+    return {"swiftc_path": "/tools/swiftc", "env": {}, "identity": "opaque-sdk-identity"}
+def _swiftpm_swift_executable(requested, developer, compiler):
+    return requested
+def _swiftpm_absolute_package_path(ctx, path):
+    return "/workspace/Tool"
+def workspace_root():
+    return "/workspace"
+def host_command(argv, env = None):
+    if argv != ["/tools/swiftc", "--version"]:
+        fail("only compiler identity discovery may run during loading")
+    return "Apple Swift version 6.4.2 (swiftlang-fixture)\nTarget: arm64-apple-macos"
+graph = _swift_package_workspace_resolver({
+    "attrs": {"package_path": "Tool", "swift": "/tools/swift"},
+    "files": {"Tool/Package.swift": "manifest", "Tool/Package.resolved": "unchanged-lock", "Tool/selection.txt": "2.0.0"},
+    "label": {"id": "tool", "name": "tool", "package": ""},
+})
+state = graph["deferred"][0]["args"]
+target = graph["targets"][0]
+result = repr([state["current_tools_version"], state["toolchain_identity"], state["previous_lock"], state["path"], target["attrs"]["operation"], target["attrs"]["source_inputs"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["6.4.2", "opaque-sdk-identity", "unchanged-lock", "Tool", "manifest", ["Tool/Package.resolved", "Tool/Package.swift", "Tool/selection.txt"]]"#
+    );
+}
+
+#[test]
+fn registered_nested_workspace_qualifies_metadata_input_paths() {
+    let source = package_source(
+        r#"
+def _resolve_swiftc(platform, variant, developer):
+    return {"swiftc_path": "/tools/swiftc", "env": {}, "identity": "opaque-sdk"}
+def _swiftpm_swift_executable(requested, developer, compiler):
+    return "/tools/swift"
+def host_command(argv, env = None):
+    if argv != ["/tools/swiftc", "--version"]:
+        fail("manifest evaluation and native solving must be graph actions")
+    return "Apple Swift version 6.4.2 (fixture)"
+def _swiftpm_absolute_package_path(ctx, path):
+    return "/workspace/Apps/App"
+def workspace_root():
+    return "/workspace"
+graph = _swift_package_workspace_resolver({"label": {"id": "Apps/App/app", "package": "Apps/App"}, "attrs": {}, "files": {"Package.swift": "manifest", "Sources/App.swift": "source"}})
+result = repr(graph["targets"][0]["attrs"]["source_inputs"])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["Apps/App/Package.swift", "Apps/App/Sources/App.swift"]"#
+    );
+}
+
+#[test]
+fn registered_selections_namespace_their_concrete_compilation_targets() {
+    let source = package_source(
+        r#"
+def walk_workspace_files(path):
+    return ["Sources/Library/file.swift"]
+pin = {"identity": "library", "root": True, "package_name": "A-B", "path": "/workspace/A", "manifest": {"name": "Library", "products": [{"name": "Library", "targets": ["Library"]}], "targets": [{"name": "Library", "type": "regular"}]}}
+selection = {"status": "resolved", "pins": [pin], "traits": {"library": []}, "sources": {_swiftpm_source_key(pin): {"path": "", "local": True}}}
+def names(catalog):
+    graph = swift_package_workspace_lower({"label": {"id": catalog, "package": ""}, "args": {"attrs": {}, "selection": selection, "root_identity": "library", "catalog": catalog}})
+    return {spec["name"]: True for spec in graph["targets"]}
+left = names("selection_left")
+right = names("selection_right")
+result = repr([name for name in left if name in right])
+"#,
+    );
+    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), "[]");
+}
+
+#[test]
+fn module_alias_plans_ignore_inactive_trait_and_platform_edges() {
+    let source = package_source(
+        r#"
+app = {"identity": "app", "info": {"products": [{"name": "App", "targets": ["App"]}], "targets": [{"name": "App", "type": "regular", "dependencies": [{"product": ["Logging", "logging", {"Logging": "VendorLogging"}, {"traits": ["Feature"], "platformNames": ["ios"]}]}]}]}}
+logging = {"identity": "logging", "info": {"products": [{"name": "Logging", "targets": ["Logging"]}], "targets": [{"name": "Logging", "type": "regular"}]}}
+disabled = _swiftpm_module_alias_plan([app], resolved_traits = {"app": []}, platform = "ios")
+host = _swiftpm_module_alias_plan([app, logging], resolved_traits = {"app": ["Feature"], "logging": []}, platform = "macos")
+enabled = _swiftpm_module_alias_plan([app, logging], resolved_traits = {"app": ["Feature"], "logging": []}, platform = "ios")
+def prepare(packages):
+    for package, module in packages:
+        package["path"] = package["identity"]
+        package["info"]["targets"][0]["path"] = "."
+        source = package["path"] + "/" + module + ".swift"
+        package["files"] = [source]
+        package["contents"] = {source: ""}
+prepare([(app, "App"), (logging, "Logging")])
+graph = _xcode_local_swift_package_specs({"label": {"package": ""}, "attr": {}}, [app, logging], "ios", "13.0", "simulator", resolved_traits = {"app": ["Feature"], "logging": []}, module_aliases = enabled, host_module_aliases = host)
+names = [spec["attrs"]["module_name"] for spec in graph["specs"] if spec["name"] in ["SwiftPackage_logging_Logging", "SwiftPackage_logging_Logging_MacroHost"]]
+result = repr([disabled, host, enabled[("logging", "Logging")]["Logging"], names])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[{}, {}, "VendorLogging", ["VendorLogging", "Logging"]]"#
+    );
+}
+
+#[test]
+fn registered_workspace_lowers_a_url_binary_target_without_native_planning() {
+    let source = package_source(
+        r#"
+def walk_workspace_files(path):
+    return ["Package.swift"]
+pin = {"identity": "app", "root": True, "package_name": "App", "path": "/workspace", "manifest": {"name": "App", "products": [{"name": "Vendor", "targets": ["Vendor"]}], "targets": [{"name": "Vendor", "type": "binary", "url": "https://example.invalid/Vendor.xcframework.zip", "checksum": "a" * 64}]}}
+selection = {"status": "resolved", "pins": [pin], "traits": {"app": []}, "sources": {_swiftpm_source_key(pin): {"path": "", "local": True}}}
+graph = swift_package_workspace_lower({"label": {"id": "seed", "package": ""}, "args": {"attrs": {}, "selection": selection, "root_identity": "app", "catalog": "catalog"}})
+result = repr([[spec["attrs"]["url"], spec["attrs"]["sha256"]] for spec in graph["targets"] if spec["kind"] == "archive_download"])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        format!(
+            r#"[["https://example.invalid/Vendor.xcframework.zip", "{}"]]"#,
+            "a".repeat(64)
+        )
+    );
+}
+
+#[test]
+fn registered_workspace_identity_is_not_its_manifest_display_name() {
+    let source = package_source(
+        r#"
+manifest = {"name": "Local", "toolsVersion": {"_version": "6.4.0"}, "products": [], "targets": [], "dependencies": [{"fileSystem": [{"identity": "local", "path": "/workspace/App/Packages/Local"}]}]}
+state = {"attrs": {}, "absolute_path": "/workspace/App", "path": "", "manifest_producer": "./manifest", "current_tools_version": "6.4.2", "previous_lock": None, "catalog": "catalog", "selection_name": "selection"}
+graph = swift_package_workspace_start({"args": state, "label": {"package": ""}, "after": ["./manifest"], "inputs": {"manifest": [{"files": {"manifest.json": _json_encode(manifest)}}]}})
+state = graph["deferred"][0]["args"]
+solution = _swiftpm_resolve_versions(state["roots"], state["packages"])
+result = repr([state["root_identity"], state["packages"][state["root_identity"]][0]["package_name"], solution["status"], solution["requests"][0]["identity"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["app", "Local", "metadata", "local"]"#
+    );
+}
+
+#[test]
+fn registry_metadata_preserves_native_scope_selection_and_release_filtering() {
+    let source = format!(
+        r#"{}
+config = _swiftpm_registry_configuration([{{"version": 1, "registries": {{"[default]": {{"url": "https://global.example"}}, "vendor": {{"url": "https://vendor.example/api"}}}}}}, {{"version": 1, "registries": {{"[default]": {{"url": "https://local.example"}}}}}}])
+endpoint = _swiftpm_registry_endpoint(config, "Vendor.Logging")
+page = _swiftpm_registry_versions('{{"releases":{{"1.2.0":{{}},"2.0.0":{{"problem":{{"detail":"withdrawn"}}}},"not-a-version":{{}},"1.3.0":{{}}}}}}', endpoint)
+manifest = {{"dependencies": [{{"registry": [{{"identity": "vendor.logging", "requirement": {{"range": [{{"lowerBound": "1.0.0", "upperBound": "2.0.0"}}]}}}}]}}], "targets": []}}
+edge = _swiftpm_resolution_manifest_edges(manifest, root = True)[0]
+result = repr([endpoint, _swiftpm_registry_endpoint(config, "other.lib"), [pin["version"] for pin in page], edge["requirement"].get("kind")])
+"#,
+        all_prelude_source(),
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["https://vendor.example/api/vendor/logging", "https://local.example/other/lib", ["1.3.0", "1.2.0"], "registry"]"#
+    );
+}
+
+#[test]
+fn registry_requires_metadata_api_version_but_allows_unversioned_archives() {
+    for (content_type, allowed) in [("application/json", false), ("application/zip", true)] {
+        let source = format!(
+            r#"{}
+result = repr(_swiftpm_registry_response({{"version": 1, "status": "found", "headers": {{"content-type": ["{content_type}"]}}}}, "{content_type}"))
+"#,
+            all_prelude_source()
+        );
+        let result = eval_prelude_source_to_repr(source);
+        if allowed {
+            assert!(result.is_ok());
+        } else {
+            assert!(result.unwrap_err().contains("content-version"));
+        }
+    }
+}
+
+#[test]
+fn native_swift_locations_share_the_selected_evaluator_environment() {
+    let source = format!(
+        r#"{}
+def host_env_snapshot(name, include_value = False):
+    if not include_value or name == "HOME":
+        fail("explicit environment must take precedence over analysis environment")
+    return {{"state": {{"kind": "absent"}}, "value": None}}
+def host_command(argv, env = None, read_only_workspace = False, max_output_bytes = None, cwd = None):
+    if len(argv) != 5 or argv[:3] != ["/selected/swift", "-module-cache-path", private_path("module-cache")] or argv[3] != "-e" or cwd != private_path("native-observation") or not read_only_workspace or max_output_bytes != 2097152:
+        fail("native location probe must be confined and bounded without a SwiftPM command")
+    request = json_decode(env["STRUO_SWIFT_NATIVE_OBSERVATION_REQUEST"])
+    if env["HOME"] != "/evaluator/home" or request != {{"operation": "locations"}}:
+        fail("probe and evaluator context differ")
+    return _json_encode({{"schema": 1, "home": "/foundation/home", "library": "/foundation/library", "cache": None}})
+context = _swiftpm_native_context("/selected/swift", {{"HOME": "/evaluator/home"}})
+result = repr([context["environment"], context["locations"]["home"], [guard["name"] for guard in context["guards"]]])
+"#,
+        all_prelude_source()
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[{"HOME": "/evaluator/home"}, "/foundation/home", ["XDG_CONFIG_HOME", "CFFIXED_USER_HOME", "SWIFTPM_MIRROR_CONFIG"]]"#
+    );
+}
+
+#[test]
+fn native_swift_locations_reject_non_utf8_context_before_execution() {
+    let source = format!(
+        r#"{}
+def host_env_snapshot(name, include_value = False):
+    return {{"state": {{"kind": "sha256", "digest": "a" * 64}}, "value": None}}
+def host_command(argv, env = None, read_only_workspace = False, max_output_bytes = None):
+    fail("non-UTF8 context must fail before executing the probe")
+result = repr(_swiftpm_native_context("/selected/swift", {{"HOME": "/evaluator/home"}}))
+"#,
+        all_prelude_source()
+    );
+    assert!(eval_prelude_source_to_repr(source)
+        .unwrap_err()
+        .contains("requires UTF-8 environment variable `XDG_CONFIG_HOME`"));
+}
+
+#[test]
+fn registry_native_security_capture_uses_xdg_and_macos_roots_without_aliases() {
+    for (platform, directory) in [
+        ("linux", "/native/home/.swiftpm"),
+        ("macos", "/native/library/org.swift.swiftpm"),
+    ] {
+        let source = format!(
+            r#"{}
+def host_os():
+    return "{platform}"
+def host_env(name):
+    fail("selection must not infer native locations from the analysis environment")
+def _swiftpm_native_observation(swift, environment, request):
+    if swift != "/selected/swift" or environment != {{"HOME": "/unrelated/evaluator-home"}}:
+        fail("configuration capture changed the evaluator context")
+    files = {{path: None for path in request["files"]}}
+    for path in request["files"]:
+        if path == "{directory}/configuration/registries.json":
+            files[path] = {{"contents": '{{"version":1,"registries":{{"[default]":{{"url":"https://registry.example"}}}},"security":{{"default":{{"signing":{{"onUnsigned":"error"}}}}}}}}', "mode": 420}}
+        elif path == "{directory}/security/fingerprints/vendor.logging.json":
+            files[path] = {{"contents": "native fingerprint", "mode": 420}}
+    directories = {{path: None for path in request["directories"]}}
+    for path in request["directories"]:
+        if path in ["{directory}/security/fingerprints", "{directory}/security/signing-entities"]:
+            directories[path] = {{"entries": [{{"name": "vendor.logging.json", "kind": "NSFileTypeRegular"}}], "mode": 493}}
+    return {{"files": files, "directories": directories}}
+context = {{"swift": "/selected/swift", "environment": {{"HOME": "/unrelated/evaluator-home"}}, "locations": {{"home": "/native/home", "library": "/native/library" if "{platform}" == "macos" else None, "cache": None}}, "guards": []}}
+config = _swiftpm_registry_configuration_at("/workspace", context)
+result = repr([_swiftpm_registry_endpoint(config, "vendor.logging"), _swiftpm_registry_signing(config, "vendor.logging", "https://registry.example/vendor/logging")["onUnsigned"], config["fingerprints"], config["signing_entities"]])
+"#,
+            all_prelude_source()
+        );
+        assert_eq!(
+            eval_prelude_source_to_repr(source).unwrap(),
+            r#"["https://registry.example/vendor/logging", "error", {"vendor.logging.json": "native fingerprint"}, ["vendor.logging.json"]]"#
+        );
+    }
+}
+
+#[test]
+fn registry_trust_respects_case_insensitive_native_package_overrides() {
+    let source = format!(
+        r#"{}
+config = _swiftpm_registry_configuration([{{"version": 1, "registries": {{"[default]": {{"url": "https://registry.example"}}}}, "security": {{"default": {{"signing": {{"onUnsigned": "error"}}}}, "scopeOverrides": {{"Vendor": {{"signing": {{"onUnsigned": "warn", "trustedRootCertificatesPath": "/scope"}}}}}}, "packageOverrides": {{"Vendor.Logging": {{"signing": {{"onUnsigned": "warn", "trustedRootCertificatesPath": "/package"}}}}}}}}}}])
+scope = _swiftpm_registry_signing(config, "vendor.other", "https://registry.example/vendor/other")
+package = _swiftpm_registry_signing(config, "vendor.logging", "https://registry.example/vendor/logging")
+result = repr([scope["onUnsigned"], scope["trustedRootCertificatesPath"], package["onUnsigned"], package["trustedRootCertificatesPath"]])
+"#,
+        all_prelude_source()
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["error", "/scope", "error", "/package"]"#
+    );
+}
+
+#[test]
+fn registry_release_honors_native_archive_fingerprints() {
+    for version in [1, 2] {
+        for matches in [true, false] {
+            let checksum = if matches { "a" } else { "b" }.repeat(64);
+            let source = format!(
+                r#"{}
+pin = {{"identity": "vendor.logging", "kind": "registry", "version": "1.3.0"}}
+release = {{"id": "vendor.logging", "version": "1.3.0", "resources": [{{"name": "source-archive", "type": "application/zip", "checksum": "a" * 64}}]}}
+entry = {{"origin": "https://registry.example", "fingerprint": "{checksum}"}}
+entry = {{"sourceCode": dict(entry, contentType = {{"sourceCode": {{}}}})}} if {version} == 2 else entry
+config = {{"fingerprints": {{"vendor.logging.json": _json_encode({{"version": {version}, "versionFingerprints": {{"1.3.0": {{"registry": entry}}}}}})}}}}
+selected = _swiftpm_registry_release(pin, _json_encode(release), {{"onUnsigned": "warn"}}, config)
+result = repr(selected["checksum"])
+"#,
+                all_prelude_source()
+            );
+            let result = eval_prelude_source_to_repr(source);
+            if matches {
+                assert_eq!(result.unwrap(), format!("\"{}\"", "a".repeat(64)));
+            } else {
+                assert!(result.unwrap_err().contains("fingerprint"));
+            }
+        }
+    }
+}
+
+#[test]
+fn registry_release_requires_matching_identity_checksum_and_supported_trust() {
+    for (change, error) in [
+        ("", None),
+        ("release[\"id\"] = \"other.library\"", Some("identity")),
+        ("release[\"version\"] = \"9.0.0\"", Some("version")),
+        (
+            "release[\"resources\"][0][\"checksum\"] = \"bad\"",
+            Some("checksum"),
+        ),
+        (
+            "release[\"resources\"][0][\"signing\"] = {}",
+            Some("signature verification"),
+        ),
+        ("policy[\"onUnsigned\"] = \"error\"", Some("unsigned")),
+        (
+            "config[\"signing_entities\"] = [\"vendor.logging.json\"]",
+            Some("signer history"),
+        ),
+    ] {
+        let source = format!(
+            r#"{}
+pin = {{"identity": "vendor.logging", "kind": "registry", "version": "1.3.0", "registry_endpoint": "https://registry.example/vendor/logging"}}
+release = {{"id": "vendor.logging", "version": "1.3.0", "resources": [{{"name": "source-archive", "type": "application/zip", "checksum": "a" * 64}}]}}
+policy = {{"onUnsigned": "warn"}}
+config = {{}}
+{change}
+selected = _swiftpm_registry_release(pin, _json_encode(release), policy, config)
+result = repr([selected["checksum"], selected["registry_endpoint"]])
+"#,
+            all_prelude_source()
+        );
+        let result = eval_prelude_source_to_repr(source);
+        if let Some(error) = error {
+            assert!(result.unwrap_err().contains(error));
+        } else {
+            assert_eq!(
+                result.unwrap(),
+                format!(
+                    r#"["{}", "https://registry.example/vendor/logging"]"#,
+                    "a".repeat(64)
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn registry_resolution_waits_for_pagination_and_validates_before_extracting() {
+    let source = format!(
+        r#"{}
+state = {{"roots": [{{"identity": "vendor.logging", "requirement": {{"kind": "registry", "range": ["1.0.0", "3.0.0"]}}}}], "selection_name": "selection", "tools_version": "6.4.0", "current_tools_version": "6.4.2", "trust_identity": "public", "refresh_identity": "initial", "swift": "/swift", "toolchain_identity": "fixture", "registry_configuration": _swiftpm_registry_configuration([{{"version": 1, "registries": {{"[default]": {{"url": "https://registry.example"}}}}}}])}}
+def advance(graph, files, entries = []):
+    state = graph["deferred"][0]["args"]
+    producer = state["responses"][0]["producer"][2:]
+    return swift_package_resolution_round({{"label": {{"package": ""}}, "args": state, "after": ["./" + producer], "inputs": {{producer: [{{"kind": "tree", "output": "out/" + producer, "files": files, "entries": entries}}]}}}})
+def response(content_type, link = []):
+    return _json_encode({{"version": 1, "status": "found", "headers": {{"content-type": [content_type], "content-version": ["1"], "link": link}}}})
+first = swift_package_resolution_round({{"label": {{"package": ""}}, "args": state, "after": [], "inputs": {{}}}})
+second = advance(first, {{"body": '{{"releases":{{"1.0.0":{{}}}}}}', "response.json": response("application/json", ['<https://registry.example/vendor/logging?page=2>; rel="next"'])}})
+third = advance(second, {{"body": '{{"releases":{{"2.0.0":{{}}}}}}', "response.json": response("application/json")}})
+release = {{"id": "vendor.logging", "version": "2.0.0", "resources": [{{"name": "source-archive", "type": "application/zip", "checksum": "b" * 64}}]}}
+archive = advance(third, {{"body": _json_encode(release), "response.json": response("application/json")}})
+extract = advance(archive, {{"response.json": response("application/zip")}})
+tools = advance(extract, {{}}, ["package/Package.swift", "package/Sources/Logging.swift"])
+manifest = advance(tools, {{"tools-version.txt": "6.4.0"}})
+selected = advance(manifest, {{"manifest.json": _json_encode({{"name": "Logging", "toolsVersion": {{"_version": "6.4.0"}}, "dependencies": [], "products": [], "targets": []}})}})
+selection = json_decode(selected["targets"][0]["attrs"]["selection"])
+result = repr([second["targets"][0]["attrs"]["location"], third["targets"][0]["attrs"]["location"], archive["targets"][0]["attrs"]["checksum"], extract["targets"][0]["attrs"]["operation"], tools["targets"][0]["attrs"]["source"].endswith("/package"), selection["pins"][0]["version"], json_decode(selection["lock"]["contents"])["pins"][0]["kind"]])
+"#,
+        all_prelude_source()
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        format!(
+            r#"["https://registry.example/vendor/logging?page=2", "https://registry.example/vendor/logging/2.0.0", "{}", "registry_extract", True, "2.0.0", "registry"]"#,
+            "b".repeat(64)
+        )
+    );
+}
+
+#[test]
+fn xcode_discovery_does_not_override_an_unrelated_remote_requirement() {
+    let source = package_source(
+        r#"
+def manifest(name, product):
+    return _json_encode({"name": name, "products": [{"name": product, "targets": []}], "targets": [], "dependencies": []})
+state = {"catalog": "catalog", "selection_name": "selection", "promises": {}, "current_tools_version": "6.4.2", "wanted": ["Local"], "roots": [{"identity": "logging", "requirement": {"location": "https://example.invalid/logging.git", "exact": "1.0.0"}}], "native": {"package_edges": [{"products": [{"name": "Local"}]}]}, "discoveries": [{"producer": "./local", "identity": "local", "absolute": "/workspace/Local", "path": "Local"}, {"producer": "./logging", "identity": "logging", "absolute": "/workspace/examples/logging", "path": "examples/logging"}]}
+state["build_deps"] = {}
+graph = xcode_package_workspace_discovered({"label": {"package": ""}, "args": state, "after": ["./local", "./logging"], "inputs": {"local": [{"files": {"manifest.json": manifest("Local", "Local")}}], "logging": [{"files": {"manifest.json": manifest("Logging", "Other")}}]}})
+state = graph["deferred"][0]["args"]
+solution = _swiftpm_resolve_versions(state["roots"], state["packages"])
+result = repr([solution["status"], solution.get("requests", [{}])[0].get("identity"), sorted(state["packages"])])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["metadata", "logging", ["local"]]"#
+    );
+}
+
+#[test]
+fn xcode_discovery_preserves_the_selected_product_owner() {
+    let source = package_source(
+        r#"
+manifest = _json_encode({"name": "Local", "products": [{"name": "Shared", "targets": []}], "targets": [], "dependencies": []})
+state = {"catalog": "catalog", "selection_name": "selection", "promises": {}, "current_tools_version": "6.4.2", "wanted": ["Shared"], "roots": [], "native": {"package_edges": [{"products": [{"name": "Shared"}, {"name": "Shared", "package_identity": "remote"}]}]}, "discoveries": [{"producer": "./local", "identity": "local", "absolute": "/workspace/Local", "path": "Local"}]}
+state["build_deps"] = {}
+graph = xcode_package_workspace_discovered({"label": {"package": ""}, "args": state, "after": ["./local"], "inputs": {"local": [{"files": {"manifest.json": manifest}}]}})
+result = repr([product.get("package_identity") for product in graph["deferred"][0]["args"]["native"]["package_edges"][0]["products"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["local", "remote"]"#
+    );
+}
+
+#[test]
+fn xcode_discovery_prefers_each_projects_explicit_local_references() {
+    let source = package_source(
+        r#"
+def manifest(name, dependencies = []):
+    return _json_encode({"name": name, "products": [{"name": "Shared", "targets": []}], "targets": [], "dependencies": dependencies})
+def select(consumer):
+    state = {"catalog": "catalog", "selection_name": "selection", "promises": {}, "current_tools_version": "6.4.2", "wanted": ["Shared"], "roots": [{"identity": "chosen", "requirement": {"unversioned": "/workspace/Packages/Chosen"}}, {"identity": "other", "requirement": {"unversioned": "/workspace/Examples/Other"}}], "native": {"package_scopes": {"a": {"local_paths": ["/workspace/Packages/Chosen/."]}, "b": {"local_paths": ["/workspace/Examples/Other"]}}, "package_edges": [{"scope": "a", "products": [{"name": "Shared"}]}, {"scope": "b", "products": [{"name": "Shared"}]}]}, "discoveries": [{"producer": "./chosen", "identity": "chosen", "absolute": "/workspace/Packages/Chosen", "path": "Packages/Chosen"}, {"producer": "./other", "identity": "other", "absolute": "/workspace/Examples/Other", "path": "Examples/Other"}]}
+    inputs = {"chosen": [{"files": {"manifest.json": manifest("Chosen")}}], "other": [{"files": {"manifest.json": manifest("Other")}}]}
+    if consumer:
+        state["discoveries"].append({"producer": "./consumer", "identity": "consumer", "absolute": "/workspace/Examples/Consumer", "path": "Examples/Consumer"})
+        inputs["consumer"] = [{"files": {"manifest.json": manifest("Consumer", [{"fileSystem": [{"identity": "other", "path": "/workspace/Examples/Other"}]}])}}]
+    state["build_deps"] = {}
+    graph = xcode_package_workspace_discovered({"label": {"package": ""}, "args": state, "after": [], "inputs": inputs})
+    return [edge["products"][0].get("package_identity") for edge in graph["deferred"][0]["args"]["native"]["package_edges"]]
+result = repr([select(False), select(True)])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["chosen", "other"], ["chosen", "other"]]"#
+    );
+}
+
+#[test]
+fn local_metadata_normalizes_equivalent_paths_and_accepts_the_workspace_root() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return "/workspace"
+def walk_workspace_files(path):
+    return [(path + "/" if path else "") + "Package.swift"]
+def edge(path):
+    return {"identity": "local", "requirement": {"unversioned": path}}
+def discover(paths):
+    state = {"roots": [edge(path) for path in paths], "selection_name": "selection", "swift": "/swift", "toolchain_identity": "swift-6.4", "tools_version": "6.4.0"}
+    first = swift_package_resolution_round({"args": state, "label": {"package": ""}, "after": [], "inputs": {}})
+    second = swift_package_resolution_round({"args": first["deferred"][0]["args"], "label": {"package": ""}, "after": [], "inputs": {}})
+    return [len(first["deferred"][0]["args"]["packages"]["local"]), second["targets"][0]["attrs"]["source"]]
+result = repr([discover(["/workspace/Packages/Local", "/workspace/Packages/Local/."]), discover(["/workspace", "/workspace/."]), _swiftpm_source_key({"path": "/workspace/Packages/Local"}) == _swiftpm_source_key({"path": "/workspace/Packages/Local/."})])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[1, "Packages/Local"], [1, "."], True]"#
+    );
+}
+
+#[test]
+fn registered_lowering_owns_sibling_local_targets_and_their_selected_traits() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return "/workspace"
+def walk_workspace_files(path):
+    return [path + "/Sources/" + ("App" if path == "Apps/App" else "Local") + "/file.swift"]
+app = {"identity": "app", "root": True, "package_name": "App", "path": "/workspace/Apps/App", "manifest": {"name": "App", "products": [{"name": "App", "targets": ["App"]}], "dependencies": [{"fileSystem": [{"identity": "local", "path": "/workspace/Packages/Local"}]}], "targets": [{"name": "App", "type": "regular", "dependencies": [{"product": ["Local", "local", None, None]}]}]}}
+local = {"identity": "local", "path": "/workspace/Packages/Local", "manifest": {"name": "Local", "products": [{"name": "Local", "targets": ["Local"]}], "targets": [{"name": "Local", "type": "regular"}]}}
+selection = {"status": "resolved", "pins": [app, local], "traits": {"app": [], "local": ["Extra"]}, "sources": {_swiftpm_source_key(app): {"path": "Apps/App", "local": True}, _swiftpm_source_key(local): {"path": "Packages/Local", "local": True}}}
+graph = swift_package_workspace_lower({"label": {"id": "Apps/App/seed", "package": "Apps/App"}, "args": {"attrs": {}, "selection": selection, "root_identity": "app", "catalog": "catalog"}})
+name = swift_package_selected_target_name("local", "Local", "catalog")
+specs = {spec["name"]: spec for spec in graph["targets"]}
+result = repr([specs["catalog_App_App"]["deps"], specs[name]["srcs"], "Extra" in specs[name]["attrs"]["defines"]])
+"#,
+    );
+    let actual = eval_prelude_source_to_repr(source).unwrap();
+    assert!(actual.contains("[[\"./catalog_local_Local_"), "{actual}");
+    assert!(
+        actual.ends_with("[\"../../Packages/Local/Sources/Local/file.swift\"], True]"),
+        "{actual}"
+    );
+}
+
+#[test]
+fn native_package_roots_skip_plugins_and_unsupported_implicit_executables() {
+    let source = package_source(
+        r#"
+def walk_workspace_files(path):
+    return []
+def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, **kwargs):
+    return {"specs": [
+        {"name": "catalog_Root_SwiftTool", "kind": "apple_application", "srcs": ["main.swift"], "attrs": {}},
+        {"name": "catalog_Root_CTool", "kind": "apple_application", "srcs": ["main.c"], "attrs": {}},
+    ], "products": {"Root\x1fPlugin": "Plugin", "Root\x1fLibrary": "Library"}}
+pin = {"identity": "Root", "root": True, "package_name": "Root", "path": "/workspace", "manifest": {"name":"Root","products":[{"name":"Plugin","type":{"plugin":None}},{"name":"Library","type":{"library":["automatic"]}}],"targets":[{"name":"SwiftTool","type":"executable"},{"name":"CTool","type":"executable"}]}}
+selection = {"status": "resolved", "pins": [pin], "traits": {"root": []}, "sources": {_swiftpm_source_key(pin): {"path": "", "local": True}}}
+graph = swift_package_workspace_lower({"label": {"id": "root", "package": ""}, "args": {"attrs": {}, "selection": selection, "root_identity": "Root", "catalog": "catalog"}})
+result = repr(graph["targets"][-1]["deps"])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["./catalog_Root_SwiftTool", "./Library"]"#
     );
 }
 
@@ -328,21 +885,6 @@ result = repr([
 }
 
 #[test]
-fn local_only_dependencies_do_not_resolve_or_require_a_lockfile() {
-    let source = package_source(
-        r#"
-def host_command(argv, env = None):
-    fail("local dependencies must not run package resolve")
-result = repr(_swift_package_remote_infos(
-    {"files": {}}, {"dependencies": [{"fileSystem": [{"identity": "local", "path": "/workspace/local"}]}]},
-    "swift", {}, "/workspace", "",
-))
-"#,
-    );
-    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), "[]");
-}
-
-#[test]
 fn local_package_closure_is_deduplicated_and_ignores_nested_lockfiles() {
     let source = package_source(
         r#"
@@ -371,80 +913,1026 @@ result = repr([package["identity"] for package in _xcode_expand_swift_package_in
 }
 
 #[test]
-fn transitive_remote_dependencies_still_require_resolution() {
+fn swift_package_resolution_backtracks_without_leaking_rejected_dependencies() {
     let source = package_source(
         r#"
-calls = []
-def host_command(argv, env = None):
-    calls.append(argv)
-    return ""
-def host_file_exists(path):
-    return path.endswith("/Package.resolved")
-def host_file_read(path):
-    return '{"version": 3, "pins": []}'
-_swift_package_remote_infos(
-    {"files": {}}, {"dependencies": [{"fileSystem": [{"identity": "local"}]}]},
-    "swift", {}, "/workspace", "", remote_dependencies = True,
-)
-result = repr(calls)
+def edge(identity, lower, upper):
+    return {"identity": identity, "requirement": {"range": [lower, upper]}}
+def candidate(version, dependencies = []):
+    return {"version": version, "revision": version, "dependencies": dependencies}
+roots = [edge("a", "1.0.0", "3.0.0"), edge("b", "1.0.0", "3.0.0")]
+packages = {
+    "a": [candidate("2.0.0", [edge("c", "2.0.0", "3.0.0"), edge("e", "1.0.0", "2.0.0")]), candidate("1.0.0", [edge("d", "1.0.0", "2.0.0")])],
+    "b": [candidate("2.0.0", [edge("c", "1.0.0", "2.0.0")]), candidate("1.0.0", [edge("c", "1.0.0", "2.0.0")])],
+    "c": [candidate("2.0.0"), candidate("1.0.0")],
+    "d": [candidate("1.0.0")],
+    "e": [candidate("1.0.0")],
+}
+solution = _swiftpm_resolve_versions(roots, packages)
+locked = _swiftpm_resolve_versions([edge("a", "1.0.0", "3.0.0")], packages, pins = [{"identity": "a", "version": "1.0.0", "revision": "1.0.0"}])
+impossible = _swiftpm_resolve_versions([edge("b", "3.0.0", "4.0.0")], packages)
+limited = _swiftpm_resolve_versions(roots, packages, max_decisions = 1)
+result = repr([
+    solution["status"], [[pin["identity"], pin["version"]] for pin in solution["pins"]],
+    [[pin["identity"], pin["version"]] for pin in locked["pins"]],
+    impossible["status"], impossible["conflict"]["identity"], limited["status"],
+])
 "#,
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["swift", "package", "resolve", "--package-path", "/workspace"]]"#
+        r#"["resolved", [["a", "1.0.0"], ["b", "2.0.0"], ["c", "1.0.0"], ["d", "1.0.0"]], [["a", "1.0.0"], ["d", "1.0.0"]], "conflict", "b", "limit"]"#
     );
 }
 
 #[test]
-fn a_lockfile_without_a_declared_dependency_resolves_again() {
+fn swift_package_resolution_prefers_available_locked_versions_before_package_choice() {
     let source = package_source(
         r#"
-resolves = []
-def _resolve_swiftc(platform, variant, developer):
-    return {"swiftc_path": "/swiftc", "env": {}}
-def _swiftpm_absolute_package_path(ctx, path):
-    return "/workspace"
-def host_command(argv, env = None):
-    if argv[1:3] == ["package", "resolve"]:
-        resolves.append(argv)
-        return ""
-    return _json_encode({"name": "Root", "products": [], "dependencies": [
-        {"sourceControl": [{"identity": "New-Name"}]},
-        {"sourceControl": [{"identity": "aliased-url", "nameForTargetDependencyResolutionOnly": "Aliased"}]},
-        {"sourceControl": [{"identity": "trait-only"}]},
-    ], "targets": [{"name": "Root", "dependencies": [
-        {"product": ["Lib", "new-name", None, None]},
-        {"product": ["Other", "Aliased", None, None]},
-        {"product": ["Extra", "trait-only", None, {"traits": ["Extra"]}]},
-    ]}]})
-def _swift_package_metadata(argv, absolute, env = {}, check = True):
-    return host_command(argv, env = env)
-def host_file_exists(path):
-    return path.endswith("/Package.resolved")
-def host_file_read(path):
-    return '{"version": 2, "pins": []}'
-def _xcode_acquire_remote_swift_packages(pins, checkout_root = ""):
-    pass
-def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None):
-    return {"specs": [], "products": {}, "modules": {}}
-def lockfile(identities):
-    pins = [{"identity": pinned, "kind": "localSourceControl", "location": "/" + pinned, "state": {"revision": "abc"}} for pinned in identities]
-    return _json_encode({"version": 2, "pins": pins})
-def resolves_with(pinned, package_path = "", alias_pinned = True):
-    resolves.clear()
-    prefix = package_path + "/" if package_path else ""
-    _swift_package_workspace_resolver({
-        "attrs": {"package_path": package_path} if package_path else {},
-        "label": {"id": "root", "name": "root", "package": ""},
-        "files": {prefix + "Package.swift": "manifest", prefix + "Package.resolved": lockfile([pinned] + (["aliased-url"] if alias_pinned else []))},
-    })
-    return len(resolves)
-result = repr([resolves_with("old-name"), resolves_with("new-name"), resolves_with("new-name", alias_pinned = False), resolves_with("old-name", "tools/Tool"), resolves_with("new-name", "tools/Tool")])
+def edge(identity, lower, upper):
+    return {"identity": identity, "requirement": {"range": [lower, upper]}}
+def candidate(version, dependencies = [], revision = "new"):
+    return {"version": version, "revision": revision, "dependencies": dependencies}
+roots = [edge("a", "1.0.0", "3.0.0"), edge("b", "1.0.0", "3.0.0")]
+packages = {
+    "a": [candidate("2.0.0", [edge("c", "2.0.0", "3.0.0")]), candidate("1.0.0", [edge("c", "1.0.0", "2.0.0")])],
+    "b": [candidate("2.0.0", [edge("c", "1.0.0", "2.0.0")]), candidate("1.1.0", [edge("c", "2.0.0", "3.0.0")]), candidate("1.0.0", [edge("c", "2.0.0", "3.0.0")])],
+    "c": [candidate("1.0.0"), candidate("2.0.0")],
+}
+pin = {"identity": "b", "version": "2.0.0", "revision": "old"}
+def solve():
+    results = []
+    for lock in [[], [pin]]:
+        solution = _swiftpm_resolve_versions(roots, packages, pins = lock)
+        reordered = _swiftpm_resolve_versions(roots[::-1], {identity: packages[identity][::-1] for identity in sorted(packages)[::-1]}, pins = lock)
+        results.append([[entry["identity"], entry["version"]] for entry in solution["pins"]])
+        results.append(solution == reordered)
+    return results
+removed = _swiftpm_resolve_versions([edge("b", "1.0.0", "3.0.0")], {"b": [candidate("1.0.0"), dict(candidate("2.0.0"), available = False)]}, pins = [pin])
+result = repr([solve(), removed["pins"][0]["version"]])
 "#,
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        "[1, 0, 1, 1, 0]"
+        r#"[[[["a", "2.0.0"], ["b", "1.1.0"], ["c", "2.0.0"]], True, [["a", "1.0.0"], ["b", "2.0.0"], ["c", "1.0.0"]], True], "1.0.0"]"#
+    );
+}
+
+#[test]
+fn swift_package_resolution_applies_overrides_without_accepting_invalid_version_edges() {
+    let source = package_source(
+        r#"
+def edge(identity, requirement):
+    return {"identity": identity, "requirement": requirement}
+branch = {"branch": "main", "revision": "a" * 40, "dependencies": []}
+packages = {
+    "a": [
+        {"version": "2.0.0", "dependencies": [edge("b", {"branch": "main"})]},
+        {"version": "1.0.0", "dependencies": [edge("b", {"range": ["1.0.0", "2.0.0"]})]},
+    ],
+    "b": [branch],
+}
+roots = [edge("a", {"range": ["1.0.0", "3.0.0"]}), edge("b", {"branch": "main"})]
+solution = _swiftpm_resolve_versions(roots, packages)
+conflicting = _swiftpm_resolve_versions([
+    edge("b", {"branch": "main"}), edge("b", {"revision": "a" * 40}),
+], packages)
+local = _swiftpm_resolve_versions([
+    edge("a", {"exact": "1.0.0"}), edge("b", {"unversioned": "/local/b"}),
+], dict(packages, b = [{"path": "/local/b", "dependencies": []}]))
+result = repr([
+    solution["status"], [[pin["identity"], pin.get("version"), pin.get("branch")] for pin in solution["pins"]],
+    conflicting["status"], local["status"], local["pins"][1]["path"],
+])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["resolved", [["a", "1.0.0", None], ["b", None, "main"]], "conflict", "resolved", "/local/b"]"#
+    );
+}
+
+#[test]
+fn swift_package_resolution_orders_equal_precedence_versions_deterministically() {
+    let source = package_source(
+        r#"
+roots = [{"identity": "a", "requirement": {"range": ["1.0.0", "2.0.0"]}}]
+candidates = [{"version": version, "revision": "same", "dependencies": []} for version in ["1.0.0+aaa", "1.0.0+bbb"]]
+result = repr([_swiftpm_resolve_versions(roots, {"a": versions})["pins"][0]["version"] for versions in [candidates, candidates[::-1]]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["1.0.0+bbb", "1.0.0+bbb"]"#
+    );
+}
+
+#[test]
+fn swift_package_resolution_expands_overrides_before_rejecting_version_domains() {
+    let source = package_source(
+        r#"
+def edge(identity, requirement):
+    return {"identity": identity, "requirement": requirement}
+roots = [edge("b", {"range": ["1.0.0", "2.0.0"]}), edge("z", {"unversioned": "/z"})]
+packages = {
+    "b": [{"path": "/b", "dependencies": []}],
+    "z": [{"path": "/z", "dependencies": [edge("b", {"unversioned": "/b"})]}],
+}
+solution = _swiftpm_resolve_versions(roots, packages)
+result = repr([solution["status"], [[pin["identity"], pin["path"]] for pin in solution.get("pins") or []]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["resolved", [["b", "/b"], ["z", "/z"]]]"#
+    );
+}
+
+#[test]
+fn swift_package_resolution_manifest_edges_follow_native_products_tests_and_aliases() {
+    let source = package_source(
+        r#"
+def declaration(identity, alias = None):
+    return {"sourceControl": [{"identity": identity, "nameForTargetDependencyResolutionOnly": alias, "requirement": {"range": [{"lowerBound": "1.0.0", "upperBound": "2.0.0"}]}}]}
+manifest = {
+    "toolsVersion": {"_version": "6.4.0"},
+    "dependencies": [declaration(name, {"b": "Alias", "alias_guarded": "GuardAlias"}.get(name)) for name in ["alias_guarded", "b", "c", "d", "guarded", "unused"]],
+    "traits": [{"name": "Feature"}],
+    "products": [{"name": "First", "targets": ["First"]}, {"name": "Second", "targets": ["Second"]}],
+    "targets": [
+        {"name": "First", "dependencies": [{"target": ["Shared", None]}]},
+        {"name": "Shared", "dependencies": [{"product": ["BProduct", "Alias", {"B": "RenamedB"}, None]}, {"product": ["Guard", "guarded", None, {"traits": ["Feature"]}]}, {"product": ["AliasGuard", "GuardAlias", None, {"traits": ["Feature"]}]}]},
+        {"name": "Second", "dependencies": [{"byName": ["c", {"platformNames": ["ios"]}]}]},
+        {"name": "Tests", "type": "test", "dependencies": [{"product": ["D", "d", None, None]}]},
+    ],
+}
+result = repr([
+    [edge["identity"] for edge in _swiftpm_resolution_manifest_edges(manifest)],
+    [edge["identity"] for edge in _swiftpm_resolution_manifest_edges(manifest, enabled_traits = ["Feature"])],
+    [edge["identity"] for edge in _swiftpm_resolution_manifest_edges(manifest, root = True)],
+    [edge["identity"] for edge in _swiftpm_resolution_manifest_edges(manifest, root = True, enabled_traits = ["Feature"])],
+])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["b", "c"], ["alias_guarded", "b", "c", "guarded"], ["alias_guarded", "b", "c", "d", "unused"], ["alias_guarded", "b", "c", "d", "guarded", "unused"]]"#
+    );
+}
+
+#[test]
+fn swift_package_resolution_revisits_traits_from_late_unused_declarations() {
+    let source = package_source(
+        r#"
+def declaration(identity, traits = None, version = "1.0.0"):
+    entry = {"identity": identity, "requirement": {"exact": [version]}}
+    if traits != None:
+        entry["traits"] = traits
+    return {"sourceControl": [entry]}
+def product(identity, condition = None):
+    return {"product": [identity, identity, None, condition]}
+def candidate(manifest):
+    return {"version": "1.0.0", "manifest": manifest}
+packages = {
+    "a": [candidate({"dependencies": [declaration("b", [])], "products": [{"name": "A", "targets": ["A"]}], "targets": [{"name": "A", "dependencies": [product("b")]}]})],
+    "b": [candidate({
+        "traits": [{"name": "default", "enabledTraits": ["Core"]}, {"name": "Core"}, {"name": "Extra", "enabledTraits": ["Nested"]}, {"name": "Nested"}],
+        "dependencies": [declaration("c"), declaration("d")],
+        "products": [{"name": "B", "targets": ["B"]}],
+        "targets": [{"name": "B", "dependencies": [product("c", {"traits": ["Nested"]}), product("d", {"traits": ["Core"]})]}],
+    })],
+    "z": [candidate({
+        "traits": [{"name": "default", "enabledTraits": ["Enable"]}, {"name": "Enable"}],
+        "dependencies": [declaration("b", [{"name": "default"}, {"name": "Extra", "condition": {"traits": ["Enable"]}}], version = "9.0.0")],
+        "products": [{"name": "Z", "targets": ["Z"]}], "targets": [{"name": "Z"}],
+    })],
+    "c": [{"version": "1.0.0", "dependencies": []}],
+    "d": [{"version": "1.0.0", "dependencies": []}],
+}
+roots = [{"identity": identity, "requirement": {"exact": "1.0.0"}} for identity in ["a", "z"]]
+solution = _swiftpm_resolve_versions(roots, packages)
+alternative = dict(packages,
+    z = [dict(packages["z"][0], version = "2.0.0"), candidate({"products": [{"name": "Z", "targets": ["Z"]}], "targets": [{"name": "Z"}]})],
+    c = [{"version": "1.0.0", "dependencies": []}, {"version": "2.0.0", "dependencies": []}],
+)
+backtracked = _swiftpm_resolve_versions([
+    roots[0], {"identity": "z", "requirement": {"range": ["1.0.0", "3.0.0"]}}, {"identity": "c", "requirement": {"exact": "2.0.0"}},
+], alternative)
+result = repr([
+    solution["status"], [pin["identity"] for pin in solution.get("pins") or []], solution.get("traits", {}).get("b"),
+    [[pin["identity"], pin["version"]] for pin in backtracked["pins"]], backtracked["traits"]["b"],
+])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["resolved", ["a", "b", "c", "d", "z"], ["Core", "Extra", "Nested"], [["a", "1.0.0"], ["b", "1.0.0"], ["c", "2.0.0"], ["z", "1.0.0"]], []]"#
+    );
+}
+
+#[test]
+fn swift_package_resolution_requests_metadata_before_releasing_a_solution() {
+    let source = package_source(
+        r#"
+root = {"identity": "lib", "requirement": {"range": ["1.0.0", "3.0.0"]}}
+missing_versions = _swiftpm_resolve_versions([root], {})
+pin = {"identity": "lib", "version": "2.0.0", "revision": "a" * 40}
+missing_manifest = _swiftpm_resolve_versions([root], {"lib": [pin]})
+available = dict(pin)
+available["dependencies"] = []
+complete = _swiftpm_resolve_versions([root], {"lib": [available]})
+result = repr([
+    missing_versions["status"], missing_versions["requests"][0]["kind"], missing_versions["requests"][0]["identity"],
+    missing_manifest["status"], missing_manifest["requests"][0]["kind"], missing_manifest["requests"][0]["pin"]["revision"],
+    complete["status"], complete["pins"][0]["version"],
+])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["metadata", "versions", "lib", "metadata", "manifest", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "resolved", "2.0.0"]"#
+    );
+}
+
+#[test]
+fn swift_package_lock_writer_preserves_accepted_bytes_and_explicitly_deletes_empty_locks() {
+    let source = package_source(
+        r#"
+previous = '{"version":3,"originHash":"old","extra":true,"pins":[{"identity":"lib","kind":"remoteSourceControl","location":"https://example.org/Lib.git","state":{"revision":"' + "a" * 40 + '","version":"1.0.0"}}]}\n'
+pin = {"identity": "lib", "kind": "remoteSourceControl", "location": "https://example.org/lib", "revision": "a" * 40, "version": "1.0.0"}
+unchanged = _swiftpm_lock_update([pin], previous = previous, origin_hash = "new")
+removed = _swiftpm_lock_update([{ "identity": "local", "path": "/workspace/local"}], previous = previous)
+absent = _swiftpm_lock_update([])
+result = repr([unchanged["state"], unchanged["contents"] == previous, removed, absent])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["file", True, {"state": "absent"}, {"state": "absent"}]"#
+    );
+}
+
+#[test]
+fn swift_package_lock_writer_updates_native_states_without_losing_provenance() {
+    let source = package_source(
+        r#"
+previous = _json_encode({"version": 3, "originHash": "old", "future": {"enabled": True}, "pins": [
+    {"identity": "z", "kind": "remoteSourceControl", "location": "https://example.org/Z.git", "originalLocation": "https://original.org/z", "future": 17, "state": {"version": "1.0.0", "revision": "a" * 40, "extra": "kept"}},
+]})
+pins = [
+    {"identity": "z", "kind": "remoteSourceControl", "location": "https://mirror.org/z", "lock_location": "https://example.org/Z.git", "branch": "release", "revision": "b" * 40},
+    {"identity": "scope.a", "kind": "registry", "version": "2.1.0", "location": ""},
+]
+update = _swiftpm_lock_update(pins, previous = previous, origin_hash = "new")
+document = json_decode(update["contents"])
+result = repr([
+    document["version"], document["originHash"], document["future"],
+    document["pins"],
+    update["contents"] == _swiftpm_lock_update(pins[::-1], previous = previous, origin_hash = "new")["contents"],
+    update["contents"].endswith("\n"),
+])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[3, "new", {"enabled": True}, [{"identity": "scope.a", "kind": "registry", "location": "", "state": {"version": "2.1.0"}}, {"future": 17, "identity": "z", "kind": "remoteSourceControl", "location": "https://example.org/Z.git", "originalLocation": "https://original.org/z", "state": {"branch": "release", "extra": "kept", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}], True, True]"#
+    );
+}
+
+#[test]
+fn swift_package_lock_writer_uses_native_schema_boundaries_and_legacy_nulls() {
+    let source = package_source(
+        r#"
+pin = {"identity": "lib", "raw_identity": "Library", "kind": "localSourceControl", "location": "/repos/lib", "revision": "c" * 40}
+updates = [_swiftpm_lock_update([pin], tools_version = version) for version in ["5.5.0", "5.6.0", "5.9.0", "5.9.1", "6.4.0"]]
+documents = [json_decode(update["contents"]) for update in updates]
+legacy = documents[0]["object"]["pins"][0]
+result = repr([[document["version"] for document in documents], legacy, documents[1]["pins"][0], updates[1]["contents"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[1, 2, 2, 3, 3], {"package": "Library", "repositoryURL": "/repos/lib", "state": {"branch": None, "revision": "cccccccccccccccccccccccccccccccccccccccc", "version": None}}, {"identity": "lib", "kind": "localSourceControl", "location": "/repos/lib", "state": {"revision": "cccccccccccccccccccccccccccccccccccccccc"}}, "{\n  \"pins\" : [\n    {\n      \"identity\" : \"lib\",\n      \"kind\" : \"localSourceControl\",\n      \"location\" : \"/repos/lib\",\n      \"state\" : {\n        \"revision\" : \"cccccccccccccccccccccccccccccccccccccccc\"\n      }\n    }\n  ],\n  \"version\" : 2\n}\n"]"#
+    );
+}
+
+#[test]
+fn swift_package_git_metadata_prefers_native_tag_spellings_and_peeled_revisions() {
+    let source = package_source(
+        r#"
+refs = "\n".join([
+    "a" * 40 + "\trefs/tags/v1.2.0",
+    "b" * 40 + "\trefs/tags/1.2",
+    "c" * 40 + "\trefs/tags/1.2.0",
+    "d" * 40 + "\trefs/tags/1.2.0^{}",
+    "e" * 40 + "\trefs/tags/2.0.0",
+    "f" * 40 + "\trefs/heads/main",
+])
+candidates = _swiftpm_git_candidates(refs, "https://example.org/lib", "6.4.2", [{"branch": "main"}])
+reordered = _swiftpm_git_candidates("\n".join(refs.split("\n")[::-1]), "https://example.org/lib", "6.4.2", [{"branch": "main"}])
+result = repr([[[pin.get("version"), pin.get("branch"), pin["revision"]] for pin in candidates], candidates == reordered])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[["2.0.0", None, "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"], ["1.2.0", None, "dddddddddddddddddddddddddddddddddddddddd"], [None, "main", "ffffffffffffffffffffffffffffffffffffffff"]], True]"#
+    );
+}
+
+#[test]
+fn swift_package_git_metadata_tools_specific_tags_replace_the_ordinary_universe() {
+    let source = package_source(
+        r#"
+refs = "\n".join([
+    "a" * 40 + "\trefs/tags/9.0.0",
+    "b" * 40 + "\trefs/tags/1.0.0@swift-6.4",
+    "c" * 40 + "\trefs/tags/2.0.0@swift-6.4.2",
+    "d" * 40 + "\trefs/tags/8.0.0@swift-6.5",
+])
+current = _swiftpm_git_candidates(refs, "/repos/lib", "6.4.2")
+older = _swiftpm_git_candidates(refs, "/repos/lib", "6.3.0")
+result = repr([
+    [[pin["version"], pin["revision"], pin["kind"]] for pin in current],
+    [pin["version"] for pin in older],
+])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[["2.0.0", "cccccccccccccccccccccccccccccccccccccccc", "localSourceControl"], ["1.0.0", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "localSourceControl"]], ["9.0.0"]]"#
+    );
+}
+
+#[test]
+fn swift_package_lock_writer_ignores_other_schema_members_and_preserves_exact_local_paths() {
+    let source = package_source(
+        r#"
+def record(revision, location = "https://example.org/lib", kind = "remoteSourceControl"):
+    return {"identity": "lib", "kind": kind, "location": location, "state": {"revision": revision}}
+previous = _json_encode({"version": 3, "pins": [record("a")], "object": {"pins": [record("b")]}})
+updated = json_decode(_swiftpm_lock_update([{"identity": "lib", "revision": "b", "location": "https://example.org/lib"}], previous = previous)["contents"])
+def relocated(old_path, new_path):
+    previous = _json_encode({"version": 2, "pins": [record("a", old_path, "localSourceControl")]})
+    update = _swiftpm_lock_update([{"identity": "lib", "kind": "localSourceControl", "revision": "a", "location": new_path}], previous = previous)
+    return json_decode(update["contents"])["pins"][0]["location"]
+locations = [relocated(old_path, new_path) for old_path, new_path in [["/repos/Lib", "/repos/lib"], ["/repos/lib.git", "/repos/lib"]]]
+result = repr([updated["pins"][0]["state"]["revision"], locations])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["b", ["/repos/lib", "/repos/lib"]]"#
+    );
+}
+
+#[test]
+fn swift_package_lock_writer_matches_legacy_locations_not_display_names() {
+    let source = package_source(
+        r#"
+previous = _json_encode({"version": 1, "object": {"pins": [
+    {"package": "Shared", "repositoryURL": "https://example.org/a.git", "state": {"revision": "a", "branch": None, "version": None}},
+    {"package": "Shared", "repositoryURL": "https://example.org/b.git", "state": {"revision": "b", "branch": None, "version": None}},
+    {"package": "Library", "repositoryURL": "https://example.org/Library.GIT", "state": {"revision": "c", "branch": None, "version": None}},
+]}})
+mirrors = {"https://example.org/a.git": "https://mirror.org/renamed.git"}
+pins = [
+    {"identity": "renamed", "location": "https://mirror.org/renamed.git", "revision": "a"},
+    {"identity": "b", "location": "https://example.org/b.git", "revision": "b"},
+    {"identity": "library.git", "package_name": "Library", "location": "https://example.org/Library.GIT", "revision": "c"},
+]
+update = _swiftpm_lock_update(pins, previous = previous, mirrors = mirrors)
+result = repr([update["contents"] == previous, [pin["identity"] for pin in _swiftpm_resolved_pins(json_decode(previous), mirrors = mirrors)]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[True, ["renamed", "b", "library.git"]]"#
+    );
+}
+
+#[test]
+fn swift_package_lock_writer_rejects_native_unreadable_pin_values() {
+    for (pin, error) in [
+        (
+            r#"{"identity": "lib", "kind": "localSourceControl", "location": "relative/repo", "revision": "a"}"#,
+            "absolute",
+        ),
+        (
+            r#"{"identity": "lib", "location": "https://example.org/lib", "revision": "a", "version": "not-a-version"}"#,
+            "version",
+        ),
+        (
+            r#"{"identity": "lib", "location": "https://example.org/lib", "revision": 123}"#,
+            "string",
+        ),
+        (
+            r#"{"identity": "lib", "location": "https://example.org/lib", "revision": "a", "version": "1.0.0+foo+bar"}"#,
+            "version",
+        ),
+    ] {
+        let source = package_source(&format!("result = repr(_swiftpm_lock_update([{pin}]))"));
+        let actual = eval_prelude_source_to_repr(source).unwrap_err();
+        assert!(actual.contains(error), "{actual}");
+    }
+}
+
+#[test]
+fn swift_package_metadata_rounds_preserve_sources_and_owner_relative_inputs() {
+    let source = package_source(
+        r#"
+pin = {"kind": "localSourceControl", "location": "/repos/lib", "version": "1.0.0", "revision": "a" * 40}
+key = content_sha256(_json_encode(pin))
+state = {
+    "roots": [{"identity": "lib", "requirement": {"exact": "1.0.0"}}],
+    "packages": {"lib": [pin]}, "tools_version": "6.4.2", "swift": "/tools/swift", "toolchain_identity": "swift-6.4.2",
+    "selection_name": "selection", "sources": {key: {"path": ".struo/out/tools/source/tree", "producer": "./source"}},
+}
+first = swift_package_resolution_round({"args": state, "label": {"package": "tools"}, "after": ["tools/source"], "inputs": {}})
+probe = first["deferred"][0]
+probe_producer = "tools/" + first["targets"][0]["name"]
+first = swift_package_resolution_round({"args": probe["args"], "label": {"package": "tools"}, "after": [probe_producer], "inputs": {probe_producer: [{"files": {"tools-version.txt": "6.4.0"}}]}})
+request = first["deferred"][0]
+producer = "tools/" + first["targets"][0]["name"]
+final = swift_package_resolution_round({"args": request["args"], "label": {"package": "tools"}, "after": [producer], "inputs": {
+    producer: [{"output": ".struo/out/metadata/manifest.json", "entries": ["manifest.json"], "files": {"manifest.json": '{"name":"Lib","dependencies":[],"targets":[],"products":[]}'}}],
+}})
+selection = json_decode(final["targets"][0]["attrs"]["selection"])
+result = repr([
+    first["targets"][0]["attrs"]["operation"], first["targets"][0]["deps"], request["promises"],
+    selection["status"], selection["pins"][0]["identity"], json_decode(selection["lock"]["contents"])["version"],
+    "tools/source" in final["targets"][0]["deps"], producer in final["targets"][0]["deps"],
+])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["manifest", ["./source"], {"selection": "swift_package_metadata"}, "resolved", "lib", 3, True, True]"#
+    );
+}
+
+#[test]
+fn swift_package_git_metadata_symbolic_revisions_feed_the_solver_as_commit_pins() {
+    let source = package_source(
+        r#"
+refs = "\n".join(["a" * 40 + "\trefs/tags/release", "b" * 40 + "\trefs/tags/release^{}"])
+def resolve(revision):
+    requirement = {"revision": revision, "location": "https://example.org/lib"}
+    candidates = [dict(pin, dependencies = []) for pin in _swiftpm_git_candidates(refs, requirement["location"], "6.4.2", [requirement])]
+    solution = _swiftpm_resolve_versions([{"identity": "lib", "requirement": requirement}], {"lib": candidates})
+    return [solution["status"], solution.get("pins", [{}])[0].get("revision")]
+result = repr([resolve(revision) for revision in ["release", "refs/tags/release", "c" * 40]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["resolved", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], ["resolved", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], ["resolved", "cccccccccccccccccccccccccccccccccccccccc"]]"#
+    );
+}
+
+#[test]
+fn swift_package_metadata_groups_remote_spellings_but_not_distinct_local_sources() {
+    let source = package_source(
+        r#"
+roots = [{"identity": "lib", "requirement": {"location": location, "exact": "1.0.0"}} for location in ["https://example.org/Lib.git", "https://example.org/lib"]]
+state = {"roots": roots, "selection_name": "selection", "tools_version": "6.4.2", "trust_identity": "anonymous-v1", "refresh_identity": "generation-1"}
+first = swift_package_resolution_round({"args": state, "label": {"package": ""}, "after": [], "inputs": {}})
+location = first["targets"][0]["attrs"]["location"]
+request = first["deferred"][0]["args"]["responses"][0]["request"]
+accepted = _swiftpm_resolution_accept({}, request, "a" * 40 + "\trefs/tags/1.0.0", "6.4.2")
+result = repr([location, len(accepted["lib"]), _swiftpm_pin_satisfies({"location": "/repos/Lib", "revision": "a"}, {"location": "/repos/lib", "revision": "a"})])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["https://example.org/Lib.git", 1, False]"#
+    );
+}
+
+#[test]
+fn swift_package_metadata_declares_authoritative_refs_and_immutable_sources() {
+    let workspace = TempDir::new().unwrap();
+    let source = package_source(
+        r#"
+def declare():
+    for operation in ["git_refs", "source"]:
+        _swiftpm_metadata_impl({"label": {"id": "metadata"}, "build_dir": ".struo/out/metadata", "attr": {"operation": operation, "location": "https://example.invalid/group/repository", "revision": "a" * 64, "trust_identity": "anonymous-v1", "refresh_identity": "generation-2", "cache_only": True}})
+declare()
+result = "done"
+"#,
+    );
+    let (store, result) = with_active_store(store_for(workspace.path(), "metadata"), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(result.unwrap(), "done");
+    assert_eq!(store.actions.len(), 2);
+    let observation = serde_json::to_value(store.actions[0].operation.as_ref().unwrap()).unwrap();
+    assert_eq!(observation["kind"], "fetch_response");
+    assert_eq!(
+        observation["url"],
+        "git+https://example.invalid/group/repository"
+    );
+    assert_eq!(observation["trust_identity"], "anonymous-v1");
+    assert_eq!(observation["refresh_identity"], "generation-2");
+    assert_eq!(observation["cache_only"], true);
+    assert_eq!(observation["allow_not_found"], false);
+    let source = serde_json::to_value(store.actions[1].operation.as_ref().unwrap()).unwrap();
+    assert_eq!(source["kind"], "git_acquire");
+    assert_eq!(source["revision"], "a".repeat(64));
+    assert_eq!(source["submodules"], "reject");
+    assert_eq!(source["cache_only"], true);
+    assert!(store.observations.entries().is_empty());
+}
+
+#[test]
+fn swift_package_git_candidates_decode_local_file_urls_without_changing_literal_paths() {
+    let source = package_source(
+        r#"
+refs = "a" * 40 + "\trefs/tags/1.0.0\n"
+result = repr([_swiftpm_git_candidates(refs, location, "6.4.2")[0]["location"] for location in ["file:///repos/with%20space/%E2%98%83.git", "/repos/literal%20space.git"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["/repos/with space/\u2603.git", "/repos/literal%20space.git"]"#
+    );
+}
+
+#[test]
+fn swift_package_git_candidates_keep_sha256_commit_pins() {
+    let source = package_source(
+        r#"
+refs = "a" * 64 + "\trefs/tags/1.0.0\n" + "b" * 64 + "\trefs/tags/1.0.0^{}"
+pins = _swiftpm_git_candidates(refs, "https://example.invalid/lib", "6.4.2", [{"revision": "c" * 64}])
+result = repr([[pin.get("version"), pin["revision"]] for pin in pins])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        format!(
+            r#"[["1.0.0", "{}"], [None, "{}"]]"#,
+            "b".repeat(64),
+            "c".repeat(64)
+        )
+    );
+}
+
+#[test]
+fn swift_package_lock_writer_reverse_maps_new_mirrored_sources() {
+    let source = package_source(
+        r#"
+pin = {"identity": "renamed", "location": "https://mirror.org/renamed.git", "revision": "a"}
+mirrors = {"https://upstream.org/z.git": pin["location"], "https://upstream.org/a.git": pin["location"]}
+fresh = _swiftpm_lock_update([pin], mirrors = mirrors)
+existing = _json_encode({"version": 3, "pins": [{"identity": "other", "kind": "registry", "location": "", "state": {"version": "1.0.0"}}]})
+added = _swiftpm_lock_update([pin], previous = existing, mirrors = mirrors)
+result = repr([json_decode(update["contents"])["pins"][0]["location"] for update in [fresh, added]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["https://upstream.org/a.git", "https://upstream.org/a.git"]"#
+    );
+}
+
+#[test]
+fn swift_package_metadata_names_isolate_selection_environments() {
+    let source = package_source(
+        r#"
+pin = {"kind": "localSourceControl", "location": "/repos/lib", "version": "1.0.0", "revision": "a" * 40}
+state = {
+    "roots": [{"identity": "lib", "requirement": {"exact": "1.0.0"}}],
+    "packages": {"lib": [pin]}, "tools_version": "6.4.2", "swift": "/tools/swift", "toolchain_identity": "swift-6.4.2",
+    "sources": {content_sha256(_json_encode(pin)): {"path": ".struo/out/source/tree", "producer": "./source"}},
+}
+def selection(name):
+    return swift_package_resolution_round({"args": dict(state, selection_name = name, environment = {"FEATURE": name}), "label": {"package": ""}, "after": [], "inputs": {}})
+result = repr(selection("left")["targets"][0]["name"] != selection("right")["targets"][0]["name"])
+"#,
+    );
+    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), "True");
+}
+
+#[test]
+fn swift_package_metadata_separates_current_and_root_tools_versions() {
+    let source = package_source(
+        r#"
+pin = {"kind": "remoteSourceControl", "location": "https://example.org/lib", "version": "2.0.0", "revision": "a" * 40}
+state = {
+    "roots": [{"identity": "lib", "requirement": {"location": pin["location"], "exact": "2.0.0"}}],
+    "tools_version": "5.9.0", "current_tools_version": "6.4.2", "swift": "/tools/swift", "toolchain_identity": "swift-6.4.2",
+    "selection_name": "selection", "sources": {content_sha256(_json_encode(pin)): {"path": ".struo/out/source/tree", "producer": "./source"}},
+    "trust_identity": "anonymous-v1", "refresh_identity": "generation-1",
+}
+def resume(round, filename, content):
+    request = round["deferred"][0]
+    producer = request["after"][0][2:]
+    files = {filename: content}
+    if filename == "body":
+        files["response.json"] = '{"version":1,"status":"found"}'
+    return swift_package_resolution_round({"args": request["args"], "label": {"package": ""}, "after": [producer], "inputs": {producer: [{"files": files}]}})
+first = swift_package_resolution_round({"args": state, "label": {"package": ""}, "after": [], "inputs": {}})
+advertisement = "a" * 40 + "\trefs/tags/2.0.0@swift-6.4.2\n" + "b" * 40 + "\trefs/tags/1.0.0@swift-5.9\n"
+manifest = resume(first, "body", advertisement)
+manifest = resume(manifest, "tools-version.txt", "6.4.0")
+final = resume(manifest, "manifest.json", '{"name":"Lib","dependencies":[],"targets":[],"products":[]}')
+selection = json_decode(final["targets"][0]["attrs"]["selection"])
+result = repr([selection["pins"][0]["version"], json_decode(selection["lock"]["contents"])["version"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["2.0.0", 2]"#
+    );
+}
+
+#[test]
+fn swift_package_git_metadata_ignores_malformed_native_versions() {
+    let source = package_source(
+        r#"
+result = repr([_swiftpm_git_tag_version(tag) for tag in ["1.0.0+foo+bar", "1.0.0-pre/invalid", "1.0.0-é", "v1.2+build", "1.0.0-rc.1+build.2"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[None, None, None, "1.2.0+build", "1.0.0-rc.1+build.2"]"#
+    );
+}
+
+#[test]
+fn swift_package_metadata_retries_versions_requiring_newer_tools() {
+    let source = package_source(
+        r#"
+older = {"kind": "remoteSourceControl", "location": "https://example.org/lib", "version": "1.0.0", "revision": "a" * 40, "dependencies": []}
+newer = dict(older, version = "2.0.0", revision = "b" * 40)
+newer.pop("dependencies")
+state = {
+    "roots": [{"identity": "lib", "requirement": {"range": ["1.0.0", "3.0.0"]}}],
+    "packages": {"lib": [older, newer]}, "tools_version": "6.4.0", "current_tools_version": "6.4.2",
+    "swift": "/tools/swift", "toolchain_identity": "swift-6.4.2", "selection_name": "selection",
+    "sources": {content_sha256(_json_encode(newer)): {"path": ".struo/out/source/tree", "producer": "./source"}},
+}
+first = swift_package_resolution_round({"args": state, "label": {"package": ""}, "after": [], "inputs": {}})
+request = first["deferred"][0]
+producer = request["after"][0][2:]
+final = swift_package_resolution_round({"args": request["args"], "label": {"package": ""}, "after": [producer], "inputs": {producer: [{"files": {"tools-version.txt": '6.5.0'}}]}})
+selection = json_decode(final["targets"][0]["attrs"]["selection"])
+result = repr(selection["pins"][0]["version"])
+"#,
+    );
+    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), r#""1.0.0""#);
+}
+
+#[test]
+fn swift_package_metadata_rejects_empty_tools_probe() {
+    let source = package_source(
+        r#"
+pin = {"kind": "remoteSourceControl", "location": "https://example.org/lib", "version": "1.0.0", "revision": "a" * 40}
+result = repr(_swiftpm_resolution_accept({"lib": [pin]}, {"identity": "lib", "kind": "tools", "pin": pin}, "\n", "6.4.2"))
+"#,
+    );
+    assert!(eval_prelude_source_to_repr(source)
+        .unwrap_err()
+        .contains("invalid Swift package manifest tools version"));
+}
+
+#[test]
+fn swift_package_acquisition_review_regressions() {
+    let source = package_source(
+        r#"
+def selected(width, peeled, spelling):
+    revision = spelling * (width // len(spelling))
+    refs = "b" * width + "\trefs/tags/" + revision
+    if peeled:
+        refs += "\n" + "c" * width + "\trefs/tags/" + revision + "^{}"
+    pins = _swiftpm_git_candidates(refs, "https://example.org/lib", "6.4.2", [{"revision": revision}])
+    return pins[0]["revision"] == revision.lower() and pins[0]["requested_revision"] == revision
+result = repr(all([selected(width, peeled, spelling) for width in [40, 64] for peeled in [False, True] for spelling in ["a", "A", "aB"]]))
+"#,
+    );
+    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), "True");
+}
+
+#[test]
+fn swift_package_manifest_metadata_rejects_invalid_envelopes() {
+    for manifest in [
+        "{}",
+        r#"{"name":"Lib","products":[],"targets":[]}"#,
+        r#"{"name":"Lib","dependencies":{},"products":[],"targets":[]}"#,
+        r#"{"name":"Lib","dependencies":[{}],"products":[],"targets":[]}"#,
+        r#"{"name":"Lib","dependencies":[{"future":[]}],"products":[],"targets":[]}"#,
+        r#"{"name":"Lib","dependencies":[{"sourceControl":[]}],"products":[],"targets":[]}"#,
+        r#"{"name":"Lib","dependencies":[{"registry":[{"identity":"scope.lib","requirement":{}}]}],"products":[],"targets":[]}"#,
+        r#"{"name":"Lib","dependencies":[{"fileSystem":[{"identity":"lib"}]}],"products":[],"targets":[]}"#,
+        r#"{"name":"Lib","dependencies":[],"products":[],"targets":[3]}"#,
+        r#"{"name":"Lib","dependencies":[],"products":[],"targets":[],"toolsVersion":{}}"#,
+        r#"{"name":"Lib","dependencies":[],"products":[],"targets":[],"toolsVersion":{"_version":6}}"#,
+        r#"{"name":"Lib","dependencies":[],"products":[],"targets":[],"toolsVersion":{"_version":""}}"#,
+    ] {
+        let source = package_source(&format!(
+            r#"
+pin = {{"kind": "remoteSourceControl", "location": "https://example.org/lib", "version": "1.0.0", "revision": "a" * 40}}
+result = repr(_swiftpm_resolution_accept({{"lib": [pin]}}, {{"identity": "lib", "kind": "manifest", "pin": pin}}, {}, "6.4.2"))
+"#,
+            serde_json::to_string(manifest).unwrap(),
+        ));
+        let error = eval_prelude_source_to_repr(source).unwrap_err();
+        assert!(error.contains("invalid Swift package manifest"), "{error}");
+    }
+    let source = package_source(
+        r#"
+pin = {"location": "https://example.org/lib", "version": "1.0.0", "revision": "a" * 40}
+manifest = {"name": "Lib", "dependencies": [
+    {"sourceControl": [{"identity": "remote", "location": {"remote": [{"urlString": "https://example.org/remote"}]}, "requirement": {"range": [{"lowerBound": "1.0.0", "upperBound": "2.0.0"}]}}]},
+    {"registry": [{"identity": "scope.lib", "requirement": {"exact": ["2.0.0"]}}]},
+    {"fileSystem": [{"identity": "local", "path": "/workspace/local"}]},
+], "products": [], "targets": [], "toolsVersion": {"_version": "6.4.0"}}
+accepted = _swiftpm_resolution_accept({"lib": [pin]}, {"identity": "lib", "kind": "manifest", "pin": pin}, _json_encode(manifest), "6.4.2")
+result = repr(accepted["lib"][0]["manifest"] == manifest)
+"#,
+    );
+    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), "True");
+}
+
+#[test]
+fn swift_package_manifest_actions_require_original_path_confinement() {
+    let workspace = TempDir::new().unwrap();
+    let source = package_source(
+        r#"
+def declare():
+    for operation in ["tools", "manifest"]:
+        _swiftpm_metadata_impl({"label": {"id": "metadata"}, "build_dir": ".struo/out/metadata", "attr": {"operation": operation, "source": ".struo/out/source/tree", "swift": "/tools/swift", "toolchain_identity": "swift-6.4.2"}})
+declare()
+result = "done"
+"#,
+    );
+    let (store, result) = with_active_store(store_for(workspace.path(), "metadata"), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(result.unwrap(), "done");
+    assert_eq!(store.actions.len(), 2);
+    for action in store.actions {
+        assert_eq!(action.sandbox.as_deref(), Some("read-only-workspace"));
+        assert_eq!(action.network.as_deref(), Some("deny"));
+        assert!(!action.cacheable);
+        assert!(!action.inherit_parent_env);
+        assert!(action.clean_paths.is_empty());
+        assert!(action.create_dirs.is_empty());
+        assert_eq!(
+            action.outputs,
+            action.stdout.into_iter().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn swift_package_xcode_roots_follow_project_references_and_native_requirements() {
+    let source = package_source(
+        r#"
+objects = {
+    "stale": {"isa": "XCRemoteSwiftPackageReference", "repositoryURL": "https://example.org/stale", "requirement": {"kind": "unknown"}},
+    "local": {"isa": "XCLocalSwiftPackageReference", "relativePath": "Packages/Local"},
+}
+requirements = [
+    {"kind": "exactVersion", "version": "1.2.3"},
+    {"kind": "versionRange", "minimumVersion": "1.0.0", "maximumVersion": "1.8.0"},
+    {"kind": "upToNextMajorVersion", "minimumVersion": "2.3.4"},
+    {"kind": "upToNextMinorVersion", "minimumVersion": "3.4.5"},
+    {"kind": "branch", "branch": "release"},
+    {"kind": "revision", "revision": "a" * 40},
+]
+references = ["local"] + [str(index) for index in range(len(requirements))]
+objects.update({str(index): {"isa": "XCRemoteSwiftPackageReference", "repositoryURL": "https://example.org/Package" + str(index) + ".git", "requirement": requirement} for index, requirement in enumerate(requirements)})
+roots = swift_package_xcode_roots(objects, {"packageReferences": references}, "apps")
+result = repr({edge["identity"]: edge["requirement"] for edge in roots})
+"#,
+    );
+    let value = eval_prelude_source_to_repr(source).unwrap();
+    for expected in [
+        r#""local": {"unversioned": "apps/Packages/Local"}"#,
+        r#""exact": "1.2.3""#,
+        r#""range": ["1.0.0", "1.8.0"]"#,
+        r#""range": ["2.3.4", "3.0.0"]"#,
+        r#""range": ["3.4.5", "3.5.0"]"#,
+        r#""branch": "release""#,
+        r#""revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""#,
+    ] {
+        assert!(value.contains(expected), "{value} lacks {expected}");
+    }
+    assert!(!value.contains("stale"));
+}
+
+#[test]
+fn swift_package_selected_graph_lowers_only_its_own_producer_inventory() {
+    let source = package_source(
+        r#"
+def host_command(argv, cwd = None, env = None):
+    fail("settled graph lowering must not launch host commands")
+def host_file_read(path):
+    fail("settled graph lowering must use producer contents")
+def workspace_root():
+    return "/unrelated/workspace"
+vendor = {"identity": "vendor", "path": "vendor", "manifest": {"name": "Vendor", "products": [{"name": "API", "targets": ["Core"]}], "targets": [{"name": "Core", "type": "regular"}]}}
+client = {"identity": "client", "path": "client", "manifest": {
+    "name": "Client", "dependencies": [{"sourceControl": [{"identity": "vendor", "nameForTargetDependencyResolutionOnly": "Renamed"}]}],
+    "targets": [{"name": "Client", "type": "regular", "dependencies": [{"product": ["API", "Renamed", None, None]}]}],
+}}
+sources = {
+    _swiftpm_source_key(vendor): {"path": ".struo/out/vendor/tree", "producer": "./vendor"},
+    _swiftpm_source_key(client): {"path": ".struo/out/client/tree", "producer": "./client"},
+}
+graph = swift_package_lower_selected_graph({
+    "label": {"package": "apps"},
+    "args": {"identity": "client", "selection": {"status": "resolved", "pins": [vendor, client], "traits": {"client": ["Enabled"], "vendor": []}}, "sources": sources},
+    "inputs": {"apps/client": [{"kind": "tree", "output": ".struo/out/client/tree", "entries": ["Sources/Client/main.swift", "Sources/Client/Guide.docc/snippet.swift"], "files": {"Sources/Client/main.swift": "import Testing"}}]},
+})
+target = graph["targets"][0]
+result = repr([target["srcs"], target["deps"], target["attrs"]["defines"], target["attrs"]["swift_testing"], len(graph["targets"])])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[".struo/out/client/tree/Sources/Client/main.swift"], ["./SwiftPackage_vendor_Core_e0d2cf25308309cf"], ["SWIFT_PACKAGE", "DEBUG", "Enabled"], True, 2]"#
+    );
+}
+
+#[test]
+fn swift_package_selected_aliases_preserve_native_compile_names_and_mappings() {
+    for (case, expected) in [
+        (
+            "direct",
+            r#"[["vendor", "RenamedCore", ["Core=RenamedCore"]], ["app", "App", ["Core=RenamedCore"]]]"#,
+        ),
+        (
+            "chain",
+            r#"[["vendor", "FinalCore", ["Core=FinalCore"]], ["middle", "Wrapper", ["Core=FinalCore"]], ["app", "App", ["Core=FinalCore"]]]"#,
+        ),
+        (
+            "competing",
+            r#"[["vendor", "RenamedCore", ["Core=RenamedCore"]], ["app", "Core", []]]"#,
+        ),
+    ] {
+        let source = package_source(&format!(
+            r#"
+def host_command(argv, cwd = None, env = None):
+    fail("alias lowering must not launch a process")
+def host_file_read(path):
+    fail("alias lowering must use declared source contents")
+def workspace_root():
+    return "/workspace"
+def package(identity, module, product, dependencies = []):
+    return {{"identity": identity, "path": identity, "manifest": {{
+        "products": [{{"name": product, "targets": [module]}}],
+        "targets": [{{"name": module, "type": "regular", "path": ".", "dependencies": dependencies}}],
+    }}}}
+case = "{case}"
+vendor = package("vendor", "Core", "API")
+middle = package("middle", "Wrapper", "Wrapped", [{{"product": ["API", "vendor", {{"Core": "MiddleCore"}}, None]}}])
+app = package("app", "Core" if case == "competing" else "App", "App", [{{"product": ["Wrapped" if case == "chain" else "API", "middle" if case == "chain" else "vendor", {{"MiddleCore": "FinalCore"}} if case == "chain" else {{"Core": "RenamedCore"}}, None]}}])
+pins = [vendor, middle, app] if case == "chain" else [vendor, app]
+sources = {{_swiftpm_source_key(pin): {{"path": ".struo/out/" + pin["identity"] + "/tree", "producer": "./" + pin["identity"]}} for pin in pins}}
+def lower(pin, selection):
+    source = sources[_swiftpm_source_key(pin)]
+    graph = swift_package_lower_selected_graph({{
+        "label": {{"package": ""}},
+        "args": {{"identity": pin["identity"], "selection": {{"status": "resolved", "pins": selection, "traits": {{pin["identity"]: [] for pin in pins}}}}, "sources": sources}},
+        "inputs": {{pin["identity"]: [{{"kind": "tree", "output": source["path"], "entries": ["source.swift"], "files": {{"source.swift": ""}}}}]}},
+    }})
+    target = graph["targets"][0]
+    flags = target["attrs"]["swift_flags"]
+    return [pin["identity"], target["attrs"]["module_name"], [flags[index + 1] for index in range(len(flags)) if flags[index] == "-module-alias"]]
+forward = [lower(pin, pins) for pin in pins]
+backward = [lower(pin, list(reversed(pins))) for pin in pins]
+result = repr(forward) if forward == backward else fail("module alias selection depends on package enumeration order")
+"#
+        ));
+        let actual = eval_prelude_source_to_repr(source).unwrap();
+        assert_eq!(actual, expected, "{case}");
+    }
+}
+
+#[test]
+fn swift_package_aliases_prioritize_dependency_chains_and_preserve_direct_references() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return "/workspace"
+def module(name, dependencies = []):
+    return {"name": name, "type": "regular", "path": name, "dependencies": dependencies}
+def product(name, targets):
+    return {"name": name, "targets": targets}
+def dependency(identity, product, aliases = None):
+    return {"product": [product, identity, aliases, None]}
+def package(identity, targets, products):
+    return {"identity": identity, "path": identity, "manifest": {"targets": targets, "products": products}}
+def lower(pins):
+    sources = {_swiftpm_source_key(pin): {"path": ".struo/out/" + pin["identity"] + "/tree", "producer": "./" + pin["identity"]} for pin in pins}
+    result = []
+    for pin in pins:
+        files = {target["name"] + "/source.swift": "" for target in pin["manifest"]["targets"]}
+        graph = swift_package_lower_selected_graph({
+            "label": {"package": ""},
+            "args": {"identity": pin["identity"], "selection": {"status": "resolved", "pins": pins, "traits": {pin["identity"]: [] for pin in pins}}, "sources": sources},
+            "inputs": {pin["identity"]: [{"kind": "tree", "output": sources[_swiftpm_source_key(pin)]["path"], "entries": sorted(files), "files": files}]},
+        })
+        for target in graph["targets"]:
+            if target["name"].endswith("_MacroHost"):
+                continue
+            flags = target["attrs"]["swift_flags"]
+            result.append([pin["identity"], target["attrs"]["module_name"], [flags[index + 1] for index in range(len(flags)) if flags[index] == "-module-alias"]])
+    return result
+vendor = package("vendor", [module("Core")], [product("API", ["Core"])])
+plain = package("plain", [module("Mid")], [product("Plain", ["Mid"])])
+bridge = package("bridge", [module("Bridge", [dependency("plain", "Plain")])], [product("Bridge", ["Bridge"])])
+middle = package("middle", [module("Wrapper", [dependency("vendor", "API", {"Core": "Mid"}), dependency("bridge", "Bridge")])], [product("Wrapped", ["Wrapper"])])
+def nearer(identity):
+    app = package(identity, [module("App", [dependency("middle", "Wrapped", {"Mid": "Final"})])], [product("App", ["App"])])
+    return lower([vendor, plain, bridge, middle, app])
+closer = nearer("app")
+renamed = nearer("zapp")
+middle = package("middle", [module("Core", [dependency("vendor", "API", {"Core": "Mid"})]), module("Mid")], [product("Q", ["Core"]), product("P", ["Core", "Mid"])])
+app = package("app", [module("App", [dependency("middle", "Q", {"Mid": "Final"})])], [product("App", ["App"])])
+renamer = package("renamer", [module("R", [dependency("middle", "Q", {"Core": "LocalCore"})])], [product("R", ["R"])])
+top = package("top", [module("Top", [dependency("middle", "Q")])], [product("Top", ["Top"])])
+observed = lower([vendor, middle, app, renamer, top])
+fillers = [package("f" + str(index), [module("F")], [product("F", ["F"])]) for index in range(4)]
+vendor = package("vendor", [module("Core"), module("Extra", [dependency(pin["identity"], "F") for pin in fillers])], [product("Small", ["Core"]), product("Big", ["Core", "Extra"])])
+middle = package("middle", [module("Wrapper", [dependency("vendor", "Small"), dependency("bridge", "Bridge")]), module("Hidden", [dependency("vendor", "Big", {"Core": "Mid"})])], [product("Wrapped", ["Wrapper"]), product("Hidden", ["Hidden"])])
+app = package("app", [module("App", [dependency("middle", "Wrapped", {"Mid": "Final"}), dependency("middle", "Hidden")])], [product("App", ["App"])])
+sibling = lower(fillers + [vendor, plain, bridge, middle, app])
+vendor = package("vendor", [module("A")], [product("API", ["A"])])
+first = package("first", [module("B", [dependency("vendor", "API", {"A": "B"})])], [product("Q", ["B"])])
+renamer = package("a_rename", [module("R", [dependency("first", "Q", {"B": "LocalB"})])], [product("R", ["R"])])
+second = package("second", [module("V", [dependency("first", "Q", {"B": "A"})]), module("B")], [product("Q", ["V", "B"])])
+top = package("top", [module("T", [dependency("second", "Q", {"A": "C"})])], [product("T", ["T"])])
+duplicates = lower([vendor, first, renamer, second, top])
+result = repr([closer, renamed, [entry for entry in observed if entry[0] in ["vendor", "renamer", "top"] or (entry[0] == "middle" and entry[1] == "LocalCore")], [entry for entry in sibling if entry[0] in ["plain", "bridge", "middle", "app"] or (entry[0] == "vendor" and entry[1] != "Extra")], [entry for entry in duplicates if entry[0] == "second" and entry[1] == "V"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[["vendor", "Final", ["Core=Final"]], ["plain", "Mid", []], ["bridge", "Bridge", []], ["middle", "Wrapper", ["Core=Final"]], ["app", "App", ["Core=Final"]]], [["vendor", "Final", ["Core=Final"]], ["plain", "Mid", []], ["bridge", "Bridge", []], ["middle", "Wrapper", ["Core=Final"]], ["zapp", "App", ["Core=Final"]]], [["vendor", "Final", ["Core=Final"]], ["middle", "LocalCore", ["Core=LocalCore"]], ["renamer", "R", []], ["top", "Top", []]], [["vendor", "Final", ["Core=Final"]], ["plain", "Mid", []], ["bridge", "Bridge", []], ["middle", "Wrapper", ["Core=Final"]], ["middle", "Hidden", ["Core=Final"]], ["app", "App", ["Core=Final"]]], [["second", "V", ["A=C"]]]]"#
+    );
+}
+
+#[test]
+fn swift_package_selected_plugins_do_not_fall_back_to_native_resolution() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return "/workspace"
+def host_command(argv, cwd = None, env = None):
+    fail("unexpected native planner invocation")
+pin = {"identity": "generated", "path": "generated", "manifest": {"targets": [{"name": "Generated", "type": "regular", "pluginUsages": [{"plugin": ["Generator", None]}]}]}}
+result = repr(swift_package_lower_selected_graph({
+    "label": {"package": ""},
+    "args": {"identity": "generated", "selection": {"status": "resolved", "pins": [pin], "traits": {"generated": []}}, "sources": {_swiftpm_source_key(pin): {"path": ".struo/out/generated/tree", "producer": "./generated"}}},
+    "inputs": {"generated": [{"kind": "tree", "output": ".struo/out/generated/tree", "entries": ["Sources/Generated/main.swift"], "files": {"Sources/Generated/main.swift": ""}}]},
+}))
+"#,
+    );
+    let error = eval_prelude_source_to_repr(source).unwrap_err();
+    assert!(
+        error.contains("selected Swift package plugins require a resolution-free plugin planner"),
+        "{error}"
+    );
+}
+
+#[test]
+fn swift_package_selected_graph_target_names_do_not_conflate_package_boundaries() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return "/different/workspace"
+pins = [{"identity": identity, "path": identity, "manifest": {"targets": [{"name": name, "type": "regular", "path": "."}]}} for identity, name in [("a_b", "C"), ("a", "b_C")]]
+sources = {_swiftpm_source_key(pin): {"path": ".struo/out/" + pin["identity"] + "/tree", "producer": "./" + pin["identity"]} for pin in pins}
+def lower(pin, pins):
+    source = sources[_swiftpm_source_key(pin)]
+    graph = swift_package_lower_selected_graph({
+        "label": {"package": ""},
+        "args": {"identity": pin["identity"], "selection": {"status": "resolved", "pins": pins, "traits": {"a_b": [], "a": []}}, "sources": sources},
+        "inputs": {pin["identity"]: [{"kind": "tree", "output": source["path"], "entries": ["main.swift"], "files": {"main.swift": ""}}]},
+    })
+    return [target["name"] for target in graph["targets"]]
+names = [name for pin in pins for name in lower(pin, pins)]
+result = repr([len(names), len({name: True for name in names}), names == [name for pin in pins for name in lower(pin, list(reversed(pins)))]])
+"#,
+    );
+    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), "[4, 4, True]");
+}
+
+#[test]
+fn swift_package_source_inventory_distinguishes_a_file_from_a_same_named_child() {
+    let source = package_source(
+        r#"
+root = ".struo/out/client"
+def view(kind):
+    return _swiftpm_source_view({"label": {"package": ""}, "inputs": {"source": [{"kind": kind, "output": root + "/tree", "entries": ["tree"], "files": {"tree": "value"}}]}}, {"producer": "./source", "path": root})
+result = repr([view("tree")["files"], view("file")["files"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[".struo/out/client/tree/tree"], [".struo/out/client/tree"]]"#
     );
 }
 

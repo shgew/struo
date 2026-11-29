@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 use std::path::{Component, Path};
 
@@ -66,10 +66,7 @@ pub(super) fn gather(
             while let Some(path) = pending.pop() {
                 let metadata = std::fs::symlink_metadata(&path)?;
                 if metadata.file_type().is_symlink() {
-                    anyhow::ensure!(
-                        std::fs::canonicalize(&path)?.starts_with(&canonical_root),
-                        "deferred graph input symlink escapes producer output"
-                    );
+                    validate_contained_link(&canonical_root, path.strip_prefix(&root_path)?)?;
                 }
                 if metadata.is_dir() {
                     for entry in std::fs::read_dir(&path)? {
@@ -108,6 +105,76 @@ pub(super) fn gather(
         inputs.insert(producer, trees);
     }
     Ok(serde_json::json!({"outputs": outputs, "inputs": inputs}))
+}
+
+fn validate_contained_link(root: &Path, relative: &Path) -> Result<()> {
+    let mut pending = relative
+        .components()
+        .map(|part| part.as_os_str().to_owned())
+        .collect::<VecDeque<_>>();
+    let mut resolved = root.to_path_buf();
+    let mut links = 0;
+    let mut link_bytes = 0;
+    while let Some(part) = pending.pop_front() {
+        match Path::new(&part).components().next() {
+            Some(Component::Normal(name)) => resolved.push(name),
+            Some(Component::CurDir) => continue,
+            Some(Component::ParentDir) => {
+                anyhow::ensure!(
+                    resolved != root,
+                    "deferred graph input symlink escapes producer output"
+                );
+                resolved.pop();
+                continue;
+            }
+            _ => anyhow::bail!("deferred graph input symlink escapes producer output"),
+        }
+        let metadata = match std::fs::symlink_metadata(&resolved) {
+            Ok(metadata) => metadata,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if !metadata.file_type().is_symlink() {
+            continue;
+        }
+        links += 1;
+        anyhow::ensure!(links <= 40, "deferred graph input symlink exceeds 40 hops");
+        let target = std::fs::read_link(&resolved)?;
+        link_bytes += target.as_os_str().as_encoded_bytes().len();
+        anyhow::ensure!(
+            link_bytes <= MAX_PATH_BYTES,
+            "deferred graph input symlink paths exceed 16 MiB"
+        );
+        resolved.pop();
+        let target = if target.is_absolute() {
+            resolved = root.to_path_buf();
+            contained_absolute_suffix(root, &target)?
+        } else {
+            target.as_path()
+        };
+        for part in target.components().rev() {
+            pending.push_front(part.as_os_str().to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn contained_absolute_suffix<'a>(root: &Path, target: &'a Path) -> Result<&'a Path> {
+    let mut prefix = std::path::PathBuf::new();
+    for part in target.components() {
+        prefix.push(part.as_os_str());
+        if std::fs::canonicalize(&prefix).is_ok_and(|canonical| canonical == root) {
+            return Ok(target.strip_prefix(prefix)?);
+        }
+    }
+    anyhow::bail!("deferred graph input symlink escapes producer output")
 }
 
 fn read_metadata_file(path: &Path, total_bytes: &mut u64) -> Result<String> {

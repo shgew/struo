@@ -327,7 +327,9 @@ defmodule StruoSiteWeb.Docs.Sidebar do
                 mix_release elixir_library elixir_test)),
           target_group(
             "Go",
-            ~w(go_workspace go_dependencies go_module go_source go_library go_binary go_test)
+            ~w(go_workspace go_dependencies go_module go_module_resolution go_module_metadata
+               go_resolved_graph go_package_probe go_package_dependencies go_source go_library
+               go_binary go_test)
           ),
           target_group(
             "JavaScript",
@@ -335,7 +337,8 @@ defmodule StruoSiteWeb.Docs.Sidebar do
           ),
           target_group(
             "Kotlin",
-            ~w(kotlin_jvm_library kotlin_jvm_binary kotlin_jvm_test java_import)
+            ~w(kotlin_jvm_library kotlin_jvm_binary kotlin_jvm_test java_import
+               gradle_workspace gradle_java_compile gradle_dependencies maven_artifact gradle_classpath gradle_metadata_response gradle_lock_update)
           ),
           target_group(
             "Linting",

@@ -130,24 +130,29 @@ directories.
 
 ## Manage dependencies
 
-### Install JavaScript packages
+### Materialize JavaScript packages
 
 Struo supports `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and
 `bun.lock`. It detects the manager from the target attributes, the
 `packageManager` field, or the declared lockfile.
 
-Declare package-manager configuration with `package_manager_files` and include
-it in `resolver_inputs`. For Yarn's `yarnPath`, set `package_manager_executable`
-to the checked-in release path, such as `./.yarn/releases/yarn.cjs`. Struo stages
-the release automatically. If you use a host Yarn executable instead, list the
-checked-in release in `srcs` so Yarn can find it in the private tree.
-Package-manager configuration must not contain credentials, because inputs can
-enter a shared cache.
+Supported packages are fetched individually by content hash and assembled into
+workspace-member layouts. No native package manager installs the workspace.
+Configure supported registry mappings in the root `.npmrc`; configuration must
+not contain credentials, because inputs can enter a shared cache. Native
+installation attributes such as `allow_network`, `package_manager_files` and
+`package_manager_executable` are rejected on the dependency target.
+
+Lifecycle/native installation builds, patched packages, local file/Git sources
+and unsupported hoisting policies are not yet implemented. These fail
+explicitly rather than producing an incomplete install. See the
+[dependency contract](/reference/prelude/react_native_dependencies) before
+migrating an existing application.
 
 ### Monorepos
 
 When the app depends on sibling packages through package-manager workspaces,
-the dependency target describes the whole workspace, not just the app. Take
+declare the owner at the workspace root and select the app's member. Take
 this layout:
 
 ```text
@@ -173,14 +178,15 @@ srcs = [
 ]
 
 [target.attrs]
-package_json = "package.json"  # the manifest that declares `workspaces`
+member = "apps/mobile"
+resolver_inputs = ["package.json", "package-lock.json"]
 ```
 
-- `package_json` is the root manifest, not the app's.
-- `srcs` lists every workspace member's `package.json`, plus any file a member
-  needs at install time, such as its entry point or lifecycle scripts. Struo
-  installs from the declared files only.
-- With pnpm, also add `pnpm-workspace.yaml` to `srcs`.
+- Struo reads workspace manifests from the root manifest and native lockfile.
+- `srcs` lists sibling source files needed by consumers, such as entry points.
+  Consumers overlay these sources on their private dependency layout.
+- With pnpm, commit `pnpm-workspace.yaml` beside the root manifest.
+- Unrelated members' package acquisitions do not block this member's consumer.
 
 The same layout works with Bun, pnpm, and Yarn.
 
@@ -188,13 +194,13 @@ The same layout works with Bun, pnpm, and Yarn.
 
 | Error | Fix |
 | --- | --- |
-| `Workspace dependency "@acme/theme" not found` | Point `package_json` at the root manifest. |
+| `Workspace dependency "@acme/theme" not found` | Declare the dependency owner beside the workspace root manifest and lock. |
 | `resolves outside its owner package` | Move the target from the app's `struo.toml` to the root one. |
-| `lockfile had changes, but lockfile is frozen` | Add the missing workspace member's `package.json` to `srcs`. |
+| Unknown React Native workspace member | Set `member` to a declared workspace member directory. |
 
-npm does not always report these mistakes and can install an incomplete
-`node_modules` instead. Fix the declaration rather than disabling frozen
-installs or regenerating the lockfile.
+For dependency updates, use `javascript_dependencies` in update mode and apply
+its guarded native lock proposal explicitly. Then rebuild the frozen React
+Native provider from that lock.
 
 ### Native modules
 

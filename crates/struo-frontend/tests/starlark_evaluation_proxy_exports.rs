@@ -6,6 +6,7 @@ use starlark::eval::Evaluator;
 use starlark::syntax::{AstModule, Dialect};
 use struo_frontend::analysis::globals_for_prelude;
 
+#[allow(clippy::needless_pass_by_value)]
 fn run(source: &str, modules: BTreeMap<&str, &str>, capture: bool) -> Result<Json, String> {
     let outer = format!(
         "result = evaluate_starlark({}, bindings = {{}}, exports = [\"value\"], modules = {}, recording = True, capture_errors = {})",
@@ -37,7 +38,7 @@ def exported(name):
 #[test]
 fn proxy_exports_notify_each_top_level_binding_not_local_or_nested_values() {
     let source = format!(
-        r#"{PREAMBLE}
+        r"{PREAMBLE}
 def make():
     local = invocation_proxy({{}}, handler, on_export = exported)
     return local
@@ -48,7 +49,7 @@ _private = first
 items = [first]
 plain = invocation_proxy({{}}, handler)
 value = [first.member(), plain.member()]
-"#
+"
     );
     let result = run(&source, BTreeMap::new(), false).unwrap();
     assert_eq!(result["exports"], json!({"value": ["member", "member"]}));

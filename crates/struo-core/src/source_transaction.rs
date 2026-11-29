@@ -52,6 +52,8 @@ mod directories;
 #[cfg(any(target_os = "linux", target_vendor = "apple"))]
 mod filesystem;
 #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+mod guards;
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
 mod journal;
 #[cfg(any(target_os = "linux", target_vendor = "apple"))]
 mod prepare;
@@ -127,12 +129,33 @@ pub struct SourceDirectory {
     pub mode: Option<u32>,
 }
 
+/// Read-only host inputs captured with the resolution snapshot. Roots are
+/// canonical absolute UTF-8 directories; environment expectations hash raw bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SourceGuard {
+    File {
+        root: std::path::PathBuf,
+        read: SourceRead,
+    },
+    Directory {
+        root: std::path::PathBuf,
+        directory: SourceDirectory,
+    },
+    Environment {
+        name: String,
+        expected: SourceState,
+    },
+}
+
 /// One bounded set of source changes. No build or cache operation invokes it.
 /// Direct `Deserialize` requires a caller-enforced 512 KiB encoded-input cap;
 /// use [`Self::from_json_reader`] or [`Self::from_json_slice`] for untrusted JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceTransaction {
     pub updates: Vec<SourceUpdate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guards: Vec<SourceGuard>,
     /// Every semantic input that determined the desired outputs. Defaults empty
     /// for legacy records; an empty set provides no input-staleness protection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -147,6 +170,8 @@ pub struct SourceTransaction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceProposal {
     pub updates: Vec<SourceUpdate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guards: Vec<SourceGuard>,
     /// Sorted and deduplicated semantic input guards.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<SourceRead>,
@@ -238,6 +263,31 @@ impl SourceTransaction {
 
     pub(super) fn validate_size(&self) -> SourceTransactionResult<()> {
         let mut records = self.updates.len().saturating_add(self.reads.len());
+        let mut guard_bytes = 0usize;
+        for guard in &self.guards {
+            records = records.saturating_add(1);
+            let size = match guard {
+                SourceGuard::File { root, read } => root
+                    .as_os_str()
+                    .len()
+                    .saturating_add(read.path.as_str().len()),
+                SourceGuard::Directory { root, directory } => {
+                    records = records
+                        .saturating_add(directory.entries.len())
+                        .saturating_add(directory.exclude.len());
+                    directory.entries.iter().chain(&directory.exclude).fold(
+                        root.as_os_str()
+                            .len()
+                            .saturating_add(directory.path.as_str().len()),
+                        |size, name| size.saturating_add(name.len()).saturating_add(32),
+                    )
+                }
+                SourceGuard::Environment { name, .. } => name.len(),
+            };
+            guard_bytes = guard_bytes
+                .saturating_add(size.saturating_mul(6))
+                .saturating_add(512);
+        }
         for directory in &self.directories {
             records = records
                 .saturating_add(1)
@@ -280,7 +330,7 @@ impl SourceTransaction {
                             .sum::<usize>()
                 })
                 .sum::<usize>();
-        if bytes > MAX_RECORD_BYTES {
+        if bytes.saturating_add(guard_bytes) > MAX_RECORD_BYTES {
             return Err(SourceTransactionError::Invalid(
                 "transaction record is too large".into(),
             ));

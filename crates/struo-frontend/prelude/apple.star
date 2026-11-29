@@ -7413,17 +7413,26 @@ def _swiftpm_normalized_pin(raw):
         "checksum": state.get("checksum") or raw.get("checksum") or "",
     }
 
-def _swiftpm_resolved_pins(document):
+def _swiftpm_resolved_raw_pins(document):
     version = document.get("version")
     if version == 1:
-        raw_pins = (document.get("object") or {}).get("pins") or []
+        return (document.get("object") or {}).get("pins") or []
     elif version == 2 or version == 3:
-        raw_pins = document.get("pins") or []
-    else:
-        fail("unsupported Package.resolved schema version `" + str(version) + "`; expected 1, 2, or 3")
+        return document.get("pins") or []
+    fail("unsupported Package.resolved schema version `" + str(version) + "`; expected 1, 2, or 3")
+
+def _swiftpm_resolved_pins(document, mirrors = {}):
     pins = []
     seen = {}
-    for raw in raw_pins:
+    for raw in _swiftpm_resolved_raw_pins(document):
+        if document["version"] == 1:
+            original = raw.get("repositoryURL") or ""
+            location = mirrors.get(original) or original
+            identity = _basename(location)
+            if identity.endswith(".git"):
+                identity = identity[:-4]
+            identity = identity.lower()
+            raw = dict(raw, identity = identity, location = location, kind = "localSourceControl" if location.startswith("/") else "remoteSourceControl")
         pin = _swiftpm_normalized_pin(raw)
         identity = pin["identity"]
         if identity in seen:
@@ -7469,6 +7478,162 @@ def _swiftpm_graph_nodes(root):
     for dependency in root.get("dependencies") or []:
         _swiftpm_visit_graph_node(dependency, nodes, visiting, 1)
     return nodes
+
+def _swiftpm_parse_version(text):
+    metadata = text.split("+")
+    identifiers = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-."
+    if len(metadata) > 2 or (len(metadata) == 2 and any([character not in identifiers for character in metadata[1].elems()])):
+        return None
+    text = metadata[0]
+    separator = text.find("-")
+    core = text[:separator] if separator >= 0 else text
+    parts = core.split(".")
+    if len(parts) != 3 or not all([part and all([character in "0123456789" for character in part.elems()]) for part in parts]):
+        return None
+    if separator >= 0 and any([character not in identifiers for character in text[separator + 1:].elems()]):
+        return None
+    return {"core": [int(part) for part in parts], "pre": text[separator + 1:].split(".") if separator >= 0 else []}
+
+def _swiftpm_version_less(left, right):
+    if left["core"] != right["core"]:
+        return left["core"] < right["core"]
+    if not left["pre"] or not right["pre"]:
+        return len(left["pre"]) > len(right["pre"])
+    for a, b in zip(left["pre"], right["pre"]):
+        if a == b:
+            continue
+        if a.isdigit() and b.isdigit():
+            return int(a) < int(b)
+        if a.isdigit() or b.isdigit():
+            return a.isdigit()
+        return a < b
+    return len(left["pre"]) < len(right["pre"])
+
+# The requirement a root manifest declares for a remote dependency, from
+# `swift package dump-package`, as `{"range": [lower, upper]}`, `{"exact": v}`,
+# `{"branch": name}`, or `{"revision": sha}`.
+def _swiftpm_manifest_requirement(entry):
+    requirement = entry.get("requirement") or {}
+    normalized = {"location": _swiftpm_manifest_location(entry)}
+    for key in ["range", "exact", "branch", "revision"]:
+        values = requirement.get(key) or []
+        if not values:
+            continue
+        if key == "range":
+            normalized["range"] = [values[0].get("lowerBound") or "", values[0].get("upperBound") or ""]
+        else:
+            normalized[key] = values[0]
+        break
+    return normalized
+
+def _swiftpm_manifest_location(entry):
+    location = entry.get("location") or {}
+    for value in (location.get("remote") or []) + (location.get("local") or []):
+        return value.get("urlString") or "" if type(value) == "dict" else value
+    return ""
+
+# Foundation leaves a whole component unchanged if its escapes or UTF-8 are
+# invalid, rather than partially decoding it.
+def _swiftpm_percent_decoded_component(component):
+    result = ""
+    skip = 0
+    remaining = 0
+    codepoint = 0
+    minimum = 0
+    for index in range(len(component)):
+        if index < skip:
+            continue
+        character = component[index]
+        if character != "%":
+            if remaining:
+                return component
+            result += character
+            continue
+        digits = component[index + 1:index + 3].lower()
+        if len(digits) != 2 or not all([digit in "0123456789abcdef" for digit in digits.elems()]):
+            return component
+        byte = int(digits, 16)
+        skip = index + 3
+        if remaining:
+            if byte < 128 or byte >= 192:
+                return component
+            codepoint = codepoint * 64 + byte - 128
+            remaining -= 1
+            if not remaining:
+                if codepoint < minimum or codepoint > 1114111 or (codepoint >= 55296 and codepoint <= 57343):
+                    return component
+                result += chr(codepoint)
+        elif byte < 128:
+            result += chr(byte)
+        elif byte >= 194 and byte <= 244:
+            remaining = 1 if byte < 224 else (2 if byte < 240 else 3)
+            minimum = 128 if remaining == 1 else (2048 if remaining == 2 else 65536)
+            codepoint = byte - (192 if remaining == 1 else (224 if remaining == 2 else 240))
+        else:
+            return component
+    return component if remaining else result
+
+# Match SwiftPM's source-location comparison, retaining the scheme and
+# expanding user-relative SSH paths before discarding credentials.
+def _swiftpm_canonical_location(location):
+    if location.startswith("file:///"):
+        return "local|" + location[len("file://"):]
+    if location.startswith("/"):
+        return "local|" + location
+    location = location.lower().split("?")[0].split("#")[0]
+    separator = location.find("://")
+    scheme = ""
+    if separator >= 0:
+        scheme = location[:separator]
+        location = location[separator + 3:]
+    elif ":" in location and "/" not in location.split(":")[0] and len(location.split(":")[0]) > 1:
+        scheme = "ssh"
+        location = location.replace(":", "/", 1)
+    if scheme == "file":
+        scheme = ""
+    elif scheme:
+        host_end = location.find("/") if "/" in location else len(location)
+        host = location[:host_end]
+        if "@" in host:
+            user = host[:host.rfind("@")].split(":")[0]
+            location = location.replace("/~/", "/~" + user + "/", 1)
+        host = host[host.rfind("@") + 1:]
+        location = host.split(":")[0] + location[host_end:]
+    absolute = location.startswith("/")
+    location = "/".join([_swiftpm_percent_decoded_component(part) for part in location.split("/") if part])
+    if absolute:
+        location = "/" + location
+    location = location[:-len(".git")] if location.endswith(".git") else location
+    return scheme + "|" + location
+
+# Whether Swift Package Manager accepts a pin for a requirement without
+# resolving again. A pre-release only falls in a range whose bounds name a
+# pre-release, and never just below a release upper bound.
+def _swiftpm_pin_satisfies(pin, requirement):
+    if requirement.get("location") and pin.get("location") and _swiftpm_canonical_location(pin["location"]) != _swiftpm_canonical_location(requirement["location"]):
+        return False
+    if "branch" in requirement:
+        return pin.get("branch") == requirement["branch"]
+    if "revision" in requirement:
+        return (pin.get("revision") == requirement["revision"] or pin.get("requested_revision") == requirement["revision"]) and not pin.get("version")
+    version = _swiftpm_parse_version(pin.get("version") or "")
+    if version == None:
+        return "exact" not in requirement and "range" not in requirement
+    if "exact" in requirement:
+        exact = _swiftpm_parse_version(requirement["exact"])
+        return exact != None and exact == version
+    if "range" in requirement:
+        lower = _swiftpm_parse_version(requirement["range"][0])
+        upper = _swiftpm_parse_version(requirement["range"][1])
+        if lower == None or upper == None:
+            return False
+        if version["pre"]:
+            if not lower["pre"] and not upper["pre"]:
+                return False
+            if not upper["pre"] and upper["core"] == version["core"]:
+                return False
+        return not _swiftpm_version_less(version, lower) and _swiftpm_version_less(version, upper)
+    return True
 
 def _swiftpm_pin_requires_network(pin):
     kind = (pin.get("kind") or "").lower()
@@ -7659,9 +7824,6 @@ def _swiftpm_package_path(ctx, value):
         return package + "/" + value
     return value
 
-def _swiftpm_build_triple_dir(platform, sdk_variant, arch):
-    return _apple_triple(platform, "", sdk_variant, arch, False)
-
 def _swiftpm_absolute_package_path(ctx, value):
     path = _swiftpm_package_path(ctx, value)
     if path.startswith("/"):
@@ -7680,8 +7842,8 @@ def _swiftpm_swift_executable(requested_swift, xcode_developer_dir, swiftc_path)
 
 def _swift_package_dependencies_resolver(ctx):
     attrs = ctx["attrs"]
-    if attrs.get("_lazy_resolution") or False:
-        return {"targets": []}
+    if attrs.get("_lazy_resolution") or not attrs.get("graph_file"):
+        _diagnostic_fail("swift_package_native_solver_removed", "kind", "swift_package_dependencies no longer delegates dependency resolution or builds to SwiftPM", "Use kind = \"swift_package_workspace\" to resolve and compile Package.swift through Struo; remove legacy graph_file, vendor_path and build_flags settings")
     files = ctx["files"]
     resolved_file = _swiftpm_package_file(attrs, attrs.get("resolved_file") or "Package.resolved")
     resolved_content = files.get(resolved_file)
@@ -7693,53 +7855,23 @@ def _swift_package_dependencies_resolver(ctx):
     if manifest_content == None:
         fail(ctx["label"]["id"] + ": Swift package manifest `" + manifest_file + "` is missing; include it in resolver_inputs, or srcs when resolver_inputs is omitted")
 
-    graph_file_value = attrs.get("graph_file") or ""
-    graph_file = _swiftpm_package_file(attrs, graph_file_value) if graph_file_value else ""
-    if graph_file:
-        graph_content = files.get(graph_file)
-        if graph_content == None:
-            fail(ctx["label"]["id"] + ": graph snapshot `" + graph_file + "` is missing; include it in resolver_inputs, or srcs when resolver_inputs is omitted")
-        graph_snapshot = json_decode(graph_content)
-        if graph_snapshot.get("struo_manifest") == None:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` has no manifest binding")
-        if graph_snapshot["struo_manifest"] != manifest_content:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` is stale relative to `" + manifest_file + "`")
-        if graph_snapshot.get("struo_resolved") == None:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` has no resolved-file binding")
-        if graph_snapshot["struo_resolved"] != resolved_content:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` is stale relative to `" + resolved_file + "`")
-        expected_inputs = _resolver_snapshot_inputs(files, [graph_file])
-        if graph_snapshot.get("struo_inputs") != expected_inputs:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` input binding does not match resolver_inputs")
-    else:
-        xcode_developer_dir = attrs.get("xcode_developer_dir") or ""
-        platform = attrs.get("platform") or "macos"
-        sdk_variant = attrs.get("sdk_variant") or "simulator"
-        swiftc = _resolve_swiftc(platform, sdk_variant, xcode_developer_dir)
-        swift = _swiftpm_swift_executable(attrs.get("swift") or "swift", xcode_developer_dir, swiftc["swiftc_path"])
-        package_path = _swiftpm_absolute_package_path(ctx, attrs.get("package_path") or ".")
-        argv = [
-            swift,
-            "package",
-            "--package-path", package_path,
-            "--force-resolved-versions",
-        ]
-        vendor_path = attrs.get("vendor_path") or ""
-        allow_network = attrs.get("allow_network") or False
-        remote_identities = []
-        for pin in pins:
-            if _swiftpm_pin_requires_network(pin):
-                remote_identities.append(pin["identity"])
-        if remote_identities and not vendor_path and not allow_network:
-            fail(ctx["label"]["id"] + ": live graph inspection for remote Swift packages requires explicit network permission; check in graph_file or set allow_network = true")
-        if vendor_path:
-            fail(ctx["label"]["id"] + ": vendor_path requires a checked-in graph_file so graph loading never mutates the vendored Swift Package Manager scratch tree")
-        resolver_scratch = workspace_root() + "/.struo/tmp/swiftpm-resolver/" + _swiftpm_sanitize(ctx["label"]["id"])
-        argv.extend(["--scratch-path", resolver_scratch])
-        argv.extend(["show-dependencies", "--format", "json"])
-        graph_content = host_command(argv, env = _developer_env(xcode_developer_dir))
-    graph = graph_snapshot if graph_file else json_decode(graph_content)
-    return _swiftpm_graph_target_specs(pins, graph)
+    graph_file = _swiftpm_package_file(attrs, attrs["graph_file"])
+    graph_content = files.get(graph_file)
+    if graph_content == None:
+        fail(ctx["label"]["id"] + ": graph snapshot `" + graph_file + "` is missing; include it in resolver_inputs, or srcs when resolver_inputs is omitted")
+    graph_snapshot = json_decode(graph_content)
+    if graph_snapshot.get("struo_manifest") == None:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` has no manifest binding")
+    if graph_snapshot["struo_manifest"] != manifest_content:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` is stale relative to `" + manifest_file + "`")
+    if graph_snapshot.get("struo_resolved") == None:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` has no resolved-file binding")
+    if graph_snapshot["struo_resolved"] != resolved_content:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` is stale relative to `" + resolved_file + "`")
+    expected_inputs = _resolver_snapshot_inputs(files, [graph_file])
+    if graph_snapshot.get("struo_inputs") != expected_inputs:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` input binding does not match resolver_inputs")
+    return _swiftpm_graph_target_specs(pins, graph_snapshot)
 
 def _swift_package_pin_impl(ctx):
     attrs = ctx["attr"]
@@ -7763,121 +7895,7 @@ def _swift_package_pin_impl(ctx):
     }
 
 def _swift_package_dependencies_impl(ctx):
-    if _apple_execution_os() == "linux":
-        fail(ctx["label"]["id"] + ": Swift package delegation is not supported by the Linux Apple toolchain; declare native apple_library dependencies instead")
-    attrs = ctx["attr"]
-    platform = attrs.get("platform") or "macos"
-    minimum_os = attrs.get("minimum_os") or "13.0"
-    sdk_variant = attrs.get("sdk_variant") or "simulator"
-    arch = attrs.get("arch") or host_arch()
-    configuration = attrs.get("configuration") or "release"
-    xcode_developer_dir = attrs.get("xcode_developer_dir") or ""
-    products = attrs.get("products") or []
-    if len(products) == 0:
-        fail(ctx["label"]["id"] + ": products must list at least one static Swift package product")
-
-    swiftc = _resolve_swiftc(platform, sdk_variant, xcode_developer_dir)
-    swift = _swiftpm_swift_executable(attrs.get("swift") or "swift", xcode_developer_dir, swiftc["swiftc_path"])
-    version = host_command([swift, "--version"], env = swiftc["env"]).strip()
-    action_env = dict(swiftc["env"])
-    action_path = _parent_dir(swiftc["swiftc_path"]) + ":" + _parent_dir(swift) + ":" + swiftc["env"]["PATH"]
-    action_env["PATH"] = action_path
-    triple = _apple_triple(platform, minimum_os, sdk_variant, arch, False)
-    build_triple_dir = _swiftpm_build_triple_dir(platform, sdk_variant, arch)
-    package_path = _swiftpm_package_path(ctx, attrs.get("package_path") or ".")
-    all_srcs = glob(ctx["srcs"])
-    scratch = declare_output("swiftpm")
-    bin_dir = scratch + "/" + build_triple_dir + "/" + configuration
-    archives = []
-    for product in products:
-        archives.append(bin_dir + "/lib" + product + ".a")
-    module_dir = bin_dir + "/Modules"
-    vendor_path_attr = attrs.get("vendor_path") or ""
-    allow_network = attrs.get("allow_network") or False
-    remote_identities = attrs.get("_remote_identities") or []
-    locked_pins = attrs.get("_locked_pins") or []
-    if remote_identities and not vendor_path_attr and not allow_network:
-        fail(ctx["label"]["id"] + ": locked remote Swift packages require vendor_path for a network-independent build or allow_network = true for explicit network access")
-    build_inputs = list(all_srcs)
-    clean_paths = [bin_dir]
-    if vendor_path_attr:
-        vendor_path = _swiftpm_package_path(ctx, vendor_path_attr)
-        copy_path(
-            vendor_path,
-            scratch,
-            kind = "tree",
-            inputs = all_srcs,
-            toolchain_identity = "struo.swiftpm.vendor.v1",
-            identifier = "swiftpm_vendor_seed:" + ctx["label"]["id"],
-            source_files = _action_source_files(all_srcs),
-        )
-        build_inputs.append(scratch)
-        # A tree copy replaces its destination, so removed vendor checkouts cannot persist.
-
-    argv = [
-        swift,
-        "build",
-        # Swift Package Manager's manifest compile runs under macOS
-        # Seatbelt by default, but recent GitHub Actions runners refuse
-        # nested sandboxes and reject the outer `sandbox_apply` with
-        # `Operation not permitted`. Struo already runs actions under
-        # its own policy, so opt out of SPM's inner sandbox to keep the
-        # manifest compile working on those runners.
-        "--disable-sandbox",
-        "--package-path", package_path,
-        "--scratch-path", scratch,
-        # The declared archive and module paths follow the native build
-        # system's layout; Swift 6.4 defaults to Swift Build, which uses
-        # `out/Products/<Configuration>` instead.
-        "--build-system", "native",
-        "--configuration", configuration,
-        "--triple", triple,
-        "--sdk", swiftc["sdk_path"],
-        "--force-resolved-versions",
-        "--manifest-cache", "local",
-    ]
-    if vendor_path_attr or not allow_network:
-        argv.append("--disable-dependency-cache")
-    build_flags = attrs.get("build_flags") or []
-    argv.extend(build_flags)
-    run_action(
-        display_name = "Build Swift package dependencies · " + ctx["label"]["name"],
-        resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
-        source_files = _action_source_files(build_inputs),
-        argv = argv,
-        inputs = build_inputs,
-        outputs = archives + [module_dir],
-        clean_paths = clean_paths,
-        env = action_env,
-        toolchain_identity = "struo.swiftpm.build.v2\x00" + version + "\x00" + swiftc["identity"] + "\x00" + triple + "\x00" + action_path + "\x00allow_network\x00" + str(allow_network) + "\x00remote\x00" + "\x00".join(remote_identities) + "\x00pins\x00" + "\x00".join(locked_pins),
-        identifier = "swiftpm_build:" + ctx["label"]["id"],
-    )
-
-    return {
-        "label_id": ctx["label"]["id"],
-        "swift_package_dependencies": True,
-        "resolved_identities": attrs.get("resolved_identities") or [],
-        "swiftmodule_dir": module_dir,
-        "archive": archives[0],
-        "alwayslink": attrs.get("alwayslink") or False,
-        "exported_headers": [],
-        "exported_header_dirs": [],
-        "modulemap": "",
-        "hmap": "",
-        "transitive_swiftmodule_dirs": [module_dir],
-        "transitive_swiftmodule_inputs": [module_dir],
-        "transitive_exported_headers": [],
-        "transitive_exported_header_dirs": [],
-        "transitive_modulemaps": [],
-        "transitive_hmaps": [],
-        "transitive_archives": archives,
-        "transitive_alwayslink_archives": archives if attrs.get("alwayslink") else [],
-        "transitive_sdk_frameworks": attrs.get("sdk_frameworks") or [],
-        "transitive_weak_sdk_frameworks": attrs.get("weak_sdk_frameworks") or [],
-        "transitive_sdk_dylibs": attrs.get("sdk_dylibs") or [],
-        "transitive_linkopts": attrs.get("linkopts") or [],
-        "transitive_defines": [],
-    }
+    _diagnostic_fail("swift_package_native_solver_removed", "kind", "swift_package_dependencies no longer delegates dependency resolution or builds to SwiftPM", "Use kind = \"swift_package_workspace\" to resolve and compile Package.swift through Struo; remove legacy graph_file, vendor_path and build_flags settings")
 
 swift_macro = target_kind(
     docs = "Compiles a macOS Swift compiler-plugin executable that consumers load at compile time.",
@@ -7908,39 +7926,38 @@ swift_macro = target_kind(
 )
 
 swift_package_dependencies = target_kind(
-    docs = "Imports Package.resolved and a locked Swift package graph as synthetic package pins, then builds selected static products through Swift Package Manager for Apple consumers.",
+    docs = "Legacy read-only importer for checked-in locked graph snapshots. Native graph discovery and delegated builds are removed. Use swift_package_workspace to resolve and compile Package.swift through Struo; existing builds fail with an explicit migration diagnostic.",
     attrs = [
         attr("package_path", "string", default = ".", docs = "Package-relative directory containing Package.swift and Package.resolved.", configurable = False),
         attr("resolved_file", "string", default = "Package.resolved", docs = "Resolver source containing the Swift package lock graph, relative to package_path.", configurable = False),
         attr("resolver_inputs", "list<string>", default = "[]", docs = "Package-relative text globs supplied to the resolver. Defaults to srcs when empty or omitted; use this to exclude vendored source and binary files from graph loading.", configurable = False),
-        attr("graph_file", "string", docs = "Optional checked-in [JavaScript Object Notation (JSON)](https://www.json.org/json-en.html) output relative to package_path from `swift package show-dependencies --format json`, with exact struo_manifest, struo_resolved, and struo_inputs bindings. When omitted, analysis runs that locked command.", configurable = False),
-        attr("vendor_path", "string", docs = "Optional package-relative Swift Package Manager scratch tree containing checkouts, repositories, and workspace state. The build copies it before use.", configurable = False),
-        attr("allow_network", "bool", default = "false", docs = "Allow invoking Swift Package Manager for remote packages when vendor_path is absent. Prefer a complete vendor_path; Struo does not independently sandbox Swift Package Manager network access.", configurable = False),
-        attr("products", "list<string>", default = "[]", docs = "Root and transitive static library product names exposed as Apple linker inputs.", configurable = False),
-        attr("platform", "string", default = "macos", docs = "Apple platform used to build the package products.", configurable = False),
-        attr("minimum_os", "string", default = "13.0", docs = "Minimum Apple operating system version used in the build triple.", configurable = False),
-        attr("sdk_variant", "string", default = "simulator", docs = "Simulator or device software development kit selection. Ignored for macOS.", configurable = False),
-        attr("arch", "string", docs = "Single target architecture. Defaults to the execution host architecture.", configurable = False),
-        attr("configuration", "string", default = "release", docs = "Swift Package Manager build configuration, either debug or release.", configurable = False),
-        attr("swift", "string", default = "swift", docs = "Swift Package Manager executable or workspace-relative executable path. The default selects the executable paired with the resolved Swift compiler.", configurable = False),
-        attr("xcode_developer_dir", "string", docs = "Pin a specific Xcode developer directory for Swift and the Apple software development kit.", configurable = False),
-        attr("build_flags", "list<string>", default = "[]", docs = "Additional arguments appended to the locked Swift package build.", configurable = False),
-        attr("alwayslink", "bool", default = "false", docs = "Force-load every selected static product in downstream Apple links."),
-        attr("sdk_frameworks", "list<string>", default = "[]", docs = "Apple software development kit frameworks required by the selected products."),
-        attr("weak_sdk_frameworks", "list<string>", default = "[]", docs = "Weakly linked Apple software development kit frameworks required by the selected products."),
-        attr("sdk_dylibs", "list<string>", default = "[]", docs = "Apple software development kit dynamic libraries required by the selected products."),
-        attr("linkopts", "list<string>", default = "[]", docs = "Additional linker flags propagated with the package products."),
+        attr("graph_file", "string", docs = "Checked-in legacy JSON graph snapshot relative to package_path, with exact struo_manifest, struo_resolved and struo_inputs bindings. Required for read-only inspection; never invokes SwiftPM. Builds remain unsupported.", configurable = False),
+        attr("vendor_path", "string", docs = "Legacy compatibility field. Native vendor-tree builds are no longer supported.", configurable = False),
+        attr("allow_network", "bool", default = "false", docs = "Legacy compatibility field. Does not enable native resolution or delegated builds.", configurable = False),
+        attr("products", "list<string>", default = "[]", docs = "Legacy compatibility field. No Apple linker products are emitted.", configurable = False),
+        attr("platform", "string", default = "macos", docs = "Legacy compatibility field. No package build is executed.", configurable = False),
+        attr("minimum_os", "string", default = "13.0", docs = "Legacy compatibility field. No build triple is selected.", configurable = False),
+        attr("sdk_variant", "string", default = "simulator", docs = "Legacy compatibility field. No SDK is selected.", configurable = False),
+        attr("arch", "string", docs = "Legacy compatibility field. No architecture is selected.", configurable = False),
+        attr("configuration", "string", default = "release", docs = "Legacy compatibility field. No package build is executed.", configurable = False),
+        attr("swift", "string", default = "swift", docs = "Legacy compatibility field. No Swift executable is invoked.", configurable = False),
+        attr("xcode_developer_dir", "string", docs = "Legacy compatibility field. No Xcode toolchain is selected.", configurable = False),
+        attr("build_flags", "list<string>", default = "[]", docs = "Legacy compatibility field. No native build command is executed.", configurable = False),
+        attr("alwayslink", "bool", default = "false", docs = "Legacy compatibility field. No linker provider is emitted."),
+        attr("sdk_frameworks", "list<string>", default = "[]", docs = "Legacy compatibility field. No linker provider is emitted."),
+        attr("weak_sdk_frameworks", "list<string>", default = "[]", docs = "Legacy compatibility field. No linker provider is emitted."),
+        attr("sdk_dylibs", "list<string>", default = "[]", docs = "Legacy compatibility field. No linker provider is emitted."),
+        attr("linkopts", "list<string>", default = "[]", docs = "Legacy compatibility field. No linker provider is emitted."),
         attr("resolved_identities", "list<string>", default = "[]", docs = "Synthetic package identities populated by the resolver.", configurable = False),
-        attr("_remote_identities", "list<string>", default = "[]", docs = "Remote package identities populated by the resolver for execution policy.", configurable = False),
-        attr("_locked_pins", "list<string>", default = "[]", docs = "Resolver-owned immutable package state included in native build action identities.", configurable = False),
-        attr("_lazy_resolution", "bool", default = "false", docs = "Resolver-owned marker that defers remote package inspection until the build action.", configurable = False),
+        attr("_remote_identities", "list<string>", default = "[]", docs = "Remote package identities imported for read-only inspection.", configurable = False),
+        attr("_locked_pins", "list<string>", default = "[]", docs = "Immutable package state imported for read-only inspection.", configurable = False),
+        attr("_lazy_resolution", "bool", default = "false", docs = "Legacy lazy-native-resolution marker. True fails with an explicit migration diagnostic.", configurable = False),
     ],
     deps = [
         dep("deps", ["swift_package_pin"], "Locked direct package dependencies emitted by the resolver."),
     ],
     providers = ["swift_package_dependencies", "apple_linkable", "apple_module"],
     capabilities = [capability("build", ["default", "binary", "swiftmodule"])],
-    tools = [tool("swift", ["swift", "swiftc"])],
     resolver = _swift_package_dependencies_resolver,
     impl = _swift_package_dependencies_impl,
     source_references = [
@@ -7954,20 +7971,13 @@ swift_package_dependencies = target_kind(
             "swift-package-manager",
             "ShowDependencies",
             "https://github.com/swiftlang/swift-package-manager/blob/main/Sources/Commands/PackageCommands/ShowDependencies.swift",
-            "Defines the dependency graph command and JavaScript Object Notation output imported by the resolver.",
-        ),
-    ],
-    examples = [
-        example(
-            "swift-package-dependencies-minimal",
-            name = "Swift package dependencies",
-            use_when = "Use this when an Apple target consumes locked Swift package products.",
+            "Defines the legacy snapshot format accepted for read-only inspection. Struo does not invoke the command.",
         ),
     ],
 )
 
 swift_package_pin = target_kind(
-    docs = "Synthetic locked Swift package identity emitted from Package.resolved. Users depend on swift_package_dependencies instead of declaring pins directly.",
+    docs = "Synthetic identity used for read-only inspection of legacy locked Swift package snapshots. New builds use swift_package_workspace instead of declaring pins directly.",
     attrs = [
         attr("identity", "string", required = True, docs = "Canonical lowercase Swift package identity.", configurable = False),
         attr("package_name", "string", docs = "Package display name from the resolved graph.", configurable = False),

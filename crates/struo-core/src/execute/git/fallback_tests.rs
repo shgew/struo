@@ -10,6 +10,7 @@ fn clone_repository(source: &Path, destination: &Path, bare: bool, shared: bool)
     git(source, &arguments);
 }
 
+#[allow(clippy::fn_params_excessive_bools)]
 async fn fallback_is_preserved(cached: bool, shared: bool, bare: bool, alias: bool) {
     let seed = tempfile::tempdir().unwrap();
     let revision = repository(seed.path());

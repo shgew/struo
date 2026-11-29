@@ -171,14 +171,25 @@ resolver_inputs = ["go.mod", "go.sum", "go.work", "go.work.sum", "vendor/modules
   Cached download-policy queries read a private copy of validated settings, including
   explicit empty policy keys, so concurrent edits cannot inject proxy credentials
   into persisted query output. Newline-bearing policy values use uncached discovery.
-  Native Go still supplies policy defaults. Driver identity does not cover every SDK
-  file's contents, and implicit SDK aliases are not reproduced.
+  Native Go still supplies policy defaults. Action identity includes the selected
+  driver bytes and installed SDK contents, including standard-library sources and
+  compiler tools. Top-level SDK links resolve to their observed backing trees;
+  nested directory links escaping those trees fail closed. Implicit SDK aliases
+  and arbitrary wrapper dependencies are not reproduced.
 - Native module and workspace requirement/checksum proposals are available through
   [`go_module_resolution`](/reference/modules#go-requirement-previews).
   Missing checksums use native exact-version authentication. Publication is a
   separate explicit `struo edit sources` operation with original-input guards.
   This conservative reconciliation is not `go mod tidy`, `go get`, or
-  `go work sync`, and does not prune unused requirements or discover newer versions.
+  `go work sync`. It does not infer requirements or directness from imports,
+  or prune unused requirements/checksums. Standalone previews can request exact
+  upgrades of declared requirements through `upgrade_versions`; version queries,
+  new-module discovery, downgrades and workspace requests remain unsupported.
+  Workspace proposals add authenticated checksums for each updated member's
+  selected dependency closure to its own `go.sum`, preserving historical records.
+  Newly acquired sums are also recorded in `go.work.sum`. Requirement closures
+  come from declarations, not package and test imports, so this does not provide
+  full native workspace synchronization.
 - Builds pass `-trimpath`, so compiled outputs do not contain the checkout
   path and action keys match across clones. Tests that expect absolute source
   paths from `runtime.Caller`, or `src/` in standard library frames, behave as

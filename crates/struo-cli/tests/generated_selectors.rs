@@ -76,6 +76,7 @@ impl Workspace {
     }
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn succeeds(output: Output) {
     assert!(
         output.status.success(),

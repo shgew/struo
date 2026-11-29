@@ -35,6 +35,7 @@ fn invoke(root: &Path, arguments: &[&str], stdin: Option<&[u8]>) -> Output {
     child.wait_with_output().unwrap()
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn success(output: Output) -> Value {
     assert!(
         output.status.success(),
@@ -44,6 +45,7 @@ fn success(output: Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn rejected(output: Output, message: &str) {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -58,6 +60,7 @@ fn fixture() -> tempfile::TempDir {
     std::fs::write(workspace.join("delete"), b"gone").unwrap();
     std::fs::write(workspace.join("outputs/new"), b"new").unwrap();
     let transaction = SourceTransaction {
+        guards: vec![],
         directories: vec![],
         reads: vec![],
         updates: vec![
@@ -174,6 +177,7 @@ fn rejects_invalid_proposal_and_cli_paths_without_writes() {
     for field in ["destination", "output"] {
         for path in ["../outside", "/outside"] {
             let mut proposal = serde_json::to_value(SourceTransaction {
+                guards: vec![],
                 directories: vec![],
                 reads: vec![],
                 updates: vec![update("create", None, true)],

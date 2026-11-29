@@ -832,6 +832,59 @@ fn workspace_inputs_select_nested_catalog_leaves() {
 }
 
 #[test]
+fn provider_inputs_remain_additive_with_workspace_catalogs_and_direct_owners() {
+    let workspace = TempDir::new().unwrap();
+    std::fs::create_dir(workspace.path().join("modules")).unwrap();
+    std::fs::write(
+        workspace.path().join("struo.toml"),
+        "[modules]\npaths = [\"modules/*.star\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        workspace.path().join("modules/inputs.star"),
+        r#"
+def _metadata(ctx):
+    return {"affected_inputs": ["shared/config"]}
+reported = target_kind(providers = ["struo_test_info"], capabilities = [capability("metadata", [])], impl = _metadata)
+"#,
+    )
+    .unwrap();
+    let mut provider = target("provider", "reported", &[], &[], false);
+    provider.providers.push("struo_test_info".to_string());
+    let mut seed = catalog("seed", "workspace", &["nested"]);
+    for (name, pattern) in [
+        ("_workspace_test_inputs", "shared/**"),
+        ("_affected_srcs", "**/*"),
+    ] {
+        seed.attrs.insert(
+            name.to_string(),
+            AttrValue::List(vec![AttrValue::String(pattern.to_string())]),
+        );
+    }
+    let graph = vec![
+        seed,
+        catalog("nested", "catalog", &["catalog_test"]),
+        target("catalog_test", "check", &["src/**"], &[], true),
+        provider,
+        target("provider_test", "check", &[], &["provider"], true),
+        target("owner", "library", &["shared/**"], &[], false),
+        target("owner_test", "check", &[], &["owner"], true),
+        target("unrelated_test", "check", &["other/**"], &[], true),
+    ];
+    let report =
+        selection_report(workspace.path(), &graph, &["shared/config".to_string()]).unwrap();
+    assert_eq!(
+        report
+            .tests
+            .iter()
+            .map(|test| test.id.as_str())
+            .collect::<Vec<_>>(),
+        ["catalog_test", "provider_test", "owner_test"]
+    );
+    assert!(report.unmatched_paths.is_empty());
+}
+
+#[test]
 fn catch_all_excludes_nested_catalog_leaves_from_fallback() {
     let workspace = TempDir::new().unwrap();
     let mut seed = catalog("seed", "workspace", &["nested"]);

@@ -1,0 +1,225 @@
+# Selection over complete metadata with optional package-wide feature activation.
+# Manifest normalization, platform contexts and metadata discovery are separate.
+def _cargo_solver_identity(package):
+    return (package["name"], package["version"], package["source"])
+
+def _cargo_solver_request(request, activate_features = False):
+    for field in ["features", "optional", "target", "kind", "default_features", "default-features"]:
+        if field in request and (not activate_features or field in ["target", "kind", "default-features"]):
+            fail("Cargo version selection requires already activated dependencies; normalize `" + field + "` before selection")
+    return dict(request, comparators = _cargo_version_requirement(request.get("req", "*")))
+
+def _cargo_solver_spend(budget, amount):
+    budget[0] -= amount
+    return budget[0] >= 0
+
+def _cargo_solver_version_matches(request, package, budget):
+    if not _cargo_solver_spend(budget, max(1, len(request["comparators"])) * (len(package["version"]) + len(request.get("req", "*")))):
+        return False
+    return _cargo_version_matches(request["comparators"], package["parsed"])
+
+def _cargo_solver_candidates(request, parent, packages, state, locks, budget):
+    retained = _cargo_retained_dependency(request, parent, locks, budget)
+    if budget[0] < 0:
+        return None
+    candidates = []
+    for package in packages.get((request["name"], request["source"]), []):
+        if not _cargo_solver_spend(budget, 1):
+            return None
+        identity = package["identity"]
+        if retained != None and identity != retained:
+            continue
+        if (package.get("yanked", False) and not package["locked"]) or not _cargo_solver_version_matches(request, package, budget):
+            continue
+        compatible = state["compatible"].get(package["activation"])
+        if compatible != None and compatible != identity:
+            continue
+        linked = state["links"].get(package.get("links"))
+        if package.get("links") and linked != None and linked != identity:
+            continue
+        candidates.append(package)
+    return None if budget[0] < 0 else sorted(candidates, key = lambda p: p["order"], reverse = True)
+
+def _cargo_solver_activate(state, request, package, budget, activate_features):
+    if not _cargo_solver_spend(budget, 1 + (len(package["dependencies"]) if package["identity"] not in state["selected"] else 0)):
+        return "limit"
+    state["edges"].append((request[0], request[1], package["identity"], request[2].get("cargo_kind")))
+    first = package["identity"] not in state["selected"]
+    if first:
+        state["selected"][package["identity"]] = package
+        state["compatible"][package["activation"]] = package["identity"]
+        if package.get("links"):
+            state["links"][package["links"]] = package["identity"]
+    if activate_features:
+        previous = state["features"].get(package["identity"], {"requested": [], "defaults": False})
+        incoming = request[2].get("features") or []
+        if not _cargo_solver_spend(budget, len(previous["requested"]) + len(incoming)):
+            return "limit"
+        for values in [previous["requested"], incoming]:
+            for value in values:
+                if not _cargo_solver_spend(budget, len(value)):
+                    return "limit"
+        requested = sorted(_unique(previous["requested"] + incoming))
+        defaults = previous["defaults"] or request[2].get("default_features", True)
+        if not first and requested == previous["requested"] and defaults == previous["defaults"]:
+            return "activated"
+        closure = _cargo_feature_closure(package, requested, default_features = defaults, budget = budget)
+        if closure["status"] != "resolved":
+            return closure["status"]
+        state["features"][package["identity"]] = {"requested": requested, "defaults": defaults, "enabled": closure["features"]}
+        state["pending"].extend([(package["identity"], dep["slot"], dep) for dep in closure["dependencies"]])
+    elif first:
+        state["pending"].extend([(package["identity"], i, dep) for i, dep in enumerate(package["dependencies"])])
+    return "activated"
+
+def _cargo_solver_state(initial):
+    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}}
+
+def _cargo_solver_result(state, budget):
+    if not _cargo_solver_spend(budget, len(state["selected"]) + len(state["edges"])):
+        return None
+    dependencies = {identity: {} for identity in state["selected"]}
+    cycle_dependencies = {identity: {} for identity in state["selected"]}
+    slots = {identity: {} for identity in state["selected"]}
+    roots = []
+    for parent, slot, child, kind in state["edges"]:
+        if parent == None:
+            roots.append((slot, child))
+        else:
+            dependencies[parent][child] = True
+            slots[parent][slot] = child
+            if kind != "dev":
+                cycle_dependencies[parent][child] = True
+    counts = {identity: len(deps) for identity, deps in cycle_dependencies.items()}
+    users = {identity: [] for identity in dependencies}
+    for parent, deps in cycle_dependencies.items():
+        for child in deps:
+            users[child].append(parent)
+    ready = [identity for identity, count in counts.items() if not count]
+    for _ in range(len(counts)):
+        if not ready:
+            return None
+        for parent in users[ready.pop()]:
+            counts[parent] -= 1
+            if not counts[parent]:
+                ready.append(parent)
+    packages = []
+    for identity in sorted(state["selected"]):
+        package = {"name": identity[0], "version": identity[1], "source": identity[2], "dependencies": [list(d) for d in sorted(dependencies[identity])]}
+        package["dependency_edges"] = [{"slot": slot, "package": list(child)} for slot, child in sorted(slots[identity].items())]
+        if identity in state["features"]:
+            package["features"] = state["features"][identity]["enabled"]
+        packages.append(package)
+    return {
+        "status": "resolved",
+        "roots": [list(identity) for _, identity in sorted(roots)],
+        "packages": packages,
+    }
+
+def _cargo_solver_failure(status, request, message):
+    return {"status": status, "diagnostic": {"code": "cargo.resolve." + status, "target": request.get("name", ""), "attribute": "dependencies", "message": message, "repairs": []}}
+
+def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max_work = 100000, activate_features = False, local_packages = None, dev_deps = True, budget = None, rust_versions = []):
+    budget = [max_work] if budget == None else budget
+    if not _cargo_solver_spend(budget, len(packages) + len(roots) + len(locked) + len(rust_versions)):
+        return _cargo_solver_failure("limit", {}, "Cargo version selection exhausted max_work=" + str(max_work))
+    compilers = []
+    for text in rust_versions:
+        if not _cargo_solver_spend(budget, len(text)):
+            return _cargo_solver_failure("limit", {}, "Cargo Rust-version preferences exhausted their work budget")
+        version = _cargo_rust_version(text, compiler = True)
+        compilers.append(dict(version, numbers = [n if n != None else 0 for n in version["numbers"]], pre = [], build = []))
+    for package in locked:
+        if package.get("lock_replacements_flattened", False):
+            fail("Cargo lock retention requires original replacement nodes; read the lock with retain_replacements = True")
+    if local_packages != None:
+        locked = _cargo_lock_bind_paths(locked, local_packages, budget)
+        if locked == None:
+            return _cargo_solver_failure("limit", {}, "Cargo lock path binding exhausted max_work=" + str(max_work))
+    pins = {}
+    for package in locked:
+        identity = _cargo_solver_identity(package)
+        if not _cargo_solver_spend(budget, len(identity[0]) + len(identity[1]) + len(identity[2])):
+            return _cargo_solver_failure("limit", {}, "Cargo version selection exhausted max_work=" + str(max_work))
+        pins[identity] = True
+    indexed = {}
+    identities = {}
+    for package in packages:
+        identity = _cargo_solver_identity(package)
+        if not _cargo_solver_spend(budget, len(identity[0]) + len(identity[1]) + len(identity[2]) + len(package.get("links") or "") + len(package.get("dependencies", []))):
+            return _cargo_solver_failure("limit", {}, "Cargo version selection exhausted max_work=" + str(max_work))
+        if identity in identities:
+            fail("duplicate Cargo solver package `" + str(identity) + "`")
+        identities[identity] = True
+        dependencies = []
+        for slot, request in enumerate(package.get("dependencies", [])):
+            if not _cargo_solver_spend(budget, len(request.get("req", "*")) + len(request["name"]) + len(request["source"])):
+                return _cargo_solver_failure("limit", request, "Cargo version selection exhausted max_work=" + str(max_work))
+            dependencies.append(dict(_cargo_solver_request(request, activate_features), slot = slot))
+        candidate = dict(package, identity = identity, parsed = _cargo_version_parse(package["version"]), locked = identity in pins, dependencies = dependencies)
+        candidate["activation"] = (package["name"], package["source"], _cargo_version_compatibility(candidate["parsed"]))
+        compatible = len(compilers)
+        rust_version = package.get("rust_version")
+        if rust_version != None:
+            if not _cargo_solver_spend(budget, len(rust_version) + len(compilers)):
+                return _cargo_solver_failure("limit", {}, "Cargo Rust-version preferences exhausted their work budget")
+            required = _cargo_rust_version(rust_version)
+            compatible = len([compiler for compiler in compilers if _cargo_version_comparator_matches("^", required, compiler)])
+        candidate["order"] = (candidate["locked"], compatible, _cargo_version_key(candidate["parsed"]), package["version"])
+        indexed.setdefault((package["name"], package["source"]), []).append(candidate)
+    initial = []
+    for i, request in enumerate(roots):
+        if not _cargo_solver_spend(budget, len(request.get("req", "*")) + len(request["name"]) + len(request["source"])):
+            return _cargo_solver_failure("limit", request, "Cargo version selection exhausted max_work=" + str(max_work))
+        initial.append((None, i, _cargo_solver_request(request, activate_features)))
+    locks = _cargo_retained_locks([request[2] for request in initial], locked, budget, local_packages = local_packages, dev_deps = dev_deps)
+    if locks == None:
+        return _cargo_solver_failure("limit", {}, "Cargo lock retention exhausted max_work=" + str(max_work))
+    state = _cargo_solver_state(initial)
+    frames = []
+    bindings = {}
+    last_request = {}
+    for _ in range(max_steps):
+        if state == None:
+            if not frames:
+                return _cargo_solver_failure("conflict", last_request, "no compatible Cargo package graph in supplied metadata for `" + last_request.get("name", "") + "`")
+            frame = frames.pop()
+            bindings.pop(frame["key"])
+            if not frame["remaining"]:
+                continue
+            bindings[frame["key"]] = frame["remaining"].pop()
+            frames.append(frame)
+            if not _cargo_solver_spend(budget, len(initial)):
+                return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+            # Replay decisions rather than retaining a graph snapshot per branch.
+            state = _cargo_solver_state(initial)
+            continue
+        if not state["pending"]:
+            result = _cargo_solver_result(state, budget)
+            if budget[0] < 0:
+                return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+            if result != None:
+                return result
+            state = None
+            continue
+        request = state["pending"].pop()
+        last_request = request[2]
+        candidates = _cargo_solver_candidates(last_request, request[0], indexed, state, locks, budget)
+        if candidates == None:
+            return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+        key = (request[0], request[1])
+        if key in bindings:
+            candidates = [p for p in candidates if p["identity"] == bindings[key]]
+        if not candidates:
+            state = None
+            continue
+        package = candidates.pop(0)
+        if candidates and key not in bindings:
+            frames.append({"key": key, "remaining": [p["identity"] for p in reversed(candidates)]})
+            bindings[key] = package["identity"]
+        activation = _cargo_solver_activate(state, request, package, budget, activate_features)
+        if activation == "limit":
+            return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+        if activation == "conflict":
+            state = None
+    return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_steps=" + str(max_steps) + "; increase the explicit search budget")

@@ -77,6 +77,35 @@ fn git_reference_response_declares_transport_without_host_work() {
 }
 
 #[test]
+fn git_revision_response_retains_expression_and_rejects_invalid_protocol_options() {
+    let (store, result) = declaration("url = 'git+https://example.invalid/repository', git_revision = 'origin/main~1', destination = 'out/revision', trust_identity = 'public', refresh_identity = 'first', max_bytes = 65");
+    result.unwrap();
+    let operation = serde_json::to_value(store.actions[0].operation.as_ref().unwrap()).unwrap();
+    assert_eq!(operation["git_revision"], "origin/main~1");
+    assert!(store.observations.entries().is_empty());
+    let (store, result) = declaration("url = 'git+https://example.invalid/repository', git_revision = 'AbCd~1', git_object_prefix = True, destination = 'out/revision', trust_identity = 'public', refresh_identity = 'first', max_bytes = 65");
+    result.unwrap();
+    let operation = serde_json::to_value(store.actions[0].operation.as_ref().unwrap()).unwrap();
+    assert_eq!(operation["git_object_prefix"], true);
+    for revision in ["", "abc", "HEAD", "zabc", &"a".repeat(65)] {
+        let (_, result) = declaration(&format!("url = 'git+https://example.invalid/repository', git_revision = {revision:?}, git_object_prefix = True, destination = 'out/revision', trust_identity = 'public', refresh_identity = 'first', max_bytes = 65"));
+        assert!(result.is_err(), "accepted prefix {revision:?}");
+    }
+    let (_, result) = declaration("url = 'git+https://example.invalid/repository', git_object_prefix = True, destination = 'out/revision', trust_identity = 'public', refresh_identity = 'first', max_bytes = 65");
+    assert!(result.is_err());
+    for (url, expression) in [
+        ("https://example.invalid/repository", "main"),
+        ("git+https://example.invalid/repository", "--help"),
+        ("git+https://example.invalid/repository", "HEAD:source"),
+        ("git+https://example.invalid/repository", ""),
+    ] {
+        let (store, result) = declaration(&format!("url = {url:?}, git_revision = {expression:?}, destination = 'out/revision', trust_identity = 'public', refresh_identity = 'first', max_bytes = 65"));
+        assert!(result.is_err());
+        assert!(store.actions.is_empty());
+    }
+}
+
+#[test]
 fn metadata_response_rejects_unsafe_or_unbounded_declarations() {
     for changed in [
         "url = 'https://user:secret@example.test/data'",

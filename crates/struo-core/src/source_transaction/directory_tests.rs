@@ -43,6 +43,7 @@ fn fixture() -> (TempDir, TempDir, SourceTransaction) {
     std::fs::write(workspace.path().join("lock"), b"old").unwrap();
     std::fs::write(outputs.path().join("new"), b"new").unwrap();
     let transaction = SourceTransaction {
+        guards: vec![],
         updates: vec![update("lock", Some(b"old"), Some(("new", b"new")))],
         reads: vec![SourceRead {
             path: path("lock"),

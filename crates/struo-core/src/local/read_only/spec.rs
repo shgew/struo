@@ -91,7 +91,7 @@ mod tests {
         let spec = Spec {
             scratch: directory.path().into(),
             program: "true".into(),
-            args: vec!["x".repeat(MAX_BYTES as usize)],
+            args: vec!["x".repeat(usize::try_from(MAX_BYTES).unwrap())],
             env: BTreeMap::new(),
         };
         assert!(write(&path, &spec).is_err());

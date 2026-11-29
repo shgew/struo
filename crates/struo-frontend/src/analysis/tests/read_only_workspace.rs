@@ -13,7 +13,7 @@ fn bind_permission_requires_confined_discovery() {
 }
 
 #[test]
-fn original_path_read_only_actions_require_uncached_pipe_only_execution() {
+fn original_path_read_only_actions_require_uncached_owned_outputs() {
     let tmp = TempDir::new().unwrap();
     for policy in ["deny", "bind-only"] {
         let store = store_for(tmp.path(), "package");
@@ -50,5 +50,33 @@ fn original_path_read_only_actions_require_uncached_pipe_only_execution() {
         );
         let error = run(&source).unwrap_err().to_string();
         assert!(error.contains("read-only-workspace"), "{sandbox}: {error}");
+    }
+}
+
+#[test]
+fn private_paths_and_pipe_overlaps_are_validated_before_execution() {
+    let temporary = TempDir::new().unwrap();
+    let (store, result) = with_active_store(store_for(temporary.path(), ""), || {
+        run(
+            r#"run_action(argv = ["tool", private_path("work")], env = {"ROOT": private_path("")}, cwd = private_path("work"), cacheable = False, network = "deny", sandbox = "read-only-workspace", outputs = [".struo/out/tree"])"#,
+        )
+    });
+    result.unwrap();
+    assert_eq!(store.actions.len(), 1);
+    assert_eq!(
+        store.actions[0].cwd.as_deref(),
+        Some("{{struo.private_root}}/work")
+    );
+    for source in [
+        "run_action(argv = ['tool'], env = {'ROOT': private_path('work')})",
+        "run_action(argv = ['tool'], cwd = private_path('work'))",
+        "host_command(['/bin/true', private_path('work')])",
+        "private_path('../escape')",
+        "private_path('/absolute')",
+        "run_action(argv = ['tool'], cacheable = False, network = 'deny', sandbox = 'read-only-workspace', outputs = ['.struo/out/tree', '.struo/out/tree/log'], stdout = '.struo/out/tree/log')",
+        "run_action(argv = ['tool'], cacheable = False, network = 'deny', sandbox = 'read-only-workspace', outputs = ['.struo/out/tree', '.struo/out/tree/log'], stdout = '.struo/out/tree')",
+    ] {
+        let (_, result) = with_active_store(store_for(temporary.path(), ""), || run(source));
+        assert!(result.is_err(), "accepted {source}");
     }
 }

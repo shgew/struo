@@ -1,8 +1,14 @@
 #![cfg(unix)]
 
+#[path = "support/javascript_managers.rs"]
+#[allow(dead_code)]
+mod javascript_managers;
+
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -24,6 +30,209 @@ fn copy_tree(source: &Path, destination: &Path) {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The native-install guard and graph consumers share one fixture and cache history."
+)]
+fn react_native_dependencies_use_graph_packages_without_a_native_install() {
+    for (manager, member) in [("npm", ""), ("pnpm", ""), ("npm", "apps/mobile")] {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let managers = javascript_managers::NativeManagerGuard::new();
+        let mut pins = BTreeMap::new();
+        for (name, version) in [("react-native", "0.86.0"), ("hermes-compiler", "0.14.0")] {
+            let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            let mut tar = tar::Builder::new(gzip);
+            let contents = serde_json::json!({"name":name,"version":version}).to_string();
+            let mut header = tar::Header::new_gnu();
+            header.set_size(contents.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, "package/package.json", contents.as_bytes())
+                .unwrap();
+            if name == "react-native" {
+                for (path, contents) in [
+                    ("package/scripts/generate-codegen-artifacts.js", "const fs=require('fs'),path=require('path'); const args=process.argv.slice(2); const output=args[args.indexOf('--outputPath')+1]; if (!fs.existsSync('package.json')) throw Error('Missing member manifest'); fs.mkdirSync(output,{recursive:true}); fs.writeFileSync(path.join(output,'result'),require('react-native/package.json').version);"),
+                    ("package/cli.js", "if(process.argv[2]!=='config') throw Error('Unexpected command'); console.log(JSON.stringify({dependencies:{}}));"),
+                ] {
+                    let mut header = tar::Header::new_gnu();
+                    header.set_size(contents.len() as u64);
+                    header.set_mode(0o644);
+                    header.set_cksum();
+                    tar.append_data(&mut header, path, contents.as_bytes()).unwrap();
+                }
+            }
+            let bytes = tar.into_inner().unwrap().finish().unwrap();
+            let integrity = format!(
+                "sha512-{}",
+                base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(&bytes))
+            );
+            let archive = root.path().join(format!("{name}.tgz"));
+            std::fs::write(&archive, bytes).unwrap();
+            pins.insert(
+                name,
+                (version, format!("file://{}", archive.display()), integrity),
+            );
+        }
+        std::fs::write(root.path().join("package.json"), r#"{"name":"app","dependencies":{"react-native":"0.86.0","hermes-compiler":"0.14.0"},"scripts":{"build":"node build.cjs"}}"#).unwrap();
+        let lockfile = if manager == "npm" {
+            let mut packages = serde_json::json!({"":{"dependencies":{"react-native":"0.86.0","hermes-compiler":"0.14.0"}}});
+            for (name, (version, url, integrity)) in &pins {
+                packages[format!("node_modules/{name}")] =
+                    serde_json::json!({"version":version,"resolved":url,"integrity":integrity});
+            }
+            std::fs::write(
+                root.path().join("package-lock.json"),
+                serde_json::json!({"lockfileVersion":3,"packages":packages}).to_string(),
+            )
+            .unwrap();
+            "package-lock.json"
+        } else {
+            let mut lock = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react-native: {specifier: 0.86.0, version: 0.86.0}\n      hermes-compiler: {specifier: 0.14.0, version: 0.14.0}\npackages:\n".to_owned();
+            for (name, (version, url, integrity)) in &pins {
+                writeln!(lock, "  {name}@{version}:\n    resolution: {{tarball: '{url}', integrity: '{integrity}'}}").unwrap();
+            }
+            lock.push_str("snapshots:\n  react-native@0.86.0: {}\n  hermes-compiler@0.14.0: {}\n");
+            std::fs::write(root.path().join("pnpm-lock.yaml"), lock).unwrap();
+            "pnpm-lock.yaml"
+        };
+        let project = root.path().join(member);
+        std::fs::create_dir_all(&project).unwrap();
+        let mut assertion = "require('react-native/package.json').version + ':' + require('hermes-compiler/package.json').version".to_owned();
+        let mut expected = "0.86.0:0.14.0".to_owned();
+        if !member.is_empty() {
+            std::fs::create_dir_all(root.path().join("packages/local")).unwrap();
+            let mut app: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(root.path().join("package.json")).unwrap())
+                    .unwrap();
+            app["dependencies"]["local"] = serde_json::json!("1.0.0");
+            let workspace =
+                serde_json::json!({"name":"workspace","workspaces":["apps/*","packages/*"]});
+            let local = serde_json::json!({"name":"local","version":"1.0.0","main":"index.js"});
+            std::fs::write(project.join("package.json"), app.to_string()).unwrap();
+            std::fs::write(root.path().join("package.json"), workspace.to_string()).unwrap();
+            std::fs::write(
+                root.path().join("packages/local/package.json"),
+                local.to_string(),
+            )
+            .unwrap();
+            std::fs::write(
+                root.path().join("packages/local/index.js"),
+                "module.exports = 'workspace-source'",
+            )
+            .unwrap();
+            let lock_path = root.path().join(lockfile);
+            let mut lock: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+            lock["packages"][""] = workspace;
+            lock["packages"][member] = app;
+            lock["packages"]["packages/local"] = local;
+            lock["packages"]["node_modules/local"] =
+                serde_json::json!({"resolved":"packages/local","link":true});
+            lock["packages"]["node_modules/app"] =
+                serde_json::json!({"resolved":member,"link":true});
+            std::fs::write(lock_path, lock.to_string()).unwrap();
+            assertion.push_str(" + ':' + require('local')");
+            expected.push_str(":workspace-source");
+        }
+        std::fs::write(
+            project.join("build.cjs"),
+            format!("require('fs').writeFileSync('product', {assertion})"),
+        )
+        .unwrap();
+        let prefix = if member.is_empty() {
+            String::new()
+        } else {
+            format!("{member}/")
+        };
+        std::fs::write(root.path().join("struo.toml"), format!("[[target]]\nname = 'Dependencies'\nkind = 'react_native_dependencies'\nsrcs = ['**/package.json', 'packages/local/index.js']\n[target.attrs]\nmember = '{member}'\nlockfile = '{lockfile}'\nresolver_inputs = ['package.json', '{lockfile}']\n\n[[target]]\nname = 'OtherDependencies'\nkind = 'react_native_dependencies'\n[target.attrs]\nmember = '{member}'\nlockfile = '{lockfile}'\nresolver_inputs = ['package.json', '{lockfile}']\n\n[[target]]\nname = 'compile'\nkind = 'javascript_build'\ndeps = ['Dependencies']\nsrcs = ['{prefix}build.cjs']\n[target.attrs]\npackage_dir = '{}'\nscript = 'build'\noutputs = ['{prefix}product']\n", if member.is_empty() { "." } else { member })).unwrap();
+        let manifest = root.path().join("struo.toml");
+        let mut contents = std::fs::read_to_string(&manifest).unwrap();
+        contents.push_str("\n[[target]]\nname = 'Codegen'\nkind = 'react_native_codegen'\ndeps = ['Dependencies']\n[target.attrs]\nplatform = 'android'\n\n[[target]]\nname = 'Autolinking'\nkind = 'react_native_autolinking'\ndeps = ['Dependencies']\n");
+        std::fs::write(manifest, contents).unwrap();
+        let build = || {
+            Command::new(env!("CARGO_BIN_EXE_struo"))
+                .arg("-C")
+                .arg(root.path())
+                .args(["build", "--all"])
+                .env(
+                    "PATH",
+                    format!(
+                        "{}:{}",
+                        managers.path().display(),
+                        std::env::var("PATH").unwrap()
+                    ),
+                )
+                .env("XDG_CACHE_HOME", home.path().join("cache"))
+                .env("XDG_CONFIG_HOME", home.path().join("config"))
+                .env("XDG_DATA_HOME", home.path().join("data"))
+                .env("XDG_STATE_HOME", home.path().join("state"))
+                .env("STRUO_CACHE_PROVIDER", "local")
+                .env("STRUO_CHANGE_TRACKER", "0")
+                .output()
+                .unwrap()
+        };
+        let output = build();
+        managers.assert_unused();
+        assert!(
+            output.status.success(),
+            "{manager}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                root.path()
+                    .join(format!(".struo/out/compile/project/{prefix}product"))
+            )
+            .unwrap(),
+            expected
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(".struo/out/Codegen/generated/result"))
+                .unwrap(),
+            "0.86.0"
+        );
+        let snapshot: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                root.path()
+                    .join(".struo/out/Autolinking/react-native-modules.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(snapshot["react_native_version"], "0.86.0");
+        assert_eq!(snapshot["modules"], serde_json::json!([]));
+        for name in pins.keys() {
+            std::fs::remove_file(root.path().join(format!("{name}.tgz"))).unwrap();
+        }
+        std::fs::remove_dir_all(root.path().join(".struo/out")).unwrap();
+        if !member.is_empty() {
+            std::fs::write(
+                root.path().join("packages/local/index.js"),
+                "module.exports = 'workspace-edited'",
+            )
+            .unwrap();
+            expected = expected.replace("workspace-source", "workspace-edited");
+        }
+        let output = build();
+        managers.assert_unused();
+        assert!(
+            output.status.success(),
+            "{manager} offline replay: {output:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                root.path()
+                    .join(format!(".struo/out/compile/project/{prefix}product"))
+            )
+            .unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn workspace_manifest_changes_select_only_reachable_tests() {
     let root = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -33,7 +242,7 @@ fn workspace_manifest_changes_select_only_reachable_tests() {
     );
     std::fs::write(
         root.path().join("struo.toml"),
-        r#"
+        r"
 [[target]]
 name = 'dependencies'
 kind = 'javascript_dependencies'
@@ -49,7 +258,7 @@ deps = ['packages+a.node_modules']
 name = 'b_test'
 kind = 'vitest_test'
 deps = ['packages+b.node_modules']
-"#,
+",
     )
     .unwrap();
     for (path, expected) in [
@@ -88,7 +297,7 @@ deps = ['packages+b.node_modules']
             .iter()
             .map(|record| record["id"].as_str().unwrap())
             .collect::<Vec<_>>();
-        selected.sort();
+        selected.sort_unstable();
         assert_eq!(selected, expected, "{path}");
     }
 }
@@ -116,7 +325,6 @@ fn workspace_bins_are_executable_after_sources_are_staged() {
     }
     let bin = root.path().join("packages/b/cli.js");
     std::fs::write(&bin, "#!/usr/bin/env node\nrequire('fs').mkdirSync('dist', {recursive: true}); require('fs').writeFileSync('dist/result', 'workspace-bin');\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::write(root.path().join("struo.toml"), "[[target]]\nname = 'dependencies'\nkind = 'javascript_dependencies'\n\n[[target]]\nname = 'build'\nkind = 'javascript_build'\ndeps = ['node_modules']\nsrcs = ['package.json', 'packages/**/*.json', 'packages/**/*.js']\n[target.attrs]\nscript = 'build'\noutputs = ['dist']\nexport_products = true\n\n[[target]]\nname = 'consumer'\nkind = 'javascript_build'\ndeps = ['packages+b.node_modules', 'build']\nsrcs = ['package.json', 'packages/**/*.json', 'packages/**/*.js']\n[target.attrs]\nscript = 'consume'\npackage_dir = 'packages/b'\noutputs = ['packages/b/product']\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_struo"))
@@ -157,6 +365,10 @@ fn workspace_bins_are_executable_after_sources_are_staged() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "All managers exercise the same online build and independent-checkout offline replay scenario."
+)]
 fn native_locks_install_runnable_closures_and_restore_in_another_checkout() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let fixtures =
@@ -264,7 +476,7 @@ fn native_locks_install_runnable_closures_and_restore_in_another_checkout() {
                     stream.write_all(&data).unwrap();
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(std::time::Duration::from_millis(5))
+                    std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 Err(error) => panic!("{error}"),
             }

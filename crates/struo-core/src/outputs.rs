@@ -77,6 +77,38 @@ async fn restore_scoped(
     }
     let staging = std::sync::Arc::new(StagingDir::create(workspace_root)?);
     let mut prefetched = prefetch::restore(result, cache, &staging).await?;
+    let limits = lease.as_ref().map_or_else(
+        crate::RemoteIoLimits::default,
+        crate::ExecutionPermit::io_limits,
+    );
+    let limits = crate::resource_scope::current().map_or(limits, |permit| {
+        limits.for_memory(permit.request().memory_bytes)
+    });
+    let destinations: Vec<_> = result
+        .outputs
+        .keys()
+        .map(|path| workspace_root.join(path))
+        .collect();
+    for output in &mut prefetched {
+        if output
+            .blob
+            .starts_with(crate::execute::git::snapshot::MAGIC)
+            .map_err(|source| Error::RestoreOutput {
+                path: output.rel.clone(),
+                source,
+            })?
+        {
+            output
+                .blob
+                .inspect(|reader| {
+                    crate::execute::git::snapshot::validate(&destinations, reader, limits)
+                })
+                .map_err(|source| Error::RestoreOutput {
+                    path: output.rel.clone(),
+                    source,
+                })??;
+        }
+    }
     // Classify before inspecting existing outputs: hashing a remote link on
     // the coordinator could read data that the action never declared.
     if prefetch::has_remote_outputs(&mut prefetched)? {
@@ -91,6 +123,13 @@ async fn restore_scoped(
                 path: output.rel.clone(),
                 source,
             })?
+            || output
+                .blob
+                .starts_with(crate::execute::git::snapshot::MAGIC)
+                .map_err(|source| Error::RestoreOutput {
+                    path: output.rel.clone(),
+                    source,
+                })?
         {
             atomic_snapshots = true;
             break;
@@ -125,7 +164,7 @@ async fn restore_scoped(
                 if !atomic_snapshots && existing_output_matches_digest(&abs, digest) {
                     continue;
                 }
-                restore_prefetched_output(&rel, &abs, blob.into_reader()?, false)?;
+                restore_prefetched_output(&rel, &abs, blob.into_reader()?, false, limits)?;
             }
             Ok(())
         })
@@ -195,6 +234,7 @@ pub(crate) fn restore_prefetched_output(
     abs: &Path,
     mut blob: impl Read + Seek,
     private: bool,
+    limits: crate::RemoteIoLimits,
 ) -> Result<()> {
     let offset = if private {
         let mut magic = Vec::new();
@@ -238,6 +278,9 @@ pub(crate) fn restore_prefetched_output(
             path: rel.to_string(),
             source,
         })?;
+    if prefix[..read].starts_with(crate::execute::git::snapshot::MAGIC) {
+        return crate::execute::git::snapshot::restore(rel, abs, blob, limits);
+    }
     if is_directory_blob(&prefix[..read]) {
         if private {
             return crate::directory_blob::restore_remote_directory_blob_from_reader(
@@ -485,6 +528,8 @@ pub async fn capture_admitted(
         symlink_mode,
         false,
         false,
+        &[],
+        None,
     ));
     match lease {
         Some(lease) => crate::with_execution_permit(lease.clone(), work).await,
@@ -498,6 +543,16 @@ pub(crate) async fn capture_atomic_directories_admitted(
     cache: &CacheProvider,
     lease: Option<&crate::ExecutionPermit>,
 ) -> Result<BTreeMap<String, Digest>> {
+    capture_prefixed_directories_admitted(outputs, workspace_root, cache, lease, &[]).await
+}
+
+pub(crate) async fn capture_prefixed_directories_admitted(
+    outputs: &[WorkspacePath],
+    workspace_root: &Path,
+    cache: &CacheProvider,
+    lease: Option<&crate::ExecutionPermit>,
+    prefix: &[u8],
+) -> Result<BTreeMap<String, Digest>> {
     let work = capture_scoped(
         outputs,
         workspace_root,
@@ -505,6 +560,8 @@ pub(crate) async fn capture_atomic_directories_admitted(
         OutputSymlinkMode::Preserve,
         false,
         true,
+        prefix,
+        None,
     );
     match lease {
         Some(lease) => crate::with_execution_permit(lease.clone(), work).await,
@@ -512,7 +569,7 @@ pub(crate) async fn capture_atomic_directories_admitted(
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 async fn capture_scoped(
     outputs: &[WorkspacePath],
     workspace_root: &Path,
@@ -520,6 +577,8 @@ async fn capture_scoped(
     symlink_mode: OutputSymlinkMode,
     remote: bool,
     atomic: bool,
+    prefix: &[u8],
+    owner: Option<std::sync::Arc<dyn Send + Sync>>,
 ) -> Result<BTreeMap<String, Digest>> {
     // Store locally first and mirror every output together: one remote
     // round trip per output dominated actions with hundreds of files.
@@ -553,8 +612,13 @@ async fn capture_scoped(
         }
         let expected =
             file_blob_len(&metadata).and_then(|size| size.checked_add(header_len as u64));
-        let digest = if let Some(guard) = crate::resource_scope::current() {
+        let guard = crate::resource_scope::current();
+        let digest = if guard.is_some() || owner.is_some() {
+            let prefix = prefix.to_owned();
             let produce = move |mut writer: &mut dyn Write| {
+                #[cfg(test)]
+                producer_tests::before_capture(&abs);
+                writer.write_all(&prefix)?;
                 if remote {
                     writer.write_all(REMOTE_OUTPUT_MAGIC)?;
                 }
@@ -564,12 +628,17 @@ async fn capture_scoped(
                     write_file_blob(&abs, &metadata, &mut writer)
                 }
             };
-            if let Some(extra) = guard.try_additional_default() {
+            if let Some(extra) = guard
+                .as_ref()
+                .and_then(|guard| guard.try_additional_default())
+            {
                 cache
-                    .put_produced_pipelined_sized((guard, extra), expected, produce)
+                    .put_produced_pipelined_sized((guard, extra, owner.clone()), expected, produce)
                     .await?
             } else {
-                cache.put_produced_sized(guard, expected, produce).await?
+                cache
+                    .put_produced_sized((guard, owner.clone()), expected, produce)
+                    .await?
             }
         } else if metadata.is_dir() {
             let staging = StagingDir::create(workspace_root)?;
@@ -578,9 +647,11 @@ async fn capture_scoped(
             let logical_path = rel.as_str().to_string();
             tokio::task::spawn_blocking({
                 let abs = abs.clone();
+                let prefix = prefix.to_owned();
                 move || {
                     let file = std::fs::File::create(&output_path)?;
                     let mut writer = BufWriter::new(file);
+                    writer.write_all(&prefix)?;
                     if remote {
                         writer.write_all(REMOTE_OUTPUT_MAGIC)?;
                     }
@@ -654,13 +725,34 @@ pub(crate) async fn capture_remote(
         OutputSymlinkMode::Preserve,
         true,
         false,
+        &[],
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn capture_remote_owned(
+    outputs: &[WorkspacePath],
+    workspace_root: &Path,
+    cache: &CacheProvider,
+    owner: std::sync::Arc<dyn Send + Sync>,
+) -> Result<BTreeMap<String, Digest>> {
+    capture_scoped(
+        outputs,
+        workspace_root,
+        cache,
+        OutputSymlinkMode::Preserve,
+        true,
+        false,
+        &[],
+        Some(owner),
     )
     .await
 }
 
 #[cfg(test)]
 #[path = "capture_producer_tests.rs"]
-mod producer_tests;
+pub(crate) mod producer_tests;
 
 #[cfg(test)]
 mod tests {

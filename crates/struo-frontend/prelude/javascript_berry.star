@@ -50,7 +50,7 @@ def javascript_finalize_berry_member(ctx):
             entry["checksum"] = checksum
             key = _js_add_package(model, name, entry["version"], locator, checksum)
             model["packages"][key]["target"] = target
-            model["nodes"][key] = {"package": key, "name": name, "deps": {}, "peers": {}, "peer_meta": {}, "optional": {alias: True for alias, meta in (entry.get("dependenciesMeta") or {}).items() if meta.get("optional")}}
+            model["nodes"][key] = {"package": key, "name": name, "locator": locator, "deps": {}, "peers": {}, "peer_meta": {}, "optional": {alias: True for alias, meta in (entry.get("dependenciesMeta") or {}).items() if meta.get("optional")}}
             by_descriptor[descriptor] = "node:" + key
     for descriptor, entry in result["entries"].items():
         reference = by_descriptor[descriptor]
@@ -65,7 +65,7 @@ def javascript_finalize_berry_member(ctx):
     lock_target = _js_resolution_member_key(args["member"])
     for target in emitted["targets"]:
         if target["kind"] == "javascript_node_modules":
-            target["dependencies"] = {"resolution": ["./" + lock_target]}
+            target.setdefault("dependencies", {})["resolution"] = ["./" + lock_target]
     emitted["targets"].append({"name": lock_target, "kind": "javascript_lockfile", "deps": ctx["after"], "attrs": {"content": _js_berry_encode(result["entries"], {"version": 10, "cacheKey": "10c0"}), "filename": "yarn.lock"}})
     return {"targets": emitted["targets"]}
 
@@ -166,7 +166,7 @@ def _javascript_berry_package_impl(ctx):
     )
     root = ctx["build_dir"] + "/package"
     extract_archive(source = output + "/archive.zip", destination = root, format = "zip", strip_components = 1 + len(_configured_attr(ctx, "name", "").split("/")), identifier = ctx["label"]["id"] + ":extract")
-    return {"label_id": ctx["label"]["id"], "target_kind": "javascript_berry_package", "javascript_package_root": root}
+    return {"label_id": ctx["label"]["id"], "target_kind": "javascript_berry_package", "javascript_package_root": root, "materialize_before_dependent_analysis": True}
 
 javascript_berry_package = target_kind(
     docs = "An integrity-pinned npm archive converted to Yarn 4.19.0's deterministic cache ZIP without native dependency selection. Generated for Berry graph updates.",

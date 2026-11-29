@@ -20,6 +20,7 @@ mod microsandbox;
 mod northflank;
 mod opensandbox;
 mod output_install;
+pub(crate) use output_install::import_private_outputs;
 pub(crate) use output_install::restore_output_snapshots;
 mod path;
 pub(crate) use path::output_roots;

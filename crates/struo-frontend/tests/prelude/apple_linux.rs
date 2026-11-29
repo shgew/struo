@@ -18,7 +18,7 @@ def host_path_exists(path):
 def host_path_is_within(path, root):
     return path == root or path.startswith(root + "/")
 def host_file_exists(path):
-    return not _xcode_version_file(path)
+    return not _xcode_version_file(path) and not path.endswith("/registries.json")
 def _xcode_version_file(path):
     return path.endswith("/SDKSettings.json") or path.endswith("/SystemVersion.plist") or path.endswith("/version.plist")
 def host_tree_sha256(path):
@@ -39,7 +39,7 @@ def host_command(argv, env = None, merge_stderr = None):
             fail("unexpected SDK triple: " + argv[4])
         return "sdkRootPath: /sdk/Developer/Platforms/" + platform + ".platform/Developer/SDKs/" + platform + "27.0.sdk\nswiftResourcesPath: /sdk/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift\n"
     if "--version" in argv:
-        return "Swift toolchain version test"
+        return "Swift version 6.4.2 (fixture)"
     fail("unexpected command: " + str(argv))
 "#;
 
@@ -107,29 +107,20 @@ fn simulator_selection_preserves_the_requested_destination() {
 #[test]
 fn swift_package_resolution_accepts_an_ios_only_linux_sdk() {
     let source = format!(
-        "{}\n{}\n{LINUX_HOST}\n{}",
-        xcode_prelude_source(),
-        include_str!("../../prelude/swift_package.star"),
+        "{}\n{LINUX_HOST}\n{SWIFT_NATIVE_OBSERVATION_FIXTURE}\n{}",
+        all_prelude_source(),
         r#"
 def _swiftpm_absolute_package_path(ctx, path):
     return "/workspace"
-def host_read_dir(path):
-    return ["Package.swift"]
-def _swift_package_metadata(argv, absolute, env = {}, check = True):
-    return '{"name":"Root","dependencies":[],"products":[],"targets":[]}'
-def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None):
-    return {"specs": [], "products": {}, "modules": {}}
-result = repr(_swift_package_workspace_resolver({
+graph = _swift_package_workspace_resolver({
     "attrs": {"platform": "ios", "sdk_variant": "device"},
     "files": {"Package.swift": "manifest"},
     "label": {"id": "root", "name": "root", "package": ""},
-}))
+})
+result = graph["targets"][0]["attrs"]["operation"]
 "#,
     );
-    assert_eq!(
-        eval_prelude_source_to_repr(source).unwrap(),
-        r#"{"targets": [], "roots": [], "owner_srcs": [], "attrs": {"package_name": "Root", "_display_name": "Root", "_default_test_roots": []}}"#
-    );
+    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), "manifest");
 }
 
 #[test]
