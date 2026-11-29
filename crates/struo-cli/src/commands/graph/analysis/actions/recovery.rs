@@ -796,36 +796,7 @@ impl Repair<'_> {
                 };
                 let outcome = async {
                     let setup = producer.setup.as_ref();
-                    if let Some(setup) = setup {
-                        if matches!(
-                            action,
-                            struo_core::Action::RunCommand {
-                                sandbox: struo_core::SandboxMode::Off,
-                                ..
-                            }
-                        ) && struo_core::Executor::resolve(action)?
-                            == struo_core::Executor::Local
-                        {
-                            super::prepare_command_setup_admitted(
-                                self.workspace,
-                                &setup.clean_paths,
-                                &setup.create_dirs,
-                                &lease,
-                            )
-                            .await?;
-                        }
-                        if !super::preparation::private_arg_files(action)? {
-                            super::preparation::write_args(
-                                self.workspace,
-                                &setup.arg_files,
-                                &lease,
-                            )
-                            .await?;
-                        }
-                    }
-                    let outputs = producer.outputs.keys().cloned().collect::<Vec<_>>();
-                    super::preparation::output_parents(self.workspace, action, &outputs, &lease)
-                        .await?;
+                    self.prepare_rerun(producer, action, &lease).await?;
                     let result = super::provider::execute(
                         action,
                         self.workspace,
@@ -875,6 +846,37 @@ impl Repair<'_> {
             );
         }
         Ok(())
+    }
+
+    async fn prepare_rerun(
+        &self,
+        producer: &Producer,
+        action: &struo_core::Action,
+        lease: &struo_core::ExecutionPermit,
+    ) -> Result<()> {
+        if let Some(setup) = producer.setup.as_ref() {
+            if matches!(
+                action,
+                struo_core::Action::RunCommand {
+                    sandbox: struo_core::SandboxMode::Off,
+                    ..
+                }
+            ) && struo_core::Executor::resolve(action)? == struo_core::Executor::Local
+            {
+                super::prepare_command_setup_admitted(
+                    self.workspace,
+                    &setup.clean_paths,
+                    &setup.create_dirs,
+                    lease,
+                )
+                .await?;
+            }
+            if !super::preparation::private_arg_files(action)? {
+                super::preparation::write_args(self.workspace, &setup.arg_files, lease).await?;
+            }
+        }
+        let outputs = producer.outputs.keys().cloned().collect::<Vec<_>>();
+        super::preparation::output_parents(self.workspace, action, &outputs, lease).await
     }
 }
 

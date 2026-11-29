@@ -1294,7 +1294,7 @@ async fn resolve_cacheable_declared_action(
         let outcome = struo_core::Runner::with_cache(
             context.cache.clone(),
             context.workspace,
-            Default::default(),
+            struo_core::RunOpts::default(),
         )
         .with_executor_resources(resources.clone())
         .run(action)
@@ -1720,31 +1720,14 @@ async fn run_uncacheable_declared_action(
         )
     })?;
     if result.exit_code != 0 {
-        record_declared_action_evidence(
+        return Err(uncacheable_action_failure(
             &context,
             &action,
             action_digest,
-            EvidenceCacheState::Bypass,
+            declared,
             &result,
         )
-        .await;
-        return Err(ActionExecutionFailure {
-            message: declared_action_failure_message(DeclaredActionFailure {
-                cache: context.cache,
-                identifier: context.identifier,
-                index: context.index,
-                target: context.target_id,
-                exit_code: result.exit_code,
-                argv: context.argv,
-                arg_files: context.arg_files,
-                result: &result,
-                ready_outputs: &declared.ready_outputs,
-            })
-            .await,
-            exit_code: result.exit_code,
-            was_cached: false,
-        }
-        .into());
+        .await);
     }
     tracing::debug!(
         target = %context.target_id,
@@ -1778,6 +1761,40 @@ async fn run_uncacheable_declared_action(
         prepare_ms: 0,
         execute_ms: 0,
     })
+}
+
+async fn uncacheable_action_failure(
+    context: &DeclaredActionContext<'_>,
+    action: &Action,
+    action_digest: Digest,
+    declared: &DeclaredAction,
+    result: &ActionResult,
+) -> anyhow::Error {
+    record_declared_action_evidence(
+        context,
+        action,
+        action_digest,
+        EvidenceCacheState::Bypass,
+        result,
+    )
+    .await;
+    ActionExecutionFailure {
+        message: declared_action_failure_message(DeclaredActionFailure {
+            cache: context.cache,
+            identifier: context.identifier,
+            index: context.index,
+            target: context.target_id,
+            exit_code: result.exit_code,
+            argv: context.argv,
+            arg_files: context.arg_files,
+            result,
+            ready_outputs: &declared.ready_outputs,
+        })
+        .await,
+        exit_code: result.exit_code,
+        was_cached: false,
+    }
+    .into()
 }
 
 async fn record_declared_action_evidence(

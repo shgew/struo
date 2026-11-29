@@ -550,7 +550,7 @@ impl BuildSession {
             completed_expansions: Arc::new(Mutex::new(HashMap::new())),
             replay,
             discovery_outcomes: Mutex::new(HashMap::new()),
-            discovery_memory: Default::default(),
+            discovery_memory: crate::commands::test_schedule::DiscoveryHandoff::default(),
             loading: None,
             module_source_digest,
             tool_paths: Arc::new(BTreeMap::new()),

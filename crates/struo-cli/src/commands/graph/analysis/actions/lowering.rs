@@ -832,35 +832,7 @@ pub(super) fn push_declared_action_metadata(
         builder.record_bytes("action", "identifier", identifier.as_bytes());
     }
     if let Some(operation) = &declared.operation {
-        // Where a download comes from is not what it is: mirrors and
-        // credentials stay out of the key so the pin alone decides a hit.
-        let mut keyed = operation.clone();
-        if let DeclaredActionOperation::Download {
-            urls,
-            authorization_env,
-            ..
-        } = &mut keyed
-        {
-            urls.clear();
-            *authorization_env = None;
-        }
-        if let DeclaredActionOperation::FetchResponse {
-            authorization_env,
-            cache_only,
-            ..
-        } = &mut keyed
-        {
-            *authorization_env = None;
-            *cache_only = false;
-        }
-        if let DeclaredActionOperation::GitAcquire { cache_only, .. } = &mut keyed {
-            *cache_only = false;
-        }
-        if let DeclaredActionOperation::MaterializeHostFile { source, .. }
-        | DeclaredActionOperation::MaterializeHostTree { source, .. } = &mut keyed
-        {
-            source.clear();
-        }
+        let keyed = keyed_operation(operation);
         let encoded =
             serde_json::to_vec(&keyed).context("serializing declared action operation")?;
         builder.push_bytes_component("command", "operation", &encoded);
@@ -932,6 +904,39 @@ pub(super) fn push_declared_action_metadata(
         builder.record_bytes("command", "working-directory", cwd.as_bytes());
     }
     Ok(())
+}
+
+fn keyed_operation(operation: &DeclaredActionOperation) -> DeclaredActionOperation {
+    // Where a download comes from is not what it is: mirrors and
+    // credentials stay out of the key so the pin alone decides a hit.
+    let mut keyed = operation.clone();
+    if let DeclaredActionOperation::Download {
+        urls,
+        authorization_env,
+        ..
+    } = &mut keyed
+    {
+        urls.clear();
+        *authorization_env = None;
+    }
+    if let DeclaredActionOperation::FetchResponse {
+        authorization_env,
+        cache_only,
+        ..
+    } = &mut keyed
+    {
+        *authorization_env = None;
+        *cache_only = false;
+    }
+    if let DeclaredActionOperation::GitAcquire { cache_only, .. } = &mut keyed {
+        *cache_only = false;
+    }
+    if let DeclaredActionOperation::MaterializeHostFile { source, .. }
+    | DeclaredActionOperation::MaterializeHostTree { source, .. } = &mut keyed
+    {
+        source.clear();
+    }
+    keyed
 }
 
 /// Spell workspace, data, and cache paths with markers for fingerprints

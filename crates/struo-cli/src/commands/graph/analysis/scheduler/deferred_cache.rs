@@ -15,7 +15,7 @@ pub(super) fn evaluate(
     memo: &AnalysisMemo,
     workspace: &Path,
     target: &GraphTarget,
-    inputs: serde_json::Value,
+    inputs: &serde_json::Value,
 ) -> Result<ExpandedGraph> {
     let key = memo.executable_identity().and_then(|identity| {
         let base = engine.analysis_key(
@@ -26,7 +26,7 @@ pub(super) fn evaluate(
             "expand_graph.v1",
             identity,
         )?;
-        Some(Digest::of_bytes(&serde_json::to_vec(&(base, &inputs)).ok()?).to_hex())
+        Some(Digest::of_bytes(&serde_json::to_vec(&(base, inputs)).ok()?).to_hex())
     });
     if let Some(cached) = key.as_deref().and_then(|key| memo.read(key)) {
         if let Ok(targets) = serde_json::from_value::<Vec<GraphTarget>>(cached.provider) {
@@ -45,7 +45,7 @@ pub(super) fn evaluate(
             }
         }
     }
-    let result = engine.expand_graph(workspace, target, &inputs)?;
+    let result = engine.expand_graph(workspace, target, inputs)?;
     if let Some(key) = key {
         memo.write(
             &key,

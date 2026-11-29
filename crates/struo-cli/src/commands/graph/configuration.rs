@@ -184,7 +184,7 @@ pub fn resolve(
         resolution_observations: None,
         native_deferred_targets: Vec::new(),
         execution: None,
-        discovery: Default::default(),
+        discovery: crate::commands::test_schedule::DiscoveryHandoff::default(),
     })
 }
 

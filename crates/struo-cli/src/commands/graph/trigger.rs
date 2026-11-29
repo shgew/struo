@@ -40,11 +40,11 @@ impl TriggerBatch {
                     digest,
                     path_suffix: format!("/cfg-{}", &digest.to_hex()[..16]),
                     native_targets: None,
-                    loading: Default::default(),
+                    loading: struo_frontend::LoadingInputs::default(),
                     resolution_observations: None,
                     native_deferred_targets: Vec::new(),
                     execution: None,
-                    discovery: Default::default(),
+                    discovery: crate::commands::test_schedule::DiscoveryHandoff::default(),
                 };
                 let session = BuildSession::load_workspace_with_configuration(
                     workspace,

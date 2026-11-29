@@ -265,7 +265,7 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                                     );
                                 }
                             });
-                            let outcome = run_declared_action(DeclaredActionRun {
+                            let outcome = Box::pin(run_declared_action(DeclaredActionRun {
                                 workspace,
                                 cache,
                                 module_source_digest,
@@ -284,7 +284,7 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                                 producers,
                                 worker: Some(&worker),
                                 pipeline,
-                            })
+                            }))
                             .await;
                             let worker_id = worker.claim().await.to_string();
                             let duration_ms =

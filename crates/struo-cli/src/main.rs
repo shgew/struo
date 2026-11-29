@@ -27,7 +27,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     if let Some(code) = struo_core::maybe_run_read_only_helper() {
-        return ExitCode::from(code as u8);
+        return ExitCode::from(code.to_le_bytes()[0]);
     }
     startup::run()
 }

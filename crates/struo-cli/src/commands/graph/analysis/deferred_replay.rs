@@ -200,6 +200,15 @@ impl ReplayState {
     }
 
     pub(super) fn store(&self, workspace: &Path, targets: &HashMap<String, Arc<GraphTarget>>) {
+        #[derive(Serialize)]
+        struct SnapshotRef<'a> {
+            schema: &'static str,
+            key: &'a str,
+            loading: &'a struo_frontend::LoadingInputs,
+            graph: Vec<&'a GraphTarget>,
+            evidence: &'a Evidence,
+        }
+
         if targets.values().any(|target| target.deferred.is_some()) {
             return;
         }
@@ -220,14 +229,6 @@ impl ReplayState {
         };
         if evidence.resolution.is_none() {
             return;
-        }
-        #[derive(Serialize)]
-        struct SnapshotRef<'a> {
-            schema: &'static str,
-            key: &'a str,
-            loading: &'a struo_frontend::LoadingInputs,
-            graph: Vec<&'a GraphTarget>,
-            evidence: &'a Evidence,
         }
         let mut graph = targets.values().map(Arc::as_ref).collect::<Vec<_>>();
         graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));

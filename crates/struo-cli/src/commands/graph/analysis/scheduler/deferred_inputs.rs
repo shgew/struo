@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Component, Path};
 
 use anyhow::{Context, Result};
@@ -12,7 +13,7 @@ pub(super) const MEMORY_BYTES: u64 = 8 * (MAX_TOTAL_BYTES + MAX_PATH_BYTES as u6
 pub(super) fn gather(
     workspace: &Path,
     target: &GraphTarget,
-    outputs: BTreeMap<String, Vec<String>>,
+    outputs: &BTreeMap<String, Vec<String>>,
 ) -> Result<serde_json::Value> {
     let expansion = target.deferred.as_ref().context("missing expansion")?;
     let workspace = std::fs::canonicalize(workspace)?;
@@ -20,7 +21,7 @@ pub(super) fn gather(
     let mut total_bytes = 0_u64;
     let mut total_entries = 0;
     let mut path_bytes = 0;
-    for (producer, roots) in &outputs {
+    for (producer, roots) in outputs {
         let patterns = expansion
             .request
             .read
@@ -97,30 +98,7 @@ pub(super) fn gather(
                 {
                     continue;
                 }
-                let metadata = std::fs::metadata(&path)?;
-                anyhow::ensure!(
-                    metadata.is_file(),
-                    "deferred graph metadata input is not a regular file"
-                );
-                let length = metadata.len();
-                anyhow::ensure!(
-                    length <= MAX_FILE_BYTES,
-                    "deferred graph input exceeds 16 MiB"
-                );
-                total_bytes = total_bytes.saturating_add(length);
-                anyhow::ensure!(
-                    total_bytes <= MAX_TOTAL_BYTES,
-                    "deferred graph inputs exceed 64 MiB"
-                );
-                use std::io::Read;
-                let mut text = String::new();
-                std::fs::File::open(&path)?
-                    .take(length + 1)
-                    .read_to_string(&mut text)?;
-                anyhow::ensure!(
-                    text.len() as u64 == length,
-                    "deferred graph input changed while reading"
-                );
+                let text = read_metadata_file(&path, &mut total_bytes)?;
                 files.insert(relative, text);
             }
             entries.sort();
@@ -130,6 +108,33 @@ pub(super) fn gather(
         inputs.insert(producer, trees);
     }
     Ok(serde_json::json!({"outputs": outputs, "inputs": inputs}))
+}
+
+fn read_metadata_file(path: &Path, total_bytes: &mut u64) -> Result<String> {
+    let metadata = std::fs::metadata(path)?;
+    anyhow::ensure!(
+        metadata.is_file(),
+        "deferred graph metadata input is not a regular file"
+    );
+    let length = metadata.len();
+    anyhow::ensure!(
+        length <= MAX_FILE_BYTES,
+        "deferred graph input exceeds 16 MiB"
+    );
+    *total_bytes = total_bytes.saturating_add(length);
+    anyhow::ensure!(
+        *total_bytes <= MAX_TOTAL_BYTES,
+        "deferred graph inputs exceed 64 MiB"
+    );
+    let mut text = String::new();
+    std::fs::File::open(path)?
+        .take(length + 1)
+        .read_to_string(&mut text)?;
+    anyhow::ensure!(
+        text.len() as u64 == length,
+        "deferred graph input changed while reading"
+    );
+    Ok(text)
 }
 
 fn admit_path(path: &Path, entries: &mut usize, bytes: &mut usize) -> Result<()> {
