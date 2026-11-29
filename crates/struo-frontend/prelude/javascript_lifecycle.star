@@ -183,13 +183,35 @@ def _js_package_build_closure(model, own):
 
 def _js_lifecycle_targets(ctx, model, nodes):
     policy = _js_lifecycle_policy(ctx, model)
+    npm_packages = None
+    if model["manager"] == "npm":
+        lockfile = (ctx.get("attrs") or {}).get("lockfile") or "package-lock.json"
+        lock = (ctx.get("files") or {}).get(lockfile)
+        if lock != None:
+            npm_packages = json_decode(lock).get("packages")
     groups = _js_package_components(model, nodes)
     builds = {}
     targets = []
     context_entries = 0
     for group in reversed(groups):
-        closure, members = _js_package_build_closure(model, group)
-        copies, links, bins = _js_isolated_plan(model, closure, members)
+        own = {}
+        needs_context = False
+        for key in group:
+            package = model["packages"][model["nodes"][key]["package"]]
+            allow = (policy["default"] or any([_js_lifecycle_match(spec, package) for spec in policy["allowed"]])) and not any([_js_lifecycle_match(spec, package) for spec in policy["denied"]])
+            metadata = npm_packages.get(key) if npm_packages != None else None
+            has_install_script = metadata.get("hasInstallScript", False) if metadata != None else None
+            needs_context = needs_context or allow and has_install_script != False
+            own[key] = {"path": "node_modules/.pnpm/" + _js_store_dir(key) + "/node_modules/" + model["nodes"][key]["name"], "allowed": allow, "honor_gypfile": model["manager"] == "npm", "has_install_script": has_install_script}
+        if needs_context:
+            closure, members = _js_package_build_closure(model, group)
+            copies, links, bins = _js_isolated_plan(model, closure, members)
+        else:
+            closure, members = group, []
+            copies = [(own[key]["path"], model["nodes"][key]["package"]) for key in group]
+            links, bins = [], []
+        for entry in own.values():
+            entry["context"] = needs_context
         context_entries += len(copies) + len(links) + len(bins)
         if context_entries > 100000:
             _diagnostic_fail("javascript.lifecycle_context_limit", "lockfile", "JavaScript lifecycle contexts exceed 100000 materialization entries for this resolver.", ["Split independent dependency owners or reduce the dependency closure before using graph-owned lifecycle builds"])
@@ -203,11 +225,6 @@ def _js_lifecycle_targets(ctx, model, nodes):
             plan.append("\t".join(["C", path, fetch] + ([builds[key], key] if key not in group else [])))
         plan.extend(["L\t" + path + "\t" + destination for path, destination in links])
         plan.extend(["B\t" + directory + "\t" + alias for directory, alias in bins])
-        own = {}
-        for key in group:
-            package = model["packages"][model["nodes"][key]["package"]]
-            allow = (policy["default"] or any([_js_lifecycle_match(spec, package) for spec in policy["allowed"]])) and not any([_js_lifecycle_match(spec, package) for spec in policy["denied"]])
-            own[key] = {"path": "node_modules/.pnpm/" + _js_store_dir(key) + "/node_modules/" + model["nodes"][key]["name"], "allowed": allow, "honor_gypfile": model["manager"] == "npm"}
         target = {
             "kind": "javascript_package_build",
             "deps": _unique(sorted(deps)),
@@ -346,6 +363,8 @@ try {
       throw Error(`Bun's built-in trust list is not modeled; explicitly declare trustedDependencies before building ${manifest.name}`)
     if (entry.allowed && nativeBuild)
       throw Error("struo.diagnostic.v1 " + JSON.stringify({code:"javascript.implicit_node_gyp", target:config.target, attribute:"deps", message:`Package ${manifest.name}@${manifest.version} requires implicit node-gyp toolchain inputs, which are not modeled`, repairs:["Model the native build with declared tools and outputs before enabling this dependency's lifecycle builds"]}))
+    if (entry.allowed && entry.has_install_script === false && hooks.some(name => scripts[name]))
+      throw Error("struo.diagnostic.v1 " + JSON.stringify({code:"javascript.lockfile_stale", target:config.target, attribute:"deps", message:`Package ${manifest.name}@${manifest.version} has lifecycle scripts missing from its lockfile metadata`, repairs:["Regenerate package-lock.json with npm install --package-lock-only"]}))
     if (entry.allowed && !config.confined && hooks.some(name => scripts[name]))
       throw Error(`Lifecycle scripts require confined execution: ${manifest.name}`)
     packages.push({entry, cwd, manifest:{name:manifest.name, version:manifest.version}, scripts, hooks, nativeBuild})

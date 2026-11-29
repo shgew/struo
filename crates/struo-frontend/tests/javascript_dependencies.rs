@@ -10,6 +10,57 @@ use tempfile::TempDir;
 const MANAGERS: [&str; 5] = ["pnpm", "npm", "bun", "yarn1", "berry"];
 
 #[test]
+fn stock_react_native_application_lifecycle_contexts_fit_the_budget() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("prelude/examples/react-native-application-minimal");
+    let workspace = TempDir::new().unwrap();
+    for entry in walkdir::WalkDir::new(&source) {
+        let entry = entry.unwrap();
+        let destination = workspace
+            .path()
+            .join(entry.path().strip_prefix(&source).unwrap());
+        if entry.file_type().is_dir() {
+            fs::create_dir_all(destination).unwrap();
+        } else {
+            fs::copy(entry.path(), destination).unwrap();
+        }
+    }
+    let targets = struo_frontend::load_toml_str(
+        "struo.toml",
+        &fs::read_to_string(workspace.path().join("struo.toml")).unwrap(),
+    )
+    .unwrap();
+    let engine = struo_frontend::analysis::AnalysisEngine::for_workspace(workspace.path()).unwrap();
+    let graph = engine
+        .load_graph_workspace_from_targets(workspace.path(), targets)
+        .unwrap();
+    for target in &graph {
+        assert!(
+            target.diagnostics.is_empty(),
+            "{}: {:?}",
+            target.label.id,
+            target.diagnostics
+        );
+    }
+    assert!(graph
+        .iter()
+        .any(|target| target.label.id == "AndroidBundle"));
+    let builds: Vec<_> = graph
+        .iter()
+        .filter(|target| target.kind == "javascript_package_build")
+        .collect();
+    assert!(builds.len() > 500, "keep no-hook package materialization");
+    let entries: usize = builds
+        .iter()
+        .map(|target| match target.attrs.get("_plan") {
+            Some(AttrValue::List(plan)) => plan.len(),
+            _ => panic!("missing lifecycle plan"),
+        })
+        .sum();
+    assert!(entries <= 100_000, "{entries} lifecycle context entries");
+}
+
+#[test]
 fn lifecycle_kind_is_discoverable_and_selectively_executable() {
     let schemas = struo_frontend::built_in_target_kind_schemas_result().unwrap();
     let schema = schemas
@@ -43,7 +94,7 @@ fn lifecycle_context_expansion_has_a_bounded_failure() {
     let mut packages = serde_json::Map::new();
     packages.insert(String::new(), manifest);
     for index in 0..400 {
-        let mut entry = serde_json::json!({"version":"1.0.0","resolved":format!("https://registry.example/chain{index}.tgz"),"integrity":"sha512-dGVzdA=="});
+        let mut entry = serde_json::json!({"version":"1.0.0","resolved":format!("https://registry.example/chain{index}.tgz"),"integrity":"sha512-dGVzdA==","hasInstallScript":true});
         if index < 399 {
             entry["dependencies"] = serde_json::json!({format!("chain{}",index + 1):"1.0.0"});
         }
@@ -67,6 +118,75 @@ fn lifecycle_context_expansion_has_a_bounded_failure() {
         "{:?}",
         owner.diagnostics
     );
+}
+
+#[test]
+fn lifecycle_contexts_keep_hook_dependencies_and_components() {
+    for disabled in [false, true] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(
+            workspace.path().join("struo.toml"),
+            "[[target]]\nname = 'deps'\nkind = 'javascript_dependencies'\n",
+        )
+        .unwrap();
+        let manifest = serde_json::json!({"name":"app","dependencies":{"a":"1.0.0"}});
+        fs::write(workspace.path().join("package.json"), manifest.to_string()).unwrap();
+        if disabled {
+            fs::write(workspace.path().join(".npmrc"), "ignore-scripts=true\n").unwrap();
+        }
+        let mut packages = serde_json::Map::new();
+        packages.insert(String::new(), manifest);
+        for (name, dependencies, hooks) in [
+            ("a", serde_json::json!({"b":"1.0.0"}), true),
+            ("b", serde_json::json!({"a":"1.0.0","c":"1.0.0"}), false),
+            ("c", serde_json::json!({"d":"1.0.0"}), true),
+            ("d", serde_json::json!({}), false),
+        ] {
+            packages.insert(
+                format!("node_modules/{name}"),
+                serde_json::json!({"version":"1.0.0","resolved":format!("https://registry.example/{name}.tgz"),"integrity":"sha512-dGVzdA==","dependencies":dependencies,"hasInstallScript":hooks}),
+            );
+        }
+        fs::write(
+            workspace.path().join("package-lock.json"),
+            serde_json::json!({"lockfileVersion":3,"packages":packages}).to_string(),
+        )
+        .unwrap();
+        let graph = load(&workspace);
+        let builds: Vec<_> = graph
+            .iter()
+            .filter(|target| target.kind == "javascript_package_build")
+            .collect();
+        assert_eq!(builds.len(), 3, "a and b must remain one component");
+        for target in &builds {
+            let own: serde_json::Value = serde_json::from_str(string_attr(target, "_own")).unwrap();
+            let own = own.as_object().unwrap();
+            let Some(AttrValue::List(plan)) = target.attrs.get("_plan") else {
+                panic!("missing lifecycle plan");
+            };
+            let copies: Vec<_> = plan
+                .iter()
+                .filter_map(AttrValue::as_str)
+                .filter(|line| line.starts_with("C\t"))
+                .collect();
+            let expected = if disabled || own.contains_key("node_modules/d") {
+                own.len()
+            } else if own.contains_key("node_modules/a") {
+                4
+            } else {
+                2
+            };
+            assert_eq!(copies.len(), expected, "{own:?}: {plan:?}");
+            for line in copies {
+                let fields: Vec<_> = line.split('\t').collect();
+                if fields.len() == 5 {
+                    assert!(!own.contains_key(fields[4]));
+                    assert!(target.dependency_edges["builds"].contains(&fields[3].to_owned()));
+                }
+            }
+            assert!(own.values().all(|entry| entry["allowed"] == !disabled));
+        }
+    }
 }
 
 fn workspace(manager: &str) -> TempDir {

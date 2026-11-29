@@ -148,6 +148,8 @@ def _js_resolve_node_tree(manifests, metadata, lock, active_members, select, pol
             path = old_path if retain_position else _js_join(owner, "node_modules/" + alias)
             retained = prior.get("version") == version
             entry = dict(prior) if retained else {field: selected[field] for field in ["dependencies", "optionalDependencies", "engines", "os", "cpu", "libc", "license", "bin", "deprecated", "hasInstallScript"] if selected.get(field)}
+            if not retained and any([(selected.get("scripts") or {}).get(hook) for hook in ["preinstall", "install", "postinstall"]]):
+                entry["hasInstallScript"] = True
             entry["version"] = version
             if name != alias:
                 entry["name"] = name
