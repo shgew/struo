@@ -2253,14 +2253,15 @@ def _mix_source_globs(source_root):
 def _mix_package_build_trees(source_root):
     return [source_root + "/" + tree + "/**" for tree in [".struo", "_build", "deps", "node_modules", "**/node_modules"]]
 
-def _mix_generated_source_excludes(package, source_root):
+def _mix_generated_source_excludes(ctx, source_root):
     excludes = _mix_package_build_trees(source_root)
     # Mix's yecc and leex compilers write the Erlang source next to each
     # grammar in the package's own directory, so a compile would otherwise
     # change the inputs of the next one. Matches are workspace-relative and
     # excludes are package-relative, like the patterns.
-    matched_root = _elixir_workspace_source_root(package, source_root)
-    for grammar in glob([source_root + "/**/*.yrl", source_root + "/**/*.xrl"], exclude = excludes):
+    matched_root = _elixir_workspace_source_root(ctx["label"]["package"], source_root)
+    pattern_root = matched_root if matched_root.startswith(".struo/") else source_root
+    for grammar in _mix_package_files(ctx, source_root, [pattern_root + "/**/*.yrl", pattern_root + "/**/*.xrl"], exclude = excludes):
         relative = grammar if matched_root == "." else grammar[len(matched_root) + 1:]
         excludes.append(source_root + "/" + relative[:-len(".yrl")] + ".erl")
     return excludes
@@ -2698,8 +2699,35 @@ receive do
 end
 """
 
-def _mix_stage_package_tree(ctx, source_root, source_name, destination, identifier):
-    inputs = glob([source_root + "/" + source_name + "/**/*"])
+def _mix_package_files(ctx, source_root, patterns, exclude = []):
+    root = _elixir_workspace_source_root(ctx["label"]["package"], source_root)
+    if not root.startswith(".struo/"):
+        return glob(patterns, exclude = exclude)
+    workspace = workspace_root()
+    absolute = workspace + "/" + root
+    canonical_workspace = host_path_canonicalize(workspace).replace("\\", "/")
+    canonical_root = host_path_canonicalize(absolute).replace("\\", "/")
+    if not canonical_root.startswith(canonical_workspace + "/"):
+        fail("Acquired Mix source root escapes the workspace: " + root)
+    prefix = canonical_root[len(canonical_workspace) + 1:] + "/"
+    result = []
+    # The walk returns canonical paths; compilation uses the logical Git subdir.
+    for entry in walk_workspace_files(root):
+        path = root + "/" + entry[len(prefix):]
+        if not any([glob_matches(pattern, path) for pattern in patterns]) or any([glob_matches(pattern, _elixir_from_package(ctx, path)) for pattern in exclude]):
+            continue
+        host_path = workspace + "/" + path
+        if host_symlink_target(host_path) and (not host_path_exists(host_path) or not host_path_is_within(host_path, workspace)):
+            continue
+        result.append(path)
+    return result
+
+def _mix_package_subtree(ctx, source_root, name):
+    root = _elixir_workspace_source_root(ctx["label"]["package"], source_root)
+    pattern_root = root if root.startswith(".struo/") else source_root
+    return _mix_package_files(ctx, source_root, _mix_source_globs(pattern_root + "/" + name))
+
+def _mix_stage_package_tree(ctx, source_root, source_name, inputs, destination, identifier):
     if inputs:
         workspace_source_root = _elixir_workspace_source_root(ctx["label"]["package"], source_root)
         copy_path(
@@ -2724,7 +2752,7 @@ def _mix_rebar_package_action(ctx, source_root, app_name, mix_env, apps, app_dir
     compiled_app_dir = compiled_root + "/" + app_name
     compiled_ebin_dir = compiled_app_dir + "/ebin"
     validation_marker = ctx["build_dir"] + "/rebar-app.valid"
-    package_inputs = glob(ctx["srcs"])
+    package_inputs = _mix_package_files(ctx, source_root, ctx["srcs"])
     repository_root = _elixir_attr(ctx, "_mix_repository_root", "")
     source_tree = _elixir_workspace_source_root(ctx["label"]["package"], repository_root or source_root)
     project_stage = source_stage
@@ -2770,14 +2798,15 @@ def _mix_rebar_package_action(ctx, source_root, app_name, mix_env, apps, app_dir
         toolchain_identity = config_identity,
         identifier = ctx["label"]["id"] + ":rebar-config",
     )
-    package_include = glob([source_root + "/include/**/*"])
-    package_priv = glob([source_root + "/priv/**/*"])
-    package_ebin = glob([source_root + "/ebin/**/*"])
+    package_include = _mix_package_subtree(ctx, source_root, "include")
+    package_priv = _mix_package_subtree(ctx, source_root, "priv")
+    package_ebin = _mix_package_subtree(ctx, source_root, "ebin")
     if package_include:
         _mix_stage_package_tree(
             ctx,
             source_root,
             "include",
+            package_include,
             compiled_app_dir + "/include",
             ctx["label"]["id"] + ":rebar-include",
         )
@@ -2787,6 +2816,7 @@ def _mix_rebar_package_action(ctx, source_root, app_name, mix_env, apps, app_dir
             ctx,
             source_root,
             "priv",
+            package_priv,
             package_priv_stage,
             ctx["label"]["id"] + ":rebar-priv",
         )
@@ -2795,6 +2825,7 @@ def _mix_rebar_package_action(ctx, source_root, app_name, mix_env, apps, app_dir
             ctx,
             source_root,
             "ebin",
+            package_ebin,
             metadata_stage + "/ebin",
             ctx["label"]["id"] + ":rebar-metadata",
         )
@@ -2918,7 +2949,7 @@ def _mix_package_impl(ctx):
     compile_script = script_dir + "/compile.exs"
     compile_log = ctx["build_dir"] + "/mix-compile.log"
     compile_warnings = ctx["build_dir"] + "/mix-compile-warnings.log"
-    srcs = glob(ctx["srcs"], exclude = _mix_generated_source_excludes(ctx["label"]["package"], source_root))
+    srcs = _mix_package_files(ctx, source_root, ctx["srcs"], exclude = _mix_generated_source_excludes(ctx, source_root))
     workspace_view = _elixir_attr(ctx, "_mix_immutable", False) and local_package
     if workspace_view:
         srcs = _mix_workspace_source_inputs(ctx)
@@ -2936,8 +2967,8 @@ def _mix_package_impl(ctx):
         srcs = _unique(srcs + [workspace_repository_root])
     workspace_mix_config = workspace_source_root + "/mix.exs"
     compile_metadata = ""
-    package_priv = glob([source_root + "/priv/**/*"])
-    package_include = glob([source_root + "/include/**/*"])
+    package_priv = _mix_package_subtree(ctx, source_root, "priv")
+    package_include = _mix_package_subtree(ctx, source_root, "include")
     if manager == "mix":
         toolchain = _elixir_mix_toolchain()
         compile_source_root = source_root

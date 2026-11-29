@@ -66,7 +66,7 @@ def mix_expand_hex_package(ctx):
         "kind": "mix_package",
         "deps": args["deps"],
         "dependencies": {"source": ctx["after"]},
-        "srcs": [_elixir_from_package(ctx, source) + "/**/*"],
+        "srcs": _mix_source_globs(source),
         "attrs": attrs,
     }]}
 
@@ -125,7 +125,8 @@ def _mix_graph_locked_hex(ctx, graph, metadata = None, repository = None, round 
             source = graph["sources"][source_key]
             source_root = _elixir_from_package(ctx, source["source_root"])
             repository_root = _elixir_from_package(ctx, source["repository_root"]) if source.get("repository_root") else ""
-            targets.append({"name": names[app], "kind": "mix_package", "srcs": _mix_source_globs(source_root),
+            source_pattern_root = source["source_root"] if source["source_root"].startswith(".struo/") else source_root
+            targets.append({"name": names[app], "kind": "mix_package", "srcs": _mix_source_globs(source_pattern_root),
                 "deps": dependency_targets,
                 "dependencies": {"source": [source["producer"]]} if source.get("producer") else {},
                 "attrs": {

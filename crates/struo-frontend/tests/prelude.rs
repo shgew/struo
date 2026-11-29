@@ -3405,46 +3405,54 @@ fn prelude_mix_rebar_package_declares_script_helpers_and_staged_metadata() {
     // assembles the application must list the staged metadata output itself;
     // Struo only links an input to the producer of that path or a parent of it.
     let workspace = TempDir::new().unwrap();
+    let tree = ".struo/out/web/mix-ranch-source/source";
+    let real_root = format!("{tree}/package");
+    std::fs::create_dir_all(workspace.path().join("web")).unwrap();
+    for file in ["rebar.config", "priv/config.script", "ebin/ranch.app"] {
+        let path = workspace.path().join(&real_root).join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+    #[cfg(unix)]
+    let root = {
+        let alias = format!("{tree}/alias");
+        std::os::unix::fs::symlink("package", workspace.path().join(&alias)).unwrap();
+        alias
+    };
+    #[cfg(not(unix))]
+    let root = real_root;
     let source = format!(
         r#"{}
-def workspace_root():
-    return "/ws"
 def host_env(name):
     return ""
-def glob(patterns):
-    if patterns[0].endswith("/ebin/**/*"):
-        return ["deps/ranch/ebin/ranch.app"]
-    if patterns == ["deps/ranch/**/*"]:
-        return ["deps/ranch/rebar.config", "deps/ranch/priv/config.script"]
-    return []
 def _elixir_rebar_toolchain():
     return {{"elixir": "elixir", "rebar3": "rebar3", "path": "/bin", "identity": "rebar"}}
 ctx = {{
-    "label": {{"package": "", "name": "mix-ranch", "id": "mix-ranch"}},
-    "attr": {{}},
-    "srcs": ["deps/ranch/**/*"],
-    "build_dir": ".struo/out/mix-ranch",
-    "scratch_dir": ".struo/tmp/mix-ranch",
+    "label": {{"package": "web", "name": "mix-ranch", "id": "web/mix-ranch"}},
+    "attr": {{"_mix_repository_root": "../{tree}"}},
+    "srcs": ["{root}/**/*"],
+    "build_dir": ".struo/out/web/mix-ranch",
+    "scratch_dir": ".struo/tmp/web/mix-ranch",
 }}
-app_dir = ".struo/out/mix-ranch/mix/prod/lib/ranch"
+app_dir = ".struo/out/web/mix-ranch/mix/prod/lib/ranch"
 result = repr(_mix_rebar_package_action(
-    ctx, "deps/ranch", "ranch", "prod", [], app_dir, app_dir + "/ebin",
-    ".struo/out/mix-ranch/compile.log", ".struo/out/mix-ranch/warnings.log", "ranch",
+    ctx, "../{root}", "ranch", "prod", [], app_dir, app_dir + "/ebin",
+    ".struo/out/web/mix-ranch/compile.log", ".struo/out/web/mix-ranch/warnings.log", "ranch",
 ))
 "#,
         all_prelude_source()
     );
-    let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+    let (store, result) = with_active_store(store_for(workspace.path(), "web"), || {
         eval_prelude_source_to_repr(source)
     });
     result.unwrap();
 
-    let config = action_by_identifier(&store, "mix-ranch:rebar-config");
+    let config = action_by_identifier(&store, "web/mix-ranch:rebar-config");
     assert!(config
         .inputs
-        .contains(&"deps/ranch/priv/config.script".into()));
-    let metadata = action_by_identifier(&store, "mix-ranch:rebar-metadata");
-    let app = action_by_identifier(&store, "mix-ranch:rebar-app");
+        .contains(&format!("{root}/priv/config.script")));
+    let metadata = action_by_identifier(&store, "web/mix-ranch:rebar-metadata");
+    let app = action_by_identifier(&store, "web/mix-ranch:rebar-app");
     for output in &metadata.outputs {
         assert!(app.inputs.contains(output), "{:?}", app.inputs);
     }

@@ -1,6 +1,48 @@
 use super::{all_prelude_source, eval_prelude_string_function_in};
 use serde_json::{json, Value};
 
+#[test]
+fn nested_hex_package_accepts_extracted_sources_during_graph_validation() {
+    let producer = "web/mix-test-bandit-source";
+    let source = format!(".struo/out/{producer}/source");
+    let context = json!({
+        "label": {"package": "web"},
+        "after": [producer],
+        "args": {"name": "mix-test-bandit", "deps": [], "attrs": {"_mix_managers": ["mix"]}},
+        "inputs": {(producer): [
+            {"output": source, "files": {}},
+            {"output": format!(".struo/out/{producer}/package.json"), "files": {"package.json": "{}"}}
+        ]}
+    });
+    let call = format!(
+        "(mix_expand_hex_package(json_decode({})))",
+        serde_json::to_string(&context.to_string()).unwrap()
+    );
+    let expansion = eval_prelude_string_function_in(all_prelude_source(), "_json_encode", &call)
+        .expect("expand a verified Hex archive");
+    let expansion: Value = serde_json::from_str(&expansion).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join(&source).join("lib")).unwrap();
+    std::fs::write(root.path().join(&source).join("lib/bandit.ex"), "").unwrap();
+    std::fs::create_dir_all(root.path().join("web")).unwrap();
+    std::fs::write(
+        root.path().join("web/struo.toml"),
+        format!(
+            "[[target]]\nname = \"mix-test-bandit\"\nkind = \"mix_package\"\nsrcs = {}\n",
+            expansion["targets"][0]["srcs"]
+        ),
+    )
+    .unwrap();
+    let diagnostics = struo_frontend::validate_workspace(root.path()).unwrap();
+    assert!(
+        !diagnostics.iter().any(|d| d.code == "missing_source"),
+        "{diagnostics:?}"
+    );
+    std::fs::remove_file(root.path().join(&source).join("lib/bandit.ex")).unwrap();
+    let diagnostics = struo_frontend::validate_workspace(root.path()).unwrap();
+    assert!(diagnostics.iter().any(|d| d.code == "missing_source"));
+}
+
 fn resolve(roots: &Value, metadata: &Value, lock: &Value) -> Value {
     let source = format!(
         "(mix_resolve(json_decode({}), json_decode({}), lock = json_decode({})))",
