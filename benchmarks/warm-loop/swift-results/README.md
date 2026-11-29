@@ -460,6 +460,52 @@ edits took 0.494 s median / 0.521 s p95 and no-ops took 0.317 s median /
 0.331 s p95. It predates the tightened disassembly check and has no
 paired native control; it is not evidence of Android performance parity.
 
+## Rejected explicit-module dependency-key reuse, 2026-11-29
+
+On the same eight-vCPU arm64 Tuist sandbox (macOS 26.6.2, Xcode 26.6
+17F113, Apple Swift 6.3.3), compare Struo
+`a6e7b95c4b7763d7478ba894cc18363fedf574b8` with that revision plus the
+archived patch. Both binaries used
+`MISE_DISABLE_TOOLS=pipx:pytest CARGO_PROFILE_RELEASE_DEBUG=0 mise exec -- cargo build --locked --release -j 4 -p struo-cli`.
+Use the macOS reproduction command above with the result directory under
+`$HOME` and both binaries as arguments. The [archive](apple-module-keys-a6e7b95c.tar.gz)
+retains the patch, fixture and binary hashes, three seed runs, 120 timed
+runs, action logs, spec results, and checked executable values.
+
+| Arm (20 runs per cell) | Warm edit median / exploratory p95 | No-op median / exploratory p95 |
+| --- | ---: | ---: |
+| Struo baseline | 5.208 / 5.314 s | 4.331 / 4.547 s |
+| Decode dependency keys once | 5.135 / 5.372 s | 4.349 / 4.580 s |
+| Native SwiftPM | 0.609 / 0.640 s | 0.287 / 0.302 s |
+
+The median paired relative change was −0.87% for edits and +0.03% for
+no-ops. The median interval from Main's scan completion to its first
+explicit-module action completion was 56.95 → 56.68 ms on edits and
+103.99 → 108.07 ms on no-ops. This interval includes scheduling and cache
+work, not just Starlark planning. All timed outputs checked out; both
+exploratory p95s worsened, so the candidate was not retained. The first
+baseline edit took 10.983 s and remains in the samples.
+
+The 20 baseline no-op session logs show median intervals of 2.601 s from
+session start to target analysis, 1.271 s from analysis entry to the first
+cached action completion, and 0.425 s from that completion to session
+finish. Segment medians need not add up to the wall-time median. The
+fixture's SwiftPM workspace declaration is resolved before analysis even
+when building `Main`, not the `native` alias. Its resolver runs the confined
+`swift -e` location and registry-configuration observations. An additional
+configuration capture is conditional on legacy or fingerprint files. The
+earlier resolver profile above directly observed two confined waits; these
+session logs do not count the confined launches. None of the 20 baseline
+no-ops logged a declared local command, so that absence does not rule out
+the pre-analysis probes. The SwiftPM adapter owns the shared observation
+path; this compiler trial does not change it.
+
+The 26 focused planner tests passed. On Xcode, two of three explicit Apple
+Shellspec examples passed. The third failed on both binaries before planning
+the native target: SwiftPM configuration capture rejected the `/var` alias
+in the spec environment. The timed builds used independent checkouts under
+`$HOME` and did not hit this error.
+
 ## Native implementation references
 
 - [Swift driver 6.3.2](https://github.com/swiftlang/swift-driver/blob/7d6b844f0c2497a997770a11536598b187066be9/Sources/SwiftDriver/IncrementalCompilation/IncrementalDependencyAndInputSetup.swift#L21-L62)
