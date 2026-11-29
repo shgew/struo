@@ -111,6 +111,7 @@ def benchmark(args, root):
         if not selected or Path(selected).resolve() != Path(tool):
             raise SystemExit(f"isolated PATH does not select {name} at {tool}")
     meta = {"revision": REVISION, "rounds": args.rounds, "layout": args.layout,
+            "examples": args.examples,
             "platform": platform.platform(),
             "started_utc": datetime.now(timezone.utc).isoformat(),
             "cpus": len(os.sched_getaffinity(0)), "tools": tools,
@@ -129,14 +130,17 @@ def benchmark(args, root):
         Path(env["HOME"]).mkdir()
         if mode == "native":
             build = state / "build"
+            examples = "ON" if args.examples else "OFF"
             run([tools["cmake"], "-S", str(work), "-B", str(build), "-G", "Ninja",
-                 "-DCMAKE_BUILD_TYPE=Debug", "-DZLIB_BUILD_EXAMPLES=OFF"], work, env)
+                 "-DCMAKE_BUILD_TYPE=Debug", f"-DZLIB_BUILD_EXAMPLES={examples}"], work, env)
             argv = [tools["cmake"], "--build", str(build), "--target", "zlib"]
             argv += ["zlibstatic"] if args.layout == "discovered" else ["--parallel", "2"]
+            if args.examples:
+                argv += ["example", "minigzip", "example64", "minigzip64"]
             product = build / "libz.so.1.3.1"
         else:
             if args.layout == "discovered":
-                manifest = DISCOVERED
+                manifest = DISCOVERED.replace("-DZLIB_BUILD_EXAMPLES=OFF", "-DZLIB_BUILD_EXAMPLES=ON") if args.examples else DISCOVERED
             elif args.layout == "consumer":
                 manifest = MANIFEST + CONSUMER + PRODUCT
             else:
@@ -204,10 +208,13 @@ if __name__ == "__main__":
     parser.add_argument("--after-revision", required=True)
     parser.add_argument("--rounds", type=int, default=24)
     parser.add_argument("--layout", choices=("consumer", "direct", "discovered"), default="consumer")
+    parser.add_argument("--examples", action="store_true", help="enable the pinned zlib executable targets in the discovered layout")
     parser.add_argument("--trace", type=lambda p: Path(p).resolve())
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
+    if args.examples and args.layout != "discovered":
+        parser.error("--examples requires the discovered layout")
     with tempfile.TemporaryDirectory(prefix="struo-cmake-benchmark-") as temp:
         benchmark(args, Path(temp))

@@ -16,6 +16,8 @@ mise exec -- python3 benchmarks/cmake-adapter/run.py /path/to/before /path/to/af
 
 Each mode has an independent live checkout, retained build tree, and home. The harness renames the checked-in `zconf.h` up front, as zlib's out-of-tree CMake configure otherwise does itself. The authored layouts build the Debug `zlib` target with examples disabled, at most two native jobs, and no Struo prefix mapping. The discovered layout builds Debug `zlib` and `zlibstatic` with examples disabled and Ninja's default job count; Struo uses compiler prefix mapping and stages the shared product. Matching targets does not make the two tools do identical work. The cache is local and the Struo change tracker is disabled. Initial builds are not included in the warm statistics; the native initial configure is outside even its seed timer. Order rotates through all six permutations across 24 rounds per scenario. No-op builds change nothing. Warm edits replace the return value of `zlibVersion` in `zutil.c` with a distinct string, using identical bytes across modes. A fresh Python process loads the shared library and checks that string after every build, outside the timer. `--trace` runs separate, untimed builds after the matrix.
 
+Use `--layout discovered --examples` to also build the four zlib example executables in each lane. This exercises CTest's executable discovery path; the timed command still builds rather than runs the tests.
+
 The p95 is the exploratory nearest-rank statistic. Keep all samples, including outliers and cases where native wins. Neither differences between medians nor traced wall times establish a general speedup.
 
 ## Results, November 29, 2026
