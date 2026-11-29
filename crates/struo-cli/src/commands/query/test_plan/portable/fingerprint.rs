@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{hash_map::Entry, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -242,8 +242,8 @@ fn hash_target_inputs(
             }
         }
     }
-    let mut hashed_inputs = BTreeSet::new();
-    let mut file_digests = BTreeMap::new();
+    let mut hashed_inputs = HashSet::new();
+    let mut file_digests = HashMap::new();
     tracing::trace!(target_id = %node.label.id, elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), "portable discovery input selection");
     let started = Instant::now();
     for (input, include_runtime) in inputs
@@ -271,8 +271,8 @@ fn hash_input(
     workspace: &Path,
     input: &str,
     include_runtime: bool,
-    hashed_inputs: &mut BTreeSet<PathBuf>,
-    file_digests: &mut BTreeMap<PathBuf, struo_cas::Digest>,
+    hashed_inputs: &mut HashSet<PathBuf>,
+    file_digests: &mut HashMap<PathBuf, struo_cas::Digest>,
 ) -> Result<()> {
     let root = workspace.join(input);
     for entry in walkdir::WalkDir::new(&root)
@@ -306,17 +306,17 @@ fn hash_input(
             // Package managers such as pnpm link one package into many
             // places, so each linked file is read once.
             let resolved = std::fs::canonicalize(entry.path())?;
-            let content = if let Some(content) = file_digests.get(&resolved) {
-                *content
-            } else {
-                let content = struo_core::digest_source_path(
-                    workspace,
-                    resolved.to_str().context("non-UTF-8 discovery input")?,
-                )?;
-                file_digests.insert(resolved, content);
-                content
+            let content = match file_digests.entry(resolved) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let content = struo_core::digest_source_path(
+                        workspace,
+                        entry.key().to_str().context("non-UTF-8 discovery input")?,
+                    )?;
+                    entry.insert(content)
+                }
             };
-            digest.push_keyed(b"file", &content);
+            digest.push_keyed(b"file", content);
         }
     }
     Ok(())
