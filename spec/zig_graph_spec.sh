@@ -2000,10 +2000,36 @@ PY
     mv "$WORKSPACE/build.zig.zon" "$WORKSPACE/struo.toml" "$WORKSPACE/src" "$WORKSPACE/app/"
     sed -e 's/deps = \["zig_dependencies"\]/deps = [".\/zig_dependencies"]/' -e 's/"build.zig.zon", "build.zig"/"build.zig.zon"/' "$WORKSPACE/app/struo.toml" > "$WORKSPACE/app/struo.tmp"
     mv "$WORKSPACE/app/struo.tmp" "$WORKSPACE/app/struo.toml"
+    cat >> "$WORKSPACE/app/struo.toml" <<'TOML'
+
+[[target]]
+name = "unrelated_tests"
+kind = "zig_test"
+srcs = ["unrelated.zig"]
+[target.attrs]
+main = "unrelated.zig"
+TOML
+    printf 'test "unrelated" {}\n' > "$WORKSPACE/app/unrelated.zig"
     struo --format json test app/tests
     status=$?
     stop_zig_package_server
-    return "$status"
+    [ "$status" -eq 0 ] || return "$status"
+    source_path=$(python3 - "$WORKSPACE" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+print(next(root.glob('.struo/out/app/**/fetch/zig-pkg/*/src/root.zig')).relative_to(root))
+PY
+    ) || return
+    struo --format json query affected-tests --changed-path "$source_path" > "$SPEC_ROOT/generated-affected.json" || return
+    python3 - "$SPEC_ROOT/generated-affected.json" <<'PY'
+import json
+import sys
+
+selected = json.load(open(sys.argv[1]))
+assert [test['id'] for test in selected] == ['app/tests'], selected
+PY
   }
 
   It 'keeps fetched outputs inside a subpackage even with an ancestor build.zig'
@@ -2028,6 +2054,7 @@ main = ".struo/out/package/src/root.zig"
 package_name = "leaf"
 source_root = ".struo/out/package"
 _source_files = [".struo/out/package/src/root.zig", ".struo/out/package/src/helper.zig"]
+_affected_srcs = [".struo/out/package/src/root.zig", ".struo/out/package/src/helper.zig"]
 
 [[target]]
 name = "tests"

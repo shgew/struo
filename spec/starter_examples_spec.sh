@@ -97,11 +97,24 @@ zig_configure_binary|zig-configure-binary-minimal|build
 zig_configure_test|zig-configure-test-minimal|build
 zig_dependencies|zig-binary-with-package|build
 zig_library|zig-library-minimal|build
+zig_manifest_proposal|zig-manifest-proposal|build
 zig_options|zig-options-minimal|build
+zig_package_probe|zig-package-probe|build
+zig_package_source|zig-package-source-minimal|build
 zig_shared_library|zig-shared-library-minimal|build
 zig_static_library|zig-static-library-minimal|build
 zig_test|zig-test-minimal|build
 EOF
+}
+
+verify_zig_update_starter() {
+  root="$WORKSPACE/starters/zig-update"
+  mkdir -p "$root"
+  starter_run 'Zig update starter materialize' "$STRUO_BIN" -C "$root" edit materialize-example zig_dependency_update zig-dependency-update >/dev/null || return
+  starter_run 'Zig update starter build' "$STRUO_BIN" -C "$root" build update --quiet >/dev/null || return
+  starter_run 'Zig update starter query' "$STRUO_BIN" -C "$root" --format json query targets |
+    jq -e '.[] | select(.kind == "zig_dependency_update" and .id == "update")' >/dev/null || return
+  test -f "$root/.struo/out/update/proposed.zon" && test -f "$root/.struo/out/update/transaction.json"
 }
 
 mixed_kotlin_cached_results() {
@@ -135,6 +148,13 @@ Describe 'portable starter examples'
     The stdout should include 'verified pytest_test pytest-test-minimal with test'
     The stdout should include 'verified rust_binary rust-binary-minimal with build'
     The stdout should include 'verified zig_test zig-test-minimal with build'
+  End
+
+  It 'builds the Zig update starter before read-only discovery'
+    When call verify_zig_update_starter
+    The status should be success
+    The stdout should be blank
+    The stderr should be blank
   End
 
   It 'materializes the mixed Kotlin starter and restores only its declared outputs'

@@ -32,10 +32,6 @@ metadata_file = "cargo-metadata.json"' "$WORKSPACE/struo.toml"
     ! command -v zig >/dev/null 2>&1
   }
 
-  swift_adapter_tools_unavailable() {
-    [ "$(uname -s)" != "Darwin" ] || ! command -v swift >/dev/null 2>&1 || ! command -v xcrun >/dev/null 2>&1
-  }
-
   resolve_build_and_run_rust_consumer() {
     enable_cargo_snapshot || return
     struo --format json query targets > "$WORKSPACE/targets.json" || return
@@ -85,23 +81,6 @@ metadata_file = "cargo-metadata.json"' "$WORKSPACE/struo.toml"
     struo --format json query targets > "$WORKSPACE/targets.json" || return
     struo --format json build hello > "$WORKSPACE/build.json" || return
     "$WORKSPACE/.struo/out/hello/hello"
-  }
-
-  resolve_build_and_run_swift_consumer() {
-    struo --format json query targets > "$WORKSPACE/targets.json" || return
-    struo --format json build Consumer > "$WORKSPACE/build.json" || return
-    "$WORKSPACE/.struo/out/Consumer/Consumer.app/Contents/MacOS/Consumer"
-  }
-
-  replace_swift_vendor_scratch() {
-    mkdir -p "$WORKSPACE/Vendor/Greeting/VendorScratch"
-    printf 'old\n' > "$WORKSPACE/Vendor/Greeting/VendorScratch/old.swift"
-    sed -i.bak '/graph_file =/a\
-vendor_path = "Vendor/Greeting/VendorScratch"' "$WORKSPACE/struo.toml"
-    struo --format json build Consumer > "$WORKSPACE/first-build.json" || return
-    rm "$WORKSPACE/Vendor/Greeting/VendorScratch/old.swift"
-    printf 'new\n' > "$WORKSPACE/Vendor/Greeting/VendorScratch/new.swift"
-    struo --format json build Consumer > "$WORKSPACE/second-build.json" || return
   }
 
   It 'loads Cargo packages and links them into a local Rust binary'
@@ -186,23 +165,8 @@ tree"
     The contents of file "$WORKSPACE/build.json" should include '"target":"hello"'
   End
 
-  It 'loads Swift packages and links them into a local macOS application'
-    Skip if 'Apple Swift toolchain unavailable on this host' swift_adapter_tools_unavailable
+  It 'inspects an explicitly bound legacy Swift snapshot without Swift tools'
     copy_dependency_example swift-package-dependencies-minimal
-
-    When call resolve_build_and_run_swift_consumer
-    The status should be success
-    The stdout should equal 'Hello from a locked local package'
-    The contents of file "$WORKSPACE/targets.json" should include '"kind":"swift_package_pin"'
-    The contents of file "$WORKSPACE/targets.json" should include '"id":"swiftpm-greeting-local"'
-    The contents of file "$WORKSPACE/build.json" should include '"target":"Consumer"'
-  End
-
-  It 'loads Swift packages through the live locked package path'
-    Skip if 'Apple Swift toolchain unavailable on this host' swift_adapter_tools_unavailable
-    copy_dependency_example swift-package-dependencies-minimal
-    mv "$WORKSPACE/swiftpm-dependencies.json" "$WORKSPACE/swiftpm-dependencies.snapshot.json"
-    sed -i.bak '/graph_file =/d' "$WORKSPACE/struo.toml"
 
     When call struo --format json query targets
     The status should be success
@@ -210,13 +174,25 @@ tree"
     The stdout should include '"id":"swiftpm-greeting-local"'
   End
 
-  It 'replaces vendored Swift scratch state between builds'
-    Skip if 'Apple Swift toolchain unavailable on this host' swift_adapter_tools_unavailable
+  It 'rejects legacy Swift live discovery instead of invoking a native solver'
     copy_dependency_example swift-package-dependencies-minimal
+    mv "$WORKSPACE/swiftpm-dependencies.json" "$WORKSPACE/swiftpm-dependencies.snapshot.json"
+    sed -i.bak '/graph_file =/d' "$WORKSPACE/struo.toml"
 
-    When call replace_swift_vendor_scratch
-    The status should be success
-    The path "$WORKSPACE/.struo/out/Packages/swiftpm/old.swift" should not be exist
-    The path "$WORKSPACE/.struo/out/Packages/swiftpm/new.swift" should be file
+    When call struo --format json query targets
+    The status should be failure
+    The stderr should include 'swift_package_native_solver_removed'
+    The stderr should include 'swift_package_workspace'
+  End
+
+  It 'rejects legacy Swift builds even with vendored sources'
+    copy_dependency_example swift-package-dependencies-minimal
+    sed -i.bak '/graph_file =/a\
+vendor_path = "Vendor/Greeting"' "$WORKSPACE/struo.toml"
+
+    When call struo --format json build Packages
+    The status should be failure
+    The stderr should include 'swift_package_native_solver_removed'
+    The stderr should include 'swift_package_workspace'
   End
 End
