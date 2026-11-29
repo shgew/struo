@@ -1,6 +1,55 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn cargo_registry_reuses_repeated_features_in_reduced_windows_history() {
+    // crates.io windows 0.36.0, 0.36.1 and 0.37.0, reduced to Direct3D features.
+    let features = json!({
+        "Win32": [], "Win32_Graphics": ["Win32"],
+        "Win32_Graphics_Direct3D": ["Win32_Graphics"],
+        "Win32_Graphics_Direct3D10": ["Win32_Graphics"],
+        "Win32_Graphics_Direct3D11": ["Win32_Graphics"],
+        "Win32_Graphics_Direct3D11on12": ["Win32_Graphics"],
+        "Win32_Graphics_Direct3D12": ["Win32_Graphics"],
+        "Win32_Graphics_Direct3D9": ["Win32_Graphics"],
+        "Win32_Graphics_Direct3D9on12": ["Win32_Graphics"],
+        "Win32_Graphics_Direct3D_Dxc": ["Win32_Graphics_Direct3D"],
+        "Win32_Graphics_Direct3D_Fxc": ["Win32_Graphics_Direct3D"]
+    });
+    let text = [
+        (
+            "0.36.0",
+            "36e5436ab30c3d1422272fc6f7b5e7d46e93c94bfca83be808404df9ea5bea76",
+        ),
+        (
+            "0.36.1",
+            "e53b97a83176b369b0eb2fd8158d4ae215357d02df9d40c1e1bf1879c5482c80",
+        ),
+        (
+            "0.37.0",
+            "57b543186b344cc61c85b5aab0d2e3adf4e0f99bc076eff9aa5927bcc0b8a647",
+        ),
+    ]
+    .map(|(version, checksum)| {
+        json!({
+            "name": "windows", "vers": version, "cksum": checksum,
+            "deps": [], "features": features,
+        })
+        .to_string()
+    })
+    .join("\n");
+    let packages: serde_json::Value = serde_json::from_str(
+        &eval_prelude_source_to_repr(format!(
+            "{}\nresult = _json_encode(_cargo_registry_packages({text:?}, \"https://github.com/rust-lang/crates.io-index\", \"windows\", max_work = 4000))\n",
+            all_prelude_source()
+        )).unwrap()
+    ).unwrap();
+    assert_eq!(packages.as_array().unwrap().len(), 3);
+    for package in packages.as_array().unwrap() {
+        assert_eq!(package["features"], features);
+    }
+}
+
 fn registry_packages(text: &str, source: &str, name: &str) -> serde_json::Value {
     serde_json::from_str(
         &eval_prelude_source_to_repr(format!(
@@ -10,6 +59,50 @@ fn registry_packages(text: &str, source: &str, name: &str) -> serde_json::Value 
         .unwrap(),
     )
     .unwrap()
+}
+
+#[test]
+fn cargo_registry_cached_features_preserve_context_and_value_ownership() {
+    let mut entries = Vec::new();
+    for (version, dependencies, features) in [
+        ("1.0.0", json!([]), json!({"enable": ["dep:codec"]})),
+        (
+            "1.0.1",
+            json!([{"name": "codec", "req": "1", "optional": true}]),
+            json!({"enable": ["dep:codec"]}),
+        ),
+        (
+            "1.0.2",
+            json!([{"name": "codec", "req": "1"}]),
+            json!({"enable": ["dep:codec"]}),
+        ),
+        (
+            "1.0.3",
+            json!([]),
+            json!({"enable": ["missing"], "missing": []}),
+        ),
+        ("1.0.4", json!([]), json!({"enable": ["missing"]})),
+        ("1.0.5", json!([]), json!({"enable": []})),
+        ("1.0.6", json!([]), json!({"enable": ["missing"]})),
+    ] {
+        entries.push(json!({"name": "driver", "vers": version, "cksum": "a".repeat(64), "deps": dependencies, "features": features}).to_string());
+    }
+    let text = entries.join("\n");
+    let packages = registry_packages(&text, "https://example.invalid/index", "driver");
+    assert_eq!(
+        packages
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["version"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["1.0.1", "1.0.3", "1.0.5"]
+    );
+    let answer = eval_prelude_source_to_repr(format!(
+        "{}\npackages = _cargo_registry_packages({text:?}, \"https://example.invalid/index\", \"driver\")\npackages[0][\"features\"][\"enable\"].append(\"changed\")\nresult = repr(packages[1][\"features\"][\"enable\"])\n",
+        all_prelude_source(), text = format!("{}\n{}", entries[1], entries[1].replace("1.0.1", "1.0.7"))
+    )).unwrap();
+    assert_eq!(answer, "[\"dep:codec\"]");
 }
 
 #[test]

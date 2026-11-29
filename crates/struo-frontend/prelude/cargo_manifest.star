@@ -74,7 +74,32 @@ def _cargo_manifest_dependency(alias, value, kind, target, root, shared, workspa
         "features": sorted(_unique(features)),
     }
 
-def _cargo_manifest_features(document, dependencies, budget, allow_invalid = False):
+def _cargo_manifest_feature_definitions(raw, optional, budget, cache):
+    if cache == None:
+        return _cargo_feature_definitions(raw, optional, budget)
+    features = {}
+    hidden = {}
+    for name, values in raw.items():
+        key = (name, tuple(values))
+        _cargo_manifest_spend(budget, 1)
+        if key not in cache["definitions"]:
+            normalized = _cargo_feature_definitions({name: values}, {}, budget)
+            if normalized == None:
+                return None
+            cache["definitions"][key] = normalized[name]
+        features[name] = list(cache["definitions"][key])
+        for value in values:
+            _cargo_manifest_spend(budget, 1)
+            if value.startswith("dep:") and "/" not in value:
+                hidden[value.removeprefix("dep:")] = True
+    implicit = {alias: True for alias in optional if alias not in hidden and alias not in features}
+    generated = _cargo_feature_definitions({}, implicit, budget)
+    if generated == None:
+        return None
+    features.update(generated)
+    return features
+
+def _cargo_manifest_features(document, dependencies, budget, allow_invalid = False, cache = None):
     aliases = {}
     optional = {}
     for dependency in dependencies:
@@ -83,23 +108,26 @@ def _cargo_manifest_features(document, dependencies, budget, allow_invalid = Fal
         aliases[alias] = True
         if dependency["optional"]:
             optional[alias] = True
-    features = _cargo_feature_definitions(document.get("features") or {}, optional, budget)
+    features = _cargo_manifest_feature_definitions(document.get("features") or {}, optional, budget, cache)
     if features == None:
         fail("Cargo manifest normalization exhausted its work budget")
     used = {}
     for name, values in features.items():
-        _cargo_manifest_spend(budget, len(name))
+        _cargo_manifest_spend(budget, len(name) if cache == None else 1)
         if not name:
             return _cargo_parse_error("invalid Cargo feature name `" + name + "`", allow_invalid)
-        for index, character in enumerate(name.elems()):
-            if index == 0:
-                valid = unicode_is_xid(character, position = "start") or character in "_0123456789"
-            else:
-                valid = unicode_is_xid(character, position = "continue") or character in "-+."
-            if not valid:
-                return _cargo_parse_error("invalid Cargo feature name `" + name + "`", allow_invalid)
+        if cache == None or name not in cache["names"]:
+            for index, character in enumerate(name.elems()):
+                if index == 0:
+                    valid = unicode_is_xid(character, position = "start") or character in "_0123456789"
+                else:
+                    valid = unicode_is_xid(character, position = "continue") or character in "-+."
+                if not valid:
+                    return _cargo_parse_error("invalid Cargo feature name `" + name + "`", allow_invalid)
+            if cache != None:
+                cache["names"][name] = True
         for value in values:
-            _cargo_manifest_spend(budget, len(name) + len(value))
+            _cargo_manifest_spend(budget, len(name) + len(value) if cache == None else 1)
             if value.startswith("dep:"):
                 alias = value.removeprefix("dep:")
                 if "/" in alias or alias not in optional:

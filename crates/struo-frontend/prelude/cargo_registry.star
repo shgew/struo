@@ -65,7 +65,7 @@ def _cargo_registry_pubtime(value):
     # Jiff reserves room for every supported timezone offset, even for UTC.
     return day >= 1 and day <= days[month - 1] and [-9999, 1, 2, 1, 59, 59] <= parts and parts <= [9999, 12, 30, 22, 0, 0]
 
-def _cargo_registry_entry(entry, source, name, budget, duplicates = {}):
+def _cargo_registry_entry(entry, source, name, budget, duplicates = {}, feature_cache = None):
     fields = {"name": "string", "vers": "string", "deps": "list", "cksum": "string", "features": "dict", "features2": "dict", "v": "int", "yanked": "bool", "links": "string", "rust_version": "string", "pubtime": "string"}
     if not _cargo_registry_fields(entry, fields, nullable = ["features2", "v", "yanked", "links", "rust_version", "pubtime"], duplicates = duplicates.get((), {})) or not all([field in entry for field in ["name", "vers", "deps", "cksum"]]):
         return None
@@ -127,7 +127,7 @@ def _cargo_registry_entry(entry, source, name, budget, duplicates = {}):
             if type(values) != "list" or any([type(value) != "string" for value in values]):
                 return None
             features.setdefault(feature, []).extend(values)
-    features = _cargo_manifest_features({"features": features}, dependencies, budget, allow_invalid = True)
+    features = _cargo_manifest_features({"features": features}, dependencies, budget, allow_invalid = True, cache = feature_cache)
     if features == None:
         return None
     return {
@@ -148,6 +148,8 @@ def _cargo_registry_packages(text, source, name, max_work = 100000):
     source = _cargo_registry_source(source)
     packages = []
     versions = {}
+    # Input bytes are already budgeted; reuse syntax work, never dependency validity.
+    feature_cache = {"definitions": {}, "names": {}}
     for line in text.split("\n"):
         if not line.strip():
             continue
@@ -169,7 +171,7 @@ def _cargo_registry_packages(text, source, name, max_work = 100000):
             duplicates.setdefault(tuple(duplicate["path"]), {})[duplicate["key"]] = True
         if invalid:
             continue
-        package = _cargo_registry_entry(decoded["value"], source, name, budget, duplicates)
+        package = _cargo_registry_entry(decoded["value"], source, name, budget, duplicates, feature_cache)
         _cargo_manifest_spend(budget, 0)
         if package == None:
             continue
