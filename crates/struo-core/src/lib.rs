@@ -45,6 +45,7 @@ mod outputs;
 pub use outputs::capture_admitted as capture_outputs_admitted;
 pub use outputs::{digest_output_file, existing_output_matches_digest};
 mod path;
+pub mod persistent_worker;
 mod plan;
 mod remote;
 mod reproducibility;
