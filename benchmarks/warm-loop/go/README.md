@@ -110,3 +110,25 @@ are not part of either executable.
 See [metadata](combined-probe-trial/meta.json), [summary](combined-probe-trial/summary.json),
 [all trial samples](combined-probe-trial/samples.jsonl), and the
 [raw evidence archive](combined-probe-trial/evidence.tar.gz).
+
+## Published shared-runtime baseline
+
+Same pinned `hey` fixture and release build flags, 20 matched samples per
+cell. Before is `04f309f4836a599325cc924bf2b306d97687a413`; after is the
+published shared baseline `3944091b345d977f61d31f628f0a245d58c8977b`.
+Neither includes the separate Go resolver rewrite. Build and discovery both
+passed the same behavior and graph checks as the rejected trial.
+
+| Scenario | Before median / p95 | Shared baseline median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Build no-op | 13.4 / 15.1 ms | 14.1 / 14.4 ms | 34.6 / 39.4 ms |
+| Warm executable edit | 460.4 / 484.3 ms | 469.9 / 537.3 ms | 244.1 / 268.2 ms |
+| Unchanged discovery | 176.8 / 181.9 ms | 181.0 / 187.7 ms | 23.1 / 27.4 ms |
+| Discovery after an edit | 165.7 / 173.1 ms | 169.0 / 176.9 ms | 21.3 / 22.7 ms |
+
+The shared changes did not close the measured Go warm-edit or discovery gaps
+on this fixture. Both Struo builds beat native Go on the no-op median. This
+experiment compares complete binaries rather than isolating a runtime change.
+See [metadata](shared-baseline/meta.json), [summary](shared-baseline/summary.json),
+[all samples](shared-baseline/samples.jsonl), and the
+[raw evidence archive](shared-baseline/evidence.tar.gz).
