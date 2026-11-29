@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
@@ -40,6 +41,27 @@ fn assert_library(root: &Path, archive: &Path, expected: i32) {
     assert_eq!(
         Command::new(executable).status().unwrap().code(),
         Some(expected)
+    );
+}
+
+fn assert_build(root: &Path, path: &OsStr) {
+    let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+        .current_dir(root)
+        .args(["build", "mixed", "--format", "json"])
+        .env("PATH", path)
+        .env("HOME", root.join("home"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("STRUO_CACHE_PROVIDER", "local")
+        .env("STRUO_CHANGE_TRACKER", "0")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -90,26 +112,7 @@ fn c_archive_follows_object_bytes_not_compile_keys() {
     )
     .unwrap();
 
-    let build = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_struo"))
-            .current_dir(root)
-            .args(["build", "mixed", "--format", "json"])
-            .env("PATH", &path)
-            .env("HOME", root.join("home"))
-            .env("XDG_CACHE_HOME", root.join("cache"))
-            .env("XDG_CONFIG_HOME", root.join("config"))
-            .env("XDG_DATA_HOME", root.join("data"))
-            .env("XDG_STATE_HOME", root.join("state"))
-            .env("STRUO_CACHE_PROVIDER", "local")
-            .env("STRUO_CHANGE_TRACKER", "0")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    };
+    let build = || assert_build(root, &path);
     let archive_runs = || fs::read_to_string(&runs).unwrap().lines().count();
 
     build();
