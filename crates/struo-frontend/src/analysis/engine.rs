@@ -137,7 +137,7 @@ impl fmt::Debug for AnalysisEngine {
             .field("options", &self.options)
             .field("configuration", &self.configuration)
             .field("configuration_path_suffix", &self.configuration_path_suffix)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -224,7 +224,20 @@ impl AnalysisEngine {
         options: AnalysisOptions,
         target_kinds: &BTreeSet<String>,
     ) -> Result<Self> {
-        let mut loading = crate::LoadingInputs::default();
+        Self::for_target_kinds_recorded(
+            root,
+            options,
+            target_kinds,
+            crate::LoadingInputs::default(),
+        )
+    }
+
+    pub fn for_target_kinds_recorded(
+        root: &Path,
+        options: AnalysisOptions,
+        target_kinds: &BTreeSet<String>,
+        mut loading: crate::LoadingInputs,
+    ) -> Result<Self> {
         let source = crate::modules::combined_analysis_module_source_for_workspace_recorded(
             root,
             target_kinds,
@@ -829,6 +842,7 @@ fn analyze_in_starlark<P: ProviderValue>(
     })
 }
 
+#[derive(Clone, Copy)]
 struct ResolverConfiguration<'a> {
     configuration: &'a crate::BuildConfiguration,
     loading: Option<&'a crate::LoadingInputs>,

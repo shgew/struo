@@ -168,6 +168,45 @@ pub(crate) fn load_module_files_recorded(
     loading: &mut crate::LoadingInputs,
 ) -> Result<Vec<ModuleFile>> {
     let patterns = load_module_path_patterns_recorded(root, loading)?;
+    let files = discover_module_files(root, patterns)?;
+    loading.record_modules(root, files.keys())?;
+    let module_files = files
+        .into_iter()
+        .map(|(display_path, path)| {
+            let source = loading
+                .read_configuration(&path)?
+                .ok_or_else(|| Error::Read {
+                    path: display_path.clone(),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "module vanished during loading",
+                    ),
+                })?;
+            loading.record_file(
+                &root.join(&display_path),
+                Some(crate::loading::sha256(source.as_bytes())),
+            )?;
+            Ok(ModuleFile {
+                display_path,
+                source,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for module_file in &module_files {
+        validate_module_file_source(module_file)?;
+    }
+    Ok(module_files)
+}
+
+pub(crate) fn module_file_paths(root: &Path) -> Result<Vec<String>> {
+    let patterns = crate::loading::read_bounded(&root.join(TOML_BUILD_FILE_NAME))?
+        .map(|source| load_module_paths_toml_str(TOML_BUILD_FILE_NAME, &source))
+        .transpose()?
+        .unwrap_or_default();
+    Ok(discover_module_files(root, patterns)?.into_keys().collect())
+}
+
+fn discover_module_files(root: &Path, patterns: Vec<String>) -> Result<BTreeMap<String, PathBuf>> {
     let canonical_root = std::fs::canonicalize(root).map_err(|source| Error::Read {
         path: root.display().to_string(),
         source,
@@ -202,33 +241,7 @@ pub(crate) fn load_module_files_recorded(
         }
     }
 
-    loading.record_modules(root, files.keys())?;
-    let module_files = files
-        .into_iter()
-        .map(|(display_path, path)| {
-            let source = loading
-                .read_configuration(&path)?
-                .ok_or_else(|| Error::Read {
-                    path: display_path.clone(),
-                    source: std::io::Error::new(
-                        std::io::ErrorKind::NotFound,
-                        "module vanished during loading",
-                    ),
-                })?;
-            loading.record_file(
-                &root.join(&display_path),
-                Some(crate::loading::sha256(source.as_bytes())),
-            )?;
-            Ok(ModuleFile {
-                display_path,
-                source,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    for module_file in &module_files {
-        validate_module_file_source(module_file)?;
-    }
-    Ok(module_files)
+    Ok(files)
 }
 
 fn resolve_module_file(

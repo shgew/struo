@@ -103,13 +103,14 @@ impl ResolvedConfiguration {
         }
         let (targets, loading) = self.workspace_targets_recorded(workspace)?;
         let kinds = targets.iter().map(|target| target.kind.clone()).collect();
-        let analyzer = struo_frontend::analysis::AnalysisEngine::for_target_kinds(
+        let analyzer = struo_frontend::analysis::AnalysisEngine::for_target_kinds_recorded(
             workspace,
             struo_frontend::analysis::AnalysisOptions {
                 execution: self.execution.clone(),
                 ..Default::default()
             },
             &kinds,
+            loading.clone(),
         )?
         .with_configuration(self.configuration.clone(), self.path_suffix.clone())
         .with_loading_inputs(Some(loading));

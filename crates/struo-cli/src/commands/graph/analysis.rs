@@ -323,13 +323,14 @@ impl BuildSession {
             .iter()
             .map(|target| target.kind.clone())
             .collect::<BTreeSet<_>>();
-        let analyzer = AnalysisEngine::for_target_kinds(
+        let analyzer = AnalysisEngine::for_target_kinds_recorded(
             workspace,
             AnalysisOptions {
                 execution: resolved.execution.clone(),
                 ..AnalysisOptions::default()
             },
             &target_kinds,
+            loading.clone(),
         )?
         .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone())
         .with_loading_inputs(Some(loading.clone()));
@@ -459,12 +460,17 @@ impl BuildSession {
             execution: resolved.execution.clone(),
             ..options
         };
-        let analyzer = AnalysisEngine::for_target_kinds(workspace, options, &target_kinds)?
-            .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone())
-            .with_tool_cache(
-                resolved_tools.paths.clone(),
-                resolved_tools.commands.clone(),
-            );
+        let analyzer = AnalysisEngine::for_target_kinds_recorded(
+            workspace,
+            options,
+            &target_kinds,
+            loading.clone(),
+        )?
+        .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone())
+        .with_tool_cache(
+            resolved_tools.paths.clone(),
+            resolved_tools.commands.clone(),
+        );
         let admission = resolved.discovery.admission(
             &struo_frontend::analysis::analysis_resource_pool(),
             &loading,

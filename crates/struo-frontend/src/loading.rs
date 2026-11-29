@@ -95,7 +95,7 @@ impl LoadingMembership {
         if lists.iter().any(|list| list.len() > MAX_ENTRIES) {
             return Err(changed("loading membership exceeds its entry budget"));
         }
-        serde_json::to_writer(SizeLimit(0), self).map_err(serialization_error)
+        serde_json::to_writer(SizeLimit(0), self).map_err(|error| serialization_error(&error))
     }
 }
 
@@ -129,7 +129,10 @@ impl LoadingInputs {
     }
 
     pub fn read_configuration(&mut self, path: &Path) -> Result<Option<String>> {
-        self.admitted()?;
+        let _scratch = reserve()?;
+        if self.0.admission.is_none() {
+            self.admitted()?;
+        }
         let source = read_bounded(path)?;
         let digest = source.as_ref().map(|source| sha256(source.as_bytes()));
         self.record_file(path, digest)?;
@@ -137,7 +140,6 @@ impl LoadingInputs {
     }
 
     pub(crate) fn record_file(&mut self, path: &Path, digest: Option<String>) -> Result<()> {
-        self.admitted()?;
         let path = absolute(path)?;
         if let Some(previous) = self.0.files.get(&path) {
             if previous != &digest {
@@ -151,7 +153,6 @@ impl LoadingInputs {
     }
 
     pub(crate) fn path_exists(&mut self, path: &Path) -> Result<bool> {
-        self.admitted()?;
         let exists = path.try_exists().map_err(|source| Error::Read {
             path: path.display().to_string(),
             source,
@@ -180,7 +181,6 @@ impl LoadingInputs {
         if Arc::ptr_eq(&self.0, &other.0) {
             return Ok(());
         }
-        self.admitted()?;
         for (path, digest) in &other.0.files {
             self.record_file(Path::new(path), digest.clone())?;
         }
@@ -230,7 +230,7 @@ impl LoadingInputs {
         scan: &crate::workspace::WorkspaceScan,
         entries: &[(String, PathBuf)],
     ) -> Result<()> {
-        self.admitted()?;
+        let _scratch = reserve()?;
         if entries.len() > MAX_ENTRIES {
             return Err(changed("manifest membership exceeds its entry budget"));
         }
@@ -239,7 +239,8 @@ impl LoadingInputs {
         let mut bytes = SizeLimit(0);
         for (_, path) in entries {
             let path = absolute(path)?;
-            serde_json::to_writer(&mut bytes, &path).map_err(serialization_error)?;
+            serde_json::to_writer(&mut bytes, &path)
+                .map_err(|error| serialization_error(&error))?;
             paths.push(path);
         }
         self.record_membership(LoadingMembership::Manifests {
@@ -255,14 +256,14 @@ impl LoadingInputs {
         root: &Path,
         paths: impl Iterator<Item = &'a String>,
     ) -> Result<()> {
-        self.admitted()?;
+        let _scratch = reserve()?;
         let mut retained = Vec::new();
         let mut bytes = SizeLimit(0);
         for path in paths {
             if retained.len() >= MAX_ENTRIES {
                 return Err(changed("module membership exceeds its entry budget"));
             }
-            serde_json::to_writer(&mut bytes, path).map_err(serialization_error)?;
+            serde_json::to_writer(&mut bytes, path).map_err(|error| serialization_error(&error))?;
             retained.push(path.clone());
         }
         self.record_membership(LoadingMembership::Modules {
@@ -278,7 +279,7 @@ impl LoadingInputs {
         schemas: &[crate::native_project::NativeProjectSchema],
         matches: &[crate::native_project::NativeProjectMatch],
     ) -> Result<()> {
-        self.admitted()?;
+        let _scratch = reserve()?;
         if schemas.len() > MAX_ENTRIES || matches.len() > MAX_ENTRIES {
             return Err(changed("native membership exceeds its entry budget"));
         }
@@ -295,7 +296,6 @@ impl LoadingInputs {
     }
 
     fn record_membership(&mut self, membership: LoadingMembership) -> Result<()> {
-        self.admitted()?;
         membership.check_bounds()?;
         if !self.0.membership.contains(&membership) {
             if self.0.membership.len() >= MAX_MEMBERSHIPS {
@@ -323,14 +323,14 @@ impl LoadingInputs {
             return Err(changed("loading input record exceeds its entry budget"));
         }
         let mut limit = SizeLimit(self.0.bytes + 64);
-        serde_json::to_writer(&mut limit, &value).map_err(serialization_error)?;
+        serde_json::to_writer(&mut limit, &value).map_err(|error| serialization_error(&error))?;
         self.admitted()?.bytes = limit.0;
         Ok(())
     }
 
     pub fn validate_current(&self) -> Result<()> {
         self.check_entry_limit()?;
-        serde_json::to_writer(SizeLimit(0), self).map_err(serialization_error)?;
+        serde_json::to_writer(SizeLimit(0), self).map_err(|error| serialization_error(&error))?;
         let _scratch = reserve()?;
         for (path, expected) in &self.0.files {
             let actual = read_bounded_bytes(Path::new(path))?.map(|source| sha256(&source));
@@ -350,10 +350,7 @@ impl LoadingInputs {
         for membership in &self.0.membership {
             match membership {
                 LoadingMembership::Modules { root, paths } => {
-                    let actual = crate::modules::load_module_files(Path::new(root))?
-                        .into_iter()
-                        .map(|file| file.display_path)
-                        .collect::<Vec<_>>();
+                    let actual = crate::modules::module_file_paths(Path::new(root))?;
                     if &actual != paths {
                         return Err(changed(root));
                     }
@@ -441,7 +438,7 @@ impl std::io::Write for SizeLimit {
     }
 }
 
-fn read_bounded(path: &Path) -> Result<Option<String>> {
+pub(crate) fn read_bounded(path: &Path) -> Result<Option<String>> {
     read_bounded_bytes(path)?
         .map(|bytes| {
             String::from_utf8(bytes).map_err(|source| Error::Read {
@@ -497,7 +494,7 @@ fn absolute(path: &Path) -> Result<String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
-fn serialization_error(error: serde_json::Error) -> Error {
+fn serialization_error(error: &serde_json::Error) -> Error {
     Error::Eval {
         path: "workspace loading".into(),
         message: error.to_string(),
@@ -552,9 +549,42 @@ mod tests {
     }
 
     #[test]
+    fn shared_configuration_reads_require_scratch_admission() {
+        let pool = Arc::new(struo_core::ResourcePool::new(
+            struo_core::ResourceLimits::new(1, 2 * ADMISSION_BYTES + 1024),
+        ));
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("struo.toml");
+        std::fs::write(&path, "[workspace]\n").unwrap();
+        crate::analysis::with_analysis_resources_blocking(pool.clone(), || {
+            let mut loading = LoadingInputs::default();
+            loading.read_configuration(&path).unwrap();
+            let occupied = pool.try_reserve_memory(ADMISSION_BYTES).unwrap();
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    let pool = pool.clone();
+                    let mut reader = loading.clone();
+                    let path = &path;
+                    scope.spawn(move || {
+                        crate::analysis::with_analysis_resources_blocking(pool, || {
+                            let error = reader.read_configuration(path).unwrap_err();
+                            assert!(error.to_string().contains("memory reservation"), "{error}");
+                        });
+                    });
+                }
+            });
+            drop(occupied);
+            assert_eq!(
+                loading.read_configuration(&path).unwrap().unwrap(),
+                "[workspace]\n"
+            );
+        });
+    }
+
+    #[test]
     fn retained_snapshots_are_admitted_and_clones_share_reservations() {
         let pool = Arc::new(struo_core::ResourcePool::new(
-            struo_core::ResourceLimits::new(1, ADMISSION_BYTES + 1024),
+            struo_core::ResourceLimits::new(1, 2 * ADMISSION_BYTES + 1024),
         ));
         crate::analysis::with_analysis_resources_blocking(pool.clone(), || {
             let temp = tempfile::tempdir().unwrap();
@@ -563,6 +593,7 @@ mod tests {
             loading
                 .read_configuration(&temp.path().join("struo.toml"))
                 .unwrap();
+            let occupied = pool.try_reserve_memory(ADMISSION_BYTES).unwrap();
             let cloned = loading.clone();
             assert!(Arc::ptr_eq(&loading.0, &cloned.0));
             cloned.validate_resource_pool(&pool).unwrap();
@@ -579,6 +610,7 @@ mod tests {
                 .read_configuration(&temp.path().join("other"))
                 .is_err());
             drop(cloned);
+            drop(occupied);
             LoadingInputs::default()
                 .read_configuration(&temp.path().join("other"))
                 .unwrap();

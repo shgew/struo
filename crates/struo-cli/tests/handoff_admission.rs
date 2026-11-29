@@ -23,6 +23,48 @@ project = target_kind(attrs = [attr("_default_test_roots", "list<string>", confi
 "#;
 
 #[test]
+fn tiny_workspace_loads_and_replays_with_a_small_memory_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("modules")).unwrap();
+    std::fs::write(
+        root.path().join("modules/graph.star"),
+        "noop = target_kind(capabilities = [capability('build', ['default'])], impl = lambda ctx: {})\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("struo.toml"),
+        "[modules]\npaths = ['modules/*.star']\n[[target]]\nname = 'small'\nkind = 'noop'\n",
+    )
+    .unwrap();
+    for arguments in [
+        vec!["build", "small"],
+        vec!["query", "targets"],
+        vec!["build", "small"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+            .arg("-C")
+            .arg(root.path())
+            .args(["--memory-limit", "512MiB"])
+            .args(arguments)
+            .env("HOME", home.path())
+            .env("XDG_CACHE_HOME", home.path().join("cache"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .env("STRUO_CHANGE_TRACKER", "0")
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env_remove("TUIST_TOKEN")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn schedule_admission_rejects_before_batches_and_a_fitting_single_worker_runs() {
     for workers in ["2", "1"] {
         let root = tempfile::tempdir().unwrap();
