@@ -243,3 +243,30 @@ See [metadata](vendored-probe-convergence/meta.json),
 [summary](vendored-probe-convergence/summary.json),
 [samples](vendored-probe-convergence/samples.jsonl), and
 [raw evidence](vendored-probe-convergence/evidence.tar.gz).
+
+## Rejected trial: suppress Go telemetry sidecars
+
+Same-base optimized release pair at `e54b6bfe959a1167157bc88d9ef8ddcc71843e7d`,
+with `candidate.patch` for the trial binary. Twenty paired runs per cell,
+with `--deferred before --deferred after --native --runs 20 --trace`.
+Both sides prime their separate caches before timing.
+
+| Scenario | Before median / p95 | Trial median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Build no-op | 18.9 / 19.6 ms | 19.3 / 20.2 ms | 32.0 / 33.8 ms |
+| Warm executable edit | 602.8 / 617.2 ms | 599.2 / 608.6 ms | 209.6 / 214.6 ms |
+| Settled discovery | 329.7 / 333.3 ms | 331.0 / 334.1 ms | 19.4 / 20.5 ms |
+| Read-only query after an edit | 292.8 / 296.8 ms | 292.7 / 294.7 ms | 19.1 / 20.1 ms |
+
+Both Struo variants return the expected stale-graph diagnostic in the last
+row. The trial eliminated all four traced warm-edit telemetry launches, but
+the median gain was only 0.6%. No-op and settled query were slightly slower.
+The focused red/green regression exercised the default action environment.
+
+Do not ship: Go 1.27.3's telemetry implementation treats
+`GO_TELEMETRY_CHILD=2` as a descendant marker and skips `telemetry.Start`.
+Go passes the marker to delegated tools, so review found that the trial
+could suppress crash reporting in a custom driver or `-toolexec` wrapper.
+The product patch was removed. See [metadata](telemetry-sidecar-trial/meta.json),
+[summary](telemetry-sidecar-trial/summary.json), [samples](telemetry-sidecar-trial/samples.jsonl),
+and [raw evidence](telemetry-sidecar-trial/evidence.tar.gz).
