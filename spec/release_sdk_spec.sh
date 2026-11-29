@@ -34,7 +34,6 @@ Describe 'release SDK packaging scripts'
     touch \
       "$WORKSPACE/Cargo.toml" \
       "$WORKSPACE/crates/struo/Cargo.toml" \
-      "$WORKSPACE/struo.toml" \
       "$WORKSPACE/crates/struo-cache-core/struo.toml" \
       "$WORKSPACE/crates/struo-cas/struo.toml" \
       "$WORKSPACE/crates/struo-core/struo.toml" \
@@ -44,6 +43,16 @@ Describe 'release SDK packaging scripts'
       "$WORKSPACE/crates/struo/struo.toml" \
       "$WORKSPACE/crates/struo-cli/struo.toml" \
       "$WORKSPACE/crates/struo-events-client/struo.toml"
+
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "cargo_dependencies"
+kind = "cargo_dependencies"
+srcs = ["Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml", "third_party/rust/src/metadata.json", "third_party/rust/src/host-metadata.json"]
+[target.attrs]
+metadata_file = "third_party/rust/src/metadata.json"
+host_metadata_file = "third_party/rust/src/host-metadata.json"
+TOML
 
     # The release manifest generator reads the locked versions of the
     # protobuf build dependencies so a dependency bump cannot silently
@@ -159,7 +168,8 @@ JSON
     It "prepares dependencies with only $1 available"
       Skip if "$1 is unavailable" test -z "$(command -v "$1")"
       setup_dependency_preparation
-      for tool in bash awk mkdir rm head jq find sort cp "$1"; do
+      ln -s "$SPEC_PYTHON3" "$WORKSPACE/bin/python3"
+      for tool in bash awk mkdir rm head jq find sort cp rustc mktemp dirname mv cat "$1"; do
         ln -s "$(command -v "$tool")" "$WORKSPACE/bin/$tool"
       done
 
@@ -216,9 +226,13 @@ JSON
 
   It 'does not reuse dependencies after an incomplete agentd download'
     setup_dependency_preparation
-    write_stub jq \
+    write_stub cargo \
       '#!/usr/bin/env bash' \
-      'if [[ "$*" == *microsandbox-filesystem* ]]; then echo 0.7.6; fi'
+      'case "$1" in' \
+      '  vendor) mkdir -p third_party/rust/vendor ;;' \
+      '  metadata) printf "%s\n" "{\"packages\":[{\"id\":\"micro\",\"name\":\"microsandbox-filesystem\",\"version\":\"0.7.6\"}]}" ;;' \
+      '  tree) printf "%s\n" "microsandbox-filesystem v0.7.6|" ;;' \
+      'esac'
     write_stub curl \
       '#!/usr/bin/env bash' \
       'printf partial > third_party/rust/vendor/build/agentd.tmp' \
@@ -233,27 +247,7 @@ JSON
   End
 
   It 'copies a built shared library into each SDK prebuild directory'
-    setup_release_path
-    setup_release_graph_workspace
-    write_stub cargo \
-      '#!/usr/bin/env bash' \
-      'case "$1" in' \
-      '  vendor)' \
-      '    mkdir -p third_party/rust/vendor' \
-      '    ;;' \
-      '  metadata)' \
-      '    printf "%s\n" "{\"packages\":[]}"' \
-      '    ;;' \
-      'esac'
-    write_stub mise \
-      '#!/usr/bin/env bash' \
-      'if [ "$1" = exec ] && [ "$2" = -- ]; then' \
-      '  shift 2' \
-      '  exec "$@"' \
-      'fi' \
-      'exit 2'
-    write_stub jq \
-      '#!/usr/bin/env bash'
+    setup_dependency_preparation
     write_stub struo \
       '#!/usr/bin/env bash' \
       'target_id="$2"' \
