@@ -154,3 +154,60 @@ The warm-edit median and no-op p95 regressed; the edit p95 fell. These data
 do not show a material full-build improvement, and Struo still trails native
 Mix on both cases. The raw archive retains 339 records, SHA-256
 `4f69eae0232a9d872868c54fe0d66d1a743326e5b54fc07cb2f66746ac996516`.
+
+## Explicit target before the combined resolver
+
+[`explicit-e84417df/`](explicit-e84417df/) compares native Mix to the explicit
+`mix_project` target. The author's build record identifies published Struo source
+[`e84417df`](https://github.com/tuist/struo/commit/e84417df1e048c61c70fbbe1fa73551ab85c71fe).
+The Struo arm used `--explicit --trace` with the pinned harness above. The
+binary was built with `mise exec -- env CARGO_PROFILE_RELEASE_DEBUG=0
+CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo
+build --release --bin struo -j 6` on a 16-vCPU AMD EPYC Linux orb.
+The harness records the supplied binary's SHA-256, but does not independently
+verify its source revision or build command.
+
+| Scenario | Native Mix median / p95 | Explicit Struo median / p95 |
+| --- | ---: | ---: |
+| No-op | 0.385 / 0.427 s | 2.305 / 2.463 s |
+| Semantic warm edit | 0.624 / 0.721 s | 2.716 / 3.178 s |
+
+Each cell has 20 builds. All 84 production BEAM checks passed, including seeds
+and traced controls. All 42 pairs had identical source bytes, and Struo logged
+20 compile cache hits on no-ops and 20 compile misses on edits. The raw archive
+retains 212 records, SHA-256
+`70f59b86f2c9ccce4b53678286f2e1ea1aaf1c28d7ccf1e1fb7be1a18ac33c09`.
+
+The explicit target did not isolate action analysis. Its edit trace still
+starts 11 BEAM processes: native declaration evaluation, legacy lock analysis,
+two sets of four toolchain probes, and the compile action. Native Mix starts
+one. This process count does not apportion the wall time. No probe behavior
+changed in this run, and there is no before/after optimization or native parity
+claim. Remeasure on the combined resolver before deciding which probes to reuse.
+
+## Paired run with immutable prelude reuse
+
+[`explicit-prelude-reuse/`](explicit-prelude-reuse/) interleaves native Mix
+with the two explicit Struo builds in a single run. The author's build record
+identifies the same `e84417df` binary as before and a new binary from published
+[`5452b869`](https://github.com/tuist/struo/commit/5452b869e25d2c044d6decf466908031d3797c8e),
+which includes immutable built-in prelude reuse. Both used the release build
+command above. The harness records their SHA-256 hashes. This compares whole
+revisions, not an isolated cherry-pick.
+
+| Scenario | Native Mix median / p95 | Before median / p95 | With prelude reuse median / p95 |
+| --- | ---: | ---: | ---: |
+| No-op | 0.372 / 0.393 s | 2.212 / 2.366 s | 2.216 / 2.355 s |
+| Semantic warm edit | 0.616 / 0.671 s | 2.560 / 2.936 s | 2.727 / 3.318 s |
+
+Each cell has 20 builds. All 126 production BEAM checks passed, including
+seeds and traced controls. All 42 groups had identical source bytes. Each
+Struo arm has 20 compile hits on no-ops and 20 misses on timed edits. The raw
+archive retains 339 records, SHA-256
+`7369d37cd8e8f05f5be1e4d04182f95a47144917781e49e15bcbe0b9bb4efad2`.
+
+The newer Struo revision was faster in 9 of 20 no-op rounds and 5 of 20 edit
+rounds. No-op timing was similar; edit median and exploratory p95 were higher.
+Both Struo edit traces still start 11 BEAM processes, versus one for Mix.
+This run does not show a Mix speedup or isolate the timing effect of prelude
+reuse. The combined resolver and host-probe changes were not in either binary.
