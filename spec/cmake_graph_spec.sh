@@ -1014,10 +1014,45 @@ add_executable(reader reader.c)
 add_test(NAME reader COMMAND reader "${CMAKE_BINARY_DIR}/data/value.txt" "${CMAKE_SOURCE_DIR}/expected.txt")
 CMAKE
     printf '#include <stdio.h>\nint main(int argc, char **argv) { int a = 0, b = 1; FILE *x = fopen(argv[1], "r"), *y = fopen(argv[2], "r"); return !x || !y || fscanf(x, "%%d", &a) != 1 || fscanf(y, "%%d", &b) != 1 || a != b; }\n' > "$WORKSPACE/reader.c"
+    "$SPEC_PYTHON3" - "$WORKSPACE/data/value.txt" "$WORKSPACE/expected.txt" <<'PY' || return
+from pathlib import Path
+import os
+import sys
+
+for name, fraction in zip(sys.argv[1:], (110_000_000, 290_000_000)):
+    Path(name).touch()
+    mtime = 1_700_000_000_000_000_000 + fraction
+    os.utime(name, ns=(mtime, mtime))
+PY
+    cat > "$SPEC_ROOT/precision.cmake" <<'CMAKE'
+set(step 1000000000)
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.23)
+  set(data "${CMAKE_CURRENT_LIST_DIR}/workspace/data/value.txt")
+  set(expected "${CMAKE_CURRENT_LIST_DIR}/workspace/expected.txt")
+  file(TIMESTAMP "${data}" first_second "%s" UTC)
+  file(TIMESTAMP "${expected}" second_second "%s" UTC)
+  file(TIMESTAMP "${data}" first "%s.%f" UTC)
+  file(TIMESTAMP "${expected}" second "%s.%f" UTC)
+  if(first_second AND first_second STREQUAL second_second AND NOT first STREQUAL second)
+    set(step 10000000)
+  endif()
+endif()
+message("${step}")
+CMAKE
+    step=$(cmake -P "$SPEC_ROOT/precision.cmake" 2>&1) || return
     for value in 11 29; do
       printf '%s\n' "$value" > "$WORKSPACE/data/value.txt"
       printf '%s\n' "$value" > "$WORKSPACE/expected.txt"
-      struo --format json test > /dev/null || return
+      "$SPEC_PYTHON3" - "$WORKSPACE/data/value.txt" "$WORKSPACE/expected.txt" "$value" "$step" <<'PY' || return
+import os
+import sys
+
+mtime = 1_700_000_000_000_000_000 + int(sys.argv[3]) * int(sys.argv[4])
+for path in sys.argv[1:3]:
+    os.utime(path, ns=(mtime, mtime))
+PY
+      struo --format json test ctest__reader > /dev/null || return
+      [ -f "$WORKSPACE/.struo/tmp/analysis/ctest_build/cmake-build/struo-tree-walk" ] || return 1
       echo "value=$value"
     done
   }
