@@ -362,8 +362,9 @@ const SWIFT_NATIVE_OBSERVATION_FIXTURE: &str = r#"
 def host_env_snapshot(name, include_value = False):
     return {"state": {"kind": "sha256", "digest": "a" * 64}, "value": "/fixture/home"} if name == "HOME" else {"state": {"kind": "absent"}, "value": None}
 def _swiftpm_native_observation(swift, environment, request):
-    if request["operation"] == "locations":
-        return {"schema": 1, "home": "/fixture/home", "library": None, "cache": None}
+    if request["operation"] == "registry":
+        locations = {"schema": 1, "home": "/fixture/home", "library": None, "cache": None}
+        return dict({kind: {path.replace("\x00home", locations["home"]): None for path in request["fallback"][kind] + (request["common_files"] if kind == "files" else [])} for kind in ["files", "directories"]}, locations = locations)
     return {"files": {path: None for path in request["files"]}, "directories": {path: None for path in request["directories"]}}
 "#;
 

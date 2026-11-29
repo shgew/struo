@@ -29,14 +29,12 @@ def _swiftpm_registry_configuration(configurations):
                 result[key] = config[key]
     return result
 
-def _swiftpm_registry_configuration_at(path, context):
-    locations = context["locations"]
-    environment = context["environment"]
+def _swiftpm_registry_paths(path, environment, home, library):
     xdg = environment.get("XDG_CONFIG_HOME")
     if xdg != None and (not xdg.startswith("/") or any([part in ["", ".", ".."] for part in xdg[1:].split("/")])):
         fail("native Swift package XDG_CONFIG_HOME must be an absolute path")
-    dot = (xdg.rstrip("/") + "/swiftpm") if xdg != None else locations["home"].rstrip("/") + "/.swiftpm"
-    shared = locations["library"].rstrip("/") + "/org.swift.swiftpm" if locations["library"] != None else dot
+    dot = (xdg.rstrip("/") + "/swiftpm") if xdg != None else home.rstrip("/") + "/.swiftpm"
+    shared = library.rstrip("/") + "/org.swift.swiftpm" if library != None else dot
     modern = shared + "/configuration"
     legacy = shared if shared != dot else dot + "/config"
     local = path.rstrip("/") + "/.swiftpm/configuration"
@@ -47,7 +45,26 @@ def _swiftpm_registry_configuration_at(path, context):
     candidates = [modern + "/registries.json", local + "/registries.json"]
     security = shared + "/security"
     directories = [legacy, security + "/fingerprints", security + "/signing-entities", security + "/trusted-root-certs"]
-    captured = _swiftpm_capture_configuration(context, files = candidates + [modern + "/mirrors.json", mirror, local_legacy], directories = directories)
+    return (modern, legacy, local, local_legacy, mirror, candidates, security, {
+        "files": [candidates[0], modern + "/mirrors.json"],
+        "directories": directories,
+    })
+
+def _swiftpm_registry_configuration_at(path, context):
+    environment = context["environment"]
+    local = path.rstrip("/") + "/.swiftpm/configuration"
+    local_legacy = path.rstrip("/") + "/.swiftpm/config"
+    common_files = [local + "/registries.json", environment.get("SWIFTPM_MIRROR_CONFIG", local + "/mirrors.json"), local_legacy]
+    observation = _swiftpm_native_observation(context["swift"], environment, {
+        "operation": "registry",
+        "common_files": common_files,
+        "library": _swiftpm_registry_paths(path, environment, "\x00home", "\x00library")[-1],
+        "fallback": _swiftpm_registry_paths(path, environment, "\x00home", None)[-1],
+    })
+    locations = observation["locations"]
+    _swiftpm_validate_locations(locations)
+    modern, legacy, local, local_legacy, mirror, candidates, security, plan = _swiftpm_registry_paths(path, environment, locations["home"], locations["library"])
+    captured = _swiftpm_guard_configuration(observation, plan["files"] + common_files, plan["directories"])
     guards = context["guards"] + captured["guards"]
     legacy_entries = (captured["directories"][legacy] or {}).get("entries") or []
     if any([entry["kind"] == "NSFileTypeSymbolicLink" for entry in legacy_entries]):

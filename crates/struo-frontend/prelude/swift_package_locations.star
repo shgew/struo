@@ -31,12 +31,37 @@ func inspect(_ path: String) throws -> [FileAttributeKey: Any]? {
     return try attributes(path)
 }
 var result: [String: Any] = [:]
-if request["operation"] as? String == "locations" {
-    result = ["schema": 1, "home": NSHomeDirectory(), "library": (manager.urls(for: .libraryDirectory, in: .userDomainMask).first?.path).map { $0 as Any } ?? NSNull(), "cache": (manager.urls(for: .cachesDirectory, in: .userDomainMask).first?.path).map { $0 as Any } ?? NSNull()]
-} else {
+var plan = request
+var roots: [String: String] = [:]
+if request["operation"] as? String == "registry" {
+    let home = NSHomeDirectory()
+    let library = manager.urls(for: .libraryDirectory, in: .userDomainMask).first?.path
+    let cache = manager.urls(for: .cachesDirectory, in: .userDomainMask).first?.path
+    for path in [home, library, cache].compactMap({ $0 }) {
+        let bytes = path.utf8
+        guard bytes.first == 47, bytes.count == 1 || bytes.dropFirst().split(separator: 47, omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && !$0.elementsEqual([46]) && !$0.elementsEqual([46, 46]) }) else {
+            throw CocoaError(.fileReadInvalidFileName)
+        }
+    }
+    roots["\\0home"] = home == "/" ? "" : home
+    if let library { roots["\\0library"] = library == "/" ? "" : library }
+    plan = request[library == nil ? "fallback" : "library"] as! [String: Any]
+    result["locations"] = ["schema": 1, "home": home, "library": library.map { $0 as Any } ?? NSNull(), "cache": cache.map { $0 as Any } ?? NSNull()]
+}
+func paths(_ kind: String) throws -> [String] {
+    let common = plan["files"] != nil && kind == "files" ? request["common_files"] as? [String] ?? [] : []
+    let expanded = try ((plan[kind] as! [String]) + common).map { path in
+        guard path.hasPrefix("\\0") else { return path }
+        guard let separator = path.firstIndex(of: "/"), let root = roots[String(path[..<separator])] else { throw CocoaError(.fileReadInvalidFileName) }
+        return root + path[separator...]
+    }
+    var seen = Set<[UInt8]>()
+    return expanded.filter { seen.insert(Array($0.utf8)).inserted }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+}
+do {
     var files: [String: Any] = [:]
     var directories: [String: Any] = [:]
-    for path in request["files"] as! [String] {
+    for path in try paths("files") {
         try admit(path)
         guard let info = try inspect(path) else { files[path] = NSNull(); continue }
         guard info[.type] as? FileAttributeType == .typeRegular else { throw CocoaError(.fileReadUnsupportedScheme) }
@@ -52,7 +77,7 @@ if request["operation"] as? String == "locations" {
         try admit(text)
         files[path] = ["contents": text, "mode": info[.posixPermissions] as! NSNumber]
     }
-    for path in request["directories"] as! [String] {
+    for path in try paths("directories") {
         try admit(path)
         guard let info = try inspect(path) else { directories[path] = NSNull(); continue }
         guard info[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadUnsupportedScheme) }
@@ -73,7 +98,8 @@ if request["operation"] as? String == "locations" {
         }
         directories[path] = ["entries": entries, "mode": info[.posixPermissions] as! NSNumber]
     }
-    result = ["files": files, "directories": directories]
+    result["files"] = files
+    result["directories"] = directories
 }
 let encoded = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
 FileHandle.standardOutput.write(encoded)
@@ -106,7 +132,9 @@ def _swiftpm_native_context(swift, environment):
             environment[name] = snapshot["value"]
     if "HOME" not in environment:
         fail("Swift native evaluation requires an explicit HOME to share the probe environment; native locations are not inferred from it")
-    locations = _swiftpm_native_observation(swift, environment, {"operation": "locations"})
+    return {"swift": swift, "environment": environment, "guards": guards}
+
+def _swiftpm_validate_locations(locations):
     if locations.get("schema") != 1:
         fail("unsupported Swift native location probe schema")
     for key in ["home", "library", "cache"]:
@@ -115,12 +143,14 @@ def _swiftpm_native_context(swift, environment):
             continue
         if type(path) != "string" or not path.startswith("/") or (path != "/" and any([part in ["", ".", ".."] for part in path[1:].split("/")])):
             fail("invalid Swift native location `" + key + "`")
-    return {"swift": swift, "environment": environment, "locations": locations, "guards": guards}
 
 def _swiftpm_capture_configuration(context, files = [], directories = []):
     if not files and not directories:
         return {"files": {}, "directories": {}, "guards": []}
     result = _swiftpm_native_observation(context["swift"], context["environment"], {"operation": "inspect", "files": sorted(_unique(files)), "directories": sorted(_unique(directories))})
+    return _swiftpm_guard_configuration(result, files, directories)
+
+def _swiftpm_guard_configuration(result, files, directories):
     guards = []
     for kind, paths in [("files", files), ("directories", directories)]:
         for path in sorted(_unique(paths)):

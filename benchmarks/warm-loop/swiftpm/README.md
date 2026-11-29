@@ -311,6 +311,59 @@ the native key would not preserve Struo's freshness contract. The four
 configuration probes are a distinct optimization target, as long as the
 two fresh observations and their policy checks remain independent.
 
+#### Cheaper toolchain commands do not return configuration facts
+
+On the same Tuist Mac, six direct invocations per command across a baseline
+and a `CFFIXED_USER_HOME` override gave medians of 50 ms for
+`swift -print-target-info`, and 3 ms each for `xcrun --find swift` and
+`xcrun --sdk macosx --show-sdk-path`. All three outputs were unchanged by
+the override, while Foundation reported different home, Library and cache
+paths. None of the three commands captures registry configuration files,
+permission modes, directory entries or aliases. The direct Foundation
+control used a warm, unconfined module cache, so its startup time cannot
+stand in for a confined probe. `probe-batching/alternative-probes.jsonl`
+retains the direct command outputs and timings.
+
+SwiftPM's [`UserToolchain`](https://github.com/swiftlang/swift-package-manager/blob/5f6969f5b083b4415632114d4897c6f820761a7f/Sources/PackageModel/UserToolchain.swift#L186-L220)
+uses these mechanisms for compiler and runtime discovery. Bazel
+[`rules_swift`](https://github.com/bazelbuild/rules_swift/blob/d27e50307ac9f818298f5c845f0cd058e48c1c5f/swift/toolchains/xcode_swift_toolchain.bzl#L371-L445)
+uses the selected Xcode developer and SDK directories for compiler inputs.
+Neither is a substitute for observing Foundation user locations and the
+configuration files under those locations.
+
+#### Batch each fresh observation independently
+
+The paired release used the same pinned `d03b6cc5` control, Xcode 26.6,
+Swift 6.3.3, fixture, and harness options as the lowering fusion trial.
+The candidate was built from that revision with only
+`probe-batching/production.patch.gz` applied. Each caller gets its own
+confined probe for Foundation locations and the initial configuration
+capture. A nonempty legacy or fingerprint follow-up still runs separately.
+No result is shared between callers, and the manifest action is unchanged.
+
+| Scenario | Control median / p95 | Batched median / p95 | SwiftPM median / p95 | Paired median change |
+| --- | ---: | ---: | ---: | ---: |
+| Warm no-op | 7.788 / 8.050 s | 5.729 / 6.157 s | 0.294 / 0.301 s | −2.061 s |
+| Warm leaf edit | 7.887 / 8.142 s | 5.801 / 5.958 s | 0.428 / 0.437 s | −2.120 s |
+| Warm core edit | 8.021 / 8.134 s | 5.968 / 6.126 s | 0.421 / 0.427 s | −2.040 s |
+
+P95s are exploratory. The candidate won all 60 Struo pairs and lost all
+60 against native. All 180 timed commands, nine seeds, and 18 controls
+passed, including `12 → 49 → 12` for source membership in all three arms.
+Raw samples include the 10.282 s control leaf outlier. There is no cold
+read-only comparison. On no-ops, the median before target analysis fell
+from 2.679 to 1.656 s, and from target analysis to manifest spawn from
+2.156 to 1.118 s. Both arms ran one fresh manifest command on every no-op;
+its median stayed at 2.29 s.
+
+`probe-batching/` retains the patch, raw rows, normalized session traces,
+and hashes. A separate direct macOS probe checked changed file bytes on
+consecutive calls, permissions, an absent path, exact directory entries,
+and rejection of a symbolic link and a 65,537-byte file. The timed Struo
+runs exercised the actual confined commands. Single-run reuse between
+callers was not tested: it would replace the second fresh observation
+with earlier evidence, contrary to the current policy.
+
 ### Commands
 
 On the same Xcode version, build each Struo revision from source and copy each

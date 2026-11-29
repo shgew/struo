@@ -535,21 +535,33 @@ def host_env_snapshot(name, include_value = False):
     if not include_value or name == "HOME":
         fail("explicit environment must take precedence over analysis environment")
     return {{"state": {{"kind": "absent"}}, "value": None}}
+launches = []
 def host_command(argv, env = None, read_only_workspace = False, max_output_bytes = None, cwd = None):
     if len(argv) != 5 or argv[:3] != ["/selected/swift", "-module-cache-path", private_path("module-cache")] or argv[3] != "-e" or cwd != private_path("native-observation") or not read_only_workspace or max_output_bytes != 2097152:
         fail("native location probe must be confined and bounded without a SwiftPM command")
     request = json_decode(env["STRUO_SWIFT_NATIVE_OBSERVATION_REQUEST"])
-    if env["HOME"] != "/evaluator/home" or request != {{"operation": "locations"}}:
+    if env["HOME"] != "/evaluator/home" or request["operation"] != "registry":
         fail("probe and evaluator context differ")
-    return _json_encode({{"schema": 1, "home": "/foundation/home", "library": "/foundation/library", "cache": None}})
+    if "\x00library/org.swift.swiftpm/configuration/registries.json" not in request["library"]["files"] or "\x00home/.swiftpm/configuration/registries.json" not in request["fallback"]["files"]:
+        fail("both native configuration layouts must be supplied to the same probe")
+    if request["common_files"] != ["/workspace/.swiftpm/configuration/registries.json", "/workspace/.swiftpm/configuration/mirrors.json", "/workspace/.swiftpm/config"]:
+        fail("package-local paths must be sent only once")
+    if any([path in request[branch]["files"] for branch in ["library", "fallback"] for path in request["common_files"]]):
+        fail("package-local paths must not be repeated in branch plans")
+    launches.append(None)
+    locations = {{"schema": 1, "home": "/foundation/home", "library": "/foundation/library" + str(len(launches)), "cache": None}}
+    capture = {{kind: {{path.replace("\x00library", locations["library"]): None for path in request["library"][kind] + (request["common_files"] if kind == "files" else [])}} for kind in ["files", "directories"]}}
+    return _json_encode(dict(capture, locations = locations))
 context = _swiftpm_native_context("/selected/swift", {{"HOME": "/evaluator/home"}})
-result = repr([context["environment"], context["locations"]["home"], [guard["name"] for guard in context["guards"]]])
+config = _swiftpm_registry_configuration_at("/workspace", context)
+again = _swiftpm_registry_configuration_at("/workspace", context)
+result = repr([context["environment"], config["native_locations"]["home"], [guard["name"] for guard in config["guards"] if guard["kind"] == "environment"], len(launches), [guard["read"]["path"] for guard in config["guards"] if guard["kind"] == "file"], again["native_locations"]["library"]])
 "#,
         all_prelude_source()
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[{"HOME": "/evaluator/home"}, "/foundation/home", ["XDG_CONFIG_HOME", "CFFIXED_USER_HOME", "SWIFTPM_MIRROR_CONFIG"]]"#
+        r#"[{"HOME": "/evaluator/home"}, "/foundation/home", ["XDG_CONFIG_HOME", "CFFIXED_USER_HOME", "SWIFTPM_MIRROR_CONFIG"], 2, ["foundation/library1/org.swift.swiftpm/configuration/mirrors.json", "foundation/library1/org.swift.swiftpm/configuration/registries.json", "workspace/.swiftpm/config", "workspace/.swiftpm/configuration/mirrors.json", "workspace/.swiftpm/configuration/registries.json", "foundation/library1/org.swift.swiftpm", "foundation/library1/org.swift.swiftpm/security/fingerprints", "foundation/library1/org.swift.swiftpm/security/signing-entities", "foundation/library1/org.swift.swiftpm/security/trusted-root-certs"], "/foundation/library2"]"#
     );
 }
 
@@ -585,6 +597,11 @@ def host_env(name):
 def _swiftpm_native_observation(swift, environment, request):
     if swift != "/selected/swift" or environment != {{"HOME": "/unrelated/evaluator-home"}}:
         fail("configuration capture changed the evaluator context")
+    locations = {{"schema": 1, "home": "/native/home", "library": "/native/library" if "{platform}" == "macos" else None, "cache": None}}
+    combined = request["operation"] == "registry"
+    if combined:
+        plan = request["library" if locations["library"] else "fallback"]
+        request = {{kind: [path.replace("\x00home", locations["home"]).replace("\x00library", locations["library"] or "") for path in plan[kind] + (request["common_files"] if kind == "files" else [])] for kind in ["files", "directories"]}}
     files = {{path: None for path in request["files"]}}
     for path in request["files"]:
         if path == "{directory}/configuration/registries.json":
@@ -595,8 +612,8 @@ def _swiftpm_native_observation(swift, environment, request):
     for path in request["directories"]:
         if path in ["{directory}/security/fingerprints", "{directory}/security/signing-entities"]:
             directories[path] = {{"entries": [{{"name": "vendor.logging.json", "kind": "NSFileTypeRegular"}}], "mode": 493}}
-    return {{"files": files, "directories": directories}}
-context = {{"swift": "/selected/swift", "environment": {{"HOME": "/unrelated/evaluator-home"}}, "locations": {{"home": "/native/home", "library": "/native/library" if "{platform}" == "macos" else None, "cache": None}}, "guards": []}}
+    return {{"files": files, "directories": directories, "locations": locations if combined else None}}
+context = {{"swift": "/selected/swift", "environment": {{"HOME": "/unrelated/evaluator-home"}}, "guards": []}}
 config = _swiftpm_registry_configuration_at("/workspace", context)
 result = repr([_swiftpm_registry_endpoint(config, "vendor.logging"), _swiftpm_registry_signing(config, "vendor.logging", "https://registry.example/vendor/logging")["onUnsigned"], config["fingerprints"], config["signing_entities"]])
 "#,
