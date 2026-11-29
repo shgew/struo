@@ -256,18 +256,25 @@ def _elixir_host_tool(name):
     path = host_which(name)
     return _version_manager_tool(name, path) or path
 
+def _elixir_host_runtime():
+    elixir = _elixir_host_tool("elixir")
+    erl = _elixir_host_tool("erl")
+    return {
+        "elixir": elixir,
+        "erl": erl,
+        "path": _parent_dir(elixir) + ":" + _parent_dir(erl) + ":/usr/bin:/bin:/usr/sbin:/sbin",
+    }
+
 def _elixir_compiler_toolchain(worker = True):
     remote = _elixir_execution_toolchain() if worker else None
     if remote:
         return remote
-    elixir = _elixir_host_tool("elixir")
+    runtime = _elixir_host_runtime()
+    elixir = runtime["elixir"]
     elixirc = _elixir_host_tool("elixirc")
-    erl = _elixir_host_tool("erl")
+    erl = runtime["erl"]
     version = host_command([elixir, "--version"]).strip()
     elixirc_version = host_command([elixirc, "--version"]).strip()
-    tool_dir = _parent_dir(elixir)
-    erlang_tool_dir = _parent_dir(erl)
-    action_path = tool_dir + ":" + erlang_tool_dir + ":/usr/bin:/bin:/usr/sbin:/sbin"
     identity = "struo.elixir.compiler.v1\x00" + elixir + "\x00" + elixirc + "\x00" + erl + "\x00" + version + "\x00" + elixirc_version
     return {
         "elixir": elixir,
@@ -275,7 +282,7 @@ def _elixir_compiler_toolchain(worker = True):
         "erl": erl,
         "version": version,
         "elixirc_version": elixirc_version,
-        "path": action_path,
+        "path": runtime["path"],
         "identity": identity,
     }
 
@@ -3444,11 +3451,11 @@ def _mix_workspace_environment(ctx):
     return _elixir_attr(ctx, "mix_env", "") or host_env("MIX_ENV") or "dev"
 
 def _mix_workspace_metadata(ctx):
-    toolchain = _elixir_compiler_toolchain(worker = False)
+    runtime = _elixir_host_runtime()
     project_dir = _mix_workspace_path(ctx, ".")
     content = host_command(
-        [toolchain["elixir"], "-e", _mix_workspace_metadata_source(), "--", project_dir, _mix_workspace_environment(ctx)],
-        env = _elixir_action_env(toolchain),
+        [runtime["elixir"], "-e", _mix_workspace_metadata_source(), "--", project_dir, _mix_workspace_environment(ctx)],
+        env = _elixir_action_env(runtime),
         cwd = project_dir,
     )
     return json_decode(content)
