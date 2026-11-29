@@ -254,25 +254,42 @@ def bazel_workspace_rules_ready(ctx):
         if _bazel_kind_for_rule(rule["kind"]) == "bazel_test" and ((test_labels != None and rule["label"] in test_labels) or (test_labels == None and not rule["manual"])):
             tests.append(name)
         analysis = name + "_analysis"
-        discovery = _bazel_native_discovery({
+        state = {
             "prefix": analysis + "_", "result": analysis, "round": 0, "ready": [], "trees": {}, "files": graph["files"], "tool": graph["tool"],
             "request": {"operation": "aquery", "expression": "deps(" + rule["label"] + ")", "selected": graph["selected"], "flags": ["--output=jsonproto", "--include_file_write_contents", "--include_param_files", "--incompatible_autoload_externally="] + graph["attrs"].get("native_flags", []), "env": graph["attrs"].get("env", {})},
+        }
+        lower = {"attrs": graph["attrs"], "rule": rule, "target": name, "analysis": analysis}
+        if outcome.get("configured_outputs") and rule["kind"] != "test_suite":
+            discovery = _bazel_native_discovery(dict(state, lower = lower))
+        else:
+            discovery = _bazel_native_discovery(state)
+            discovery = _bazel_graph_prepare_lowering(dict(state, lower = lower), None, discovery)
+        targets.extend(discovery["targets"])
+        deferred.extend(discovery["deferred"])
+    targets.append({"name": graph["name"] + "_ready", "kind": "bazel_resolved_graph", "deps": builds, "attrs": {"_default_test_roots": tests}})
+    return {"targets": targets, "deferred": deferred}
+
+def _bazel_graph_prepare_lowering(state, record, result):
+    graph = state["lower"]
+    label = graph["rule"]["label"]
+    analysis = "./" + graph["analysis"]
+    read = {analysis: ["outcome.json", "stdout.txt", "repositories.json", "configured-outputs.json"]}
+    targets = result["targets"]
+    deferred = result.get("deferred", [])
+    outputs = None
+    if record == None or json_decode(record["files"].get("configured-outputs.json", "{}")).get(label) == None:
+        outputs = graph["analysis"] + "_outputs"
+        discovery = _bazel_native_discovery({
+            "prefix": outputs + "_", "result": outputs, "round": 0, "ready": state["ready"], "trees": state["trees"], "files": state["files"], "tool": state["tool"],
+            "request": {"operation": "cquery", "expression": label, "selected": state["request"]["selected"], "flags": ["--output=starlark", "--starlark:expr='\\n'.join([f.path for f in target.files.to_list()] + [f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_hidden_top_level_INTERNAL_', depset()).to_list()] + [f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_validation', depset()).to_list()])", "--incompatible_autoload_externally="] + graph["attrs"].get("native_flags", []), "env": graph["attrs"].get("env", {})},
         })
         targets.extend(discovery["targets"])
         deferred.extend(discovery["deferred"])
-        outputs = analysis + "_outputs"
-        output_discovery = _bazel_native_discovery({
-            "prefix": outputs + "_", "result": outputs, "round": 0, "ready": [], "trees": {}, "files": graph["files"], "tool": graph["tool"],
-            "request": {"operation": "cquery", "expression": rule["label"], "selected": graph["selected"], "flags": ["--output=starlark", "--starlark:expr='\\n'.join([f.path for f in target.files.to_list()] + [f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_hidden_top_level_INTERNAL_', depset()).to_list()] + [f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_validation', depset()).to_list()])", "--incompatible_autoload_externally="] + graph["attrs"].get("native_flags", []), "env": graph["attrs"].get("env", {})},
-        })
-        targets.extend(output_discovery["targets"])
-        deferred.extend(output_discovery["deferred"])
-        deferred.append(defer_graph(
-            key = analysis + "_lower", after = ["./" + analysis, "./" + outputs], implementation = "bazel_workspace_actions_ready",
-            promises = {name: _bazel_kind_for_rule(rule["kind"])}, args = dict(graph, rule = rule, target = name, analysis = analysis, outputs = outputs),
-            read = {"./" + analysis: ["outcome.json", "stdout.txt", "repositories.json"], "./" + outputs: ["outcome.json", "stdout.txt"]},
-        ))
-    targets.append({"name": graph["name"] + "_ready", "kind": "bazel_resolved_graph", "deps": builds, "attrs": {"_default_test_roots": tests}})
+        read["./" + outputs] = ["outcome.json", "stdout.txt"]
+    deferred.append(defer_graph(
+        key = graph["analysis"] + "_lower", after = list(read.keys()), implementation = "bazel_workspace_actions_ready",
+        promises = _bazel_native_promises(state), args = dict(graph, outputs = outputs), read = read,
+    ))
     return {"targets": targets, "deferred": deferred}
 
 def bazel_workspace_actions_ready(ctx):
@@ -280,15 +297,19 @@ def bazel_workspace_actions_ready(ctx):
     record, outcome = _bazel_native_record(ctx, "./" + graph["analysis"])
     if outcome["exit_code"] != 0:
         fail("Bazel action analysis did not complete")
-    output_record, output_outcome = _bazel_native_record(ctx, "./" + graph["outputs"])
-    if output_outcome["exit_code"] != 0:
-        fail("Bazel output selection did not complete")
-    outputs = [line for line in output_record["files"]["stdout.txt"].split("\n") if line]
+    label = graph["rule"]["label"]
+    extra = []
+    if graph.get("outputs"):
+        extra = ["./" + graph["outputs"]]
+        output_record, _ = _bazel_native_record(ctx, extra[0])
+        outputs = [line for line in output_record["files"]["stdout.txt"].split("\n") if line]
+    else:
+        outputs = json_decode(record["files"]["configured-outputs.json"])[label]
     actions = _bazel_required_actions(_bazel_parse_aquery(record["files"]["stdout.txt"]), outputs)
     sources = sorted({path: True for action in actions for path in action["inputs"] if not path.startswith("external/") and not path.startswith("bazel-out/")}.keys())
     attrs = {key: value for key, value in graph["attrs"].items() if key in ["env", "toolchain_inputs", "test_env", "coverage_per_test", "coverage_sources"]}
     attrs.update({"bazel_label": graph["rule"]["label"], "bazel_rule_kind": graph["rule"]["kind"], "_bazel_resolved": True, "_graph_actions": record["files"]["stdout.txt"], "_graph_outputs": outputs, "_graph_repositories": json_decode(_bazel_graph_file(ctx, "./" + graph["analysis"], "repositories.json"))})
-    return {"targets": [{"name": graph["target"], "kind": _bazel_kind_for_rule(graph["rule"]["kind"]), "deps": ["./" + graph["analysis"], "./" + graph["outputs"]], "srcs": sources, "attrs": attrs}]}
+    return {"targets": [{"name": graph["target"], "kind": _bazel_kind_for_rule(graph["rule"]["kind"]), "deps": ["./" + graph["analysis"]] + extra, "srcs": sources, "attrs": attrs}]}
 
 def _bazel_graph_local_source(ctx):
     attrs = ctx["attr"]

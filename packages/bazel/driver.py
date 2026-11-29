@@ -228,6 +228,15 @@ def run(request, destination):
                 or outcome["exit_code"] != code
                 or outcome.get("status") != ("complete" if code == 0 else "error")):
             raise ValueError("Bazel completion does not match the completed native process")
+        if outcome.get("configured_outputs_version") == 1:
+            outcome["configured_outputs"] = True
+        if code == 0 and request["operation"] == "aquery":
+            outputs = output_base / "struo-configured-outputs.json"
+            if outcome.get("projection_error"):
+                raise ValueError("Bazel configured output projection failed: " + outcome["projection_error"])
+            if outputs.is_file():
+                read_json(outputs)
+                shutil.copyfile(outputs, destination / "configured-outputs.json")
         if code == 0 and request["operation"] == "repository":
             source = (output_base / "external" / name).resolve(strict=True)
             if not source.is_relative_to(output_base / "external") and not source.is_relative_to(workspace):

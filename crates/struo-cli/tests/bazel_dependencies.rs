@@ -737,17 +737,25 @@ fn run_bazel_workspace_build(package: &str) {
     ctx.actions.run(executable='/bin/cp', arguments=[ctx.file.src.path, out.path], inputs=[ctx.file.src], outputs=[out])
     names = ctx.actions.declare_file(ctx.label.name + '.names')
     ctx.actions.write(names, ','.join([f.basename for f in ctx.files.srcs]))
+    validation = ctx.actions.declare_file(ctx.label.name + '.validated')
+    ctx.actions.write(validation, 'validated')
     extra = ctx.actions.declare_file(ctx.label.name + '.debug')
     ctx.actions.run(executable='/usr/bin/false', outputs=[extra])
-    return [DefaultInfo(files=depset([out, names])), OutputGroupInfo(debug=depset([extra]))]
+    return [DefaultInfo(files=depset([out, names])), OutputGroupInfo(_validation=depset([validation]), debug=depset([extra]))]
 copy_file = rule(implementation=_impl, attrs={'src': attr.label(allow_single_file=True), 'srcs': attr.label_list(allow_files=True)})
+
+def _cross(ctx):
+    out = ctx.actions.declare_file('cross.out')
+    ctx.actions.write(out, ctx.bin_dir.path)
+    return [DefaultInfo(files=depset([out]))]
+cross_rule = rule(implementation=_cross, attrs={'other': attr.label(cfg='exec')})
 ").unwrap();
     std::fs::write(package_root.join("a.dat"), [0xff, 0x00]).unwrap();
     std::fs::create_dir(package_root.join("third_party")).unwrap();
     std::fs::write(package_root.join("third_party/z.dat"), [0xfe, 0x00]).unwrap();
     std::fs::write(
         package_root.join("BUILD.bazel"),
-        "load(':rules.bzl', 'copy_file')\nplatform(name='host')\ncopy_file(name='copy', src='@lib//:data.txt', srcs=glob(['*.dat', 'third_party/*.dat']))\ncopy_file(name='unused', src='missing.txt')\n",
+        "load(':rules.bzl', 'copy_file', 'cross_rule')\nplatform(name='host')\ncopy_file(name='copy', src='@lib//:data.txt', srcs=glob(['*.dat', 'third_party/*.dat']))\ncopy_file(name='unused', src='missing.txt')\ntest_suite(name='empty', tags=['manual'])\nconfig_setting(name='opt', values={'compilation_mode':'opt'})\ncross_rule(name='cross', other=select({':opt': None, '//conditions:default': ':cross'}), tags=['manual'])\n",
     )
     .unwrap();
     let manifest = serde_json::json!({"target":[{
@@ -783,6 +791,10 @@ copy_file = rule(implementation=_impl, attrs={'src': attr.label(allow_single_fil
     );
     let names = output.path().with_extension("names");
     assert_eq!(std::fs::read_to_string(&names).unwrap(), "a.dat,z.dat");
+    assert_eq!(
+        std::fs::read_to_string(output.path().with_extension("validated")).unwrap(),
+        "validated"
+    );
     assert!(!workspace
         .path()
         .join(".struo/out")
@@ -812,6 +824,38 @@ copy_file = rule(implementation=_impl, attrs={'src': attr.label(allow_single_fil
         "changed local source\n"
     );
     assert!(!package_root.join("MODULE.bazel.lock").exists());
+    let empty = if package.is_empty() {
+        "bz_empty"
+    } else {
+        "app/bz_empty"
+    };
+    assert_success(&invoke_local(
+        workspace.path(),
+        home.path(),
+        &["build", empty],
+    ));
+    let cross = if package.is_empty() {
+        "bz_cross"
+    } else {
+        "app/bz_cross"
+    };
+    assert_success(&invoke_local(
+        workspace.path(),
+        home.path(),
+        &["build", cross],
+    ));
+    let cross_outputs: std::collections::BTreeSet<_> =
+        walkdir::WalkDir::new(workspace.path().join(".struo/out").join(cross))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_file() && entry.file_name() == "cross.out")
+            .map(|entry| std::fs::read_to_string(entry.path()).unwrap())
+            .collect();
+    assert_eq!(cross_outputs.len(), 2, "{cross_outputs:?}");
+    assert!(cross_outputs.iter().any(|path| path.contains("-opt-exec")));
+    assert!(cross_outputs
+        .iter()
+        .any(|path| path.contains("-fastbuild/")));
     std::fs::create_dir_all(package_root.join("repos/lib+")).unwrap();
     std::fs::write(package_root.join("repos/lib+/BUILD.bazel"), "").unwrap();
     let collision = invoke_local(

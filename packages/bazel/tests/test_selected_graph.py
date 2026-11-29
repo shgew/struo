@@ -309,7 +309,8 @@ class SelectedGraphTest(unittest.TestCase):
         self.assertFalse((self.root / "repos/slow").exists())
         self.assertEqual(hashlib.sha256((self.root / "MODULE.bazel.lock").read_bytes()).digest(), lock)
         outcome = json.loads((self.root / "output/struo-outcome.json").read_text())
-        self.assertEqual(outcome, {"format": 1, "status": "complete", "exit_code": 0, "repositories": []})
+        self.assertEqual(outcome, {"format": 1, "status": "complete", "exit_code": 0, "repositories": [],
+                                   "configured_outputs_version": 1})
 
     def test_native_oracle_reaches_the_forbidden_module_evaluation(self):
         result = self.invoke("deps(//:fast)", main="com.google.devtools.build.lib.bazel.Bazel")
@@ -390,6 +391,79 @@ class SelectedGraphTest(unittest.TestCase):
                        + "); import driver; " + bootstrap + "; driver.main()", str(request), destination]
         return subprocess.run(command, capture_output=True, timeout=30)
 
+    def test_aquery_reports_configured_outputs_for_the_requested_alias(self):
+        import io
+
+        (self.root / "tools").mkdir()
+        self.graph["modules"] = [dict(self.graph["modules"][0], deps={"bazel_tools": "bazel_tools@"})]
+        self.graph["repositories"] = {}
+        self.graph["modules"].append({
+            "key": "bazel_tools@", "name": "bazel_tools", "version": "", "repo_name": "bazel_tools",
+            "canonical_name": "bazel_tools", "deps": {},
+        })
+        self.graph["repositories"]["bazel_tools"] = {
+            "state": "ready", "root": "tools", "producer": "tools",
+        }
+        (self.root / "BUILD.bazel").write_text(
+            "load(':rules.bzl', 'sample')\n"
+            "platform(name='host')\n"
+            "alias(name='chosen-café', actual=':sample', tags=['manual'])\n"
+            "sample(name='sample')\n"
+        )
+        (self.root / "rules.bzl").write_text(
+            "def _impl(ctx):\n"
+            "    files = [ctx.actions.declare_file(name) for name in ['result', 'validate', 'hidden', 'unused']]\n"
+            "    for file in files:\n"
+            "        ctx.actions.write(file, file.basename)\n"
+            "    return [DefaultInfo(files=depset([files[0]])), "
+            "OutputGroupInfo(_validation=depset([files[1]]), _hidden_top_level_INTERNAL_=depset([files[2]]), "
+            "unused=depset([files[3]]))]\n"
+            "sample = rule(implementation=_impl)\n"
+        )
+        label = "//:chosen-café"
+        flags = ("--host_platform=//:host", "--platforms=//:host")
+        action = self.invoke_driver("aquery", f"deps({label})", flags=("--output=jsonproto", *flags))
+        selection = self.invoke_driver("cquery", label, flags=(
+            "--output=starlark", "--starlark:expr='\\n'.join([f.path for f in target.files.to_list()] + "
+            "[f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_hidden_top_level_INTERNAL_', depset()).to_list()] + "
+            "[f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_validation', depset()).to_list()])", *flags,
+        ))
+        for result in (action, selection):
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+        with zipfile.ZipFile(io.BytesIO(selection.stdout)) as archive:
+            self.assertEqual(json.loads(archive.read("outcome.json"))["exit_code"], 0, archive.read("stderr.txt"))
+            expected = archive.read("stdout.txt").decode().splitlines()
+        self.assertCountEqual([Path(path).name for path in expected], ["result", "validate", "hidden"])
+        with zipfile.ZipFile(io.BytesIO(action.stdout)) as archive:
+            self.assertEqual(json.loads(archive.read("outcome.json"))["exit_code"], 0, archive.read("stderr.txt"))
+            outputs = json.loads(archive.read("configured-outputs.json"))
+            self.assertCountEqual(outputs[label], expected)
+
+        (self.root / "BUILD.bazel").write_text(
+            "load(':rules.bzl', 'sample')\nplatform(name='host')\n"
+            "config_setting(name='opt', values={'compilation_mode':'opt'})\n"
+            "sample(name='cross', other=select({':opt': None, '//conditions:default': ':cross'}))\n"
+        )
+        (self.root / "rules.bzl").write_text(
+            "def _impl(ctx):\n"
+            "    out = ctx.actions.declare_file('out.txt')\n"
+            "    ctx.actions.write(out, ctx.bin_dir.path)\n"
+            "    return [DefaultInfo(files=depset([out]))]\n"
+            "sample = rule(implementation=_impl, attrs={'other': attr.label(cfg='exec')})\n"
+        )
+        selection = self.invoke_driver("cquery", "//:cross", flags=(
+            "--output=starlark", "--starlark:expr='\\n'.join([f.path for f in target.files.to_list()])", *flags,
+        ))
+        self.assertEqual(selection.returncode, 0, selection.stderr.decode())
+        with zipfile.ZipFile(io.BytesIO(selection.stdout)) as archive:
+            self.assertEqual(json.loads(archive.read("outcome.json"))["exit_code"], 0, archive.read("stderr.txt"))
+            self.assertEqual(len(set(archive.read("stdout.txt").splitlines())), 2)
+        action = self.invoke_driver("aquery", "deps(//:cross)", flags=("--output=jsonproto", *flags))
+        self.assertEqual(action.returncode, 0, action.stderr.decode())
+        with zipfile.ZipFile(io.BytesIO(action.stdout)) as archive:
+            self.assertEqual(json.loads(archive.read("outcome.json"))["exit_code"], 0, archive.read("stderr.txt"))
+            self.assertNotIn("configured-outputs.json", archive.namelist())
+
     def test_driver_reports_native_startup_failure_without_fabricating_completion(self):
         child = "import sys; sys.stderr.write('NATIVE_STARTUP_DENIED'); sys.exit(37)"
         result = self.invoke_driver("query", bootstrap=(
@@ -407,6 +481,7 @@ class SelectedGraphTest(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
             outcome = json.loads(archive.read("outcome.json"))
             self.assertEqual(outcome["status"], "complete")
+            self.assertIs(outcome["configured_outputs"], True)
             self.assertIn(b"//:fast", archive.read("stdout.txt"))
             self.assertEqual(set(archive.namelist()), {"outcome.json", "stdout.txt", "stderr.txt"})
         self.assertEqual(json.loads(result.stderr), outcome)
@@ -699,9 +774,12 @@ class SelectedGraphTest(unittest.TestCase):
             self.assertNotEqual(first.returncode, 0)
             outcome = self.root / "output/struo-outcome.json"
             self.assertTrue(outcome.is_file())
+            projection = outcome.with_name("struo-configured-outputs.json")
+            projection.write_text('{"//:fast":["stale"]}')
             second = self.invoke("//:fast", extra=(rejected,))
             self.assertEqual(second.returncode, 2, second.stderr)
             self.assertFalse(outcome.exists(), "a rejected invocation retained a stale outcome")
+            self.assertFalse(projection.exists(), "a rejected invocation retained stale configured outputs")
 
     def test_configured_action_analysis_waits_only_for_its_required_repository(self):
         self.graph["modules"][1].update(
@@ -728,9 +806,20 @@ class SelectedGraphTest(unittest.TestCase):
             "platform(name='exec', visibility=['//visibility:public'])\n"
             "filegroup(name='data', srcs=['data.txt'], visibility=['//visibility:public'])\n"
         )
-        result = self.invoke("//:fast", verb="aquery", extra=(
+        flags = (
             "--host_platform=//:host", "--platforms=//:host", "--include_file_write_contents",
-        ))
+        )
+        ready = self.graph["repositories"]["lib+"]
+        self.graph["repositories"]["lib+"] = {"state": "pending", "producer": "fetch_lib"}
+        failed = self.invoke("//:fast", verb="aquery", extra=flags)
+        self.assertNotEqual(failed.returncode, 0, failed.stderr)
+        outcome = json.loads((self.root / "output/struo-outcome.json").read_text())
+        self.assertEqual(outcome["repositories"], [{"canonical_name": "lib+", "producer": "fetch_lib"}])
+        projection = self.root / "output/struo-configured-outputs.json"
+        self.assertFalse(projection.exists())
+
+        self.graph["repositories"]["lib+"] = ready
+        result = self.invoke("//:fast", verb="aquery", extra=flags)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("fast.txt", result.stdout)
         self.assertIn("Execution platform: @renamed//:exec", result.stdout)
@@ -738,6 +827,7 @@ class SelectedGraphTest(unittest.TestCase):
         self.assertIn(f"FileWriteContents: [{payload}]", result.stdout)
         self.assertNotIn("slow.txt", result.stdout)
         self.assertFalse((self.root / "repos/slow").exists())
+        self.assertEqual([Path(path).name for path in json.loads(projection.read_text())["//:fast"]], ["fast.txt"])
 
     def test_undeclared_repository_is_not_visible(self):
         result = self.invoke("deps(//:forbidden)")

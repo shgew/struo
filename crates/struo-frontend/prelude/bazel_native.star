@@ -15,15 +15,20 @@ def _bazel_native_record(ctx, producer):
         fail("Bazel native producer has an invalid completion record")
     return record, outcome
 
+def _bazel_native_promises(state):
+    lower = state.get("lower")
+    return {lower["target"]: _bazel_kind_for_rule(lower["rule"]["kind"])} if lower else {state["result"]: "bazel_module_metadata"}
+
 def _bazel_native_discovery(state):
     stage = state["prefix"] + str(state["round"])
+    files = ["outcome.json", "stdout.txt"] + (["configured-outputs.json"] if state.get("lower") else [])
     return {"targets": [{"name": stage, "kind": "bazel_module_metadata", "deps": state["ready"], "srcs": sorted(state["files"].values()), "attrs": {
         "_phase": "native", "_native_tool": state["tool"], "_native_request": state["request"],
         "_native_files": state["files"], "_native_trees": state["trees"],
     }}], "deferred": [defer_graph(
         key = stage + "_complete", after = ["./" + stage],
-        implementation = "bazel_native_discovery_expand", promises = {state["result"]: "bazel_module_metadata"},
-        args = dict(state, stage = stage), read = {"./" + stage: ["outcome.json", "stdout.txt"]},
+        implementation = "bazel_native_discovery_expand", promises = _bazel_native_promises(state),
+        args = dict(state, stage = stage), read = {"./" + stage: files},
     )]}
 
 def bazel_native_discovery_expand(ctx):
@@ -34,9 +39,12 @@ def bazel_native_discovery_expand(ctx):
             document = json_decode(record["files"]["stdout.txt"])
             if type(document) != "dict" or any([type(document.get(key, [])) != "list" for key in ["actions", "artifacts", "pathFragments", "depSetOfFiles"]]):
                 fail("Bazel aquery did not return a native action graph")
-        return {"targets": [{"name": state["result"], "kind": "bazel_module_metadata", "deps": ["./" + state["stage"]], "attrs": {
+        result = {"targets": [{"name": state["result"], "kind": "bazel_module_metadata", "deps": ["./" + state["stage"]], "attrs": {
             "_phase": "native_result", "_native_result_path": record["output"], "_native_trees": state["trees"],
         }}]}
+        if state.get("lower"):
+            return _bazel_graph_prepare_lowering(state, record, result)
+        return result
     waiting = {}
     repositories = state["request"]["selected"]["repositories"]
     for demand in outcome.get("repositories", []):
@@ -58,7 +66,7 @@ def bazel_native_discovery_expand(ctx):
     producers = sorted({producer: True for producer in waiting.values()}.keys())
     return {"deferred": [defer_graph(
         key = state["prefix"] + "sources_" + str(state["round"]), after = producers,
-        implementation = "bazel_native_repositories_ready", promises = {state["result"]: "bazel_module_metadata"},
+        implementation = "bazel_native_repositories_ready", promises = _bazel_native_promises(state),
         args = dict(state, waiting = waiting), read = {producer: ["outcome.json", "stdout.txt", "extension.json"] for producer in producers},
     )]}
 

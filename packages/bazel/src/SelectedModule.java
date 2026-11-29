@@ -40,6 +40,9 @@ public final class SelectedModule extends BlazeModule {
 
   @Override
   public void beforeCommand(CommandEnvironment environment) {
+    if (environment.getCommandName().equals("aquery")) {
+      SelectedMain.outcome.captureConfiguredOutputs(environment.getSkyframeExecutor());
+    }
     environment.getEventBus().register(SelectedMain.outcome);
   }
 
