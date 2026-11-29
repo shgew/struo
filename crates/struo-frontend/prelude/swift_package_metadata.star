@@ -67,13 +67,14 @@ def _swiftpm_metadata_impl(ctx):
         native_context = _swiftpm_native_context(attrs["swift"], attrs.get("environment") or {})
         native_source = _xcode_normalize_path(source if source.startswith("/") else workspace_root() + "/" + source)
         _swiftpm_registry_configuration_at(native_source, native_context)
+        environment = dict(native_context["environment"], SWIFTPM_MODULECACHE_OVERRIDE = private_path("module-cache"), CLANG_MODULE_CACHE_PATH = private_path("module-cache"))
         run_action(
             # The enclosing Struo sandbox applies to both compilation and evaluation; macOS refuses nested sandbox_apply.
-            argv = [attrs["swift"], "package", "--package-path", native_source, "--disable-automatic-resolution", "--disable-sandbox", "--disable-scm-to-registry-transformation", "--disable-keychain", "--netrc", "--netrc-file", "/dev/null", "--manifest-cache", "none", "tools-version" if operation == "tools" else "dump-package"],
+            argv = [attrs["swift"], "package", "--package-path", native_source, "--disable-automatic-resolution", "--disable-sandbox", "--disable-scm-to-registry-transformation", "--disable-keychain", "--netrc", "--netrc-file", private_empty_file(), "--manifest-cache", "none", "tools-version" if operation == "tools" else "dump-package"],
             inputs = attrs.get("source_inputs") or [source],
             outputs = [output],
             stdout = output,
-            env = native_context["environment"],
+            env = environment,
             toolchain_identity = attrs["toolchain_identity"],
             sandbox = "read-only-workspace",
             cacheable = False,

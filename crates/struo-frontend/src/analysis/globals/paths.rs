@@ -17,6 +17,11 @@ pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
         Ok(struo_core::private_path(path)?)
     }
 
+    #[allow(clippy::unnecessary_wraps)]
+    fn private_empty_file() -> anyhow::Result<String> {
+        Ok(struo_core::private_empty_file())
+    }
+
     fn glob_components<'v>(
         pattern: &str,
         eval: &mut Evaluator<'v, '_, '_>,

@@ -4,6 +4,23 @@ use crate::{WorkspacePath, WorkspacePathError};
 
 pub(crate) const PRIVATE_ROOT: &str = "{{struo.private_root}}";
 
+/// A new empty regular file owned by this confined invocation, never a workspace output.
+pub fn private_empty_file() -> String {
+    format!("{PRIVATE_ROOT}/.struo-empty")
+}
+
+pub(super) fn prepare_empty_file(scratch: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o400);
+    }
+    options.open(scratch.join(".struo-empty"))?;
+    Ok(())
+}
+
 /// A symbolic path within the fresh writable root of a confined command.
 pub fn private_path(path: &str) -> Result<String, WorkspacePathError> {
     let path = WorkspacePath::try_from(path)?;

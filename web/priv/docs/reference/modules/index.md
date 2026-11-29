@@ -3047,6 +3047,11 @@ and includes its identity in the action's cache key.
   imports after successful execution. Private `cwd` and declared output parent
   directories are created before execution. Arbitrary executable metadata
   remains uncached and does not establish complete ambient-read authority.
+- `private_empty_file()` returns the symbolic path of an empty regular file
+  freshly created inside each confined invocation. It follows the same command
+  restrictions as `private_path`. The file is not a workspace output and cannot
+  restore or truncate a linked workspace file. Private paths beginning with
+  `.struo-` are reserved for invocation setup.
 - `timeout_ms`: optional positive integer execution deadline in milliseconds.
   Applies to both cacheable and uncacheable commands, including output draining.
   Omit it for no action deadline. It does not bound time waiting for scheduler

@@ -41,7 +41,9 @@ fn tool_execution_wraps_command_actions_only() {
         "outputs": ["out.txt"]
     }))
     .unwrap();
-    let mut actions = vec![command, portable];
+    let mut confined = command.clone();
+    confined.sandbox = Some("read-only-workspace".into());
+    let mut actions = vec![command, portable, confined];
 
     apply_tool_execution(
         &[
@@ -70,6 +72,16 @@ fn tool_execution_wraps_command_actions_only() {
     );
     assert!(actions[1].argv.is_empty());
     assert!(actions[1].env.is_empty());
+    assert!(!actions[0].env.contains_key("MISE_STATE_DIR"));
+    for (key, directory) in [
+        ("MISE_STATE_DIR", "mise-state"),
+        ("MISE_CACHE_DIR", "mise-cache"),
+    ] {
+        assert_eq!(
+            actions[2].env.get(key),
+            Some(&struo_core::private_path(directory).unwrap())
+        );
+    }
 }
 
 #[test]

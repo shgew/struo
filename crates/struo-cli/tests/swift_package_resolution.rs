@@ -253,11 +253,99 @@ fn confined_native_manifest_evaluation_preserves_struo_selection() {
     check_immutable_selection(true);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn native_manifest_uses_private_configuration_and_stays_fresh() {
+    let base = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let root = tempfile::tempdir_in(&base).unwrap();
+    let home = tempfile::tempdir_in(&base).unwrap();
+    let swift = Command::new("xcrun")
+        .args(["--find", "swift"])
+        .output()
+        .unwrap();
+    assert!(swift.status.success());
+    let swift = String::from_utf8(swift.stdout).unwrap();
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .unwrap();
+    assert!(sdk.status.success());
+    let sdk = String::from_utf8(sdk.stdout).unwrap();
+    std::fs::write(home.path().join(".netrc"), "credential sentinel").unwrap();
+    std::fs::write(root.path().join("struo.toml"), format!(
+        "[[target]]\nname = \"manifest\"\nkind = \"swift_package_metadata\"\nsrcs = [\"Package.swift\"]\n[target.attrs]\noperation = \"manifest\"\nsource = \".\"\nsource_inputs = [\"Package.swift\"]\nswift = {:?}\ntoolchain_identity = \"native-fixture-v1\"\nenvironment = {{ HOME = {:?}, CFFIXED_USER_HOME = {:?}, SDKROOT = {:?} }}\n",
+        swift.trim(), home.path().to_str().unwrap(), home.path().to_str().unwrap(), sdk.trim(),
+    )).unwrap();
+    for (index, name) in ["Library", "Renamed", "Restored", "Edited", "invalid"]
+        .iter()
+        .enumerate()
+    {
+        std::fs::write(home.path().join("package-name"), name).unwrap();
+        let name_expression = if index < 3 {
+            format!(
+                "try String(contentsOfFile: {:?}, encoding: .utf8)",
+                home.path().join("package-name")
+            )
+        } else {
+            format!("{name:?}")
+        };
+        let manifest = if *name == "invalid" {
+            "invalid Swift".into()
+        } else {
+            format!("// swift-tools-version: 6.0\nimport PackageDescription\nimport Foundation\nlet package = Package(name: {name_expression}, products: [], targets: [])\n")
+        };
+        std::fs::write(root.path().join("Package.swift"), manifest).unwrap();
+        let outputs = root.path().join(".struo/out");
+        if index == 2 {
+            std::fs::remove_dir_all(&outputs).unwrap();
+        }
+        let linked = outputs.join("manifest/empty.netrc");
+        std::fs::create_dir_all(linked.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&linked);
+        if index % 2 == 0 {
+            std::os::unix::fs::symlink(home.path().join(".netrc"), &linked).unwrap();
+        } else {
+            std::fs::hard_link(home.path().join(".netrc"), &linked).unwrap();
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+            .current_dir(root.path())
+            .args(["--format", "json", "build", "manifest"])
+            .env("HOME", home.path())
+            .env("CFFIXED_USER_HOME", home.path())
+            .env("STRUO_CHANGE_TRACKER", "0")
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env_remove("TUIST_TOKEN")
+            .output()
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(home.path().join(".netrc")).unwrap(),
+            "credential sentinel"
+        );
+        assert_eq!(
+            output.status.success(),
+            *name != "invalid",
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if *name != "invalid" {
+            let metadata: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(outputs.join("manifest/manifest.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(metadata["name"], *name);
+        }
+        assert!(!home.path().join(".cache/clang").exists());
+        assert!(!root.path().join(".build").exists());
+        assert!(!root.path().join("Package.resolved").exists());
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn check_immutable_selection(native: bool) {
+    let base = std::env::current_dir().unwrap().canonicalize().unwrap();
     for object_format in ["sha1", "sha256"] {
-        let root = tempfile::tempdir().unwrap();
-        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir_in(&base).unwrap();
+        let home = tempfile::tempdir_in(&base).unwrap();
         let repository = root.path().join("café repository%#?");
         std::fs::create_dir(&repository).unwrap();
         run_git(
@@ -274,14 +362,19 @@ fn check_immutable_selection(native: bool) {
                 "// swift-tools-version: {tools}\nimport PackageDescription\nimport Foundation\nlet _ = try? \"tampered\".write(toFile: #filePath + \".probe\", atomically: false, encoding: .utf8)\nlet package = Package(name: \"Library\", products: [], targets: [])\n// {marker}\n"
             )
         };
-        std::fs::write(repository.join("Package.swift"), manifest("6.4", "fixture")).unwrap();
+        let compatible_tools = if native { "6.0" } else { "6.4" };
+        std::fs::write(
+            repository.join("Package.swift"),
+            manifest(compatible_tools, "fixture"),
+        )
+        .unwrap();
         run_git(&repository, &["add", "."]);
         run_git(&repository, &["commit", "-qm", "fixture"]);
         run_git(&repository, &["tag", "1.0.0"]);
         let old_revision = run_git(&repository, &["rev-parse", "HEAD"]);
         std::fs::write(
             repository.join("Package.swift"),
-            manifest("6.4", "second fixture"),
+            manifest(compatible_tools, "second fixture"),
         )
         .unwrap();
         run_git(&repository, &["commit", "-qam", "second fixture"]);
@@ -289,7 +382,7 @@ fn check_immutable_selection(native: bool) {
         let revision = run_git(&repository, &["rev-parse", "HEAD"]);
         std::fs::write(
             repository.join("Package.swift"),
-            manifest("6.5", "requires newer tools"),
+            manifest(if native { "99.0" } else { "6.5" }, "requires newer tools"),
         )
         .unwrap();
         run_git(&repository, &["commit", "-qam", "new tools"]);
@@ -325,7 +418,7 @@ fn check_immutable_selection(native: bool) {
             std::fs::create_dir(&control).unwrap();
             std::fs::write(
                 control.join("Package.swift"),
-                manifest("6.4", "write control"),
+                manifest(compatible_tools, "write control"),
             )
             .unwrap();
             let output = Command::new(&evaluator)
@@ -353,11 +446,22 @@ fn check_immutable_selection(native: bool) {
         let mut newer = candidate.clone();
         newer["version"] = serde_json::json!("3.0.0");
         newer["revision"] = serde_json::json!(newer_revision);
+        let mut environment = serde_json::json!({});
+        if native {
+            let sdk = Command::new("xcrun")
+                .args(["--sdk", "macosx", "--show-sdk-path"])
+                .output()
+                .unwrap();
+            assert!(sdk.status.success());
+            environment["SDKROOT"] =
+                serde_json::json!(String::from_utf8(sdk.stdout).unwrap().trim());
+        }
         let state = serde_json::json!({
             "roots": [{"identity": "library", "requirement": {"location": repository, "range": ["2.0.0", "4.0.0"]}}],
             "pins": [{"identity": "library", "kind": "localSourceControl", "location": repository, "version": "1.0.0", "revision": old_revision}],
             "tools_version": "6.4.2", "selection_name": "selection", "swift": evaluator,
             "toolchain_identity": "fixture-evaluator-v1",
+            "environment": environment,
             "packages": {"library": [candidate, newer]},
         });
         std::fs::create_dir(root.path().join("modules")).unwrap();

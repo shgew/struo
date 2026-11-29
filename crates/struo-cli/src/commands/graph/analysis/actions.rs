@@ -849,6 +849,17 @@ fn apply_tool_execution(
             }
             action.env.insert(key.clone(), value.clone());
         }
+        if action.sandbox.as_deref() == Some("read-only-workspace") {
+            for (key, directory) in [
+                ("MISE_STATE_DIR", "mise-state"),
+                ("MISE_CACHE_DIR", "mise-cache"),
+            ] {
+                action.env.insert(
+                    key.into(),
+                    struo_core::private_path(directory).expect("static private path"),
+                );
+            }
+        }
     }
 }
 

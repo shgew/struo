@@ -40,6 +40,34 @@ fn private_scratch() -> tempfile::TempDir {
         .unwrap()
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn provisions_empty_private_file_without_following_links() {
+    let workspace = tempfile::tempdir().unwrap();
+    let sentinel = workspace.path().join("sentinel");
+    std::fs::write(&sentinel, "preserved").unwrap();
+    for linked in 0..3 {
+        let scratch = private_scratch();
+        let empty = scratch.path().join(".struo-empty");
+        if linked == 1 {
+            std::os::unix::fs::symlink(&sentinel, &empty).unwrap();
+        } else if linked == 2 {
+            std::fs::hard_link(&sentinel, &empty).unwrap();
+        }
+        let result = paths::prepare_empty_file(scratch.path());
+        if linked == 0 {
+            result.unwrap();
+            assert_eq!(std::fs::read(&empty).unwrap(), b"");
+        } else {
+            assert_eq!(
+                result.unwrap_err().kind(),
+                std::io::ErrorKind::AlreadyExists
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "preserved");
+    }
+}
+
 #[test]
 fn rejects_workspace_nonempty_scratch_and_unrestricted_network() {
     let workspace = tempfile::tempdir().unwrap();

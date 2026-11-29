@@ -109,7 +109,7 @@ pub use local::process_group::GroupChild as ActionProcessGroup;
 pub use local::read_only::capture_read_only_command;
 #[doc(hidden)]
 pub use local::read_only::maybe_run_helper as maybe_run_read_only_helper;
-pub use local::read_only::private_path;
+pub use local::read_only::{private_empty_file, private_path};
 pub use path::{WorkspacePath, WorkspacePathError};
 pub use plan::{BuiltPlan, NodeInfo, Plan, PlanError, PlanNode, PlanOutcome};
 pub use reproducibility::{

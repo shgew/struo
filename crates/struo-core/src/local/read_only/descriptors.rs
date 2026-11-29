@@ -12,9 +12,9 @@ pub(super) fn uid() -> u32 {
 pub(super) fn arm(command: &mut Command) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let null_device = std::fs::metadata("/dev/null")?.rdev();
-    #[cfg(target_os = "macos")]
-    let null_device =
-        i32::try_from(null_device).map_err(|_| super::invalid("null device out of range"))?;
+    #[cfg(target_vendor = "apple")]
+    let null_device = libc::dev_t::try_from(null_device)
+        .map_err(|_| super::invalid("null device out of range"))?;
     #[cfg(target_os = "linux")]
     // SAFETY: an invalid descriptor range cannot affect an open descriptor.
     if unsafe {

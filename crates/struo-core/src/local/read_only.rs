@@ -13,7 +13,7 @@ mod capture;
 pub use capture::capture_read_only_command;
 mod paths;
 pub(crate) use paths::cwd as private_cwd;
-pub use paths::private_path;
+pub use paths::{private_empty_file, private_path};
 
 #[cfg(unix)]
 #[allow(unsafe_code)]
@@ -52,6 +52,7 @@ pub(crate) fn command(
 ) -> Result<Command> {
     let build = || -> io::Result<Command> {
         validate_roots(workspace_root, scratch_root)?;
+        paths::prepare_empty_file(scratch_root)?;
         let helper = std::env::current_exe()?;
         let helper = helper
             .to_str()
