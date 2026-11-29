@@ -115,3 +115,32 @@ analysis and between a completed cache restore and result publication.
 These observations motivate profiling shared test metadata and discovery after
 the incoming runtime changes; they are not a quantified cause of all the
 wall-clock gap. Never reuse pre-run observations as post-run validation.
+
+## Path manifest diagnostics
+
+The next candidate passes declared source and coverage paths through a
+generated action input instead of repeating them on the Python command line.
+It gives pytest the paths in the original order and leaves its native
+collection, filtering, and configuration hooks in place. The adapter treats
+option-like declared paths as literal paths.
+
+[`results/path-manifest/`](results/path-manifest/) retains two bootstrap
+comparisons and their exact candidate patches. Neither is a release-speed
+comparison. The 500-file run measured the first draft; the 2,500-file run
+measured the reviewed version over the same published `04f309f4` base. Each
+used 20 rotating pairs per cell; the runs overlapped later in the 500-file
+trial, and the 2,500-file run overlapped a release build on a different CPU
+affinity set. Keep those runs separate from release measurements.
+
+The 2,500-file collection profile had identical inventory bytes. Adapter
+argument parsing fell from 102 ms to 1 ms in the instrumented runs. In the
+bootstrap 2,500-file edit cell, the wall median fell from 5.421 s to 5.275 s,
+while exploratory p95 rose from 6.082 s to 6.376 s. At three files the reviewed
+candidate was slower by median in each cell. The JSON summaries retain all
+cells, native timings, p95s, and slower pair counts.
+
+The validation archive records the baseline exceeding the simulated argv
+limit, the candidate running all 176 tests under that limit, deferred
+per-test coverage, and a manifest producer cache hit feeding an edited suite
+that had to run again after its outputs were removed. The simulated argv
+limit is not a native Windows run.
