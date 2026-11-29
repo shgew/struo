@@ -623,6 +623,7 @@ def _zig_translate_c_action(ctx, cinfo, name_prefix):
             outputs = [output],
             env = _zig_build_env(ctx),
             toolchain_identity = "struo.zig.translate_c.v1\x00" + translate_c + "\x00" + translate_c_identity,
+            cacheable = not _zig_has_response_arg(args),
             identifier = ctx["label"]["id"] + ":zig-translate-c:" + name_prefix,
         )
     else:
@@ -641,6 +642,7 @@ def _zig_translate_c_action(ctx, cinfo, name_prefix):
             stdout = output,
             env = _zig_build_env(ctx),
             toolchain_identity = identity + "\x00translate-c",
+            cacheable = not _zig_has_response_arg(args),
             identifier = ctx["label"]["id"] + ":zig-translate-c:" + name_prefix,
         )
     return {
@@ -706,6 +708,12 @@ def _zig_compile_inputs(ctx, root, c_module_context, cinfo):
         inputs.append(c_module_context["main"])
     return _unique(inputs)
 
+def _zig_has_response_arg(argv, start = 0):
+    for i in range(start, len(argv)):
+        if argv[i].startswith("@"):
+            return True
+    return False
+
 def _zig_compile_cacheable(argv):
     if "-fno-llvm" in argv or "-fno-strip" in argv:
         return False
@@ -713,7 +721,7 @@ def _zig_compile_cacheable(argv):
         if arg.startswith("-M"):
             return False
         if arg == "-fstrip":
-            return True
+            return not _zig_has_response_arg(argv, start = 2)
     return False
 
 def _zig_docs_action(ctx, command, root, c_module_context, cinfo, inputs, zig, identity):

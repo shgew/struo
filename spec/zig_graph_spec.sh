@@ -920,6 +920,65 @@ SH
     [ ! -x "$SPEC_ZIG" ]
   }
 
+  build_after_changing_zig_response_file() {
+    printf '%s\n' 'pub fn main() void {}' > "$WORKSPACE/main.zig"
+    printf '%s\n' '-fllvm' > "$WORKSPACE/flags.rsp"
+    cat > "$WORKSPACE/struo.toml" <<TOML
+[[target]]
+name = "app"
+kind = "zig_binary"
+srcs = ["main.zig"]
+[target.attrs]
+zig = "$SPEC_ZIG"
+main = "main.zig"
+strip = true
+emit_docs = false
+zigopt = ["@flags.rsp"]
+TOML
+    struo --format json build app > "$WORKSPACE/initial.json" || return
+    printf '%s\n' '--invalid-struo-response-option' > "$WORKSPACE/flags.rsp"
+    struo --format json build app
+  }
+
+  It 'runs Zig again when a response file can hide undeclared inputs'
+    Skip if 'Zig toolchain unavailable' real_zig_unavailable
+    When call build_after_changing_zig_response_file
+    The status should be failure
+    The stderr should include '--invalid-struo-response-option'
+    The contents of file "$WORKSPACE/initial.json" should include '"cache":"bypass"'
+  End
+
+  translate_after_changing_zig_response_file() {
+    printf '%s\n' '#define ANSWER 42' > "$WORKSPACE/api.h"
+    printf '%s\n' '-DTEST_RESPONSE=1' > "$WORKSPACE/flags.rsp"
+    cat > "$WORKSPACE/struo.toml" <<TOML
+[[target]]
+name = "headers"
+kind = "c_library"
+[target.attrs]
+hdrs = ["api.h"]
+[[target]]
+name = "bindings"
+kind = "zig_c_library"
+deps = ["./headers"]
+[target.attrs]
+zig = "$SPEC_ZIG"
+zigopt = ["@flags.rsp"]
+TOML
+    struo --format json build bindings > "$WORKSPACE/initial.json" || return
+    rm "$WORKSPACE/.struo/out/bindings/bindings_c.zig" || return
+    printf '%s\n' '--invalid-struo-response-option' > "$WORKSPACE/flags.rsp"
+    struo --format json build bindings
+  }
+
+  It 'does not restore cached Zig bindings after a response file changes'
+    Skip if 'Zig toolchain unavailable' real_zig_unavailable
+    When call translate_after_changing_zig_response_file
+    The status should be failure
+    The stderr should include '--invalid-struo-response-option'
+    The contents of file "$WORKSPACE/initial.json" should include '"cache":"bypass"'
+  End
+
   exercise_generated_zig_module() {
     example="$REPO_ROOT/crates/struo-frontend/prelude/examples/zig-generated-library"
     cp "$example/"* "$WORKSPACE/"

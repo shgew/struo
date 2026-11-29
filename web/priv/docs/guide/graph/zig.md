@@ -263,6 +263,8 @@ strip = true
 
 A `-fno-strip` override keeps caching disabled, and an explicit `-fno-llvm`
 flag in `zigopt`, `zigopts`, or `linkopts` also bypasses the cache.
+Compilation and C header translation with `@response` arguments bypass
+Struo's cache because the response file can name additional options and inputs.
 
 A stable cache key does not prove byte-for-byte reproducibility. Check the
 declared outputs of a target with:

@@ -403,6 +403,23 @@ Struo and six against native. Its edit compiler window fell from 405.53 to
 10 no-op pairs against stock and none against native. Neither scenario
 establishes native parity, and no production compiler defaults changed.
 
+### Response-file freshness fix
+
+The ordinary three-target fixture has no response files. In
+`results/response-d57cb8ca/`, the release with the response-file fix applied
+to `d57cb8ca` measured 27.05 / 29.42 ms for no-ops and 438.81 / 441.83 ms for
+edits, against native's 16.73 / 17.86 ms and 421.13 / 429.75 ms (median /
+exploratory nearest-rank p95, 20 rounds). The older `e26acc35` release
+measured 27.97 / 28.71 ms and 437.79 / 445.03 ms; there is an intervening
+shared glob change, so this comparison does not isolate the fix's cost.
+All 123 builds passed fixture checks and corresponding output hashes matched.
+
+The separate real-Zig regression checks change an undeclared response file
+after a successful build, leaving the binary in place in one case and
+deleting the generated bindings in the other. The old release hit the cache
+in both cases; the fix let Zig report the invalid replacement option.
+An ordinary stripped LLVM target still restored its removed output.
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not

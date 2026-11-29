@@ -283,7 +283,9 @@ support for the chosen target. Explicit `-fno-llvm` options are preserved but
 disable compilation and documentation caching because self-hosted backend
 outputs may not be byte reproducible. Unstripped compilations also bypass the
 cache because LLVM debug metadata may differ. Enable stripping explicitly to
-permit LLVM caching; debug information is never removed automatically. See the
+permit LLVM caching; debug information is never removed automatically.
+Compilation and C header translation with `@response` arguments bypass the
+cache because response files can name additional options and inputs. See the
 [Zig guide](/guide/graph/zig).
 
 - [`zig_dependencies`](/reference/prelude/zig_dependencies): locked Zig
