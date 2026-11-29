@@ -364,6 +364,40 @@ runs exercised the actual confined commands. Single-run reuse between
 callers was not tested: it would replace the second fresh observation
 with earlier evidence, contrary to the current policy.
 
+#### Compiler version probe reuse (not adopted)
+
+On the pinned `74a9f73b51c7495c95042c98640c03c96a9fb889` source, the
+compiler identity probe and the SwiftPM tools-version probe run the same
+absolute compiler with different environments. A process microbenchmark
+on Xcode 26.6 (17F113), macOS 26.6.2 arm64, and Swift 6.3.3 measured 20
+randomized-order pairs per environment after one untimed pair. The explicit
+developer control selects the same Xcode installation; it is not a test of
+another toolchain. The stock probes gave identical stdout and exit status in
+all 120 pairs. An invalid ambient SDK produced a warning only in the identity
+probe; it did not change the version or exit status. Successful production
+probes use stdout, so this diagnostic difference alone would not reject reuse.
+
+| Developer path | Ambient SDKROOT | Identity median / p95 | SwiftPM median / p95 |
+| --- | --- | ---: | ---: |
+| Discovered | Unset | 62.79 / 73.60 ms | 63.67 / 84.92 ms |
+| Discovered | Valid | 60.86 / 100.70 ms | 59.74 / 119.31 ms |
+| Discovered | Missing | 56.87 / 65.67 ms | 57.38 / 86.83 ms |
+| Explicit | Unset | 60.59 / 81.12 ms | 59.00 / 61.62 ms |
+| Explicit | Valid | 64.08 / 161.53 ms | 62.18 / 126.30 ms |
+| Explicit | Missing | 64.24 / 96.97 ms | 63.55 / 89.81 ms |
+
+P95s use nearest rank and are exploratory. The measured cost of one
+process is not an end-to-end speedup. Reusing the identity probe would
+change dependency eligibility for a permitted explicit developer layout
+whose compiler wrapper reports a different version when `SDKROOT` is
+set. Local Linux already coalesces matching commands; worker identities do
+not carry a version banner. The two probes remain unchanged. No candidate
+binary or native build was timed in this microbenchmark.
+
+`compiler-version/samples.jsonl.gz` retains every pair, including slower
+samples. Reproduce with `python3 compiler-version/measure.py <source-sha>`
+from this directory on the pinned Xcode runner.
+
 ### Commands
 
 On the same Xcode version, build each Struo revision from source and copy each
