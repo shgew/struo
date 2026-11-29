@@ -340,7 +340,12 @@ function attemptFor(status, assertion) {
   const messages = (assertion.failureMessages || []).filter(message => typeof message === "string" && message.length)
   if (status === "failed" && messages.length) {
     const message = messages.join(String.fromCharCode(10)).replace(ANSI_ESCAPE, "")
-    attempt.failure = { message: Array.from(message).slice(0, 4000).join("") }
+    const prefix = []
+    for (const character of message) {
+      prefix.push(character)
+      if (prefix.length === 4000) break
+    }
+    attempt.failure = { message: prefix.join("") }
   }
   return attempt
 }

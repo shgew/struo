@@ -188,55 +188,71 @@ fn javascript_adapter_reports_assertion_durations_and_failure_messages() {
         &runner,
         r#"import fs from "node:fs"
 const output = process.argv.find(arg => arg.startsWith("--outputFile=")).slice("--outputFile=".length)
-fs.writeFileSync(output, JSON.stringify({ testResults: [{ name: "tests/math.test.js", assertionResults: [
+const report = JSON.stringify({ testResults: [{ name: "tests/math.test.js", assertionResults: [
   { title: "adds", fullName: "math adds", ancestorTitles: ["math"], status: "passed", duration: 12.6, failureMessages: [] },
   { title: "divides", fullName: "math divides", ancestorTitles: ["math"], status: "failed", duration: 3, failureMessages: ["\u001b[31mExpected 2\u001b[39m", "Received 3"] },
+  { title: "large failure", status: "failed", failureMessages: ["a".repeat(3997), "\u001b[31m🙂B\u001b[39mCUT".repeat(50000)] },
   { title: "later", fullName: "math later", ancestorTitles: ["math"], status: "pending", duration: null, failureMessages: [] },
   { title: "unmeasured", fullName: "math unmeasured", ancestorTitles: ["math"], status: "passed", failureMessages: [] },
-] }] }))
-process.exit(1)
+] }] })
+fs.writeFileSync(output, report)
+fs.writeFileSync(output + '.original', report)
+process.exit(7)
 "#,
     )
     .unwrap();
-    let results = dir.path().join("out/test_results.json");
-    std::fs::create_dir_all(results.parent().unwrap()).unwrap();
+    for runner_type in ["jest", "vitest"] {
+        let output_dir = dir.path().join(runner_type);
+        std::fs::create_dir(&output_dir).unwrap();
+        let results = output_dir.join("test_results.json");
+        let native = output_dir.join("native.json");
+        let output = run(Command::new("node")
+            .arg(&adapter)
+            .args([
+                "--struo-target",
+                "pkg/tests",
+                "--struo-runner-type",
+                runner_type,
+            ])
+            .arg("--struo-runner")
+            .arg(&runner)
+            .args(["--struo-runner-via-node", "true"])
+            .arg("--struo-native-results")
+            .arg(&native)
+            .arg("--struo-results")
+            .arg(&results)
+            .args(["--struo-source", "tests/math.test.js"])
+            .current_dir(dir.path()));
 
-    let output = run(Command::new("node")
-        .arg(&adapter)
-        .args([
-            "--struo-target",
-            "pkg/tests",
-            "--struo-runner-type",
-            "vitest",
-        ])
-        .arg("--struo-runner")
-        .arg(&runner)
-        .args(["--struo-runner-via-node", "true"])
-        .arg("--struo-native-results")
-        .arg(dir.path().join("out/native.json"))
-        .arg("--struo-results")
-        .arg(&results)
-        .args(["--struo-source", "tests/math.test.js"])
-        .current_dir(dir.path()));
-
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let report = read_report(&results);
-    assert_eq!(
-        only_attempt(&report, "adds"),
-        &serde_json::json!({"status": "passed", "duration_ms": 13})
-    );
-    assert_eq!(
-        only_attempt(&report, "divides"),
-        &serde_json::json!({"status": "failed", "duration_ms": 3, "failure": {"message": "Expected 2\nReceived 3"}})
-    );
-    assert_eq!(
-        only_attempt(&report, "later"),
-        &serde_json::json!({"status": "skipped"})
-    );
-    assert_eq!(
-        only_attempt(&report, "unmeasured"),
-        &serde_json::json!({"status": "passed"})
-    );
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert_eq!(
+            std::fs::read(&native).unwrap(),
+            std::fs::read(native.with_extension("json.original")).unwrap()
+        );
+        let report = read_report(&results);
+        assert_eq!(report["status"], "failed");
+        assert_eq!(report["runner"]["type"], runner_type);
+        assert_eq!(
+            only_attempt(&report, "adds"),
+            &serde_json::json!({"status": "passed", "duration_ms": 13})
+        );
+        assert_eq!(
+            only_attempt(&report, "divides"),
+            &serde_json::json!({"status": "failed", "duration_ms": 3, "failure": {"message": "Expected 2\nReceived 3"}})
+        );
+        assert_eq!(
+            only_attempt(&report, "large failure"),
+            &serde_json::json!({"status": "failed", "failure": {"message": format!("{}\n🙂B", "a".repeat(3997))}})
+        );
+        assert_eq!(
+            only_attempt(&report, "later"),
+            &serde_json::json!({"status": "skipped"})
+        );
+        assert_eq!(
+            only_attempt(&report, "unmeasured"),
+            &serde_json::json!({"status": "passed"})
+        );
+    }
 }
 
 #[test]
