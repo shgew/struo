@@ -119,3 +119,26 @@ optimized release pairs per scenario, median / exploratory p95 in ms:
 The edit changes the spec, not the options file. Separate CLI regressions
 exercise adding and changing regular options, editing linked options, and
 preserving sandbox behavior. This is a correctness fix, not a measured speedup.
+
+## Linux host-wait follow-up
+
+`linux-host-wait-follow-up` compares `1acf1903` with `d03b6cc5`, which includes
+the Linux host-command wait change (`7cdfaf96`) and other changes. This is a
+comparison of two main revisions, not an isolated measurement of host waiting.
+Twenty alternating pairs per scenario; median / exploratory p95 in ms:
+
+| Scenario | Before | After | Native | Paired after / before |
+| --- | ---: | ---: | ---: | ---: |
+| ShellSpec unchanged | 288.30 / 308.84 | 289.61 / 300.93 | 135.02 / 136.56 | 0.989 |
+| ShellSpec changed | 435.29 / 459.92 | 431.37 / 449.50 | 134.34 / 135.94 | 0.997 |
+| Annotated script unchanged | 10.68 / 11.37 | 10.31 / 12.46 | 0.73 / 0.87 | 0.960 |
+| Annotated script changed | 11.75 / 13.75 | 11.60 / 14.39 | 0.67 / 0.73 | 1.007 |
+
+The last column is the median of per-round ratios. Both script p95s rose,
+and native had the lower median in each scenario. Separate warm session
+traces show pre-gate intervals of about 310 ms on the baseline and 260 ms
+on the newer revision, measured from cached schema reuse. In both traces,
+the CLI published test results within 15 ms of acquiring the gate. These
+single observations locate most of the time before action execution but do
+not isolate a particular operation or establish a speedup. The raw timed
+rows, syscall summaries and cold and warm session traces are retained.
