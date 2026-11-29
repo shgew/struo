@@ -3217,7 +3217,10 @@ def _cargo_config_rustflags(ctx):
         build = _cargo_flag_list((document.get("build") or {}).get("rustflags")) + _cargo_flag_list(host_env("CARGO_BUILD_RUSTFLAGS"))
         target = _rust_target(ctx)
         flags = []
-        rustc, _, host = _rustc_toolchain(target)
+        if ctx.get("_cargo_rustc") != None:
+            rustc, host = ctx["_cargo_rustc"]
+        else:
+            rustc, _, host = _rustc_toolchain(target)
         triple = target or host
         target_env = host_env("CARGO_TARGET_" + _ascii_env_key(triple) + "_RUSTFLAGS")
         if tables or build or target_env:
@@ -3229,7 +3232,9 @@ def _cargo_config_rustflags(ctx):
                 # matching cfg tables changed them. Return the probed flags.
                 for turn in range(2):
                     cfg = {}
-                    for line in host_command([rustc, "--print", "cfg"] + _rust_target_args(target) + flags).split("\n"):
+                    argv = [rustc, "--print", "cfg"] + _rust_target_args(target) + flags
+                    output = host_cached_command(argv, inputs = []) if ctx.get("_cargo_rustc") != None else host_command(argv)
+                    for line in output.split("\n"):
                         parts = line.split("=", 1)
                         if line:
                             cfg.setdefault(parts[0], []).append(json_decode(parts[1]) if len(parts) == 2 else True)
@@ -3361,6 +3366,8 @@ def _cargo_profile_rustc_flags(settings):
     return flags
 
 def _cargo_shared_attrs(ctx):
+    if ctx.get("_cargo_shared_attrs") != None:
+        return ctx["_cargo_shared_attrs"]
     return {
         "build_script_tools": _cargo_build_script_tools(ctx),
         "build_script_jobs": _rust_attr(ctx, "build_script_jobs", 4),
@@ -5008,6 +5015,7 @@ cargo_workspace = target_kind(
         attr("manifest", "string", default = "Cargo.toml", docs = "Package-relative Cargo manifest path read by dependency resolution.", configurable = False),
         attr("lockfile", "string", default = "Cargo.lock", docs = "Package-relative Cargo lockfile path read as a declared resolver input.", configurable = False),
         attr("resolver_inputs", "list<string>", default = "[]", docs = "Package-relative text globs supplied to dependency resolution. Defaults to srcs when empty.", configurable = False),
+        attr("metadata_refresh", "string", default = "retained-v1", docs = "Nonblank metadata observation identity. Change it to request fresh registry and Git observations without discarding build caches.", configurable = False),
         attr("metadata_file", "string", docs = "Optional explicit Cargo metadata import with struo_snapshot input, selection, and compiler host provenance.", configurable = False),
         attr("host_metadata_file", "string", docs = "Explicit Cargo metadata import bound to execution-host selection. Required with metadata_file and an explicit target.", configurable = False),
         attr("vendor_dir", "string", docs = "Optional package-relative directory containing pre-vendored crate sources. External dependencies require an explicitly bound metadata_file snapshot; omit vendor_dir to use graph-owned acquisition and selection.", configurable = False),

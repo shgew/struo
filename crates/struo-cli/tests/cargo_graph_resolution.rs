@@ -19,6 +19,8 @@ mod git_submodules;
 mod native_selection;
 #[path = "cargo_graph_resolution/remote.rs"]
 mod remote;
+#[path = "cargo_graph_resolution/review_findings.rs"]
+mod review_findings;
 
 fn has_compiled_library(directory: &std::path::Path) -> bool {
     std::fs::read_dir(directory).is_ok_and(|entries| {
@@ -32,6 +34,7 @@ fn has_compiled_library(directory: &std::path::Path) -> bool {
 
 struct Registry {
     url: String,
+    files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     requests: Arc<Mutex<Vec<String>>>,
     released_after_compile: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -60,8 +63,10 @@ impl Registry {
         let requested = requests.clone();
         let released_after_compile = Arc::new(AtomicBool::new(false));
         let compiled = released_after_compile.clone();
+        let files = Arc::new(Mutex::new(files));
+        let responses = files.clone();
         let worker = std::thread::spawn(move || {
-            let files = Arc::new(files);
+            let files = responses;
             let mut workers = Vec::new();
             while !stopped.load(Ordering::SeqCst) {
                 match listener.accept() {
@@ -78,7 +83,9 @@ impl Registry {
                         let mut request = [0; 8192];
                         let count = stream.read(&mut request).unwrap();
                         let request = String::from_utf8_lossy(&request[..count]);
-                        let path = request.split_whitespace().nth(1).unwrap();
+                        let Some(path) = request.split_whitespace().nth(1) else {
+                            return;
+                        };
                         requested.lock().unwrap().push(path.to_owned());
                         if path == "/crates/slow/1.0.0/download" {
                             if let Some(artifact) = hold {
@@ -93,6 +100,7 @@ impl Registry {
                                 compiled.store(has_compiled_library(&artifact), Ordering::SeqCst);
                             }
                         }
+                        let files = files.lock().unwrap();
                         let (status, body) = files
                             .get(path)
                             .map_or((404, &b"missing"[..]), |body| (200, body.as_slice()));
@@ -113,6 +121,7 @@ impl Registry {
         });
         Self {
             url,
+            files,
             requests,
             released_after_compile,
             stop,
@@ -145,7 +154,9 @@ fn success(output: &Output) {
 
 fn package_archive(name: &str, manifest: &str, source: &str) -> (Vec<u8>, String) {
     let root = tempfile::tempdir().unwrap();
-    let directory = format!("{name}-1.0.0");
+    let document: toml::Value = toml::from_str(manifest).unwrap();
+    let version = document["package"]["version"].as_str().unwrap();
+    let directory = format!("{name}-{version}");
     write_file(root.path(), &format!("{directory}/Cargo.toml"), manifest);
     write_file(root.path(), &format!("{directory}/src/lib.rs"), source);
     let archive = root.path().join("package.crate");

@@ -335,6 +335,8 @@ def cargo_graph_lower(ctx):
     return {"targets": emitted["targets"]}
 
 def _cargo_graph_resolver(ctx, publish = False):
+    if not _rust_attr(ctx, "metadata_refresh", "retained-v1").strip():
+        _diagnostic_fail("cargo.metadata_refresh", "metadata_refresh", "Cargo metadata_refresh must not be blank", "Set a nonblank observation identity, such as retained-v1 or refresh-v2.")
     if _rust_attr(ctx, "metadata_file", "") or _rust_attr(ctx, "vendor_dir", ""):
         return None
     local = _cargo_local_packages(ctx, _package_relative(ctx, _rust_attr(ctx, "manifest", "Cargo.toml")), external = True)
@@ -348,12 +350,15 @@ def _cargo_graph_resolver(ctx, publish = False):
     prepared = _cargo_selection_packages(packages, [1000000])
     nodes = [{"id": ids[_cargo_solver_identity(package)], "deps": [], "features": _cargo_feature_closure(package, roots[index]["features"], default_features = roots[index]["default_features"])["features"]} for index, package in enumerate([package for package in prepared if package.get("workspace_member", False)])]
     metadata = {"packages": [dict(package, id = ids[_cargo_solver_identity(package)], source = None) for package in packages], "_struo_workspace_inputs": local["manifest_inputs"], "workspace_members": [ids[_cargo_solver_identity(package)] for package in packages if package["workspace_member"]], "resolve": {"nodes": nodes}}
-    seed = {"targets": [{"name": ctx["label"]["name"] + "_proposal", "kind": "cargo_lock_output", "attrs": {}}], "roots": ["./" + ctx["label"]["name"] + "_proposal"], "attrs": {}} if publish else _cargo_workspace_emit(ctx, {"metadata": metadata, "specs": [], "split_host": False})
     probe = host_which("rustc")
     sysroot = host_cached_command([probe, "--print", "sysroot"], inputs = []).strip()
     rustc = sysroot + "/bin/" + _host_exe("rustc")
     version = host_cached_command([rustc, "--version", "--verbose"], inputs = [])
     host_triple = _rust_host_triple_from_version(version)
+    if not publish:
+        ctx = dict(ctx, _cargo_rustc = [rustc, host_triple])
+        ctx = dict(ctx, _cargo_shared_attrs = _cargo_shared_attrs(ctx))
+    seed = {"targets": [{"name": ctx["label"]["name"] + "_proposal", "kind": "cargo_lock_output", "attrs": {}}], "roots": ["./" + ctx["label"]["name"] + "_proposal"], "attrs": {}} if publish else _cargo_workspace_emit(ctx, {"metadata": metadata, "specs": [], "split_host": False})
     host = _cargo_local_platform(rustc, host_triple)
     document = local["document"]
     resolver = (document.get("workspace") or {}).get("resolver", document.get("package", {}).get("resolver"))

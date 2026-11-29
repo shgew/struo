@@ -1265,8 +1265,15 @@ requiring generated files to remain in the dependency's source checkout. Static
 resource staging must not replace directories containing compiler outputs.
 
 Cargo workspace discovery resolves dependencies through graph
-metadata producers and pinned `cargo_source` targets. The
-`cargo_registry_metadata` kind takes a `url` and retains a bounded response.
+metadata producers and pinned `cargo_source` targets.
+The `cargo_workspace` attribute `metadata_refresh` is a nonblank string, defaulting
+to `retained-v1`. Registry and Git metadata observations remain retained for
+that identity, including not-found responses. Change the value explicitly to
+observe a newly published package or an updated reference at the same origin;
+unchanged identities reuse retained metadata without refetching. This changes
+metadata observation identity, not native lock pins or build-cache policy.
+Wrong types and blank values are rejected before acquisition.
+The `cargo_registry_metadata` kind takes a `url` and retains a bounded response.
 Its optional `git_revision` resolves a Cargo-admissible historical expression
 to one exact commit before source acquisition. `git_object_prefix = true`
 requires a unique hexadecimal object prefix instead of reference-name fallback.
