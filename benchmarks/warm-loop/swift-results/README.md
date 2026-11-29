@@ -506,6 +506,35 @@ the native target: SwiftPM configuration capture rejected the `/var` alias
 in the spec environment. The timed builds used independent checkouts under
 `$HOME` and did not hit this error.
 
+## Direct Apple build after SwiftPM probe batching, 2026-11-29
+
+The [paired archive](apple-probe-batching-88a95a9b.tar.gz) compares the
+landed `88a95a9b3a8548e9bc0a8920c3dfeef2c48aa1bc` with its exact parent,
+`4b39ec209aa7929473b7867dd644da893a50734d`, and native SwiftPM. Both Struo
+arms used the release build command above on the same eight-vCPU arm64
+Tuist sandbox (macOS 26.6.2, Xcode 26.6, Apple Swift 6.3.3). Use the macOS
+reproduction command above with `TMPDIR` and the result directory under
+`$HOME`. The archive contains binary and fixture hashes, the three seeds,
+all samples, session logs, and executable validation output.
+
+| Arm (20 runs per cell) | Warm edit median / exploratory p95 | No-op median / exploratory p95 |
+| --- | ---: | ---: |
+| Struo before batching | 5.215 / 5.715 s | 4.317 / 4.552 s |
+| Struo after batching | 4.164 / 4.448 s | 3.298 / 3.523 s |
+| Native SwiftPM | 0.637 / 0.692 s | 0.295 / 0.327 s |
+
+Batching was faster in all 40 Struo pairs. The median within-round savings
+were 1.048 s for edits and 0.998 s for no-ops. All 120 timed builds produced
+the expected executable output; no Struo no-op launched a declared local
+command. First-edit outliers (10.920 s before batching and 1.935 s native)
+remain in the raw samples.
+
+On no-ops, the median interval before target analysis fell from 2.666 to
+1.623 s. Analysis entry to the first cached action completion went from
+1.207 to 1.261 s, and the rest of the session from 0.407 to 0.423 s.
+These are inclusive intervals, not isolated probe or SDK fingerprint
+timings. Batching did not bring the fixture close to native parity.
+
 ## Native implementation references
 
 - [Swift driver 6.3.2](https://github.com/swiftlang/swift-driver/blob/7d6b844f0c2497a997770a11536598b187066be9/Sources/SwiftDriver/IncrementalCompilation/IncrementalDependencyAndInputSetup.swift#L21-L62)
