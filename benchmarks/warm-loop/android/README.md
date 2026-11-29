@@ -250,3 +250,45 @@ or proof that every resource edit leaves bytecode unchanged.
 [executed harness patch](results/release-isolated/release-isolated-harness.patch.gz)
 retain exact inputs and outliers. The harness regenerates the summary on a
 fresh run; the retained summary also matches a recomputation from samples.
+
+### Resource-edit cache keys
+
+The [release fingerprints](results/release-isolated/resource-edit-fingerprints.json.gz)
+join the resource-edit session logs to `struo --format json query evidence
+--limit 2000` by action digest. Across 20 rounds, six actions missed every
+time: Kotlin compile, D8, two class JARs and two Java source-list adapter
+compiles. In all 114 adjacent comparisons, the recorded outputs had identical
+digests and the only changed input component was `same-target:prior-actions`.
+
+The aggregate dependency also orders execution and restores earlier outputs.
+Dropping it is not a safe fix as-is: a tool override or PATH wrapper can
+read earlier outputs beyond those declared by the Android action. The local
+input sandbox stages files in a separate directory but does not restrict
+absolute reads. This diagnostic does not change cache policy.
+
+## Release rebaseline after immutable prelude reuse, 2026-11-29
+
+Paired default-profile releases from `3944091b` and `5452b869`, with
+Gradle's per-checkout output cache initially empty. The latter Struo
+revision includes `3c4f19f5` and other mainline changes, so this is a
+rebaseline, not an isolated measurement of prelude reuse. The new binary
+was built with `mise exec -- cargo build --release --locked -p struo-cli
+--bin struo -j 3`. Both binary checksums and full revisions are in the
+[metadata](results/release-prelude/meta.json).
+
+20 observations per cell, median / exploratory p95 seconds:
+
+| Scenario | Struo `3944091b` | Struo `5452b869` | Gradle |
+| --- | ---: | ---: | ---: |
+| No-op | 1.111 / 1.138 | 1.090 / 1.147 | 0.446 / 0.482 |
+| Restore missing APK | 1.068 / 1.117 | 1.075 / 1.116 | 0.472 / 0.491 |
+| Resource label edit | 7.248 / 7.428 | 7.265 / 7.485 | 0.468 / 0.489 |
+| Java literal edit | 6.212 / 6.298 | 6.275 / 6.429 | 0.450 / 0.508 |
+
+All 240 timed builds and three seeds passed the APK checks. The two Struo
+revisions agreed on DEX bytes each round. No Gradle edit reported a task
+output-cache hit. Resource edits remain the largest gap; the first such
+trial on the newer binary still spent 2.034 s in Kotlin and 2.616 s in D8.
+The [samples](results/release-prelude/samples.jsonl),
+[summary](results/release-prelude/summary.json) and
+[407 raw files](results/release-prelude/raw.tar.gz) retain the full run.
