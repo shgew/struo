@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pair two Struo revisions on a pinned Android SDK starter."""
+"""Pair a Struo baseline with a candidate or Gradle on a pinned Android SDK starter."""
 
 import argparse
 import hashlib
@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import select
 import shutil
 import statistics
 import subprocess
@@ -34,24 +35,65 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n")
 
 
+def session_command(path):
+    with path.open() as stream:
+        for line in stream:
+            if not line.endswith("\n"):
+                break
+            fields = json.loads(line)["fields"]
+            if fields.get("message") == "session started":
+                return fields["command"]
+
+
+def timed_build(command, *, cwd, env, log, timeout):
+    start = time.monotonic_ns()
+    deadline = start + int(timeout * 1e9)
+    with subprocess.Popen(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT) as child:
+        try:
+            fd = os.pidfd_open(child.pid)
+            try:
+                poller = select.poll()
+                poller.register(fd, select.POLLIN)
+                remaining_ms = max(0, math.ceil((deadline - time.monotonic_ns()) / 1e6))
+                if not poller.poll(remaining_ms):
+                    raise subprocess.TimeoutExpired(command, timeout)
+                return child.wait(), time.monotonic_ns() - start
+            finally:
+                os.close(fd)
+        except BaseException:
+            child.kill()
+            raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("before", "after", "sdk", "work", "results"):
-        parser.add_argument("--" + name, type=lambda p: Path(p).resolve(), required=True)
+        parser.add_argument("--" + name, type=lambda p: Path(p).resolve(), required=name != "after")
     for name in ("before-revision", "after-revision", "fixture-revision"):
-        parser.add_argument("--" + name, required=True)
+        parser.add_argument("--" + name, required=name != "after-revision")
     parser.add_argument("--gradle", type=lambda p: Path(p).resolve())
     parser.add_argument("--gradle-home", type=lambda p: Path(p).resolve())
     parser.add_argument("--pairs", type=int, default=20)
+    parser.add_argument("--tracker", choices=("default", "disabled"), default="default")
     args = parser.parse_args()
     if args.pairs < 1:
         parser.error("--pairs must be positive")
     if bool(args.gradle) != bool(args.gradle_home):
         parser.error("--gradle and --gradle-home must be supplied together")
+    if bool(args.after) != bool(args.after_revision):
+        parser.error("--after and --after-revision must be supplied together")
+    if not args.after and not args.gradle:
+        parser.error("supply either a candidate Struo executable or Gradle")
+    try:
+        os.close(os.pidfd_open(os.getpid()))
+    except (AttributeError, OSError) as error:
+        parser.error(f"timing requires Linux with pidfd_open enabled: {error}")
 
     sdk = args.sdk
     tools = sdk / "build-tools/35.0.0"
-    binaries = {"before": args.before, "after": args.after}
+    binaries = {"before": args.before}
+    if args.after:
+        binaries["after"] = args.after
     modes = [*binaries, *(["gradle"] if args.gradle else [])]
     revisions = {mode: getattr(args, mode + "_revision") for mode in binaries}
     for revision in [*revisions.values(), args.fixture_revision]:
@@ -70,12 +112,13 @@ def main():
             "revision": revisions[mode], "sha256": digest(binary), "version": capture(binary, "--version"),
         } for mode, binary in binaries.items()},
         "pairs": args.pairs, "platform": platform.platform(), "cpus": len(os.sched_getaffinity(0)),
+        "timer": "monotonic_ns with pidfd completion",
         "memory": Path("/proc/meminfo").read_text().splitlines()[0],
         "java": capture("java", "-version"), "kotlin": capture("kotlinc", "-version"),
         "aapt2": capture(tools / "aapt2", "version"), "d8": capture(tools / "d8", "--version"),
         "android_jar_sha256": digest(sdk / "platforms/android-35/android.jar"),
         "d8_jar_sha256": digest(tools / "lib/d8.jar"),
-        "tracker": "disabled", "signing": "none",
+        "tracker": args.tracker, "signing": "none",
         "gradle": {"version": capture(args.gradle, "--version"),
                    "settings_sha256": digest(GRADLE_FILES / "settings.gradle"),
                    "build_sha256": digest(GRADLE_FILES / "build.gradle")} if args.gradle else None,
@@ -108,8 +151,11 @@ def main():
         state = base / "state"
         env = dict(os.environ, ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk),
                    XDG_CACHE_HOME=str(base / "cache"), XDG_STATE_HOME=str(state),
-                   STRUO_CACHE_PROVIDER="local", STRUO_CHANGE_TRACKER="0",
+                   STRUO_CACHE_PROVIDER="local",
                    STRUO_LOG="struo=debug,struo_core=debug,warn")
+        env.pop("STRUO_CHANGE_TRACKER", None)
+        if args.tracker == "disabled":
+            env["STRUO_CHANGE_TRACKER"] = "0"
         if mode == "gradle":
             env["GRADLE_USER_HOME"] = str(args.gradle_home)
             command = [args.gradle, ":app:assembleDebug", "--max-workers=4", "--console=plain", "--build-cache"]
@@ -121,15 +167,25 @@ def main():
         previous = set(logdir.glob("*.log"))
         stem = f"{scenario}-{index:02d}-{mode}"
         with (raw / (stem + ".txt")).open("wb") as log:
-            start = time.monotonic_ns()
-            completed = subprocess.run(command, cwd=project, env=env,
-                                       stdout=log, stderr=subprocess.STDOUT, timeout=180)
-            elapsed_ns = time.monotonic_ns() - start
+            returncode, elapsed_ns = timed_build(command, cwd=project, env=env, log=log, timeout=180)
         session = None
         if mode != "gradle":
-            (session,) = set(logdir.glob("*.log")) - previous
-            shutil.copyfile(session, raw / (stem + ".jsonl"))
-        completed.check_returncode()
+            new_sessions = set(logdir.glob("*.log")) - previous
+            build_sessions = []
+            for path in new_sessions:
+                try:
+                    is_build = session_command(path) == "build"
+                    suffix = "" if is_build and not build_sessions else "-" + path.stem
+                    shutil.copyfile(path, raw / (stem + suffix + ".jsonl"))
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    print(f"{stem}: could not retain session {path.name}: {error}", flush=True)
+                    continue
+                if is_build:
+                    build_sessions.append(path)
+        if returncode:
+            raise subprocess.CalledProcessError(returncode, command)
+        if mode != "gradle":
+            (session,) = build_sessions
 
         badging = capture(tools / "aapt2", "dump", "badging", apk)
         assert f"application-label:'{expected_label}'" in badging, badging
@@ -174,7 +230,7 @@ def main():
                     source.write_text(original.replace(old, new))
                 assert len({digest(p / "apps/hello" / path) for p in projects.values()}) == 1
 
-            if args.gradle:
+            if len(modes) == 3:
                 offset = (index - 1) % len(modes)
                 order = modes[offset:] + modes[:offset]
                 if (index - 1) // len(modes) % 2:
@@ -182,7 +238,8 @@ def main():
             else:
                 order = modes if index % 2 else modes[::-1]
             pair = {mode: trial(mode, scenario, index, label, java) for mode in order}
-            assert pair["before"]["dex_sha256"] == pair["after"]["dex_sha256"], pair
+            if args.after:
+                assert pair["before"]["dex_sha256"] == pair["after"]["dex_sha256"], pair
             observations.extend(pair.values())
 
         result = {}

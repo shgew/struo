@@ -1,14 +1,16 @@
 # Android SDK warm-loop comparison
 
-This measures two Struo revisions and optionally native Gradle on the pinned
-Android binary starter. Its app uses a resource label, a Kotlin activity, and
-a Java library. It builds an unsigned APK; it does not run an emulator.
+This compares a Struo baseline with a Struo candidate, native Gradle, or both
+on the pinned Android binary starter. Its app uses a resource label, a Kotlin
+activity, and a Java library. It builds an unsigned APK; it does not run an
+emulator.
 
 Each mode gets an independent checkout and persistent local cache. Gradle
 uses a warmed Gradle user home, daemon, offline dependency resolution during
-trials, and the local Gradle build cache. Struo carries its own local action
-cache and has the change tracker disabled. There is no network shaping and
-the untimed seed isn't a cold-build comparison.
+trials, and a per-checkout local build cache. Struo carries its own local
+action cache. The harness leaves Struo's change tracker at its default unless
+`--tracker disabled` is set. There is no network shaping and the untimed
+seed isn't a cold-build comparison.
 
 The timer covers the CLI invocation only. Run order alternates for two modes
 and rotates in both directions with Gradle. The four measured blocks run in
@@ -33,8 +35,11 @@ sample, including slower results.
 Use Java and Kotlin from `mise`, a Linux install of SDK platform 35 and
 build-tools 35.0.0, two Struo binaries built with the same profile, and
 optionally Gradle 8.14.3. The native fixture selects AGP 8.12.3 and Kotlin
-2.4.21. Pass fresh work and results directories; keep the machine otherwise
-idle during the run.
+2.4.21. For a native performance comparison, build both Struo revisions
+with `mise exec -- cargo build --release --locked -p struo-cli --bin struo`.
+Dev-profile results below are diagnostics, not a native performance
+baseline. Pass fresh work and results directories and keep the machine
+otherwise idle during the run.
 
 ```sh
 mise exec -- python3 benchmarks/warm-loop/android/run.py \
@@ -44,6 +49,10 @@ mise exec -- python3 benchmarks/warm-loop/android/run.py \
   --gradle /path/to/gradle-8.14.3/bin/gradle --gradle-home /path/to/gradle-home \
   --work /path/to/new-work --results /path/to/new-results --pairs 20
 ```
+
+Omit `--after` and `--after-revision` to compare the baseline directly with
+Gradle. The timer uses Linux pidfd completion, so Python's timed wait does
+not round short commands up to its polling interval.
 
 ## Native and build-system references
 
@@ -72,7 +81,8 @@ invalidation. This comparison does not change DEX granularity.
 
 20 observations per cell on a 16-CPU, 8 GiB Linux orb. These are dev-profile
 Struo binaries (`CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=false`),
-not release builds. Values are median / exploratory p95, in seconds.
+not release builds. The tracker was disabled here and in the rejected
+adapter experiment. Values are median / exploratory p95, in seconds.
 
 | Scenario | Struo before | Struo after | Gradle |
 | --- | ---: | ---: | ---: |
@@ -114,3 +124,129 @@ control](results/setup/edit-adapter-fingerprints.json) isolates one further
 cause: only the aggregate prior-action dependency changed for an unchanged
 Java adapter. Narrowing that dependency requires declaring the actual files
 read, not just switching off the ordering flag.
+
+## Rejected adapter experiment, 2026-11-29
+
+The candidate removed aggregate prior-action dependencies from the two
+generated Java adapter compiles. This is not a shipped optimization: a
+PATH-selected `javac` wrapper can read prior outputs not declared by the
+adapter. A follow-up launcher check could not prove isolation either, since
+even a stock JDK launcher loads libraries outside the launcher file. Only
+the unguarded candidate was measured.
+
+20 observations per cell, with the same fixture, tools and profile as the
+output setup round. Values are median / exploratory p95, in seconds.
+
+| Scenario | Struo before | Rejected candidate | Gradle |
+| --- | ---: | ---: | ---: |
+| No-op | 1.266 / 1.316 | 1.266 / 1.316 | 0.465 / 0.514 |
+| Restore missing APK | 1.266 / 1.316 | 1.266 / 1.316 | 0.515 / 0.515 |
+| Resource label edit | 8.231 / 8.987 | 7.555 / 8.183 | 0.464 / 0.565 |
+| Java literal edit | 6.931 / 7.581 | 6.856 / 7.580 | 0.464 / 1.066 |
+
+The resource edit median fell by 8.2%, but warm timings were effectively
+unchanged and the candidate's worst Java edit rose from 7.738 to 8.435
+seconds. Gradle won all four comparisons. See the exact
+[metadata](results/rejected-adapter/meta.json),
+[samples](results/rejected-adapter/samples.jsonl),
+[summary](results/rejected-adapter/summary.json),
+[raw logs](results/rejected-adapter/raw.tar.gz),
+[measured patch](results/rejected-adapter/candidate.patch.gz), and
+[unmeasured guard patch](results/rejected-adapter/rejected-guard.patch.gz).
+
+## Rejected AAR directory-creation experiment, 2026-11-29
+
+This candidate retained the staging reset, archive arguments, copy order and
+provider-bound setup. It omitted only the redundant local directory creation:
+copy misses and cache restores can both create the parent. It was not shipped
+because the dev-profile diagnostic found no warm improvement. An earlier,
+unmeasured approach dropped the staging reset and changed archive arguments;
+review rejected that approach because it could follow stale staging symlinks
+and break custom `jar` wrappers.
+
+20 observations per cell, dev profile with the tracker disabled. Values are
+median / exploratory p95, in seconds. These are not release comparisons.
+
+| Scenario | Struo before | Rejected candidate | Gradle |
+| --- | ---: | ---: | ---: |
+| No-op | 1.316 / 1.467 | 1.316 / 1.467 | 0.490 / 0.515 |
+| Restore missing APK | 1.266 / 1.316 | 1.266 / 1.316 | 0.465 / 0.515 |
+| Resource label edit | 9.286 / 11.198 | 9.437 / 11.044 | 0.515 / 0.615 |
+| Java literal edit | 7.882 / 8.886 | 7.956 / 9.040 | 0.515 / 0.565 |
+
+All 240 measured builds plus three seeds passed the APK checks. In a separate
+untimed control, a real SDK build recovered from a regular file at the staging
+root. After forgetting just the archive action, all three staging copies hit
+the cache and the rebuilt archive matched the previous bytes. [Validation
+output](results/aar-mkdir/staging-reset-validation.txt),
+[metadata](results/aar-mkdir/meta.json), [samples](results/aar-mkdir/samples.jsonl),
+[summary](results/aar-mkdir/summary.json), [raw logs](results/aar-mkdir/raw.tar.gz),
+and the [measured patch](results/aar-mkdir/candidate.patch.gz) are retained.
+
+## Release baseline with cross-run Gradle cache, 2026-11-29
+
+The Struo binary is the exact optimized Linux x86-64 release verification
+build from `3944091b345d977f61d31f628f0a245d58c8977b`, built with
+`mise exec -- env CARGO_TARGET_DIR=/tmp/struo-release-verify cargo build --release -p struo-cli -j 1`.
+Its transferred SHA-256 was verified before use. This is not a distributed
+release. The experiment used the same unsigned APK, SDK and Gradle versions
+as the diagnostics, with Struo's tracker left at its default and pidfd timing.
+Use the recorded fixture SHA and the baseline-only command above to rerun;
+the archived harness patch applies to `3944091b`, with the Gradle fixture
+from that revision.
+
+20 observations per cell, median / exploratory p95 seconds:
+
+| Scenario | Struo release | Gradle, cross-run task cache |
+| --- | ---: | ---: |
+| No-op | 1.054 / 1.083 | 0.435 / 0.470 |
+| Restore missing APK | 1.056 / 1.121 | 0.462 / 0.505 |
+| Resource label edit | 8.488 / 9.472 | 0.486 / 0.544 |
+| Java literal edit | 7.082 / 7.348 | 0.448 / 0.487 |
+
+All 160 measured builds and two seeds passed the APK checks. Gradle restored
+`compileDebugJavaWithJavac` from its previous runs' cache on all 20 Java
+edits. These edit timings describe a cross-run cache-warm control, not native
+incremental compilation on unseen edits. The first smoke build also exposed
+two Struo logs, one for the build and one for the tracker; the full run
+retained and distinguished both. No smoke timings are included.
+
+[Metadata](results/release-shared-gradle-cache/meta.json),
+[samples](results/release-shared-gradle-cache/samples.jsonl),
+[summary](results/release-shared-gradle-cache/summary.json),
+[raw logs](results/release-shared-gradle-cache/raw.tar.gz) and the
+[executed harness patch](results/release-shared-gradle-cache/release-measured-harness.patch.gz)
+are retained separately from the isolated-cache run.
+
+## Release baseline with isolated Gradle cache, 2026-11-29
+
+Same verified release executable, Linux x86-64 orb (AMD EPYC, 16 visible
+CPUs, 8 GiB visible RAM), fixture and CLI commands as the preceding run.
+Gradle uses four workers and an initially empty checkout-local task-output
+cache, while keeping its warm daemon and dependency cache. Struo uses its
+default resource budget and an independent checkout and action cache.
+20 observations per cell, median / exploratory p95 seconds. The ratio is
+the median of the 20 per-round Struo/Gradle ratios.
+
+| Scenario | Struo release | Gradle | Paired ratio |
+| --- | ---: | ---: | ---: |
+| No-op | 1.041 / 1.118 | 0.431 / 0.457 | 2.40× |
+| Restore missing APK | 1.129 / 1.178 | 0.485 / 0.541 | 2.33× |
+| Resource label edit | 8.002 / 8.461 | 0.503 / 0.536 | 16.13× |
+| Java literal edit | 6.890 / 7.278 | 0.492 / 0.519 | 14.36× |
+
+All 160 measured builds and both seeds passed. No Gradle edit reported a task
+output-cache hit, and the library Java compile ran on every Java edit. The
+first resource edit reran Gradle resource processing but left its Kotlin and
+DEX tasks up to date. Struo ran Kotlin for 2.030 s and D8 for 3.167 s in that
+trial, even though its DEX hashes were unchanged across all 20 resource edits.
+This pinpoints work to investigate, not a safe reason to relax dependencies
+or proof that every resource edit leaves bytecode unchanged.
+
+[Metadata](results/release-isolated/meta.json),
+[samples](results/release-isolated/samples.jsonl),
+[summary](results/release-isolated/summary.json),
+[raw logs](results/release-isolated/raw.tar.gz) and the
+[executed harness patch](results/release-isolated/release-isolated-harness.patch.gz)
+retain exact inputs and outliers. The harness regenerates the summary on a
+fresh run; the retained summary also matches a recomputation from samples.

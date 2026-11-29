@@ -477,10 +477,16 @@ async function main() {
         if (status !== "skipped") throw new Error("runner executed an unrequested test unit")
         continue
       }
+      const suiteName = (assertion.ancestorTitles || []).join(" > ") || file
+      if (options.inventory) {
+        if (!Array.isArray(assertion.failureMessages || [])) throw new Error("runner assertion failureMessages must be an array")
+        cases.push(identifier)
+        continue
+      }
       cases.push({
         id: identifier,
         name: assertion.title || fullName,
-        suite: (assertion.ancestorTitles || []).join(" > ") || file,
+        suite: suiteName,
         file,
         status,
         attempts: [attemptFor(status, assertion)],
@@ -493,7 +499,7 @@ async function main() {
   }
   if (options.inventory) {
     if (exitCode !== 0 || duplicates || !cases.length || native.success === false) return exitCode || 2
-    fs.writeFileSync(options.results, JSON.stringify({ schema: 'struo.test_inventory.v1', target: options.target, units: cases.map(item => item.id).sort() }))
+    fs.writeFileSync(options.results, JSON.stringify({ schema: 'struo.test_inventory.v1', target: options.target, units: cases.sort() }))
     return 0
   }
   const suiteUnit = options.unit === "suite" || duplicates

@@ -72,12 +72,18 @@ def parse_args():
     parser.add_argument("--struo-results", required=True)
     parser.add_argument("--struo-native-results", required=True)
     parser.add_argument("--struo-target", required=True)
+    parser.add_argument("--struo-paths")
     parser.add_argument("--struo-source", action="append", default=[])
     parser.add_argument("--struo-test-unit", action="append", default=[])
     parser.add_argument("--struo-inventory", action="store_true")
     parser.add_argument("--struo-coverage-source", action="append", default=[])
     parser.add_argument("runner_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.struo_paths:
+        with open(args.struo_paths, encoding="utf-8") as file:
+            paths = json.load(file)
+        args.struo_source = paths["sources"]
+        args.struo_coverage_source = paths["coverage"]
     if args.runner_args[:1] == ["--"]:
         args.runner_args = args.runner_args[1:]
     return args
@@ -214,7 +220,8 @@ def main():
         collector = coverage.Coverage(data_file=None, config_file=False, include=[os.path.abspath(path) for path in args.struo_coverage_source])
         collector.start()
     runner_args = args.runner_args + (["--collect-only"] if args.struo_inventory else [])
-    exit_code = int(pytest.main(runner_args + (args.struo_source or ["."]), plugins=[plugin]))
+    sources = ["./" + path if path.startswith(("-", "@")) else path for path in args.struo_source]
+    exit_code = int(pytest.main(runner_args + (sources or ["."]), plugins=[plugin]))
     if collector:
         collector.stop()
     if args.struo_inventory:
@@ -314,13 +321,13 @@ def _python_pytest_impl(ctx):
     if ctx["capability"] != "test" and not discovery:
         return provider
     write_path(adapter, _python_pytest_adapter())
-    action_inputs = _unique(inputs + [adapter])
+    paths = test_dir + "/pytest-paths.json"
+    write_path(paths, _json_encode({"sources": sources, "coverage": coverage_sources if measured else []}))
+    action_inputs = _unique(inputs + [adapter, paths])
     runner_args = ["--"] + _python_attr(ctx, "args", [])
-    argv = [python, adapter, "--struo-results", inventory if discovery or measured else results, "--struo-native-results", native_results, "--struo-target", ctx["label"]["id"]]
+    argv = [python, adapter, "--struo-paths", paths, "--struo-results", inventory if discovery or measured else results, "--struo-native-results", native_results, "--struo-target", ctx["label"]["id"]]
     if discovery or measured:
         argv.append("--struo-inventory")
-    for source in sources:
-        argv.extend(["--struo-source", source])
     for unit in ([] if discovery or measured else filters):
         argv.extend(["--struo-test-unit", unit])
     argv.extend(runner_args)
@@ -341,17 +348,13 @@ def _python_pytest_impl(ctx):
         identifier = ctx["label"]["id"] + (":pytest-discovery" if discovery else ":pytest"),
     )
     if measured and not discovery:
-        isolated_argv = [python, adapter, "--struo-target", ctx["label"]["id"]]
-        for source in sources:
-            isolated_argv.extend(["--struo-source", source])
-        for source in coverage_sources:
-            isolated_argv.extend(["--struo-coverage-source", source])
+        isolated_argv = [python, adapter, "--struo-paths", paths, "--struo-target", ctx["label"]["id"]]
         expand_actions(
             implementation = "isolated_test_coverage_plan",
             inputs = [inventory],
             outputs = [results],
             args = {"target": ctx["label"]["id"], "inventory": inventory, "directory": test_dir,
-                    "argv": isolated_argv, "inputs": _unique(inputs + coverage_sources + [adapter]),
+                    "argv": isolated_argv, "inputs": _unique(action_inputs + coverage_sources),
                     "env": env, "runner_args": runner_args,
                     "filters": filters, "output": results, "success_exit_codes": [0, 1, 2, 3, 4, 5],
                     "identity": "struo.pytest.coverage.v1\x00" + content_sha256(_json_encode(provider["coverage_selection"]))},

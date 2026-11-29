@@ -8,7 +8,11 @@ pub struct ExpandedGraph {
 
 impl AnalysisEngine {
     pub fn validate_graph(&self, workspace: &Path, graph: &[GraphTarget]) -> Vec<Diagnostic> {
-        crate::workspace_validator::validate_graph(workspace, graph, &self.target_kind_schemas)
+        crate::workspace_validator::validate_graph(
+            workspace,
+            graph,
+            &self.compiled.target_kind_schemas,
+        )
     }
 
     pub fn expand_graph(
@@ -31,6 +35,7 @@ impl AnalysisEngine {
         let (store, result) = with_active_store(store, || {
             Module::with_temp_heap(|module| {
                 let callback = self
+                    .compiled
                     .module
                     .get(implementation)
                     .with_context(|| format!("reading graph expander `{implementation}`"))?;
@@ -47,8 +52,12 @@ impl AnalysisEngine {
                     .eval_function(callback, &[context], &[])
                     .map_err(|error| analysis_failure(target, "deferred", &error.to_string()))?;
                 let raw = value_to_json(returned);
-                crate::resolution::deferred_output(expansion, raw, &self.target_kind_schemas)
-                    .map_err(anyhow::Error::new)
+                crate::resolution::deferred_output(
+                    expansion,
+                    raw,
+                    &self.compiled.target_kind_schemas,
+                )
+                .map_err(anyhow::Error::new)
             })
         });
         let targets = result?;

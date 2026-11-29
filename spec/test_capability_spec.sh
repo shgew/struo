@@ -743,6 +743,60 @@ KOTLIN
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'tests/test_string.py'
   End
 
+  It 'runs wide pytest suites within interpreter command-line limits'
+    create_pytest_workspace
+    printf '#!/bin/sh\nsize=0\nfor arg do size=$((size + ${#arg} + 1)); done\n[ "$size" -lt 32767 ] || { echo "command line exceeds interpreter limit" >&2; exit 126; }\nexec "%s" "$@"\n' "$pytest_python" > "$WORKSPACE/.venv/bin/python"
+    padding=$(printf '%0180d' 0)
+    i=0
+    while [ "$i" -lt 170 ]; do
+      printf 'def test_wide_%s(): pass\n' "$i" > "$WORKSPACE/tests/test_${i}_${padding}.py"
+      i=$((i + 1))
+    done
+    printf 'def test_quoted_path(): pass\n' > "$WORKSPACE/tests/test_é quote's file.py"
+    mkdir -p "$WORKSPACE/-0 suite" "$WORKSPACE/@suite"
+    printf 'def test_dash_path(): pass\n' > "$WORKSPACE/-0 suite/test_dash.py"
+    printf 'def test_at_path(): pass\n' > "$WORKSPACE/@suite/test_at.py"
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "tests"
+kind = "pytest_test"
+srcs = ["tests/**/*.py", "-0 suite/*.py", "@suite/*.py"]
+TOML
+
+    When call struo --format json test tests
+    The status should be success
+    The stdout should include '"cache":"miss"'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include '"passed": 176'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'test_quoted_path'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'test_dash_path'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'test_at_path'
+  End
+
+  It 'restores pytest runner inputs when an edited suite must execute again'
+    create_pytest_workspace
+    struo --format json test tests > "$WORKSPACE/seed.json"
+    rm -rf "$WORKSPACE/.struo/out/tests/test"
+    printf '\ndef test_added_after_restore(): pass\n' >> "$WORKSPACE/tests/test_math.py"
+
+    When call struo --format json test tests
+    The status should be success
+    The stdout should include '"cache":"miss"'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'test_added_after_restore'
+  End
+
+  It 'reports product coverage from deferred pytest observations'
+    create_pytest_workspace
+    printf '\n[target.attrs]\ncoverage_per_test = true\ncoverage_sources = ["product.py"]\n[target.attrs.env]\nPYTHONPATH = "%s"\n' "$WORKSPACE" >> "$WORKSPACE/struo.toml"
+    printf 'def value():\n    return 41\n' > "$WORKSPACE/product.py"
+    printf '\ndef test_calls_product():\n    import product\n    assert product.value() == 41\n' >> "$WORKSPACE/tests/test_math.py"
+
+    When call struo --format json test tests
+    The status should be success
+    The stdout should include '"cache":"bypass"'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include '"paths":["product.py"]'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include '"partial":false'
+  End
+
   It 'replays one file batch without losing its fixture scope or complete manifest'
     create_pytest_workspace
     struo --format json test --jobs 2 tests > "$WORKSPACE/discovery.json"

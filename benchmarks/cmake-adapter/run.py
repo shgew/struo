@@ -42,6 +42,15 @@ deps = ["tree"]
 
 [target.attrs]
 """
+DISCOVERED = """[[target]]
+name = "cmake"
+kind = "cmake_native_workspace"
+srcs = ["CMakeLists.txt"]
+
+[target.attrs]
+build_type = "Debug"
+configure_args = ["-DZLIB_BUILD_EXAMPLES=OFF"]
+"""
 CHECK = """
 import ctypes, sys
 version = ctypes.CDLL(sys.argv[1]).zlibVersion
@@ -122,13 +131,19 @@ def benchmark(args, root):
             build = state / "build"
             run([tools["cmake"], "-S", str(work), "-B", str(build), "-G", "Ninja",
                  "-DCMAKE_BUILD_TYPE=Debug", "-DZLIB_BUILD_EXAMPLES=OFF"], work, env)
-            argv = [tools["cmake"], "--build", str(build), "--target", "zlib", "--parallel", "2"]
+            argv = [tools["cmake"], "--build", str(build), "--target", "zlib"]
+            argv += ["zlibstatic"] if args.layout == "discovered" else ["--parallel", "2"]
             product = build / "libz.so.1.3.1"
         else:
-            manifest = MANIFEST + CONSUMER if args.layout == "consumer" else MANIFEST.replace('name = "tree"', 'name = "zlib"')
-            (work / "struo.toml").write_text(manifest + PRODUCT)
+            if args.layout == "discovered":
+                manifest = DISCOVERED
+            elif args.layout == "consumer":
+                manifest = MANIFEST + CONSUMER + PRODUCT
+            else:
+                manifest = MANIFEST.replace('name = "tree"', 'name = "zlib"') + PRODUCT
+            (work / "struo.toml").write_text(manifest)
             argv = [str(binaries[mode]), "--format", "json", "build", "zlib"]
-            product = work / ".struo/out/zlib/products/libz.so.1.3.1"
+            product = work / ".struo/out/zlib/products" / ("libz.so" if args.layout == "discovered" else "libz.so.1.3.1")
         loops[mode] = (argv, work, env, product)
         samples.append(dict(mode=mode, scenario="seed", **record(*loops[mode], "1.3.1")))
 
@@ -157,6 +172,7 @@ def benchmark(args, root):
                                        "p95": seconds[math.ceil(0.95 * len(seconds)) - 1],
                                        "min": seconds[0], "max": seconds[-1]}
     result = {"metadata": meta, "summary_seconds": summary, "edited_source_sha256": source_versions,
+              "commands": {mode: argv for mode, (argv, _, _, _) in loops.items()},
               "samples": samples}
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(summary, indent=2), flush=True)
@@ -174,6 +190,11 @@ def benchmark(args, root):
                 run(command, work, env)
                 run(["python3", "-c", CHECK, str(product), expected], work, env)
 
+    for mode, loop in loops.items():
+        (loop[1] / "zutil.c").write_text(original)
+        samples.append(dict(mode=mode, scenario="revert-control", **record(*loop, "1.3.1")))
+    args.output.write_text(json.dumps(result, indent=2) + "\n")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -182,7 +203,7 @@ if __name__ == "__main__":
     parser.add_argument("--before-revision", required=True)
     parser.add_argument("--after-revision", required=True)
     parser.add_argument("--rounds", type=int, default=24)
-    parser.add_argument("--layout", choices=("consumer", "direct"), default="consumer")
+    parser.add_argument("--layout", choices=("consumer", "direct", "discovered"), default="consumer")
     parser.add_argument("--trace", type=lambda p: Path(p).resolve())
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()

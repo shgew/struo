@@ -141,6 +141,35 @@ The macOS explicit-module integration suite passed all three examples,
 including header invalidation, cached restore, and native Xcode integration.
 Native SwiftPM remains faster in both phases on this fixture.
 
+### Rejected absolute-path normalization shortcut
+
+This [paired archive](apple-normalization-pairs-3944091b.tar.gz) builds
+the same optimized shared baseline with argument remapping in both arms.
+Only the candidate returns already-normalized absolute paths without
+splitting and joining. The archive includes the patch, binary checksums,
+three seeds, all 120 timed runs, checked outputs, and validation logs.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo with argument remapping | 2.353 / 2.435 s | 1.401 / 1.455 s |
+| Normalization candidate | 2.370 / 2.445 s | 1.418 / 1.460 s |
+| Native SwiftPM | 0.631 / 0.684 s | 0.293 / 0.317 s |
+
+All 26 focused prelude tests and all three explicit-module Shellspec
+examples passed. Both candidate medians regressed, by 0.7% on edits and
+1.2% on no-ops. The shortcut was not retained.
+
+### SDK metadata walk diagnostic
+
+In a [standalone probe](apple-sdk-stat-probe.tar.gz), the macOS SDK had
+49,700 entries and accounted for most of the metadata walk. Across 12
+alternating pairs, directory-relative stat calls reduced the median from
+1,027 to 992 ms (exploratory p95: 1,232 to 1,060 ms). The two arms read the
+same entry counts and produced the same metadata checksum. This did not
+measure a build or a production fingerprint change. A directory-relative
+call can still read an old directory after its pathname has been replaced;
+the probe does not cover invalidation under concurrent replacement.
+
 ## Exploratory macOS run, 2026-11-29
 
 This run tested an **unshippable** intermediate candidate that skipped all
@@ -228,6 +257,15 @@ scratch manifest and all 80 checked samples are in the archive.
 This configured case beats native in both phases. It is not a speedup to
 automatic discovery, which still needs to detect SDK and configuration
 changes, and is not a direct timing pair with the default Struo case above.
+
+An [Android probe microbenchmark](android-probe-overlap.json.gz) ran the
+same three Swift 6.3.2 commands in alternating order across 20 rounds.
+Running `swiftc --version` concurrently with the still-sequential SDK
+list and configure commands reduced median wall time from 156 to 131 ms
+and exploratory p95 from 168 to 141 ms. Each command returned identical
+output in both arms. This measures subprocesses only, not a Struo build.
+No concurrency change shipped: overlapping analysis commands needs shared
+resource admission and must preserve their observed inputs and error behavior.
 
 ## Swift Android debug diagnostic
 

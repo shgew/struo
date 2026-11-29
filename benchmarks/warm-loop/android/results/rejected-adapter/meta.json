@@ -1,0 +1,33 @@
+{
+  "fixture_revision": "1ebb59e1a8509fe82a8d579e8994cb0722eec5d3",
+  "fixture_archive_sha256": "ba1d9c704e4c6955b3e86137be3c2f92f072bf709e624d1a6a9435175b19de70",
+  "binaries": {
+    "before": {
+      "revision": "0a7f2a3b93de9dbc782ef6415b9afe2d3544d1ce",
+      "sha256": "ff3f7f6fd8cd24428c11f02ac8e53032b5b90da490ffd062524b0d5f7edf522c",
+      "version": "struo 0.0.0"
+    },
+    "after": {
+      "revision": "5525c1baf476f5ff70885cb8ec71b13070d15367",
+      "sha256": "656d332bed77fe95f750db009e33a239f519ec7647e7dc056cd92c4e2fae708a",
+      "version": "struo 0.0.0"
+    }
+  },
+  "pairs": 20,
+  "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpus": 16,
+  "memory": "MemTotal:        8154716 kB",
+  "java": "openjdk version \"17.0.21.1\" 2026-11-17\nOpenJDK Runtime Environment Temurin-17.0.21.1+2 (build 17.0.21.1+2)\nOpenJDK 64-Bit Server VM Temurin-17.0.21.1+2 (build 17.0.21.1+2, mixed mode, sharing)",
+  "kotlin": "info: kotlinc-jvm 2.4.21 (JRE 17.0.21.1+2)",
+  "aapt2": "Android Asset Packaging Tool (aapt) 2.19-11948202",
+  "d8": "D8 8.6.2-dev (build abaab469b5ebd4dd2bb91ba0ed6f45277faae4ca from go/r8bot (luci-r8-custom-ci-archive-0-77gl))",
+  "android_jar_sha256": "4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b",
+  "d8_jar_sha256": "305622ad00535684534eb8f742cbf5e628a9abc09d8ea4d39d1babb95bf0cee5",
+  "tracker": "disabled",
+  "signing": "none",
+  "gradle": {
+    "version": "------------------------------------------------------------\nGradle 8.14.3\n------------------------------------------------------------\n\nBuild time:    2025-07-04 13:15:44 UTC\nRevision:      e5ee1df3d88b8ca3a8074787a94f373e3090e1db\n\nKotlin:        2.0.21\nGroovy:        3.0.24\nAnt:           Apache Ant(TM) version 1.10.15 compiled on August 25 2024\nLauncher JVM:  17.0.21.1 (Eclipse Adoptium 17.0.21.1+2)\nDaemon JVM:    /home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2 (no JDK specified, using current Java home)\nOS:            Linux 6.1.155+ amd64",
+    "settings_sha256": "7b0554bf4d16296a7a2b8da523e282b6f89bcfad1fb11a00fe8bcf2c8b8f55fa",
+    "build_sha256": "4c0b96d2fdcf9d32d7fabf1f4cd7d864008c68e546ed49623237a57c95f90d6b"
+  }
+}

@@ -123,18 +123,22 @@ finally:
     command = [sys.executable, "-c", runner, profile_file, str(adapter), "--struo-inventory",
                "--struo-results", "profile/inventory.json", "--struo-native-results", "profile/native.json",
                "--struo-target", "tests"]
-    for path in files:
-        command.extend(["--struo-source", path])
+    paths = adapter.with_name("pytest-paths.json")
+    if paths.is_file():
+        command.extend(["--struo-paths", paths])
+    else:
+        for path in files:
+            command.extend(["--struo-source", path])
     result = subprocess.run(command + ["--", "-q"], cwd=root, capture_output=True, env=native_env(home))
     (output / f"{mode}.collection.txt").write_bytes(result.stdout + result.stderr)
     assert result.returncode == 0
     inventory = (root / "profile/inventory.json").read_bytes()
-    assert json.loads(inventory)["units"] == [f"tests::{file}::test_{i}_edit_{edit if i == 0 else 0}"
-                                             for i, file in enumerate(files)]
+    assert json.loads(inventory)["units"] == sorted(f"tests::{file}::test_{i}_edit_{edit if i == 0 else 0}"
+                                                   for i, file in enumerate(files))
     (output / f"{mode}.inventory.json").write_bytes(inventory)
     summary = io.StringIO()
     pstats.Stats(str(profile_file), stream=summary).strip_dirs().sort_stats("cumulative").print_stats(
-        r"pytest_ignore_collect|struo_pytest_adapter.py|builtins.any")
+        r"pytest_ignore_collect|struo_pytest_adapter.py|argparse.py|builtins.any")
     (output / f"{mode}.profile.txt").write_text(summary.getvalue())
     return inventory
 
@@ -187,16 +191,18 @@ def main():
     parser.add_argument("--candidate-revision", required=True)
     parser.add_argument("--build-profile", default="bootstrap (strip=debuginfo)")
     parser.add_argument("--pairs", type=int, default=20)
+    parser.add_argument("--wide-files", type=int, default=SIZES["wide"])
     args = parser.parse_args()
-    if args.pairs <= 0 or sys.flags.optimize:
-        parser.error("this benchmark requires positive pairs and Python assertions enabled")
+    if args.pairs <= 0 or args.wide_files <= 0 or sys.flags.optimize:
+        parser.error("this benchmark requires positive pairs and file counts, and Python assertions enabled")
     assert {name: importlib.metadata.version(name) for name in VERSIONS} == VERSIONS
+    sizes = dict(SIZES, wide=args.wide_files)
     binaries = {mode: getattr(args, mode).resolve() for mode in ("before", "after")}
     output = args.output.resolve()
     output.mkdir(parents=True)
     dump(output / "meta.json", {"utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                "python": sys.version, "packages": VERSIONS, "platform": platform.platform(),
-                               "cpu_affinity": sorted(os.sched_getaffinity(0)), "pairs": args.pairs, "sizes": SIZES,
+                               "cpu_affinity": sorted(os.sched_getaffinity(0)), "pairs": args.pairs, "sizes": sizes,
                                "cgroups": Path("/proc/self/cgroup").read_text().splitlines(),
                                "cpu_quota": {str(path): path.read_text().strip() for path in
                                              map(Path, ("/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpu/cpu.cfs_quota_us",
@@ -210,7 +216,7 @@ def main():
               ("after", "native", "before"), ("before", "native", "after"),
               ("native", "before", "after"), ("after", "before", "native")]
     with tempfile.TemporaryDirectory(prefix="struo-pytest-pairs-") as work:
-        for size, count in SIZES.items():
+        for size, count in sizes.items():
             roots = {mode: Path(work) / f"{size}-{mode}" for mode in orders[0]}
             homes = {mode: Path(work) / f"home-{size}-{mode}" for mode in roots}
             for mode in roots:

@@ -115,3 +115,63 @@ analysis and between a completed cache restore and result publication.
 These observations motivate profiling shared test metadata and discovery after
 the incoming runtime changes; they are not a quantified cause of all the
 wall-clock gap. Never reuse pre-run observations as post-run validation.
+
+## Path manifest diagnostics
+
+The next candidate passes declared source and coverage paths through a
+generated action input instead of repeating them on the Python command line.
+It gives pytest the paths in the original order and leaves its native
+collection, filtering, and configuration hooks in place. The adapter treats
+option-like declared paths as literal paths.
+
+[`results/path-manifest/`](results/path-manifest/) retains two bootstrap
+comparisons and their exact candidate patches. Neither is a release-speed
+comparison. The 500-file run measured the first draft; the 2,500-file run
+measured the reviewed version over the same published `04f309f4` base. Each
+used 20 rotating pairs per cell; the runs overlapped later in the 500-file
+trial, and the 2,500-file run overlapped a release build on a different CPU
+affinity set. Keep those runs separate from release measurements.
+
+The 2,500-file collection profile had identical inventory bytes. Adapter
+argument parsing fell from 102 ms to 1 ms in the instrumented runs. In the
+bootstrap 2,500-file edit cell, the wall median fell from 5.421 s to 5.275 s,
+while exploratory p95 rose from 6.082 s to 6.376 s. At three files the reviewed
+candidate was slower by median in each cell. The JSON summaries retain all
+cells, native timings, p95s, and slower pair counts.
+
+The validation archive records the baseline exceeding the simulated argv
+limit, the candidate running all 176 tests under that limit, deferred
+per-test coverage, and a manifest producer cache hit feeding an edited suite
+that had to run again after its outputs were removed. The simulated argv
+limit is not a native Windows run.
+
+## Path manifest release comparison
+
+The optimized pair used published baseline `3944091b345d977f61d31f628f0a245d58c8977b`
+and local candidate `35882cc520b5f893eb79c6aa2150f60c93e01341`, before rebasing the
+candidate onto newer main. Build each with
+`CARGO_PROFILE_RELEASE_STRIP=debuginfo mise exec -- cargo build --locked --release -p struo-cli --bin struo -j 4`.
+Use the reproduction command above with `--wide-files 2500 --pairs 20` and
+`--build-profile 'release (thin LTO, codegen-units=1, strip=debuginfo)'`.
+Run the pair after the builds and validation have finished. Seconds below are
+median / exploratory nearest-rank p95, with 20 observations per cell.
+
+| Scenario | Struo baseline | Struo candidate | Native pytest rerun | Candidate slower pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 3 files, edit | 0.925 / 1.087 | 0.957 / 1.060 | 0.096 / 0.121 | 9/20 |
+| 3 files, hit | 0.831 / 0.972 | 0.851 / 1.021 | 0.094 / 0.110 | 10/20 |
+| 3 files, restore | 0.819 / 0.961 | 0.835 / 0.996 | 0.095 / 0.107 | 10/20 |
+| 2,500 files, edit | 4.491 / 4.770 | 4.411 / 4.838 | 4.256 / 4.718 | 8/20 |
+| 2,500 files, hit | 1.192 / 1.384 | 1.197 / 1.362 | 4.329 / 4.599 | 7/20 |
+| 2,500 files, restore | 1.193 / 1.428 | 1.214 / 1.368 | 4.337 / 4.680 | 11/20 |
+
+The wide edit improved by 80 ms by ratio of medians (about 1.8%), but its
+p95 worsened and native remained faster. Wide hits and restores were already
+faster than native reruns. Native parity was not reached for edited suites
+or for any three-file cell. All 360 timed commands passed their controls;
+collection inventories matched byte for byte. The optimized candidate also
+passed 11 focused CLI examples. See the [release evidence](results/path-manifest/release/)
+for binary checksums, profiles, raw output, samples, paired ratios, and
+invalidation checks. A separately traced hit on the optimized shared baseline
+still launched four Python-version and four pytest-version subprocesses but
+no test runner. That diagnostic is not part of the timed population.
