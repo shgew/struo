@@ -440,6 +440,42 @@ savings were 0.170 s and 0.159 s respectively. All 123 BEAM checks passed.
 Review found that dropping a staging-only environment variable changes what
 executable manifests can observe, and moving native stdout into the bounded
 deferred reader rejects some previously accepted whitespace-padded results.
+The projected manifest can read the native result from the path in
+`STRUO_MIX_EXPECTED_MANIFEST`, not just check for the variable. Keeping the
+variable with a placeholder path would still change that behavior. OTP 29.1.1
+decoded a 16,777,231-byte stream containing only leading JSON whitespace and
+`{"app":"demo"}`; the deferred reader would reject it at 16 MiB. A smaller
+comparison payload could address the transport limit but would not remove the
+projected evaluation's data dependency. No output limit was raised.
 The implementation was removed rather than ship those compatibility changes.
 The 328-record archive has SHA-256
 `9161845f45b405224988fd2fa5ae67be86d463da951d6159c6e84aaae1a1c8c1`.
+
+### Held concurrent toolchain probes
+
+[`held-parallel-probes/`](held-parallel-probes/) compares release Struo at
+[`625e5018`](https://github.com/tuist/struo/commit/625e5018c874aff35f5a55455ad696cdaab110ce)
+with that base plus `candidate.patch.gz`, on an 8-vCPU arm64 Tuist sandbox.
+These times describe the candidate with serial fallback, not always-parallel
+execution: the logs record two four-slot acquisitions across 41 candidate
+sessions, including the seed.
+
+| Scenario | Native Mix median / p95 | Before median / p95 | Candidate median / p95 |
+| --- | ---: | ---: | ---: |
+| No-op | 0.233 / 0.238 s | 1.405 / 1.471 s | 1.408 / 1.482 s |
+| Semantic warm edit | 0.428 / 0.486 s | 1.909 / 1.972 s | 1.928 / 2.075 s |
+
+The candidate lost 10 of 20 no-op pairs and 12 of 20 warm-edit pairs.
+All 123 BEAM checks passed. The 328-record archive has SHA-256
+`2f0754aa2622a1de5e8fcbbffe29925c7f6b4e840a602b2263a50abe05a42d75`.
+
+The candidate ran the same four checked commands with an optional aggregate
+resource reservation and no new persistent cache. The overlap test passed,
+but so did the compatibility counterexample in the retained candidate patch:
+when a version wrapper prepares the state a later command inspects, serial
+execution returned `installed`, while batching returned `unavailable`. Both
+commands succeeded in each run. Mix accepts PATH wrappers and cannot assume
+their startup effects are independent. The review also traced a race in which
+two failing probes for the same executable can attach the later probe's
+status and stderr to the earlier failure. Retained outputs outlive the batch
+reservation. The candidate was removed; the serial probes remain unchanged.
