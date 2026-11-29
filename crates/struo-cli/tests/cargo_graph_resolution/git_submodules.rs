@@ -2,6 +2,56 @@ use super::git_sources::{commit, git};
 use super::*;
 
 #[test]
+fn cargo_git_readme_discovery_follows_only_links_to_files() {
+    let repository = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    write_file(
+        repository.path(),
+        "Cargo.toml",
+        "[package]\nname='dep'\nversion='1.0.0'\nedition='2021'\n",
+    );
+    write_file(
+        repository.path(),
+        "src/lib.rs",
+        "pub const README: &str = env!(\"CARGO_PKG_README\");\n",
+    );
+    write_file(repository.path(), "README.txt", "fallback");
+    write_file(repository.path(), "docs/intro", "linked");
+    let link = repository.path().join("README.md");
+    for (target, expected) in [
+        ("docs", "README.txt"),
+        ("docs/missing", "README.txt"),
+        ("docs/intro", "README.md"),
+    ] {
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        let revision = commit(repository.path());
+        std::fs::remove_file(&link).unwrap();
+        let app = tempfile::tempdir().unwrap();
+        write_file(app.path(), "Cargo.toml", &format!("[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[dependencies]\ndep={{git='file://{}',rev='{revision}'}}\n", repository.path().display()));
+        write_file(
+            app.path(),
+            "src/main.rs",
+            "fn main() { print!(\"{}\", dep::README); }\n",
+        );
+        let actual = Command::new(env!("CARGO_BIN_EXE_struo"))
+            .current_dir(app.path())
+            .args(["build", "cargo_app_bin_app"])
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env("XDG_CACHE_HOME", home.path().join("cache"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .env("CARGO", "/native-cargo-must-not-run")
+            .output()
+            .unwrap();
+        success(&actual);
+        let binary = Command::new(app.path().join(".struo/out/cargo_app_bin_app/app"))
+            .output()
+            .unwrap();
+        success(&binary);
+        assert_eq!(binary.stdout, expected.as_bytes(), "{target}");
+    }
+}
+
+#[test]
 fn cargo_git_submodules_follow_gitlinks_and_restore_without_origins() {
     let root = tempfile::tempdir().unwrap();
     let repository = tempfile::tempdir().unwrap();

@@ -132,7 +132,11 @@ def cargo_git_metadata(ctx):
                 workspace_path = "/".join(parts + ["Cargo.toml"])
             root = _workspace_absolute(output["output"] + ("/" + prefix.rstrip("/") if prefix else ""))
             workspace_root = _workspace_absolute(output["output"] + ("/" + workspace_path.removesuffix("/Cargo.toml") if "/" in workspace_path else ""))
-            package = _cargo_manifest_package(document, root, workspace = documents.get(workspace_path) or {}, workspace_root = workspace_root, registries = registries)
+            layout = [entry.removeprefix(prefix) for entry in output["entries"] if entry.startswith(prefix)]
+            workspace_prefix = workspace_path.removesuffix("Cargo.toml")
+            readmes = [name for name in _CARGO_DEFAULT_READMES if name in layout and host_file_exists(root + "/" + name)]
+            workspace_files = [name for name in _CARGO_DEFAULT_READMES if workspace_prefix + name in output["entries"] and host_file_exists(workspace_root + "/" + name)]
+            package = _cargo_manifest_package(document, root, workspace = documents.get(workspace_path) or {}, workspace_root = workspace_root, registries = registries, files = readmes, workspace_files = workspace_files)
             dependencies = []
             for dependency in package["dependencies"]:
                 if dependency.get("path") != None:
@@ -142,7 +146,6 @@ def cargo_git_metadata(ctx):
                 elif dependency["source"].startswith("registry+") or dependency["source"].startswith("sparse+"):
                     dependency = dict(dependency, source = _cargo_registry_source(dependency["source"]))
                 dependencies.append(dependency)
-            layout = [entry.removeprefix(prefix) for entry in output["entries"] if entry.startswith(prefix)]
             targets = _cargo_manifest_targets(package, document, layout)
             packages.append(dict(package, source = source, dependencies = dependencies, targets = targets, workspace_member = False, proc_macro = any(["proc-macro" in target["kind"] for target in targets]), _graph_source_root = output["output"] + ("/" + prefix.rstrip("/") if prefix else ""), _graph_producer = args["git_producer"]))
         packages = [dict(package, dependencies = [dict(dependency, source = sources.get(dependency.get("source"), dependency.get("source"))) for dependency in package["dependencies"]]) for package in packages]

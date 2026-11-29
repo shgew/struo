@@ -147,7 +147,82 @@ def _cargo_manifest_features(document, dependencies, budget, allow_invalid = Fal
             return _cargo_parse_error("optional dependency `" + alias + "` is not included in any feature", allow_invalid)
     return features
 
-def _cargo_manifest_package(document, root, workspace = {}, workspace_root = "", registries = {}, max_work = 100000):
+_CARGO_DEFAULT_READMES = ["README.md", "README.txt", "README"]
+
+def _cargo_manifest_readme(value, files):
+    if value == True:
+        return "README.md"
+    if value == False:
+        return None
+    if value != None:
+        return value
+    for name in _CARGO_DEFAULT_READMES:
+        if name in files:
+            return name
+    return None
+
+def _cargo_manifest_metadata_path(path, windows):
+    prefix = ""
+    if windows:
+        path = path.replace("\\", "/")
+        if path.startswith("//./"):
+            fail("Cargo inherited metadata does not support Windows device paths")
+        verbatim = "//?/" if path.startswith("//?/") else ""
+        if verbatim:
+            path = path[len(verbatim):]
+        if path.startswith("//") or (verbatim and path.startswith("UNC/")):
+            unc = "UNC/" if verbatim else "//"
+            segments = path[len(unc):].split("/")
+            if len(segments) < 2 or not segments[0] or not segments[1] or segments[0] in [".", ".."] or segments[1] in [".", ".."]:
+                fail("Cargo inherited metadata requires a Windows UNC server and share")
+            return (verbatim + unc + "/".join(segments[:2]), True, segments[2:])
+        if len(path) >= 2 and path[1] == ":" and path[0] in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            if not path[2:].startswith("/"):
+                fail("Cargo inherited metadata does not support Windows drive-relative paths; use an absolute or workspace-relative path")
+            prefix = verbatim + path[:2]
+            path = path[2:]
+        elif verbatim:
+            fail("Cargo inherited metadata requires a Windows verbatim drive or UNC path")
+    return (prefix, path.startswith("/"), path.split("/"))
+
+def _cargo_manifest_metadata_prefix_key(prefix):
+    if prefix.endswith(":") and (len(prefix) == 2 or (len(prefix) == 6 and prefix.startswith("//?/"))):
+        return prefix[:-2] + prefix[-2:].upper()
+    return prefix
+
+def _cargo_manifest_normalize_metadata_parts(segments, rooted):
+    parts = []
+    for part in segments:
+        if part == "" or part == ".":
+            continue
+        if part == ".." and parts and parts[-1] != "..":
+            parts.pop()
+        elif part != ".." or not rooted:
+            parts.append(part)
+    return parts
+
+def _cargo_manifest_inherited_path(root, workspace_root, path, windows = False):
+    member_prefix, member_rooted, member_segments = _cargo_manifest_metadata_path(root, windows)
+    workspace_prefix, workspace_rooted, workspace_segments = _cargo_manifest_metadata_path(workspace_root, windows)
+    prefix, rooted, segments = _cargo_manifest_metadata_path(path, windows)
+    if not prefix:
+        prefix = workspace_prefix
+    if not rooted:
+        rooted = workspace_rooted
+        segments = workspace_segments + segments
+    member = _cargo_manifest_normalize_metadata_parts(member_segments, member_rooted)
+    target = _cargo_manifest_normalize_metadata_parts(segments, rooted)
+    sep = "\\" if windows else "/"
+    if member_rooted != rooted or _cargo_manifest_metadata_prefix_key(member_prefix) != _cargo_manifest_metadata_prefix_key(prefix):
+        return prefix.replace("/", sep) + (sep if rooted else "") + sep.join(target)
+    shared = 0
+    for i in range(min(len(member), len(target))):
+        if member[i] != target[i]:
+            break
+        shared += 1
+    return sep.join([".."] * (len(member) - shared) + target[shared:])
+
+def _cargo_manifest_package(document, root, workspace = {}, workspace_root = "", registries = {}, max_work = 100000, files = [], workspace_files = []):
     budget = [max_work]
     _cargo_manifest_spend(budget, len(root) + len(workspace_root))
     shared = workspace.get("workspace") or {}
@@ -158,10 +233,12 @@ def _cargo_manifest_package(document, root, workspace = {}, workspace_root = "",
         _cargo_manifest_spend(budget, len(key))
         if type(value) == "dict" and value.get("workspace", False):
             value = (shared.get("package") or {}).get(key)
+            if key == "readme":
+                value = _cargo_manifest_readme(value, workspace_files)
             if value == None:
                 fail("workspace.package has no inherited field `" + key + "`")
             if key in ["license-file", "readme"] and type(value) == "string":
-                value = _cargo_manifest_path(workspace_root, value)
+                value = _cargo_manifest_inherited_path(root, workspace_root, value, windows = host_os() == "windows")
         if type(value) == "string":
             _cargo_manifest_spend(budget, len(value))
         package[key] = value
@@ -183,4 +260,4 @@ def _cargo_manifest_package(document, root, workspace = {}, workspace_root = "",
             for alias in sorted(entries):
                 dependencies.append(_cargo_manifest_dependency(alias, entries[alias], kind, target, root, shared, workspace_root, edition, registries, budget))
     features = _cargo_manifest_features(document, dependencies, budget)
-    return dict(package, version = package.get("version", "0.0.0"), edition = edition, rust_version = package.get("rust-version"), dependencies = dependencies, features = features, source = None, manifest_path = _cargo_manifest_path(root, "Cargo.toml"))
+    return dict(package, version = package.get("version", "0.0.0"), edition = edition, rust_version = package.get("rust-version"), readme = _cargo_manifest_readme(package.get("readme"), files), license_file = package.get("license-file"), dependencies = dependencies, features = features, source = None, manifest_path = _cargo_manifest_path(root, "Cargo.toml"))

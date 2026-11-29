@@ -1,6 +1,133 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn cargo_manifest_disabled_readme_produces_an_empty_compiler_environment_value() {
+    let answer = eval_prelude_source_to_repr(format!(
+        r#"{}
+document = toml_decode("[package]\nname='fixture'\nversion='1.0.0'\nreadme=false\nlicense-file='COPYING'\nbuild=false\n")
+package = _cargo_manifest_package(document, "fixture")
+env = _cargo_rustc_env(package, {{}}, "fixture")
+targets = _cargo_manifest_targets(package, document, ["src/lib.rs", "build.rs"])
+result = repr((env["CARGO_PKG_README"], env["CARGO_PKG_LICENSE_FILE"], [target["kind"] for target in targets]))
+"#,
+        all_prelude_source()
+    ))
+    .unwrap();
+    assert_eq!(answer, r#"("", "COPYING", [["lib"]])"#);
+}
+
+#[test]
+fn cargo_manifest_normalizes_explicit_discovered_and_inherited_metadata_paths() {
+    let fixture = r#"
+def paths(raw, files = [], shared = {}, workspace_files = []):
+    document = {"package": dict(raw, name = "fixture", version = "1.0.0")}
+    package = _cargo_manifest_package(document, "root/crates/fixture", workspace = {"workspace": {"package": shared}}, workspace_root = "root", files = files, workspace_files = workspace_files)
+    env = _cargo_rustc_env(package, {}, "root/crates/fixture")
+    return (env["CARGO_PKG_README"], env["CARGO_PKG_LICENSE_FILE"], env["CARGO_PKG_DESCRIPTION"])
+
+result = repr([
+    paths({"readme": True}, ["README.txt"]),
+    paths({}, ["README", "README.txt"]),
+    paths({}),
+    paths({"readme": "docs/INTRO.md"}, ["README.md"]),
+    paths({"readme": {"workspace": True}, "license-file": {"workspace": True}, "description": {"workspace": True}}, ["README.md"], {"license-file": "COPYING", "description": "shared"}, ["README"]),
+])
+"#;
+    let answer =
+        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
+    assert_eq!(
+        answer,
+        r#"[("README.md", "", ""), ("README.txt", "", ""), ("", "", ""), ("docs/INTRO.md", "", ""), ("../../README", "../../COPYING", "shared")]"#
+    );
+}
+
+#[test]
+fn cargo_manifest_rejects_inheriting_a_disabled_or_missing_workspace_readme() {
+    let prelude = all_prelude_source();
+    for (shared, files) in [
+        (r#"{"readme": False}"#, r#"["README.txt"]"#),
+        (r#"{"readme": False}"#, "[]"),
+        ("{}", "[]"),
+    ] {
+        let error = eval_prelude_source_to_repr(format!(
+            r#"{prelude}
+document = {{"package": {{"name": "fixture", "readme": {{"workspace": True}}}}}}
+result = repr(_cargo_manifest_package(document, "root/member", workspace = {{"workspace": {{"package": {shared}}}}}, workspace_root = "root", files = ["README.md"], workspace_files = {files}))
+"#
+        ))
+        .unwrap_err();
+        assert!(
+            error.contains("workspace.package has no inherited field `readme`"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn cargo_manifest_relativizes_normalized_inherited_metadata_paths() {
+    let answer = eval_prelude_source_to_repr(format!(
+        r#"{}
+result = repr([
+    _cargo_manifest_inherited_path("/w/crates/p", "/w", "/w/COPYING"),
+    _cargo_manifest_inherited_path("/w/crates/p", "/w", "crates/p/README.md"),
+    _cargo_manifest_inherited_path("/w/crates/p", "/w", "missing/../README.md"),
+    _cargo_manifest_inherited_path("/w", "/w", "docs\\README.md"),
+    _cargo_manifest_inherited_path("/w", "/w", "../../README.md"),
+])
+"#,
+        all_prelude_source()
+    ))
+    .unwrap();
+    assert_eq!(
+        answer,
+        r#"["../../COPYING", "README.md", "../../README.md", "docs\\README.md", "../README.md"]"#
+    );
+}
+
+#[test]
+fn cargo_manifest_keeps_windows_metadata_path_prefixes() {
+    let answer = eval_prelude_source_to_repr(format!(
+        r#"{}
+result = repr([
+    _cargo_manifest_inherited_path("C:/w/p", "C:/w", "D:/x/../COPYING", windows = True),
+    _cargo_manifest_inherited_path("C:/w/p", "C:/w", "/COPYING", windows = True),
+    _cargo_manifest_inherited_path("//host/share/w", "//host/share/w", "//host/other/x/../COPYING", windows = True),
+    _cargo_manifest_inherited_path("//host/share/w", "//host/share/w", "../../README.md", windows = True),
+    _cargo_manifest_inherited_path("C:/w/p", "C:/w", "c:/w/COPYING", windows = True),
+    _cargo_manifest_inherited_path("C:/w/p", "C:/w", "d:/x/../COPYING", windows = True),
+    _cargo_manifest_inherited_path(r"\\?\C:\w\p", r"\\?\C:\w", r"\\?\c:\w\COPYING", windows = True),
+    _cargo_manifest_inherited_path(r"\\?\C:\w\p", r"\\?\C:\w", r"\\?\D:\x\..\COPYING", windows = True),
+    _cargo_manifest_inherited_path(r"\\?\UNC\host\share\w\p", r"\\?\UNC\host\share\w", r"\\?\UNC\host\share\w\COPYING", windows = True),
+    _cargo_manifest_inherited_path(r"\\?\UNC\host\share\w\p", r"\\?\UNC\host\share\w", r"\\?\UNC\host\Share\w\COPYING", windows = True),
+])
+"#,
+        all_prelude_source()
+    ))
+    .unwrap();
+    assert_eq!(
+        answer,
+        r#"["D:\\COPYING", "..\\..\\COPYING", "\\\\host\\other\\COPYING", "..\\README.md", "..\\COPYING", "d:\\COPYING", "..\\COPYING", "\\\\?\\D:\\COPYING", "..\\COPYING", "\\\\?\\UNC\\host\\Share\\w\\COPYING"]"#
+    );
+}
+
+#[test]
+fn cargo_manifest_windows_inheritance_reaches_rustc_environment() {
+    let fixture = r#"
+def host_os():
+    return "windows"
+
+document = {"package": {"name": "fixture", "readme": {"workspace": True}, "license-file": {"workspace": True}}}
+workspace = {"workspace": {"package": {"readme": r"c:\w\docs\README.md", "license-file": r"d:\x\..\COPYING"}}}
+package = _cargo_manifest_package(document, r"C:\w\p", workspace = workspace, workspace_root = r"C:\w")
+env = _cargo_rustc_env(package, {}, "fixture")
+result = repr([env["CARGO_PKG_README"], env["CARGO_PKG_LICENSE_FILE"]])
+"#;
+    let answer =
+        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
+    assert_eq!(answer, r#"["..\\docs\\README.md", "d:\\COPYING"]"#);
+}
+
 fn assert_dependency_contract(
     actual: &serde_json::Value,
     expected: &serde_json::Value,

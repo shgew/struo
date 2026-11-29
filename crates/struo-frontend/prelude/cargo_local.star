@@ -12,7 +12,7 @@ def _cargo_local_document(ctx, path, documents = None):
 
 def _cargo_local_layout_files(root):
     files = []
-    for path in ["src/lib.rs", "src/main.rs", "build.rs"]:
+    for path in ["src/lib.rs", "src/main.rs", "build.rs"] + _CARGO_DEFAULT_READMES:
         if host_file_exists(root + "/" + path):
             files.append(path)
     for directory in ["src/bin", "tests", "examples", "benches"]:
@@ -118,8 +118,11 @@ def _cargo_local_packages(ctx, manifest, external = False):
             return None
         registries = {name: value["index"] for name, value in (_cargo_config_document(ctx).get("registries") or {}).items() if value.get("index")}
         package_root, package_workspace = _cargo_local_workspace(ctx, path, doc, documents)
-        package = _cargo_manifest_package(doc, path, workspace = package_workspace, workspace_root = package_root, registries = registries)
-        targets = _cargo_manifest_targets(package, doc, _cargo_local_layout_files(path))
+        files = _cargo_local_layout_files(path)
+        inherited_readme = type(doc["package"].get("readme")) == "dict"
+        workspace_files = [name for name in _CARGO_DEFAULT_READMES if host_file_exists(package_root + "/" + name)] if inherited_readme else []
+        package = _cargo_manifest_package(doc, path, workspace = package_workspace, workspace_root = package_root, registries = registries, files = files, workspace_files = workspace_files)
+        targets = _cargo_manifest_targets(package, doc, files)
         dependencies = []
         for dependency in package["dependencies"]:
             if dependency.get("kind") == "dev" and path not in members:

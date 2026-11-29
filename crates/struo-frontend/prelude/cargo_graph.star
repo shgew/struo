@@ -291,7 +291,8 @@ def cargo_graph_lower(ctx):
             document = toml_decode(output["files"]["Cargo.toml"])
             root = _workspace_absolute(output["output"])
             registries = {name: value["index"] for name, value in (_cargo_config_document(args["ctx"]).get("registries") or {}).items() if value.get("index")}
-            manifest = _cargo_manifest_package(document, root, registries = registries)
+            readmes = [name for name in _CARGO_DEFAULT_READMES if name in output["entries"] and host_file_exists(root + "/" + name)]
+            manifest = _cargo_manifest_package(document, root, registries = registries, files = readmes)
             if manifest["name"] != package["name"] or manifest["version"] != package["version"]:
                 fail("Cargo archive manifest disagrees with its selected registry identity")
             targets = _cargo_manifest_targets(manifest, document, output["entries"])
