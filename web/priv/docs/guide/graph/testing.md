@@ -70,6 +70,22 @@ In a discovered native workspace, `struo test` with no target runs the
 workspace's first-party tests, and `struo test --all` runs every discovered
 test target through the dynamic scheduler.
 
+### Skip project discovery in installed JavaScript dependencies
+
+If your Jest or Vitest workspace uses `node_modules` only for installed
+dependencies, you can skip project discovery in those directories. Add these
+patterns to the root `struo.toml`, keeping any existing exclusions:
+
+```toml
+[workspace]
+exclude = ["node_modules", "**/node_modules"]
+```
+
+This is opt-in. Struo will not discover authored targets or native projects
+inside the excluded directories. Leave them included if you rely on those
+targets. This does not remove installed dependencies from Jest or Vitest test
+inputs or stop changes to those inputs from invalidating cached results.
+
 ## Discover the test surface
 
 List test targets before choosing one:
