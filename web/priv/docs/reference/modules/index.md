@@ -2015,6 +2015,9 @@ written into each instruction's definition; an `ARG` default that depends on
 the base image's own environment is not translatable. Cross-stage `COPY` and bind mounts declare their source
 snapshots as action inputs. Only stages reachable from the selected stage
 execute, and archive export is a separate action.
+In auto mode, a trailing group of `LABEL` instructions after a filesystem
+step can run in the export action. Editing those labels still reuses the
+preceding filesystem snapshot when its inputs are unchanged.
 Intermediate layouts preserve filesystem timestamps between instructions;
 `source_date_epoch` fixes the image creation time. BuildKit does not rewrite
 layers imported from a snapshot, so file timestamps inside the archive reflect

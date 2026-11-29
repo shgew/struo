@@ -394,6 +394,10 @@ def _dockerfile_instruction_impl(ctx, auto = False):
             stages[str(stage)] = previous
             stage_cmd = _dockerfile_group_cmd(pending, stage_cmd)
             pending = []
+    export_labels = []
+    if auto and pending and not selected_target and snapshots and snapshots[-1]["instruction"] in ["COPY", "ADD", "RUN"] and all([entry["opcode"] == "LABEL" for entry in pending]):
+        export_labels = pending
+        pending = []
     if pending:
         previous = _dockerfile_declare_group(ctx, shared, pending, previous, stage_platforms.get(str(stage), ""), stage_cmd, {}, [])
         stages[str(stage)] = previous
@@ -406,7 +410,7 @@ def _dockerfile_instruction_impl(ctx, auto = False):
     if previous == None:
         _dockerfile_fail("dockerfile_target_stage_not_found", "target", "Dockerfile target stage not found: " + selected_target + "; available stages: " + ", ".join(sorted(aliases.keys())), "Set target to one of the available stage names or remove it")
     selected_stage = aliases.get(selected_target.lower(), selected_target) if selected_target else str(stage)
-    provider = _dockerfile_export_snapshot(ctx, docker, identity, environment, previous, snapshots, findings, platform, builder, stage_platforms.get(selected_stage, ""), global_args)
+    provider = _dockerfile_export_snapshot(ctx, shared, previous, findings, stage_platforms.get(selected_stage, ""), export_labels)
     provider["affected_inputs"] = inputs
     provider["input_discovery"] = discovery
     provider["onbuild"] = _dockerfile_has_onbuild(instructions)
@@ -512,15 +516,20 @@ def _dockerfile_instruction_argv(ctx, docker, recipe, metadata, platform, builde
         argv.extend(["--cache-from", "type=registry,ref=" + _dockerfile_cache_reference(reference)])
     return argv
 
-def _dockerfile_export_snapshot(ctx, docker, identity, environment, snapshot, snapshots, findings, platform, builder, stage_platform, global_args):
+def _dockerfile_export_snapshot(ctx, shared, snapshot, findings, stage_platform, labels):
     output_format = _dockerfile_attr(ctx, "format", "docker")
     archive = declare_output(ctx["label"]["name"] + (".oci.tar" if output_format == "oci" else ".docker.tar"))
     metadata = declare_output("build-metadata.json")
     recipe = declare_output("export/Dockerfile")
     plan = declare_output("instruction-plan.json")
-    write_path(recipe, "\n".join(global_args) + "\nFROM " + (stage_platform + " " if stage_platform else "") + "struo_previous\n")
-    argv = _dockerfile_instruction_argv(ctx, docker, recipe, metadata, platform, builder)
     exported = declare_output("export/layout")
+    identifier = ctx["label"]["id"] + ":dockerfile-export"
+    text = "FROM " + (stage_platform + " " if stage_platform else "") + "struo_previous"
+    if labels:
+        text = _dockerfile_group_text(stage_platform, labels, None)
+        shared["snapshots"].append({"line": labels[-1]["line"], "lines": [entry["line"] for entry in labels], "instruction": "LABEL", "snapshot": exported, "identifier": identifier})
+    write_path(recipe, "\n".join(shared["global_args"]) + "\n" + text + "\n")
+    argv = _dockerfile_instruction_argv(ctx, shared["docker"], recipe, metadata, shared["platform"], shared["builder"])
     argv.extend(["--output", "type=" + output_format + ",dest=" + archive + ",rewrite-timestamp=true"])
     argv.extend(["--output", "type=oci,tar=false,dest=" + exported + ",rewrite-timestamp=true"])
     tags = _dockerfile_tags(ctx)
@@ -534,19 +543,22 @@ def _dockerfile_export_snapshot(ctx, docker, identity, environment, snapshot, sn
         argv.extend(["--annotation", name + "=" + value])
     argv.extend(_dockerfile_context_flags({"struo_previous": {"path": snapshot, "layout": True}}))
     argv.append(".")
-    write_path(plan, _json_encode({"instructions": snapshots, "diagnostics": findings}))
+    write_path(plan, _json_encode({"instructions": shared["snapshots"], "diagnostics": findings}))
+    display_name = "Export container filesystem · " + ctx["label"]["name"]
+    if labels:
+        display_name += " · LABEL " + ("line " if len(labels) == 1 else "lines ") + ", ".join([str(entry["line"]) for entry in labels])
     run_action(
-        display_name = "Export container filesystem · " + ctx["label"]["name"],
-        source_files = _action_source_files([recipe, snapshot]),
+        display_name = display_name,
+        source_files = _action_source_files([recipe, snapshot] + ([shared["dockerfile"]] if labels else [])),
         argv = argv,
         inputs = [recipe, snapshot],
         outputs = [archive, metadata, exported],
         clean_paths = [archive, metadata, exported],
-        env = environment,
+        env = shared["environment"],
         sandbox = "copied-inputs",
         cacheable = _dockerfile_attr(ctx, "cacheable", False),
         depends_on_prior_actions = False,
-        toolchain_identity = identity,
-        identifier = ctx["label"]["id"] + ":dockerfile-export",
+        toolchain_identity = shared["identity"],
+        identifier = identifier,
     )
-    return {"container_image": True, "dockerfile_image": True, "label_id": ctx["label"]["id"], "target_kind": "dockerfile_image", "archive": archive, "metadata": metadata, "layout": exported, "plan": plan, "execution_mode": "instructions", "diagnostics": findings, "format": output_format, "tag": tags[0] if tags else "", "tags": tags, "platform": _dockerfile_platform(platform), "default_output": archive}
+    return {"container_image": True, "dockerfile_image": True, "label_id": ctx["label"]["id"], "target_kind": "dockerfile_image", "archive": archive, "metadata": metadata, "layout": exported, "plan": plan, "execution_mode": "instructions", "diagnostics": findings, "format": output_format, "tag": tags[0] if tags else "", "tags": tags, "platform": _dockerfile_platform(shared["platform"]), "default_output": archive}
