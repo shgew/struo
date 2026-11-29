@@ -577,6 +577,45 @@ not the sibling targets' wait time. Each root was collected once per run.
 The confined command is separate from the SDK walk; the profile does not
 attribute all pre-analysis time to it. No observed paths or keys changed.
 
+### Rejected SDK path allocation trial
+
+On `27fc5acc62075e624a6c910accce0e7c4a95fc33`, the candidate borrowed the
+relative UTF-8 path rather than copying it during the Unix SDK metadata
+walk. The [evidence archive](apple-sdk-path-borrow-27fc5acc.tar.gz) includes
+the candidate patch, probe sources, machine and binary identities, and raw
+samples, logs and checked outputs from both full build runs. No production
+change was retained.
+
+Build each arm with `MISE_DISABLE_TOOLS=pipx:pytest
+CARGO_PROFILE_RELEASE_DEBUG=0 mise exec -- cargo build --locked --release
+-j 4 -p struo-cli`. Verify the binary hashes differ before running the
+macOS command above with 20 rounds and `--native`. The fixture and Xcode
+26.6 / Swift 6.3.3 are unchanged from the batching experiment. A first run
+reused the old release binary after sync, so it is retained separately as
+an identical-binary control. Touching the synced source made Cargo rebuild
+the candidate; the corrected run checked the two executable hashes before
+timing. All 120 timed builds and three seeds passed output checks in each run.
+
+| Arm (20 runs per cell) | Warm edit median / exploratory p95 | No-op median / exploratory p95 |
+| --- | ---: | ---: |
+| Struo baseline | 4.003 / 4.227 s | 3.146 / 3.363 s |
+| Struo candidate | 3.979 / 4.212 s | 3.157 / 3.295 s |
+| Native SwiftPM | 0.593 / 0.629 s | 0.279 / 0.284 s |
+
+The candidate won 11 of 20 pairs in each scenario. Median paired savings
+were 31 ms on edits and 15 ms on no-ops; the slowest candidate pairs lost
+249 ms and 291 ms, respectively. The identical-binary control showed
+median paired differences of 1 ms on edits and −32 ms on no-ops, so the
+candidate run does not show a convincing build improvement.
+
+An isolated warm-metadata probe over the macOS 26.5 SDK saved 7 ms at the
+median pair (14/20 wins). Median / exploratory p95 was 317 / 512 ms
+before and 314 / 512 ms after; the slowest candidate walk was 665 ms.
+All 40 SDK fingerprints matched. Mixed-tree fingerprints also matched on
+macOS and Linux before and after a same-size replacement with its old mtime
+restored. Linux returned identical invalid UTF-8 errors; the macOS
+filesystem refused to create the invalid name. No observations were removed.
+
 ## Native implementation references
 
 - [Swift driver 6.3.2](https://github.com/swiftlang/swift-driver/blob/7d6b844f0c2497a997770a11536598b187066be9/Sources/SwiftDriver/IncrementalCompilation/IncrementalDependencyAndInputSetup.swift#L21-L62)
