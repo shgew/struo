@@ -150,3 +150,46 @@ are much faster than the historical debug samples; the different baseline
 and harness do not isolate the effect of optimization. The Minitest median
 increased 1.8% in this run, despite unchanged Minitest execution behavior.
 Full paired samples and raw evidence are under `compact/release/`.
+
+### Lean compact discovery adapter
+
+Both Struo arms opt in to the same compact formatter. The candidate uses a
+discovery-only adapter and streams each of the configured runner's output
+pipes instead of buffering full logs. It still waits for the runner and both
+pipes before validating IDs and writing the normalized inventory. The
+untimed CLI seeds verify standard execution and per-example coverage with
+compact discovery, including a leading separator in the configured arguments.
+
+Build each binary with `mise exec -- cargo build --release --locked -p
+struo-cli --bin struo`, then pair them with:
+
+```sh
+mise exec -- python3 benchmarks/ruby-orchestration/run.py /path/to/before /path/to/after /path/to/new-results \
+  --base 5452b869 --lean-inventory --include-plans
+```
+
+`lean/pre-shared/` retains an exploratory run on `e84417df` before the
+shared prelude reuse change and before the final review fixes. Inventory
+improved from 0.362 / 0.382 s to 0.349 / 0.372 s (median / p95); native was
+0.331 / 0.363 s. RSpec plan export was slower at both quantiles and Minitest
+plan p95 was slower. These samples do not establish parity or characterize
+the final candidate.
+
+The reviewed candidate was rejected on `5452b869`, which includes immutable
+prelude reuse. The release before and after builds differ only by the retained
+candidate patch. Each tested RSpec arm selected the same 10,000 IDs.
+
+| Scenario, 20 observations | Before median / p95 | Candidate median / p95 | Native median / p95 |
+| --- | ---: | ---: | ---: |
+| RSpec inventory | 0.322 / 0.364 s | 0.332 / 0.395 s | 0.300 / 0.345 s |
+| RSpec plan export | 0.353 / 0.442 s | 0.359 / 0.426 s | Not applicable |
+| Minitest plan export | 0.170 / 0.201 s | 0.174 / 0.215 s | Not applicable |
+
+Inventory was 3.2% slower at the median and 8.6% slower at exploratory p95
+than the existing compact adapter. The current Struo baseline remained 7.1%
+behind bare native RSpec at the median. The plan baseline dropped from
+0.690 to 0.353 s for RSpec and from 0.492 to 0.170 s for Minitest across the
+two revisions; this is not an isolated measurement of prelude reuse. Both
+runs retain all 140 timed arms, including losses. See `lean/shared/` for the
+reviewed patch, pinned binaries and tool versions, samples, validation logs,
+and raw outputs.
