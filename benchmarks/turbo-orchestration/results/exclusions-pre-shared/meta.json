@@ -1,0 +1,22 @@
+{
+  "fixture_tree": "f818d6e8c5aadffed769f6b71bdff59c84c1d9d0",
+  "tools": {
+    "node": "v26.10.0",
+    "pnpm": "10.19.0",
+    "turbo": "2.11.13"
+  },
+  "pairs": 20,
+  "change_tracker": true,
+  "host": [
+    "Linux",
+    "sbx-bfd88904",
+    "6.1.155+",
+    "#1 SMP PREEMPT_DYNAMIC Thu Dec 18 15:17:16 UTC 2025",
+    "x86_64"
+  ],
+  "cpus": 16,
+  "binary_sha256": {
+    "before": "59bff376790571b91c50639b30aa8f0984119295290bd9ad63c14791c5e6f186",
+    "after": "7dc24373461616dda1f6051d3174d6e77fb4732ac7d0a0cedf47c27e161f32d7"
+  }
+}
