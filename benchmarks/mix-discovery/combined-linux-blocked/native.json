@@ -1,0 +1,18 @@
+{
+  "schema": "struo.error.v1",
+  "error": {
+    "code": "target_kind_analysis_failed",
+    "message": "loading graph: target kind resolver failed for `mix`: Traceback (most recent call last):\n  File <builtin>, in <module>\n  * struo//modules/all.star:51841, in _mix_workspace_resolver\n      metadata = _mix_workspace_metadata(ctx)\n  * struo//modules/all.star:51696, in _mix_workspace_metadata\n      content = host_command(\nerror: failed to spawn <HOME>/.local/share/mise/installs/elixir/1.20.4/bin/elixir: read-only execution requires Landlock ABI 1 to deny FIFO write delegation; no unconfined fallback\n     --> struo//modules/all.star:51696:15\n      |\n51696 |       content = host_command(\n      |  _______________^\n51697 | |         [runtime[\"elixir\"], \"-e\", _mix_workspace_metadata_source(), \"--\", project_dir, _mix_workspace_environment(ctx)],\n51698 | |         env = _elixir_action_env(runtime),\n51699 | |         cwd = project_dir,\n51700 | |         read_only_workspace = True,\n51701 | |     )\n      | |_____^\n      |\n: target kind resolver failed for `mix`: Traceback (most recent call last):\n  File <builtin>, in <module>\n  * struo//modules/all.star:51841, in _mix_workspace_resolver\n      metadata = _mix_workspace_metadata(ctx)\n  * struo//modules/all.star:51696, in _mix_workspace_metadata\n      content = host_command(\nerror: failed to spawn <HOME>/.local/share/mise/installs/elixir/1.20.4/bin/elixir: read-only execution requires Landlock ABI 1 to deny FIFO write delegation; no unconfined fallback\n     --> struo//modules/all.star:51696:15\n      |\n51696 |       content = host_command(\n      |  _______________^\n51697 | |         [runtime[\"elixir\"], \"-e\", _mix_workspace_metadata_source(), \"--\", project_dir, _mix_workspace_environment(ctx)],\n51698 | |         env = _elixir_action_env(runtime),\n51699 | |         cwd = project_dir,\n51700 | |         read_only_workspace = True,\n51701 | |     )\n      | |_____^\n      |\n",
+    "diagnostics": [
+      {
+        "code": "target_kind_analysis_failed",
+        "message": "target kind resolver failed for `mix`: Traceback (most recent call last):\n  File <builtin>, in <module>\n  * struo//modules/all.star:51841, in _mix_workspace_resolver\n      metadata = _mix_workspace_metadata(ctx)\n  * struo//modules/all.star:51696, in _mix_workspace_metadata\n      content = host_command(\nerror: failed to spawn <HOME>/.local/share/mise/installs/elixir/1.20.4/bin/elixir: read-only execution requires Landlock ABI 1 to deny FIFO write delegation; no unconfined fallback\n     --> struo//modules/all.star:51696:15\n      |\n51696 |       content = host_command(\n      |  _______________^\n51697 | |         [runtime[\"elixir\"], \"-e\", _mix_workspace_metadata_source(), \"--\", project_dir, _mix_workspace_environment(ctx)],\n51698 | |         env = _elixir_action_env(runtime),\n51699 | |         cwd = project_dir,\n51700 | |         read_only_workspace = True,\n51701 | |     )\n      | |_____^\n      |\n",
+        "target": "mix",
+        "repairs": [
+          "Inspect the target kind schema, correct the target attributes or toolchain configuration, and retry",
+          "If the project's own build system builds it, this is a gap in Struo rather than in the project: do not change the project to work around it. Tell the user, and offer to run `struo query graph-repro` (MCP `struo_export_graph_repro`). It exports the native manifests with every other file emptied and drafts an issue for https://github.com/tuist/struo, so the user can review it and report the gap without sharing their source code."
+        ]
+      }
+    ]
+  }
+}

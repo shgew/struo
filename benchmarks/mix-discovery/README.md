@@ -211,3 +211,56 @@ rounds. No-op timing was similar; edit median and exploratory p95 were higher.
 Both Struo edit traces still start 11 BEAM processes, versus one for Mix.
 This run does not show a Mix speedup or isolate the timing effect of prelude
 reuse. The combined resolver and host-probe changes were not in either binary.
+
+## Linux compatibility check after the combined resolver
+
+The optimized Linux build from published
+[`667fb3c5`](https://github.com/tuist/struo/commit/667fb3c5a03e3dbc88f11ef3194fa9ccc215561d)
+failed before the first Struo sample in both discovery modes. The
+[native](combined-linux-blocked/native.json) and
+[explicit](combined-linux-blocked/explicit.json) diagnostics both report that
+Landlock ABI 1 is required to enforce read-only execution. The diagnostics
+do not identify the underlying syscall error. The resolver did not fall back
+to executing the declaration without confinement. These failed seeds produce
+no post-integration Linux timings.
+
+## Paired macOS run after the combined resolver
+
+The [native-discovered](combined-macos-native/) and
+[explicit-target](combined-macos-explicit/) runs each interleave three arms
+on one 8-vCPU arm64 Tuist macOS sandbox. The comparison is pinned by the binary
+hashes in `meta.json`. The source revisions (`5452b869` and `667fb3c5`) and build
+settings (the Linux release profile above, with `-j 5`) are author-reported,
+not independently verified by the harness. These macOS measurements are not
+additional samples from the Linux runs. Use Python 3.11 or newer; `--trace`
+requires Linux `strace`. Add `--explicit` for the explicit-target case.
+
+| Struo target selection | Scenario | Native Mix median / p95 | Before median / p95 | Combined median / p95 |
+| --- | --- | ---: | ---: | ---: |
+| Native discovery | No-op | 0.243 / 0.340 s | 1.584 / 2.104 s | 2.446 / 3.145 s |
+| Native discovery | Semantic warm edit | 0.452 / 0.493 s | 2.050 / 2.252 s | 2.893 / 3.085 s |
+| Explicit target | No-op | 0.236 / 0.242 s | 1.532 / 1.559 s | 1.720 / 1.811 s |
+| Explicit target | Semantic warm edit | 0.437 / 0.485 s | 2.009 / 2.036 s | 2.237 / 2.328 s |
+
+Each cell has 20 builds. All 246 production BEAM checks passed, including
+the six seeds. Each run has 41 groups with identical source bytes and each
+Struo arm logged 20 compile hits on no-ops and 20 misses on edits. Each raw
+archive contains 328 records. Their SHA-256 hashes are:
+
+- Native discovery: `25f64051e9d279990af40055ddc9e6486906ea253ce8369b6cc90e27613e361e`
+- Explicit target: `b148f6d760421fab348d6d80f77f9c2580bc102b31b4aade2feae579b3fe174c`
+
+The combined revision was slower in both selections. This measures the whole
+revision and does not attribute the increase to any one resolver action,
+confinement mechanism, or toolchain probe. The native-discovered and explicit
+runs were separate blocks, so compare arms within each block.
+
+The separate [process samples](combined-macos-native/process-samples.jsonl)
+have eight observed BEAM processes matching toolchain probe signatures in the
+native-discovered warm no-op. The three original rows are the seed, no-op and
+edit; they do not include cache events or binary hashes. To make a fresh
+capture from a prepared checkout, run the [sampler](combined-macos-native/sample-processes.py)
+as `sample-processes.py <new-output.jsonl> <trial-id> <struo-binary> --format json build`.
+Process sampling can miss short launches and perturbs the build. Its durations
+are not part of the paired latency series and do not measure the savings from
+caching probes.

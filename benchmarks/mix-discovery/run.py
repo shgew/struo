@@ -48,9 +48,11 @@ def main():
     parser.add_argument("--struo", action="append", required=True, metavar="NAME=BINARY")
     parser.add_argument("--hex-archives", required=True, type=Path, help="directory containing the Hex 2.7.0 archive")
     parser.add_argument("--rounds", type=int, default=20)
-    parser.add_argument("--trace", action="store_true", help="trace one additional semantic edit per arm")
+    parser.add_argument("--trace", action="store_true", help="trace one additional semantic edit per arm (Linux only)")
     parser.add_argument("--explicit", action="store_true", help="use mix_project instead of native graph discovery")
     args = parser.parse_args()
+    if args.trace and (os.uname().sysname != "Linux" or not shutil.which("strace")):
+        parser.error("--trace requires Linux strace")
     output = args.output.resolve()
     output.mkdir(parents=True)
     if args.rounds < 1:
@@ -102,7 +104,8 @@ def main():
             "hex_sha256": {str(p.relative_to(hex_archive.parent)): hashlib.file_digest(p.open("rb"), "sha256").hexdigest()
                            for p in hex_files},
             "cache_provider": "local",
-            "cpu_affinity": sorted(os.sched_getaffinity(0)),
+            "cpu_affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
+            "logical_cpus": os.cpu_count(),
             "platform": [os.uname().sysname, os.uname().release, os.uname().machine],
             "rounds": args.rounds,
         }, indent=2) + "\n")
@@ -145,7 +148,10 @@ def main():
                      "--", str(root / beam), str(value)],
                     root, environments[arm], output / f"{tag}.check.log")
                 if arm in binaries:
-                    logs = list(Path(environments[arm]["XDG_STATE_HOME"]).glob("struo/logs/*.log"))
+                    log_dir = (Path(environments[arm]["HOME"]) / "Library/Logs/Struo"
+                               if os.uname().sysname == "Darwin" else
+                               Path(environments[arm]["XDG_STATE_HOME"]) / "struo/logs")
+                    logs = list(log_dir.glob("*.log"))
                     if len(logs) != 1:
                         raise RuntimeError(f"expected a single session log, got {logs}")
                     shutil.move(logs[0], output / f"{tag}.session.log")
@@ -188,6 +194,7 @@ def main():
         with tarfile.open(output / "raw.tar.gz", "w:gz") as archive:
             aliases = {str(path): f"<STRUO:{arm}>" for arm, path in binaries.items()}
             aliases.update({str(scratch): "<SCRATCH>", str(output): "<OUTPUT>", str(Path.home()): "<HOME>"})
+            aliases.update({str(Path(path).resolve()): alias for path, alias in aliases.items()})
             for path in sorted(output.iterdir()):
                 if path.suffix in {".log", ".exec"}:
                     data = path.read_bytes()
