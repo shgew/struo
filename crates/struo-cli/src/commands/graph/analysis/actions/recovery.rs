@@ -264,6 +264,12 @@ impl Producers {
         }
     }
 
+    pub(in crate::commands::graph::analysis) fn execution_lease(
+        &self,
+    ) -> Option<Arc<struo_core::WorkspaceExecutionLease>> {
+        self.inner.execution_lease.get().cloned()
+    }
+
     pub(in crate::commands::graph::analysis) fn inherit_local_reuse(&self, prior: &Self) {
         if let Some(lease) = prior.inner.execution_lease.get() {
             self.set_local_reuse(Arc::clone(lease), prior.local_state().cloned());

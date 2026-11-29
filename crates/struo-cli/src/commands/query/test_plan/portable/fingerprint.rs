@@ -11,7 +11,25 @@ pub(crate) fn discovery_fingerprint(
     graph: &[GraphTarget],
     target: &str,
 ) -> Result<String> {
-    let engine = AnalysisEngine::for_workspace(workspace)?;
+    discovery_fingerprint_recorded(
+        workspace,
+        graph,
+        target,
+        struo_frontend::LoadingInputs::default(),
+    )
+}
+
+pub(crate) fn discovery_fingerprint_recorded(
+    workspace: &Path,
+    graph: &[GraphTarget],
+    target: &str,
+    loading: struo_frontend::LoadingInputs,
+) -> Result<String> {
+    let engine = AnalysisEngine::for_workspace_recorded(
+        workspace,
+        struo_frontend::analysis::AnalysisOptions::default(),
+        loading,
+    )?;
     let mut digest = InputDigestBuilder::new(b"struo.portable-test-discovery.v2");
     digest.push_bytes(engine.implementation_fingerprint().as_bytes());
     let mut queue = BTreeSet::from([target.to_string()]);

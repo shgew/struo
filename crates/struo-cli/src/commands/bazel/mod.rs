@@ -52,7 +52,7 @@ pub async fn run(
                 &target,
                 SandboxMode::Off,
                 resource_limits,
-                &resolved,
+                resolved,
             ))
             .await
         }

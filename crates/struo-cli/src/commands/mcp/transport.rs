@@ -1,11 +1,9 @@
 //! Newline-delimited JSON-RPC transport over stdio.
 
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
-use struo_core::ResourceLimits;
 
 use super::{DispatchOutcome, Server};
 
@@ -16,15 +14,10 @@ use super::{DispatchOutcome, Server};
 /// Tool calls are orders of magnitude smaller than this.
 pub(super) const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 
-pub(super) fn serve_blocking(
-    workspace: PathBuf,
-    allow_run: bool,
-    resource_limits: ResourceLimits,
-) -> Result<()> {
+pub(super) fn serve_blocking(server: &Server) -> Result<()> {
     let stdin = io::stdin();
     let mut handle = stdin.lock();
     let mut stdout = io::stdout().lock();
-    let server = Server::with_resource_limits(workspace, allow_run, resource_limits);
 
     let mut buf: Vec<u8> = Vec::new();
     loop {

@@ -3,7 +3,7 @@ mod cache_retention;
 mod resources;
 
 pub(crate) use resources::pool as resource_pool;
-pub(crate) use resources::test_child_scope;
+pub(crate) use resources::{test_child_scope, with_command_resources};
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -691,7 +691,7 @@ async fn dispatch_test(
             &args.batch_test_units,
             args.test_batch_id.as_deref(),
             args.resource_limits,
-            &args.resolved,
+            args.resolved,
             None,
             None,
         ))
@@ -714,7 +714,7 @@ async fn dispatch_test(
             &target,
             args.sandbox,
             args.resource_limits,
-            &args.resolved,
+            args.resolved,
         ))
         .await;
     }

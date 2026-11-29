@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use struo_core::{TestBatch, TestManifest, TestPlan};
 use struo_frontend::GraphTarget;
 
-pub(crate) use fingerprint::discovery_fingerprint;
+pub(crate) use fingerprint::{discovery_fingerprint, discovery_fingerprint_recorded};
 
 pub(crate) const SCHEMA: &str = "struo.portable_test_plan.v1";
 

@@ -635,18 +635,45 @@ KOTLIN
     The stdout should not include 'remote_provider'
   End
 
-  It 'runs affected shellspec tests through the MCP tool'
-    create_shellspec_test_workspace
-    mcp_request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"struo_run_tests","arguments":{"changed_paths":["spec/cli_surface_spec.sh"]}}}'
+  It 'runs affected shellspec tests through MCP within the requested CPU limit'
+    create_parallel_shellspec_test_workspace
+    mcp_request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"struo_run_tests","arguments":{"changed_paths":["spec/graph_query_spec.sh"],"jobs":2}}}'
 
-    When call /bin/sh -c 'printf "%s\n" "$1" | "$2" -C "$3" mcp --allow-run' sh "$mcp_request" "$STRUO_BIN" "$WORKSPACE"
+    When call /bin/sh -c '
+      for limit in 1 2; do
+        printf "%s\n" "$1" | "$2" -C "$3" --cpu-limit "$limit" --memory-limit 2GiB mcp --allow-run || exit
+      done | jq -es '\''
+        length == 2 and [.[].result.structuredContent.result.schedule.workers] == [1, 2] and
+        all(.[].result.structuredContent.result;
+          .plan.schema == "struo.test_plan.v1" and .schedule.schema == "struo.test_schedule.v1" and
+          (.schedule.attempts | length == 2) and
+          all(.schedule.attempts[]; .schema == "struo.test_batch_attempt.v1") and
+          ([.runs[].target] | sort) == ["cli_e2e", "graph_e2e"] and
+          all(.runs[]; .success == true and .results.schema == "struo.test_results.v1"))
+      '\''
+    ' sh "$mcp_request" "$STRUO_BIN" "$WORKSPACE"
     The status should be success
-    The stdout should include 'cli_e2e'
-    The stdout should include 'struo.test_plan.v1'
-    The stdout should include 'struo.test_schedule.v1'
-    The stdout should include 'struo.test_batch_attempt.v1'
-    The stdout should include 'struo.test_results.v1'
-    The stdout should include '\"success\": true'
+    The stdout should equal 'true'
+  End
+
+  It 'keeps MCP test batches within the requested memory limit'
+    create_parallel_shellspec_test_workspace
+    mcp_request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"struo_run_tests","arguments":{"changed_paths":["spec/graph_query_spec.sh"],"jobs":2}}}'
+
+    When call /bin/sh -c '
+      reply=$(printf "%s\n" "$1" | "$2" -C "$3" --cpu-limit 2 --memory-limit 512MiB mcp --allow-run) || exit
+      printf "%s\n" "$reply" | jq -e '\''
+        .result.structuredContent.result | .schedule.workers == 1 and (.runs | length == 2) and
+        ([.runs[].target] | sort) == ["cli_e2e", "graph_e2e"] and
+        all(.runs[]; .success == true) and
+        (.schedule.attempts | sort_by(.started_at_unix_ms) |
+          length == 2 and all(.[]; .status == "passed") and
+          .[0].worker == .[1].worker and
+          .[0].finished_at_unix_ms <= .[1].started_at_unix_ms)
+      '\''
+    ' sh "$mcp_request" "$STRUO_BIN" "$WORKSPACE"
+    The status should be success
+    The stdout should equal 'true'
   End
 
   It 'dynamically schedules affected test targets and records attempts'
@@ -831,6 +858,73 @@ TOML
     The status should be success
     The stdout should include '"cache":"miss"'
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'test_added_after_restore'
+  End
+
+  It 'keeps a portable pytest inventory on a 512 MiB cache hit'
+    create_pytest_workspace
+    manifest="$WORKSPACE/.struo/test-manifests/tests/manifest.json"
+    struo --memory-limit 512MiB --format json test tests > "$SPEC_ROOT/seed.json"
+    cp "$manifest" "$SPEC_ROOT/seed-manifest.json"
+    rm "$manifest" "$WORKSPACE/.struo/out/tests/test/test_results.json"
+
+    When call bash -ec '
+      "$1" -C "$2" --memory-limit 512MiB --format json test tests > "$3/hit.json"
+      jq -e ".cache == \"hit\"" "$3/hit.json" >/dev/null
+      jq -e --slurpfile seed "$3/seed-manifest.json" '\''
+        (.discovery_fingerprint | type == "string" and length > 0) and
+        .discovery_fingerprint == $seed[0].discovery_fingerprint and
+        .runner == "pytest" and .listing_supported and
+        .case_filtering == "runner_args" and
+        .sharding == {supported: true, granularity: "file"} and
+        (.units | length == 3) and .units == $seed[0].units
+      '\'' "$4"
+    ' bash "$STRUO_BIN" "$WORKSPACE" "$SPEC_ROOT" "$manifest"
+    The status should be success
+    The output should equal 'true'
+  End
+
+  It 'withholds the portable pytest inventory when the host import changes during execution'
+    create_pytest_workspace
+    mkdir "$SPEC_ROOT/host"
+    manifest="$WORKSPACE/.struo/test-manifests/tests/manifest.json"
+    cat >> "$WORKSPACE/tests/test_math.py" <<PYTHON
+
+def test_change_host_pytest():
+    from pathlib import Path
+    root = Path("$SPEC_ROOT/host")
+    if (root / "next.txt").exists():
+        (root / "pytest.py").write_text((root / "next.txt").read_text())
+PYTHON
+
+    When call bash -ec '
+      export PYTHONPATH="$3/host"
+      "$1" -C "$2" --memory-limit 512MiB --format json test tests > "$3/unchanged.json"
+      jq -e '\''(.discovery_fingerprint | type == "string") and (.units | length == 4)'\'' "$4" >/dev/null
+      for state in changed broken; do
+        rm -f "$PYTHONPATH/pytest.py"
+        rm -rf "$PYTHONPATH/__pycache__"
+        rm -f "$PYTHONPATH/probe"
+        printf '\''%s\n'\'' '\''from pathlib import Path'\'' \
+          '\''with Path(__file__).with_name("probe").open("a") as marker:'\'' \
+          '\''    marker.write("imported\n")'\'' > "$PYTHONPATH/next.txt"
+        case "$state" in
+          changed) echo '\''__version__ = "99.1.0"'\'' >> "$PYTHONPATH/next.txt" ;;
+          broken) echo '\''raise ImportError("broken probe")'\'' >> "$PYTHONPATH/next.txt" ;;
+        esac
+        printf "\n# %s\n" "$state" >> "$2/tests/test_math.py"
+        "$1" -C "$2" --memory-limit 512MiB --format json test tests > "$3/$state.json"
+        jq -e ".cache == \"miss\"" "$3/$state.json" >/dev/null
+        cmp "$PYTHONPATH/next.txt" "$PYTHONPATH/pytest.py"
+        test "$(grep -c "^imported$" "$PYTHONPATH/probe")" -ge 2
+        jq -e --arg state "$state" '\''
+          (.discovery_fingerprint == null) and (.units | length == 4) and
+          (if $state == "changed" then .runner == "pytest" else .runner == null end)
+        '\'' "$4"
+      done
+    ' bash "$STRUO_BIN" "$WORKSPACE" "$SPEC_ROOT" "$manifest"
+    The status should be success
+    The line 1 of output should equal 'true'
+    The line 2 of output should equal 'true'
   End
 
   It 'reports product coverage from deferred pytest observations'

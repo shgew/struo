@@ -210,8 +210,15 @@ impl AnalysisEngine {
 
     /// [`for_workspace`](Self::for_workspace) with explicit options.
     pub fn for_workspace_with_options(root: &Path, options: AnalysisOptions) -> Result<Self> {
+        Self::for_workspace_recorded(root, options, crate::LoadingInputs::default())
+    }
+
+    pub fn for_workspace_recorded(
+        root: &Path,
+        options: AnalysisOptions,
+        mut loading: crate::LoadingInputs,
+    ) -> Result<Self> {
         static BUILT_IN_PRELUDE: OnceLock<Arc<CompiledPrelude>> = OnceLock::new();
-        let mut loading = crate::LoadingInputs::default();
         let path = crate::modules::COMBINED_MODULE_PATH;
         let source =
             crate::modules::combined_module_source_for_workspace_recorded(root, &mut loading)?;

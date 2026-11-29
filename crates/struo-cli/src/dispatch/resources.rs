@@ -22,12 +22,20 @@ pub(super) async fn scope<T>(
             "insufficient command memory for cache transfers beside retained loading inputs",
         )?)
     };
-    Ok(COMMAND
+    Ok(with_command_resources(resources, action_limits, operation).await)
+}
+
+pub(crate) async fn with_command_resources<T>(
+    resources: Arc<ResourcePool>,
+    action_limits: ResourceLimits,
+    operation: impl Future<Output = T>,
+) -> T {
+    COMMAND
         .scope(
             (action_limits, resources.clone()),
             struo_frontend::analysis::with_analysis_resources(resources, operation),
         )
-        .await)
+        .await
 }
 
 pub(crate) fn pool(limits: &ResourceLimits) -> Option<Arc<ResourcePool>> {

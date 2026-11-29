@@ -469,7 +469,7 @@ pub async fn test(
     target_id: &str,
     sandbox: SandboxMode,
     resource_limits: ResourceLimits,
-    resolved: &configuration::ResolvedConfiguration,
+    resolved: configuration::ResolvedConfiguration,
 ) -> Result<ExitCode> {
     test_with_filters(
         workspace,
@@ -497,7 +497,7 @@ pub async fn test_with_filters(
     test_filters: &[String],
     test_batch_id: Option<&str>,
     resource_limits: ResourceLimits,
-    resolved: &configuration::ResolvedConfiguration,
+    mut resolved: configuration::ResolvedConfiguration,
     portable_manifest: Option<&struo_core::TestManifest>,
     test_context: Option<struo_events_client::proto::TestRunContext>,
 ) -> Result<ExitCode> {
@@ -530,7 +530,6 @@ pub async fn test_with_filters(
         let (graph, loading, observations) = resolved
             .load_graph_with_observations(workspace)
             .context("loading graph")?;
-        let mut resolved = resolved.clone();
         resolved.loading = loading;
         resolved.resolution_observations = observations;
         if !test_filters.is_empty() {
@@ -548,8 +547,11 @@ pub async fn test_with_filters(
             }
         }
         let discovery_before = if test_filters.is_empty() && resolved.path_suffix.is_empty() {
-            crate::commands::query::test_plan::portable::discovery_fingerprint(
-                workspace, &graph, target_id,
+            crate::commands::query::test_plan::portable::discovery_fingerprint_recorded(
+                workspace,
+                &graph,
+                target_id,
+                resolved.loading.clone(),
             )
             .ok()
         } else {
@@ -571,6 +573,7 @@ pub async fn test_with_filters(
         .with_resource_limits(resource_limits)
         .with_event_bus(bus.clone())
         .suppress_target_lifecycle(target_id);
+        drop(resolved);
         let session = session.with_output_observer(bus_observer.clone());
         bus_events::target_preparing(&bus, target_id);
         bus_events::target_executing(&bus, target_id);
@@ -624,6 +627,9 @@ pub async fn test_with_filters(
         } else {
             run_target_capability(workspace, cache, target, "test", sandbox, &session).await?
         };
+        // Release analysis reservations before fresh discovery, but keep the outputs guarded.
+        let _execution_lease = session.execution_lease();
+        drop(session);
         record_capability_run(workspace, &record).await;
         if test_filters.is_empty() {
             crate::commands::query::refresh_test_manifest_for_target(

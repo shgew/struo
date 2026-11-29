@@ -91,7 +91,7 @@ impl Invocation {
             &batch.test_filters,
             (!batch.test_filters.is_empty()).then_some(batch.id.as_str()),
             resource_limits,
-            resolved,
+            resolved.clone(),
             manifest,
             Some(context),
         ))

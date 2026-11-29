@@ -566,6 +566,10 @@ impl BuildSession {
         Ok(())
     }
 
+    pub(super) fn execution_lease(&self) -> Option<Arc<struo_core::WorkspaceExecutionLease>> {
+        self.producers.execution_lease()
+    }
+
     fn new_with_analyzer(
         workspace: &Path,
         cache: &CacheProvider,
