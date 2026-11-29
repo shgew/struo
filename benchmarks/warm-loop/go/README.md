@@ -157,3 +157,25 @@ unchanged and +2.3 ms after an edit. The product patch was removed. The separate
 Go resolver rewrite was not in these binaries. See [metadata](discovery-reuse-trial/meta.json),
 [summary](discovery-reuse-trial/summary.json), [all samples](discovery-reuse-trial/samples.jsonl),
 and [raw evidence](discovery-reuse-trial/evidence.tar.gz).
+
+## Published baseline with immutable prelude reuse
+
+Twenty matched runs per cell on the same fixture and optimized release flags.
+Before: `e84417df1e048c61c70fbbe1fa73551ab85c71fe`. After:
+`5452b869e25d2c044d6decf466908031d3797c8e`, which includes immutable built-in
+prelude reuse (`3c4f19f5`). This compares published source revisions; it does
+not isolate that commit from other intervening changes.
+
+| Scenario | Before median / p95 | Updated baseline median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Build no-op | 12.6 / 13.1 ms | 13.7 / 14.2 ms | 30.6 / 31.9 ms |
+| Warm executable edit | 430.2 / 444.0 ms | 431.1 / 442.0 ms | 220.0 / 225.3 ms |
+| Unchanged discovery | 167.8 / 171.3 ms | 171.8 / 176.5 ms | 20.4 / 23.2 ms |
+| Discovery after an edit | 179.1 / 219.8 ms | 180.3 / 224.2 ms | 21.6 / 35.1 ms |
+
+The updated baseline did not improve median build or discovery wall time in
+this fixture. The post-change traces still show three Go driver launches in
+discovery and seven on a warm edit. The separate Go resolver rewrite is not in
+either binary. See [metadata](prelude-reuse-baseline/meta.json),
+[summary](prelude-reuse-baseline/summary.json), [samples](prelude-reuse-baseline/samples.jsonl),
+and [raw evidence](prelude-reuse-baseline/evidence.tar.gz).
