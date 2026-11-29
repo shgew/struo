@@ -45,6 +45,13 @@ async fn admitted_direct_capture_preserves_staged_directory_and_file_identity() 
                 .await
                 .unwrap();
             assert_eq!(actual, expected);
+            let permit = pool.acquire(ResourceRequest::default()).await;
+            assert_eq!(
+                with_resource_permit(permit, capture(&paths, &workspace, &direct, mode))
+                    .await
+                    .unwrap(),
+                expected
+            );
             for digest in actual.values() {
                 assert_eq!(
                     direct.get_blob(digest).await.unwrap(),

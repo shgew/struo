@@ -42,6 +42,7 @@ pub(super) async fn execute_declared(
         &declared.clean_paths,
         &declared.create_dirs,
         &declared.arg_files,
+        false,
     )
     .await?;
     super::provider::replay_output(
@@ -138,6 +139,7 @@ pub(super) async fn run_uncached_action_admitted(
                 cwd.as_ref()
                     .map_or_else(|| workspace.to_path_buf(), |path| path.resolve(workspace)),
             );
+            struo_core::inherit_workspace_execution_lease(workspace, &mut command)?;
             command.kill_on_drop(true);
 
             let mut result = if stdout_path.is_some() || stderr_path.is_some() {
@@ -178,6 +180,7 @@ pub(super) async fn run_uncached_action_admitted(
         | Action::MergeTestCoverage { .. }
         | Action::WriteArchive { .. }
         | Action::ExtractZip { .. }
+        | Action::DownloadFile { .. }
         | Action::DownloadAndExtract { .. } => {
             run_core_admitted(action, workspace, cache, lease).await
         }
@@ -198,6 +201,7 @@ async fn run_sandboxed(
         action,
         workspace,
         cache,
+        None,
         lease.clone(),
     )
     .await

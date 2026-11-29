@@ -68,6 +68,18 @@ impl Actions {
             Ok(Some(actions))
         }
     }
+
+    pub(super) fn inherit(&mut self, fd: std::os::fd::RawFd) -> io::Result<()> {
+        // SAFETY: fd is kept alive by the spawn caller. POSIX spawn dup2 with
+        // identical descriptors clears CLOEXEC in the child only, unlike dup2.
+        unsafe {
+            check(libc::posix_spawn_file_actions_adddup2(
+                &raw mut self.0,
+                fd,
+                fd,
+            ))
+        }
+    }
 }
 
 impl Drop for Actions {

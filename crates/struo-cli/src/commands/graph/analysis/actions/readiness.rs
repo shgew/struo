@@ -9,7 +9,7 @@ use struo_frontend::analysis::{DeclaredAction, DeclaredReadyOutput};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
-use super::{provider, DeclaredActionContext};
+use super::{completed_outputs, provider, DeclaredActionContext};
 
 const LINE_LIMIT: usize = 64 * 1024;
 
@@ -171,6 +171,7 @@ pub(super) async fn execute(
 ) -> Result<ActionResult> {
     let local = struo_core::Executor::resolve(action)? == struo_core::Executor::Local;
     let enabled = context.pipeline.is_some()
+        && !context.producers.workspace_target(context.target_id)
         && !declared.ready_outputs.is_empty()
         && local
         && matches!(
@@ -196,6 +197,12 @@ pub(super) async fn execute(
         &declared.clean_paths,
         &declared.create_dirs,
         &declared.arg_files,
+        local
+            && (completed_outputs::enabled(context, action, declared)
+                || declared
+                    .local_state
+                    .as_ref()
+                    .is_some_and(|state| !state.outputs.is_empty())),
     )
     .instrument(tracing::debug_span!(
         "graph_action",

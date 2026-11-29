@@ -5,7 +5,7 @@ use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
-use super::protocol::{reply, Method, Request};
+use super::protocol::{reply, reply_with_headers, Method, Request};
 use super::{storage, Storage, TransferBudget, CHUNK, IDLE};
 
 pub(super) async fn serve(
@@ -18,6 +18,7 @@ pub(super) async fn serve(
     let Request {
         method,
         key,
+        head_keys,
         length,
         expect,
         keep_alive,
@@ -40,6 +41,17 @@ pub(super) async fn serve(
         reply(socket, 503, 0, false).await?;
         return Err(io::Error::other("cache storage busy"));
     };
+    if let Some(keys) = head_keys {
+        let mut sizes = Vec::with_capacity(keys.len());
+        for key in keys {
+            sizes.push(match storage.reader(&key).await? {
+                Some((_, size)) => size.to_string(),
+                None => "-".to_owned(),
+            });
+        }
+        let headers = format!("X-Struo-Head-Sizes: {}\r\n", sizes.join(","));
+        return reply_with_headers(socket, 200, 0, keep_alive, &headers).await;
+    }
     if method == Method::Put {
         let mut buffer = vec![0; CHUNK];
         if !storage.prepare(&key, length).await? {

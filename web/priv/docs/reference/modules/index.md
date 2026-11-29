@@ -140,9 +140,29 @@ Rust build scripts compile for the execution host with the same effective
 `debug_assertions` setting as their consuming crate. An explicit
 `-C debug-assertions` setting takes precedence; otherwise assertions are enabled
 at optimization level `0` and disabled at other levels, including `-O`.
-Repeated settings use the last value, matching `rustc`. Only this derived setting
-is passed to the build-script compiler, not arbitrary target compiler flags;
-host target selection and the default unwind panic strategy are preserved.
+Repeated settings use the last value, matching `rustc`. Hand-authored target
+`rustc_flags` contribute only this derived setting to the build-script compiler.
+Cargo resolvers also set `_cargo_build_script_flags` from Cargo's effective
+host compiler configuration. Without an explicit target, this includes the same
+configured rustflags as other Cargo artifacts. With an explicit target, even
+the host triple, it stays empty so target flags do not leak into host tools.
+The resolver sets generated `rustc_flags` from encoded environment flags,
+plain environment flags, triple plus matching cfg tables, or build defaults,
+in that precedence order. It appends `dep_rustc_flags` only to external
+dependencies and preserves their existing host panic filtering.
+Configuration flags reach the build script's `CARGO_ENCODED_RUSTFLAGS` through
+the consuming crate's `rustc_flags`; `_cargo_profile_flags` stay separate.
+Cargo resolvers retain profile debug state in `_cargo_profile_debug` and the
+presence of a profile `strip` setting in `_cargo_profile_strip_explicit`.
+Rust dependency providers carry `cargo_profile_debug`, including debug info
+requested through compiler flags. During action lowering, a unit with no
+explicit strip setting and no debug info adds `-C strip=debuginfo` only if its
+immediate dependencies also disable debug info. Unknown dependency debug state
+prevents implicit stripping. Hand-authored targets default to no implicit
+stripping. Explicit profile settings lower to `-C strip=none`, `debuginfo`, or
+`symbols`; compiler flags follow them and take precedence.
+See [Cargo compiler flags](/guide/graph/rust#cargo-compiler-flags) for supported
+predicates, environment list merging, and configuration limits.
 Build-script `OPT_LEVEL` and `DEBUG` environment variables describe the crate's
 optimization and debug information, not the build-script executable's profile.
 
@@ -246,6 +266,15 @@ discovery.
   Struo waits for those specific outputs before hashing or executing the action.
   Other target kinds retain the complete-dependency analysis barrier. `rule(...)`
   accepts the same option.
+  With workspace-local execution state enabled, stable regular-file outputs of
+  successful local commands may become available before cache capture finishes.
+  Struo validates inputs before releasing readers, retains output ownership and
+  its resource reservation through capture, and checks the captured digests and
+  inputs again before publishing a reusable result. Stable directory outputs and
+  cache hits become available after their action finishes; cached paths are
+  restored before use rather than assumed to be materialized. Outputs that
+  another action in the target may rewrite retain the completion barrier, as
+  do targets with deferred action expansion.
 - `capabilities`: command surfaces this target kind supports, such as
   `build`, `lint`, `run`, `test`, or `metadata`.
 - `tools`: `tool(...)` declarations for workspace tools the implementation
@@ -968,8 +997,12 @@ supply them. Build work and source fetching belong in explicit actions or a
 separate update workflow.
 
 - `host_arch()` and `host_os()` return normalized host identifiers.
-- `host_env(name)` returns one host environment variable, or an empty
-  string when it is unset.
+- `host_env(name, default = "")` returns one host environment variable, or
+  `default` when it is unset. Pass `default = None` to distinguish an unset
+  variable from an explicitly empty string. Existing single-argument calls
+  still return `""` for unset variables. Outside active analysis, including
+  schema parsing, it returns `default`. Both forms observe the variable's
+  presence and value for incremental graph validation.
 - `host_environment_sha256()` returns and observes a digest of the complete
   inherited environment without persisting its names or values. Call it before
   discovery commands whose answers depend on undeclared inherited variables.
@@ -997,16 +1030,21 @@ separate update workflow.
   a workspace-local, cross-process lock. Use the same name for all readers
   and writers of a shared discovery directory. Return values and failures
   come from the callback. Calls cannot be nested, even with different names.
-- `host_cached_command(argv, inputs, env = {}, cwd = None, check = True)` persists successful
-  discovery output across graph loads. `inputs` is the complete list of absolute
-  input file paths; use a recorded walk or glob to track added and removed files.
+- `host_cached_command(argv, inputs, env = {}, cwd = None, check = True, merge_stderr = False)`
+  persists successful discovery output across graph loads. `inputs` is the complete
+  list of absolute input file or directory paths. Directory inputs observe recursive
+  tree digests, including added, removed, and changed contents. For individually listed
+  files, use a recorded walk or glob to track added and removed files.
   The executable contents, input contents, effective working directory, explicit
   environment and a digest of the inherited environment select the answer. The
   working directory defaults to the workspace root; explicit paths must be absolute.
   Environment values are not written to the cache. The caller must declare every
   file the command reads and must not use this primitive for commands with side
-  effects. Output is bounded to 16 mebibytes. Failures are never persisted.
-  With `check = False`, a non-zero exit returns standard output without saving it.
+  effects. Output is bounded to 16 mebibytes. `merge_stderr = True` appends standard
+  error to standard output, matching `host_command`; the default returns only standard
+  output. Stream merging and `check` each select separate persisted command slots,
+  so an unchecked answer cannot bypass a checked call. Failures are never persisted.
+  With `check = False`, a non-zero exit returns the selected output without saving it.
   That analysis is also ineligible for graph replay, so a temporary failure
   cannot freeze an incomplete graph in the resolution cache.
   Records are replaced atomically and there is one slot per command configuration,
@@ -1215,6 +1253,16 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   `materialize_before_dependent_analysis = True` in their provider dictionary.
   The scheduler restores that target's cached outputs before analyzing consumers.
   These providers cannot also publish early ready outputs.
+- `download_file(url, sha256, destination, authorization_env = None)`
+  streams checksum-pinned HTTP or HTTPS bytes into a declared regular file
+  output without expanding archives. Use it for tools and dependencies that
+  can be consumed in their original container. Bytes are downloaded privately
+  and verified before replacing the destination; a checksum failure leaves
+  the existing output unchanged. The download uses admitted staging and the
+  same size, stall and total-download limits as `download_and_extract`, but
+  reserves no archive expansion space. Authentication uses an optional
+  environment-variable name whose value is read only during execution and
+  excluded from declarations, cache keys, logs and evidence.
 - `download_and_extract(url, sha256, destination, authorization_env = None)`
   streams a checksum-pinned [ZIP archive](https://www.loc.gov/preservation/digital/formats/fdd/fdd000354.shtml)
   into a declared directory output. An optional environment-variable name
@@ -1415,8 +1463,9 @@ and includes its identity in the action's cache key.
   publish early; sandboxed commands, remote execution and cache hits use the
   completion barrier.
   Readiness does not replace declared inputs or change content-based cache keys.
-  Targets analyzed against incomplete dependencies do not reuse or record a
-  whole-target outcome; their individual actions retain normal cache lookup.
+  Targets analyzed against incomplete dependencies, and their transitive
+  consumers, do not reuse or record a whole-target outcome; their individual
+  actions retain normal cache lookup.
 
   Built-in Rust libraries on Unix emit metadata and link output from one rustc
   invocation. Library consumers use metadata when available, while linking,
@@ -1427,8 +1476,10 @@ and includes its identity in the action's cache key.
   retain the full-artifact producer barrier.
   Explicit diagnostic-format or color flags also retain that barrier rather than
   overriding the requested diagnostics.
-  Incremental compiler state remains disabled; no mutable local state is hidden
-  from action cache identity.
+  Incremental compiler state is opt-in through workspace-local execution state.
+  Workspace-private producers never publish pre-exit readiness notifications;
+  they wait for successful execution and input validation instead. Their results
+  and transitive consumers stay private to that workspace.
 - `intermediate`: `False` by default. Set `True` on an action whose outputs only
   later actions of the same target read, such as a step that feeds the next
   one. When the action is a cache hit, its outputs stay in the cache instead of
@@ -1656,6 +1707,102 @@ options once. Flattening uses topological order so a shared dependency follows
 all libraries that depend on it, preserving static-library resolution. The C
 and Zig target kinds provide these groups as
 `transitive_linkopt_groups` beside the flat `transitive_linkopts` list.
+
+## Local execution state
+
+Use `local_execution_state_enabled()` to check the invocation's managed-state
+capability. It defaults to `False`, including outside active analysis. Gate
+stateful declarations on this capability, preserving the stateless command
+when disabled.
+
+`local_execution_state(namespace, key, compatibility, estimated_growth_bytes, *, compatibility_inputs = [], timestamp_inputs = [], outputs = {})`
+returns a dictionary with `path`, `compatibility`, `estimated_growth_bytes`
+and the nonempty optional fields.
+Use a versioned namespace of 1–128 ASCII letters, digits, dots, hyphens or
+underscores. Supply JSON-serializable structural data for `key` and compiler
+configuration for `compatibility`. The primitive hashes namespace, key and
+the active target build directory into a safe family path under
+`.struo/local-execution-state/data/`. It hashes compatibility separately;
+changing compiler configuration can reset state without changing its family.
+Each encoded identity must fit within 64 KiB. Growth must be a positive
+integer byte estimate.
+
+Use optional `compatibility_inputs` for bounded configuration records whose
+contents only become available during execution. Each entry must be a
+declared action input path; at most 1024 entries and 64 KiB of path text are
+allowed. The runtime folds their exact available-input digests into state
+compatibility before acquiring state. The Rust prelude names its own and
+dependency build-script stdout records here, so changes to emitted compiler
+flags or environment reset incompatible state. Leave ordinary sources and
+dependency artifact bytes out of this list.
+
+Use `timestamp_inputs` for compilers whose incremental checks depend on source
+modification times. Declare these paths as action inputs too, with the same
+1024-entry and 64 KiB limits as `compatibility_inputs`. Before execution,
+Struo compares their content digests and whole-second modification times with
+the previous successful attempt. Changed content requires a later timestamp
+tick; preserved, backwards or same-tick timestamps reset private state.
+Missing or invalid history also resets it. Failed attempts cannot reuse the
+record without recovery.
+
+Use `outputs` to map declared public output paths to regular files relative
+to the private state directory. Each source path must stay inside that
+directory, without symlinks, empty components, `.` or `..`. The map permits
+at most 1024 entries and 64 KiB of combined path text. After successful
+execution and input validation, Struo copies these files to their public
+destinations before capture. Missing or nonregular private files fail the
+attempt, even if an older public output still exists. Public output edits
+cannot mutate retained compiler files. Directory mappings are unsupported.
+
+```python
+state = None
+argv = ["compiler", "source", "-o", output]
+if local_execution_state_enabled():
+    state = local_execution_state(
+        namespace = "example.compiler-state.v1",
+        key = [ctx["label"]["id"], "compile"],
+        compatibility = {"compiler": compiler_identity, "options": options},
+        estimated_growth_bytes = growth_estimate,
+    )
+    argv.extend(["--state-directory", state["path"]])
+run_action(argv, inputs = ["source"], outputs = [output], local_state = state)
+```
+
+`run_action(local_state = None)` preserves ordinary action semantics. A
+descriptor requires the enabled capability, a safe managed family path, a
+compatibility digest and a positive growth estimate. Malformed declarations
+fail analysis. One action owns each family. State must not overlap declared
+inputs, outputs, redirected streams, response files, input-discovery records,
+cleanup or directory-creation paths, including paths of sibling actions.
+When enabled, the entire `.struo/local-execution-state` prefix is reserved
+against ordinary action filesystem declarations, even in targets without an
+owning action. Deferred expansions share invocation-wide family ownership.
+Declare state separately in deferred children; they do not inherit a parent's
+descriptor.
+
+Keep source and dependency artifact contents out of family and compatibility
+keys. Sources remain declared inputs so edits cause recompilation using
+retained state. Compatibility should include compiler identity, profile,
+features, relevant environment, command shape and dependency identities and
+paths. Use stable logical paths, not display labels or cache digests.
+
+The runtime owns state allocation, exclusive ownership, recovery and disk
+budgeting. Mutable state is neither an output nor a shared CAS artifact.
+Stateful results and their dependent targets stay workspace-local; pure
+prerequisites remain shareable. Local-state builds wait for successful
+producers before releasing dependents, while independent actions still run
+concurrently within the resource pool. The initial implementation requires
+Linux local execution. Commands and their descendants must preserve inherited
+lease descriptors and stop writing before reporting success; this contract
+does not isolate hostile commands. Unsupported executor, sandbox and platform
+combinations fail closed. See the
+[manifest reference](/reference/manifest#local-execution-state) and
+[Rust guide](/guide/graph/rust#local-incremental-compilation) for configuration
+and the built-in compiler subset.
+
+The Rust resolver's `_cargo_local_state_supported` boolean marks LTO profile
+variants ineligible even when the profile emits no LTO argument. It defaults
+to `True`; target-kind authors should preserve a resolver's `False` value.
 
 ## Deferred Action Planning
 

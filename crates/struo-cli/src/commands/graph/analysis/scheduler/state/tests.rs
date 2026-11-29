@@ -35,6 +35,7 @@ fn target(name: &str, deps: &[&str], roles: &[(&str, Vec<&str>)]) -> Arc<GraphTa
 fn outcome() -> BuildOutcome {
     let digest = Digest::of_bytes(b"output");
     BuildOutcome {
+        workspace_local: false,
         provider: serde_json::json!({"output": "out"}).into(),
         action_digest: Digest::of_bytes(b"action"),
         input_digest: None,
@@ -87,6 +88,7 @@ fn the_last_reader_moves_an_unretained_outcome() {
     );
     assert!(!inputs.available_inputs["out"].same_target);
     assert!(!inputs.available_inputs["out"].materialized);
+    assert!(!inputs.early_dependencies);
     assert_eq!(state.ready.len(), 2);
 }
 
@@ -136,4 +138,42 @@ fn a_retained_outcome_survives_its_last_dependency_reader() {
         state.outcomes["dep"].provider.as_ref(),
         inputs.providers[0].as_ref()
     ));
+}
+
+#[test]
+fn incomplete_dependency_identity_survives_intermediate_target_completion() {
+    let producer = target("producer", &[], &[]);
+    let middle = target("middle", &["producer"], &[]);
+    let root = target("root", &["middle"], &[]);
+    let targets = HashMap::from([
+        ("producer".to_string(), producer),
+        ("middle".to_string(), Arc::clone(&middle)),
+        ("root".to_string(), Arc::clone(&root)),
+    ]);
+    let reachable = targets.keys().cloned().collect();
+    let mut state = BuildState::new(&targets, &reachable, &HashSet::new()).unwrap();
+    state
+        .record_early(
+            super::super::super::pipeline::EarlyTarget {
+                target_id: "producer".to_string(),
+                provider: serde_json::json!({}).into(),
+                available_inputs: BTreeMap::new(),
+            },
+            &HashSet::from(["middle".to_string()]),
+        )
+        .unwrap();
+    assert!(
+        state
+            .dependency_inputs(&middle, &reachable)
+            .unwrap()
+            .early_dependencies
+    );
+    state.record_completion("middle", outcome()).unwrap();
+    state.record_completion("producer", outcome()).unwrap();
+    assert!(
+        state
+            .dependency_inputs(&root, &reachable)
+            .unwrap()
+            .early_dependencies
+    );
 }

@@ -1,0 +1,199 @@
+{
+  "no-op": {
+    "baseline-before": {
+      "cargo": {
+        "n": 20,
+        "median_s": 0.094,
+        "p95_s": 0.117,
+        "min_s": 0.086,
+        "max_s": 0.121
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 0.031,
+        "p95_s": 0.032,
+        "min_s": 0.029,
+        "max_s": 0.199
+      },
+      "paired_ratio_median": 0.32421167089525194
+    },
+    "patched": {
+      "cargo": {
+        "n": 20,
+        "median_s": 0.0885,
+        "p95_s": 0.096,
+        "min_s": 0.08,
+        "max_s": 0.096
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 0.026,
+        "p95_s": 0.028,
+        "min_s": 0.025,
+        "max_s": 0.184
+      },
+      "paired_ratio_median": 0.29772727272727273
+    },
+    "baseline-after": {
+      "cargo": {
+        "n": 20,
+        "median_s": 0.074,
+        "p95_s": 0.078,
+        "min_s": 0.071,
+        "max_s": 0.085
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 0.021,
+        "p95_s": 0.024,
+        "min_s": 0.019,
+        "max_s": 0.158
+      },
+      "paired_ratio_median": 0.28966894977168955
+    }
+  },
+  "leaf": {
+    "baseline-before": {
+      "cargo": {
+        "n": 20,
+        "median_s": 2.285,
+        "p95_s": 2.485,
+        "min_s": 1.963,
+        "max_s": 2.505
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 2.777,
+        "p95_s": 2.965,
+        "min_s": 2.509,
+        "max_s": 3.003
+      },
+      "paired_ratio_median": 1.2061757177536632
+    },
+    "patched": {
+      "cargo": {
+        "n": 20,
+        "median_s": 1.6415,
+        "p95_s": 1.744,
+        "min_s": 1.565,
+        "max_s": 1.89
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 1.9555,
+        "p95_s": 2.146,
+        "min_s": 1.858,
+        "max_s": 2.274
+      },
+      "paired_ratio_median": 1.1966259623241204
+    },
+    "baseline-after": {
+      "cargo": {
+        "n": 20,
+        "median_s": 1.7665,
+        "p95_s": 2.006,
+        "min_s": 1.594,
+        "max_s": 2.033
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 2.2755,
+        "p95_s": 2.466,
+        "min_s": 1.958,
+        "max_s": 2.48
+      },
+      "paired_ratio_median": 1.2684083648125444
+    }
+  },
+  "leaf-no-op": {
+    "baseline-before": {
+      "cargo": {
+        "n": 20,
+        "median_s": 0.0925,
+        "p95_s": 0.104,
+        "min_s": 0.086,
+        "max_s": 0.11
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 0.0295,
+        "p95_s": 0.031,
+        "min_s": 0.028,
+        "max_s": 0.031
+      },
+      "paired_ratio_median": 0.3076923076923077
+    },
+    "patched": {
+      "cargo": {
+        "n": 20,
+        "median_s": 0.079,
+        "p95_s": 0.093,
+        "min_s": 0.074,
+        "max_s": 0.094
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 0.024,
+        "p95_s": 0.026,
+        "min_s": 0.023,
+        "max_s": 0.031
+      },
+      "paired_ratio_median": 0.3116883116883117
+    },
+    "baseline-after": {
+      "cargo": {
+        "n": 20,
+        "median_s": 0.082,
+        "p95_s": 0.092,
+        "min_s": 0.076,
+        "max_s": 0.093
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 0.025500000000000002,
+        "p95_s": 0.028,
+        "min_s": 0.024,
+        "max_s": 0.028
+      },
+      "paired_ratio_median": 0.3095238095238095
+    }
+  },
+  "core": {
+    "patched": {
+      "cargo": {
+        "n": 20,
+        "median_s": 2.471,
+        "p95_s": 2.574,
+        "min_s": 2.393,
+        "max_s": 2.777
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 1.0215,
+        "p95_s": 1.076,
+        "min_s": 0.959,
+        "max_s": 1.123
+      },
+      "paired_ratio_median": 0.41223940758069255
+    }
+  },
+  "core-no-op": {
+    "patched": {
+      "cargo": {
+        "n": 20,
+        "median_s": 0.076,
+        "p95_s": 0.081,
+        "min_s": 0.072,
+        "max_s": 0.083
+      },
+      "struo": {
+        "n": 20,
+        "median_s": 0.024,
+        "p95_s": 0.025,
+        "min_s": 0.023,
+        "max_s": 0.026
+      },
+      "paired_ratio_median": 0.32432432432432434
+    }
+  }
+}

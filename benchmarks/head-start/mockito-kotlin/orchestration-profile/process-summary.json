@@ -1,0 +1,7 @@
+{
+  "method": "All execve calls from separate process trace; one Struo invocation and one compiler adapter JVM. No version subprocess launches.",
+  "execve": [
+    "19327 1795901863.811672 execve(\"/home/user/struo-debug-build/struo\", [\"/home/user/struo-debug-build/struo\", \"--format\", \"json\", \"build\", \"library\"], 0x7ffc3fe9b860 /* 85 vars */) = 0 <0.000085>",
+    "19354 1795901864.454043 execve(\"/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/java\", [\"/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/java\", \"-Xmx512m\", \"-XX:TieredStopAtLevel=1\", \"-cp\", \".struo/out/library/incremental/helper:.struo/out/library/incremental/support/kotlin-build-tools-api:.struo/out/library/incremental/support/kotlin-build-tools-impl:.struo/out/library/incrementa\"..., \"StruoKotlinIncremental\", \".struo/local-execution-state/data/5f5bd661688fc979ecb9ca0c28da573b027096b1356b304e6021ec8453e6b910\", \".struo/out/library/incremental/support/kotlin-build-tools-api:.struo/out/library/incremental/support/kotlin-build-tools-impl:.struo/out/library/incremental/support/kotlin-build-tools-cri-impl:\"..., \".struo/out/library/incremental/options.txt\", \".struo/out/library/incremental/sources.txt\", \"\"], 0x7f8610041ee0 /* 2 vars */ <unfinished ...>"
+  ]
+}

@@ -202,9 +202,11 @@ outages, or insufficient worker transfer memory use coordinator transfers.
   blob downloads with zstd when the client accepts it and the memory budget
   admits the encoder. Old clients and servers continue to use raw transfers.
 - Remote reads use `GET` directly and verify its declared length. Result
-  lookup uses one `HEAD` per referenced blob not already held locally so
-  records with evicted content are treated as misses. Uploads use `HEAD` to
-  avoid resending content already stored remotely.
+  lookup checks referenced blobs not already held locally, so records with
+  evicted content are treated as misses. Struo servers advertise batched
+  availability checks; other servers use individual `HEAD` requests. Uploads
+  check availability too, then publish missing blobs concurrently within the
+  transfer, memory and staging budgets before publishing their result record.
 - Isolation is whatever the server's access control provides. Use a separate
   prefix with its own credentials for each trust boundary.
 

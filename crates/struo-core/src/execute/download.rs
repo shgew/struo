@@ -1,5 +1,4 @@
-//! The `download_and_extract` action: a bounded, verified archive download
-//! that unpacks a zip into the workspace.
+//! Bounded, verified downloads published as files or extracted ZIP directories.
 
 mod zip_preflight;
 
@@ -20,7 +19,6 @@ use crate::{Error, ExecutionPermit, Executor, RemoteIoLimits, Result, WorkspaceP
 use super::fs::remove_path_blocking;
 use super::{file_step, spawn_admitted};
 
-#[allow(clippy::too_many_lines)]
 pub(super) async fn download_and_extract(
     url: &str,
     expected_sha256: &str,
@@ -28,6 +26,57 @@ pub(super) async fn download_and_extract(
     authorization_env: Option<&str>,
     workspace_root: &Path,
     lease: Option<&ExecutionPermit>,
+) -> Result<()> {
+    download(
+        url,
+        expected_sha256,
+        destination,
+        authorization_env,
+        workspace_root,
+        lease,
+        true,
+    )
+    .await
+}
+
+pub(super) async fn download_file(
+    url: &str,
+    expected_sha256: &str,
+    destination: &WorkspacePath,
+    authorization_env: Option<&str>,
+    workspace_root: &Path,
+    lease: Option<&ExecutionPermit>,
+) -> Result<()> {
+    download(
+        url,
+        expected_sha256,
+        destination,
+        authorization_env,
+        workspace_root,
+        lease,
+        false,
+    )
+    .await
+    .map_err(|error| match error {
+        Error::InvalidDownloadAndExtract { reason } => Error::InvalidDownloadFile { reason },
+        Error::FileAction { path, source, .. } => Error::FileAction {
+            action: "download_file",
+            path,
+            source,
+        },
+        error => error,
+    })
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+async fn download(
+    url: &str,
+    expected_sha256: &str,
+    destination: &WorkspacePath,
+    authorization_env: Option<&str>,
+    workspace_root: &Path,
+    lease: Option<&ExecutionPermit>,
+    extract: bool,
 ) -> Result<()> {
     let parsed = reqwest::Url::parse(url).map_err(|source| Error::InvalidDownloadAndExtract {
         reason: format!("invalid URL: {source}"),
@@ -107,7 +156,11 @@ pub(super) async fn download_and_extract(
         let staging = match lease {
             Some(lease) => Some(
                 lease
-                    .acquire_staging(download_staging_bytes(declared, limits))
+                    .acquire_staging(if extract {
+                        download_staging_bytes(declared, limits)
+                    } else {
+                        declared.unwrap_or(limits.max_archive_bytes)
+                    })
                     .await?,
             ),
             None => None,
@@ -169,6 +222,19 @@ pub(super) async fn download_and_extract(
             expected: expected_sha256.to_string(),
             actual: actual_sha256,
         });
+    }
+
+    if !extract {
+        return file_step(lease, "download_file", destination.as_str(), move || {
+            let archive = Arc::try_unwrap(archive)
+                .map_err(|_| std::io::Error::other("download still has an active writer"))?;
+            archive
+                .file
+                .persist(absolute_destination)
+                .map(|_| ())
+                .map_err(|error| error.error)
+        })
+        .await;
     }
 
     let extracted_destination = absolute_destination.clone();
@@ -642,7 +708,7 @@ fn extract_zip_symlink(
                 return Err(format!(
                     "links to `{}` outside the destination",
                     target.display()
-                ))
+                ));
             }
         }
     }

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,10 +13,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+use super::journal::{changes_since, push_record, Journal};
 use super::protocol::{Request, Response};
 use super::{ChangePosition, ChangeSnapshot};
-
-const MAX_JOURNAL_RECORDS: usize = 16_384;
 
 /// How long a barrier waits for the watcher to report its own fence file.
 ///
@@ -97,15 +96,10 @@ pub(super) fn fence_timeout() -> Duration {
         .map_or(DEFAULT_FENCE_TIMEOUT, Duration::from_secs)
 }
 
-struct ChangeRecord {
-    generation: u64,
-    paths: Option<BTreeSet<String>>,
-}
-
 #[derive(Default)]
 struct ChangeJournal {
-    source: VecDeque<ChangeRecord>,
-    output: VecDeque<ChangeRecord>,
+    source: Journal,
+    output: Journal,
 }
 
 struct TrackerState {
@@ -562,43 +556,6 @@ impl TrackerState {
             .expect("change tracker fence lock poisoned")
             .remove(token);
     }
-}
-
-fn push_record(
-    records: &mut VecDeque<ChangeRecord>,
-    generation: u64,
-    paths: Option<BTreeSet<String>>,
-) {
-    records.push_back(ChangeRecord { generation, paths });
-    if records.len() > MAX_JOURNAL_RECORDS {
-        records.pop_front();
-    }
-}
-
-fn changes_since(
-    records: &VecDeque<ChangeRecord>,
-    since_generation: u64,
-    current_generation: u64,
-) -> Option<Vec<String>> {
-    if since_generation > current_generation {
-        return None;
-    }
-    if since_generation == current_generation {
-        return Some(Vec::new());
-    }
-    let mut expected_generation = since_generation + 1;
-    let mut changed = BTreeSet::new();
-    for record in records
-        .iter()
-        .filter(|record| record.generation > since_generation)
-    {
-        if record.generation != expected_generation {
-            return None;
-        }
-        changed.extend(record.paths.as_ref()?.iter().cloned());
-        expected_generation += 1;
-    }
-    (expected_generation == current_generation + 1).then(|| changed.into_iter().collect())
 }
 
 /// Filesystem identity of a watched output, used to tell "same file" from
@@ -1095,33 +1052,6 @@ mod tests {
         assert!(matches!(class(".struo/out/app/app"), FenceClass::NotFence));
         assert!(matches!(class("src/main.rs"), FenceClass::NotFence));
         assert!(matches!(class("watch-fences/abc"), FenceClass::NotFence));
-    }
-
-    #[test]
-    fn change_journal_reconciles_complete_ranges_and_rejects_gaps() {
-        let mut records = VecDeque::new();
-        push_record(
-            &mut records,
-            3,
-            Some(BTreeSet::from(["src/a.rs".to_string()])),
-        );
-        push_record(
-            &mut records,
-            4,
-            Some(BTreeSet::from([
-                "src/a.rs".to_string(),
-                "src/b.rs".to_string(),
-            ])),
-        );
-        assert_eq!(
-            changes_since(&records, 2, 4),
-            Some(vec!["src/a.rs".to_string(), "src/b.rs".to_string()])
-        );
-        assert_eq!(changes_since(&records, 4, 4), Some(Vec::new()));
-        assert_eq!(changes_since(&records, 1, 4), None);
-
-        push_record(&mut records, 5, None);
-        assert_eq!(changes_since(&records, 4, 5), None);
     }
 
     #[test]

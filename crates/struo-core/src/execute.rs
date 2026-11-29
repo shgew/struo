@@ -16,7 +16,7 @@ mod admission_tests;
 #[cfg(test)]
 mod tests;
 
-use download::{download_and_extract, extract_local_zip};
+use download::{download_and_extract, download_file, extract_local_zip};
 use fs::{
     copy_directory_contents_blocking, copy_file_blocking, copy_symlink_blocking,
     copy_tree_contents_blocking, create_symlink_blocking, remove_path_blocking, tree_digest_bytes,
@@ -442,22 +442,41 @@ async fn execute_portable_action(
             }
             capture_file_action_outputs(&outputs, workspace_root, cache, lease).await
         }
-        Action::DownloadAndExtract {
+        Action::DownloadFile {
+            url,
+            sha256,
+            destination,
+            authorization_env,
+            ..
+        }
+        | Action::DownloadAndExtract {
             url,
             sha256,
             destination,
             authorization_env,
             ..
         } => {
-            download_and_extract(
-                url,
-                sha256,
-                destination,
-                authorization_env.as_deref(),
-                workspace_root,
-                lease,
-            )
-            .await?;
+            if matches!(action, Action::DownloadFile { .. }) {
+                download_file(
+                    url,
+                    sha256,
+                    destination,
+                    authorization_env.as_deref(),
+                    workspace_root,
+                    lease,
+                )
+                .await?;
+            } else {
+                download_and_extract(
+                    url,
+                    sha256,
+                    destination,
+                    authorization_env.as_deref(),
+                    workspace_root,
+                    lease,
+                )
+                .await?;
+            }
             capture_file_action_outputs(
                 std::slice::from_ref(destination),
                 workspace_root,

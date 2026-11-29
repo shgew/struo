@@ -1,0 +1,13 @@
+   Compiling struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.05s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/prelude.rs (target/debug/deps/prelude-1251d8ccf0ae5fcf)
+
+running 3 tests
+test prelude_host_cached_command_tracks_directory_payloads_across_stores ... ok
+test prelude_host_cached_command_unchecked_failures_cannot_bypass_checked_calls ... ok
+test prelude_host_cached_command_partitions_persisted_output_and_check_policy ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 685 filtered out; finished in 0.03s
+

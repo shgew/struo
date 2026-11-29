@@ -262,6 +262,25 @@ def _kotlin_jvm_host_tool(ctx, name):
             return java_home + "/bin/" + name
     return path
 
+def _kotlin_jvm_version(ctx, tool, kotlin_home = None):
+    env = _kotlin_jvm_env(ctx)
+    custom = any([_kotlin_jvm_attr(ctx, name, "") for name in ["kotlinc", "kotlin_home", "java", "javac", "java_home"]])
+    opaque = any([host_env(name) for name in ["JAVACMD", "KOTLIN_COMPILER", "KOTLIN_TOOL", "KOTLIN_RUNNER", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH"]])
+    if custom or opaque or not _kotlin_jvm_is_absolute(tool):
+        return host_command([tool, "-version"], env = env, merge_stderr = True).strip()
+    java = (env["JAVA_HOME"] + "/bin/java" if env.get("JAVA_HOME") else _kotlin_jvm_host_tool(ctx, "java")) if kotlin_home else tool
+    jdk = _parent_dir(_parent_dir(java)) if java else ""
+    if not _kotlin_jvm_is_absolute(jdk) or not host_file_exists(jdk + "/lib/modules") or not host_file_exists(jdk + "/release"):
+        return host_command([tool, "-version"], env = env, merge_stderr = True).strip()
+    inputs = [jdk + "/bin", jdk + "/lib", jdk + "/release"]
+    if host_path_exists(jdk + "/conf"):
+        inputs.append(jdk + "/conf")
+    if kotlin_home:
+        if not _kotlin_jvm_is_absolute(kotlin_home) or not host_file_exists(kotlin_home + "/lib/kotlin-compiler.jar"):
+            return host_command([tool, "-version"], env = env, merge_stderr = True).strip()
+        inputs.extend([kotlin_home + "/bin", kotlin_home + "/lib"])
+    return host_cached_command([tool, "-version"], inputs = inputs, env = env, merge_stderr = True).strip()
+
 def _kotlin_jvm_tools(ctx, include_java, include_javac = False):
     kotlinc = _kotlin_jvm_host_tool(ctx, "kotlinc")
     kotlin_home = _kotlin_jvm_home(ctx, kotlinc)
@@ -269,9 +288,10 @@ def _kotlin_jvm_tools(ctx, include_java, include_javac = False):
     if not host_file_exists(stdlib):
         fail(ctx["label"]["id"] + ": Kotlin standard library not found at `" + stdlib + "`; set `kotlin_stdlib` or `kotlin_home`")
     env = _kotlin_jvm_env(ctx)
-    version = host_command([kotlinc, "-version"], env = env, merge_stderr = True).strip()
+    version = _kotlin_jvm_version(ctx, kotlinc, kotlin_home)
     tools = {
         "kotlinc": kotlinc,
+        "version": version,
         "kotlin_home": kotlin_home,
         "kotlin_stdlib": stdlib,
         "identity": "struo.kotlin.jvm.v1\x00" + kotlinc + "\x00" + version + "\x00" + host_file_sha256(stdlib),
@@ -279,15 +299,15 @@ def _kotlin_jvm_tools(ctx, include_java, include_javac = False):
     java_home = env.get("JAVA_HOME")
     launcher = java_home + "/bin/java" if java_home else ""
     if launcher and host_file_exists(launcher):
-        tools["identity"] += "\x00compiler_java\x00" + launcher + "\x00" + host_command([launcher, "-version"], env = env, merge_stderr = True).strip()
+        tools["identity"] += "\x00compiler_java\x00" + launcher + "\x00" + _kotlin_jvm_version(ctx, launcher)
     if include_java:
         java = _kotlin_jvm_host_tool(ctx, "java")
         tools["java"] = java
-        tools["identity"] = tools["identity"] + "\x00java\x00" + java + "\x00" + host_command([java, "-version"], merge_stderr = True).strip()
+        tools["identity"] = tools["identity"] + "\x00java\x00" + java + "\x00" + _kotlin_jvm_version(ctx, java)
     if include_javac or ctx.get("capability") == "test":
         javac = _kotlin_jvm_host_tool(ctx, "javac")
         tools["javac"] = javac
-        tools["identity"] = tools["identity"] + "\x00javac\x00" + javac + "\x00" + host_command([javac, "-version"], merge_stderr = True).strip()
+        tools["identity"] = tools["identity"] + "\x00javac\x00" + javac + "\x00" + _kotlin_jvm_version(ctx, javac)
     return tools
 
 def _kotlin_jvm_java_home(ctx):
@@ -390,6 +410,238 @@ def _kotlin_jvm_merge_classes(ctx, kotlin_classes, java_classes, output, identif
 def _kotlin_jvm_literal_glob(path):
     return "".join(["[" + ch + "]" if ch in "[*?" else ch for ch in path.elems()])
 
+def _kotlin_jvm_incremental_supported(ctx, sources, fragments, java_sources):
+    if not local_execution_state_enabled() or host_os() != "linux":
+        return False
+    if ctx.get("capability") not in [None, "build", "metadata"]:
+        return False
+    if java_sources or fragments or any([not source.endswith(".kt") for source in sources]):
+        return False
+    if any(["\n" in source or "\r" in source for source in sources]):
+        return False
+    for name in ["JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "KOTLIN_OPTS"]:
+        if host_env(name):
+            return False
+    for key in ["kotlinc", "kotlin_home", "kotlin_stdlib", "kotlinc_opts", "compiler_plugin_jars", "compiler_plugin_options", "source_sets", "source_set_depends_on", "manifest", "language_version", "api_version"]:
+        if _kotlin_jvm_attr(ctx, key, None):
+            return False
+    if _kotlin_jvm_dependency_role(ctx, "associates"):
+        return False
+    return _kotlin_jvm_attr(ctx, "jvm_target", "17") in ["1.8", "11", "17"]
+
+_KOTLIN_JVM_BTA_ARTIFACTS = [
+    ("org/jetbrains/kotlin", "kotlin-build-tools-api", "2.4.21", "c5cd6a49bd072b529ae10809111c16a7aa0f92147e95d288354017fd65799461"),
+    ("org/jetbrains/kotlin", "kotlin-build-tools-impl", "2.4.21", "3152b3e1fbaa4d48f3681734a2c0efc438359a48c8a3c5cac00d874670de1377"),
+    ("org/jetbrains/kotlin", "kotlin-build-tools-cri-impl", "2.4.21", "d1849f9b98033f5333905409074ca90e6a0e17258cd0eb8befa47d795e695841"),
+    ("org/jetbrains/kotlin", "kotlin-tooling-core", "2.4.21", "5fc5db083803232857408ed5c25bcc307c703b04bdef6cb2c34ebf4db611a622"),
+    ("org/jetbrains/kotlin", "kotlin-compiler-embeddable", "2.4.21", "ef19419c765e7ac8404465fa026ca8fc4dbb8a822de0fc79aa53c8dce29f1d02"),
+    ("org/jetbrains/kotlin", "kotlin-compiler-runner", "2.4.21", "75cd5956405697559e6925ebc5808449a2e12002d4f017275281ad3d4c0c7985"),
+    ("org/jetbrains/kotlin", "kotlin-daemon-client", "2.4.21", "095903c4c4713bf91a562d226d7ba0464cf5424e76342d487deec494451ab29b"),
+    ("org/jetbrains/kotlin", "kotlin-daemon-embeddable", "2.4.21", "7b3ef24674e5bcffcadfc4e43202ea314194939ecbcdd90a4770b2f1b04e0d07"),
+    ("org/jetbrains/kotlin", "kotlin-stdlib", "2.4.21", "bd8250210584cb659847dce9cda660f8e9906e5def7fbebcea93dc6dcb6a88a3"),
+    ("org/jetbrains/kotlin", "kotlin-script-runtime", "2.4.21", "a658cf5902a1525a06c264a5e42b437e97a6679ddeef8ca641246f270cf6a013"),
+    ("org/jetbrains/kotlin", "kotlin-reflect", "1.6.10", "3277ac102ae17aad10a55abec75ff5696c8d109790396434b496e75087854203"),
+    ("org/jetbrains/kotlinx", "kotlinx-coroutines-core-jvm", "1.8.0", "9860906a1937490bf5f3b06d2f0e10ef451e65b95b269f22daf68a3d1f5065c5"),
+    ("org/jetbrains", "annotations", "26.0.2", "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297"),
+]
+
+def _kotlin_jvm_incremental_source():
+    return """import java.io.*;
+import java.nio.file.*;
+import java.security.*;
+import java.util.*;
+import java.util.jar.*;
+import java.util.stream.*;
+import org.jetbrains.kotlin.buildtools.api.*;
+import org.jetbrains.kotlin.buildtools.api.jvm.*;
+import org.jetbrains.kotlin.buildtools.api.jvm.operations.*;
+
+public final class StruoKotlinIncremental {
+    private static String archiveDigest(Path path) throws Exception {
+        if (!Files.isRegularFile(path)) return null;
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (var input = new DigestInputStream(Files.newInputStream(path), digest)) {
+            input.transferTo(OutputStream.nullOutputStream());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path state = Path.of(args[0]).toAbsolutePath();
+        List<Path> support = Arrays.stream(args[1].split(java.io.File.pathSeparator))
+            .map(p -> Path.of(p).toAbsolutePath()).toList();
+        List<String> options = Files.readAllLines(Path.of(args[2]));
+        List<Path> sources = Files.readAllLines(Path.of(args[3])).stream()
+            .map(p -> Path.of(p).toAbsolutePath()).toList();
+        Path classes = state.resolve("classes");
+        Files.createDirectories(classes);
+        KotlinToolchains tools = KotlinToolchains.loadImplementation(support);
+        if (!tools.getCompilerVersion().equals("2.4.21"))
+            throw new IllegalStateException("Expected Kotlin Build Tools 2.4.21");
+        JvmPlatformToolchain jvm = JvmPlatformToolchain.from(tools);
+        KotlinLogger logger = new KotlinLogger() {
+            public boolean isDebugEnabled() { return true; }
+            public void error(String m, Throwable t) { System.err.println(m); if (t != null) t.printStackTrace(); }
+            public void warn(String m) { System.err.println(m); }
+            public void warn(String m, Throwable t) { System.err.println(m); }
+            public void info(String m) { System.err.println(m); }
+            public void lifecycle(String m) { System.err.println(m); }
+            public void debug(String m) { System.err.println(m); }
+        };
+        try (KotlinToolchains.BuildSession session = tools.createBuildSession()) {
+            var compile = jvm.jvmCompilationOperationBuilder(sources, classes);
+            compile.getCompilerArguments().applyArgumentStrings(options);
+            List<Path> snapshots = new ArrayList<>();
+            var classpath = compile.getCompilerArguments().get(
+                org.jetbrains.kotlin.buildtools.api.arguments.JvmCompilerArguments.CLASSPATH);
+            for (int i = 0; i < classpath.size(); i++) {
+                Path snapshot = state.resolve("dependency-" + i + ".bin");
+                Path signature = state.resolve("dependency-" + i + ".sha256");
+                String digest = archiveDigest(classpath.get(i));
+                if (digest == null || !Files.isRegularFile(snapshot) || !Files.isRegularFile(signature)
+                    || !digest.equals(Files.readString(signature))) {
+                    Files.deleteIfExists(signature);
+                    session.executeOperation(jvm.classpathSnapshottingOperationBuilder(classpath.get(i)).build())
+                        .saveSnapshot(snapshot);
+                    if (digest != null) Files.writeString(signature, digest);
+                }
+                snapshots.add(snapshot);
+            }
+            var ic = compile.snapshotBasedIcConfigurationBuilder(
+                state.resolve("cache"), SourcesChanges.ToBeCalculated.INSTANCE, snapshots);
+            ic.set(BaseIncrementalCompilationConfiguration.TRACK_CONFIGURATION_INPUTS, true);
+            compile.set(JvmCompilationOperation.INCREMENTAL_COMPILATION, ic.build());
+            var result = session.executeOperation(compile.build(), tools.createInProcessExecutionPolicy(), logger);
+            if (result != CompilationResult.COMPILATION_SUCCESS)
+                throw new IllegalStateException("Kotlin compilation failed: " + result);
+        }
+        Path result = state.resolve("result.jar");
+        Files.deleteIfExists(result);
+        try (var jar = new JarOutputStream(Files.newOutputStream(result));
+             var paths = Files.walk(classes)) {
+            JarEntry manifest = new JarEntry("META-INF/MANIFEST.MF");
+            manifest.setTimeLocal(java.time.LocalDateTime.of(1980, 1, 1, 0, 0));
+            jar.putNextEntry(manifest);
+            Manifest metadata = new Manifest();
+            metadata.getMainAttributes().putValue("Manifest-Version", "1.0");
+            metadata.getMainAttributes().putValue("Created-By", "JetBrains Kotlin");
+            if (!args[4].isEmpty()) metadata.getMainAttributes().putValue("Main-Class", args[4]);
+            metadata.write(jar);
+            jar.closeEntry();
+            for (Path path : paths.filter(Files::isRegularFile).sorted().toList()) {
+                JarEntry entry = new JarEntry(classes.relativize(path).toString().replace('\\\\', '/'));
+                entry.setTimeLocal(java.time.LocalDateTime.of(1980, 1, 1, 0, 0));
+                jar.putNextEntry(entry);
+                Files.copy(path, jar);
+                jar.closeEntry();
+            }
+        }
+    }
+}
+"""
+
+def _kotlin_jvm_incremental_compile(ctx, tools, sources, fragments, java_sources, compile_jars, output):
+    if not _kotlin_jvm_incremental_supported(ctx, sources, fragments, java_sources):
+        return False
+    if not output.endswith(".jar"):
+        return False
+    main_class = _kotlin_jvm_attr(ctx, "main_class", "")
+    if any(["\n" in path or "\r" in path for path in compile_jars + [_kotlin_jvm_attr(ctx, "module_name", ""), main_class]]):
+        return False
+    java_home = _kotlin_jvm_attr(ctx, "java_home", "") or host_env("JAVA_HOME")
+    java = _kotlin_jvm_attr(ctx, "java", "") or (java_home + "/bin/java" if java_home else host_which_optional("java"))
+    javac = _kotlin_jvm_attr(ctx, "javac", "") or (java_home + "/bin/javac" if java_home else host_which_optional("javac"))
+    if not java or not javac or not host_file_exists(java) or not host_file_exists(javac):
+        return False
+    tools = dict(tools)
+    tools["java"] = java
+    tools["javac"] = javac
+    version = tools.get("version") or _kotlin_jvm_version(ctx, tools["kotlinc"], _kotlin_jvm_home(ctx, tools["kotlinc"]))
+    if "kotlinc-jvm 2.4.21 " not in version:
+        return False
+    java_version = _kotlin_jvm_version(ctx, tools["java"])
+    if 'version "17.' not in java_version or not _kotlin_jvm_version(ctx, tools["javac"]).startswith("javac 17."):
+        return False
+    jdk = _parent_dir(_parent_dir(tools["java"]))
+    if not host_file_exists(jdk + "/lib/modules"):
+        return False
+    kotlin_home = _kotlin_jvm_home(ctx, tools["kotlinc"])
+    implicit_jars = [kotlin_home + "/lib/kotlin-script-runtime.jar", kotlin_home + "/lib/kotlin-reflect.jar"]
+    if any([not host_file_exists(path) for path in implicit_jars]):
+        return False
+    jdk_identity = [tools["java"], java_version, host_file_sha256(tools["java"]), host_file_sha256(tools["javac"]), host_file_sha256(jdk + "/lib/modules"), host_file_sha256(jdk + "/release")]
+    support = []
+    for group, artifact, version, digest in _KOTLIN_JVM_BTA_ARTIFACTS:
+        destination = declare_output("incremental/support/" + artifact + ".jar")
+        download_file(
+            "https://repo.maven.apache.org/maven2/" + group + "/" + artifact + "/" + version + "/" + artifact + "-" + version + ".jar",
+            digest,
+            destination,
+            identifier = "kotlin_jvm_bta:" + artifact + ":" + ctx["label"]["id"],
+        )
+        support.append(destination)
+    source = declare_output("incremental/StruoKotlinIncremental.java")
+    helper = declare_output("incremental/helper")
+    adapter = _kotlin_jvm_incremental_source()
+    write_path(source, adapter)
+    run_action(
+        argv = [tools["javac"], "--release", "17", "-encoding", "UTF-8", "-cp", ":".join(support), "-d", helper, source],
+        inputs = [source] + support,
+        outputs = [helper],
+        clean_paths = [helper],
+        create_dirs = [helper],
+        env = _kotlin_jvm_env(ctx),
+        toolchain_identity = tools["identity"] + "\x00" + _json_encode(jdk_identity),
+        identifier = "kotlin_jvm_bta_adapter:" + ctx["label"]["id"],
+    )
+    dependencies = _unique(compile_jars + [tools["kotlin_stdlib"]] + implicit_jars)
+    argv = _kotlin_jvm_compile_argv(ctx, tools, [], [], dependencies, output)
+    options = argv[1:len(argv) - 2] + ["-no-stdlib", "-no-reflect", "-Xdisable-default-scripting-plugin"]
+    external_dependencies = [[path, host_file_sha256(path)] for path in dependencies if _kotlin_jvm_is_absolute(path)]
+    options_path = declare_output("incremental/options.txt")
+    sources_path = declare_output("incremental/sources.txt")
+    write_path(options_path, "\n".join(options) + "\n")
+    write_path(sources_path, "\n".join(sources) + "\n")
+    env = _kotlin_jvm_env(ctx)
+    state = local_execution_state(
+        namespace = "kotlin.jvm.bta.v1",
+        key = [ctx["label"]["id"], "compile"],
+        compatibility = {"tools": tools["identity"], "jdk": jdk_identity, "adapter": adapter, "support": _KOTLIN_JVM_BTA_ARTIFACTS, "support_layout": "jars.v1", "options": options, "main_class": main_class, "env": env, "configuration": ctx.get("configuration"), "external_dependencies": external_dependencies},
+        compatibility_inputs = _kotlin_jvm_workspace_inputs(dependencies),
+        estimated_growth_bytes = 256 * 1024 * 1024,
+        outputs = {output: "result.jar"},
+    )
+    run_action(
+        display_name = "Compile Kotlin JVM classes · " + ctx["label"]["name"],
+        history = _action_history(ctx, "kotlin", "jvm.compile"),
+        presentation = _action_metadata(context = [_action_context("kotlin.jvm_target", _kotlin_jvm_attr(ctx, "jvm_target", "17"), "JVM " + _kotlin_jvm_attr(ctx, "jvm_target", "17"))]),
+        source_files = _action_source_files(_unique(sources + _kotlin_jvm_workspace_inputs(dependencies))),
+        argv = [tools["java"], "-Xmx512m", "-XX:TieredStopAtLevel=1", "-cp", ":".join([helper] + support), "StruoKotlinIncremental", state["path"], ":".join(support), options_path, sources_path, main_class],
+        inputs = _unique(sources + _kotlin_jvm_workspace_inputs(dependencies) + support + [helper, options_path, sources_path]),
+        outputs = [output],
+        local_state = state,
+        resources = {"memory_bytes": 768 * 1024 * 1024},
+        env = env,
+        toolchain_identity = tools["identity"] + "\x00kotlin.jvm.bta.v1\x00" + _json_encode([jdk_identity, external_dependencies]),
+        identifier = "kotlin_jvm_compile:" + ctx["label"]["id"],
+    )
+    return True
+
+def _kotlin_jvm_stateless_compile(ctx, tools, all_sources, fragment_args, compile_jars, plugin_jars, compile_output, output, module_name):
+    run_action(
+        display_name = "Compile Kotlin JVM classes · " + ctx["label"]["name"],
+        history = _action_history(ctx, "kotlin", "jvm.compile"),
+        presentation = _action_metadata(context = [_action_context("kotlin.jvm_target", _kotlin_jvm_attr(ctx, "jvm_target", "17"), "JVM " + _kotlin_jvm_attr(ctx, "jvm_target", "17"))]),
+        source_files = _action_source_files(_unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars))),
+        argv = _kotlin_jvm_compile_argv(ctx, tools, all_sources, fragment_args, compile_jars, compile_output),
+        inputs = _unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars)),
+        outputs = [compile_output],
+        clean_paths = [compile_output] if compile_output != output else [],
+        env = _kotlin_jvm_env(ctx),
+        toolchain_identity = tools["identity"] + "\x00module\x00" + module_name,
+        identifier = "kotlin_jvm_compile:" + ctx["label"]["id"],
+    )
+
 def _kotlin_jvm_compile(ctx, target_kind):
     sources, fragment_args = _kotlin_jvm_sources(ctx)
     java_sources = _kotlin_jvm_java_sources(ctx)
@@ -443,19 +695,9 @@ def _kotlin_jvm_compile(ctx, target_kind):
     compile_output = declare_output("kotlin_classes") if java_sources else classes
     module_name = _kotlin_jvm_attr(ctx, "module_name", "") or ctx["label"]["name"]
     if sources:
-        run_action(
-            display_name = "Compile Kotlin JVM classes · " + ctx["label"]["name"],
-            history = _action_history(ctx, "kotlin", "jvm.compile"),
-            presentation = _action_metadata(context = [_action_context("kotlin.jvm_target", _kotlin_jvm_attr(ctx, "jvm_target", "17"), "JVM " + _kotlin_jvm_attr(ctx, "jvm_target", "17"))]),
-            source_files = _action_source_files(_unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars))),
-            argv = _kotlin_jvm_compile_argv(ctx, tools, all_sources, fragment_args, compile_jars, compile_output),
-            inputs = _unique(all_sources + _kotlin_jvm_workspace_inputs(compile_jars + plugin_jars)),
-            outputs = [compile_output],
-            clean_paths = [compile_output] if compile_output != output else [],
-            env = _kotlin_jvm_env(ctx),
-            toolchain_identity = tools["identity"] + "\x00module\x00" + module_name,
-            identifier = "kotlin_jvm_compile:" + ctx["label"]["id"],
-        )
+        managed = not jar_packaging and _kotlin_jvm_incremental_compile(ctx, tools, sources, fragment_args, java_sources, compile_jars, output)
+        if not managed:
+            _kotlin_jvm_stateless_compile(ctx, tools, all_sources, fragment_args, compile_jars, plugin_jars, compile_output, output, module_name)
     if java_sources:
         java_classes = declare_output("java_classes") if sources else classes
         _kotlin_jvm_compile_java(ctx, tools, java_sources, compile_output if sources else None, compile_jars, java_classes, "kotlin_jvm_javac", "jvm.compile_java")
@@ -781,7 +1023,7 @@ def _kotlin_jvm_test_impl(ctx):
 _KOTLIN_JVM_COMMON_ATTRS = [
     attr("module_name", "string", docs = "Kotlin module name. Defaults to the target name.", configurable = False),
     attr("output", "string", docs = "Output Java archive file name. Defaults to the target name with a .jar suffix.", configurable = False),
-    attr("jvm_target", "string", default = "\"17\"", docs = "Java virtual machine bytecode target passed to kotlinc."),
+    attr("jvm_target", "string", default = "\"17\"", docs = "Java virtual machine bytecode target passed to kotlinc. With workspace local_execution_state enabled, library and binary builds can reuse Kotlin 2.4.21 Build Tools state on Linux with JDK 17 for targets 1.8, 11 and 17. Only single-fragment .kt sources producing .jar outputs without Java, friends, plugins, extra compiler options, explicit language/API versions, custom manifests or Kotlin tool overrides are supported; other modes retain stateless compilation. JVM option environment variables also disable managed reuse."),
     attr("language_version", "string", docs = "Kotlin language version passed to kotlinc."),
     attr("api_version", "string", docs = "Kotlin application programming interface version passed to kotlinc."),
     attr("kotlinc_opts", "list<string>", default = "[]", docs = "Additional kotlinc arguments."),

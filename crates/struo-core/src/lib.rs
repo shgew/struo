@@ -28,11 +28,16 @@ mod fingerprint_store;
 mod input_digest;
 mod lint_results;
 mod local;
+mod local_state;
+pub use local_state::{
+    inherit_workspace_execution_lease, LocalExecutionState, LocalStateTransaction,
+    WorkspaceExecutionLease,
+};
 #[cfg(target_os = "linux")]
 mod network;
 mod outputs;
 pub use outputs::capture_admitted as capture_outputs_admitted;
-pub use outputs::existing_output_matches_digest;
+pub use outputs::{digest_output_file, existing_output_matches_digest};
 mod path;
 mod plan;
 mod remote;

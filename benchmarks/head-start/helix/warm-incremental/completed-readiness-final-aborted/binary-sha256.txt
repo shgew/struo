@@ -1,0 +1,2 @@
+1f915783c8f37be7b1d4053dcba8abf978f5ffb34efc4350bc1a5acb409749ea  /tmp/struo-wired-readiness
+30a3d6de2783b1e9272c8f70b618aa9a810f356a87f063842d502699159af7c8  /workspace/amp/repo/target/release/struo

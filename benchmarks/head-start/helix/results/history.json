@@ -251,10 +251,10 @@
   "cargo_helix_parsec": 0,
   "cargo_helix_dap_types": 3,
   "cargo_helix_dap": 10,
-  "cargo_helix_lsp": 14,
-  "cargo_helix_event": 4,
-  "cargo_helix_lsp_types": 5,
   "cargo_helix_tui": 13,
+  "cargo_helix_event": 4,
+  "cargo_helix_lsp": 14,
+  "cargo_helix_lsp_types": 5,
   "cargo_helix_view": 53,
   "cargo_helix_vcs": 4,
   "cargo_helix_term": 129
@@ -1165,8 +1165,8 @@
     "cargo_helix_core",
     "cargo_helix_loader",
     "cargo_helix_stdx",
-    "cargo_helix_event",
     "cargo_helix_tui",
+    "cargo_helix_event",
     "cargo_helix_view",
     "cargo_helix_term"
    ],

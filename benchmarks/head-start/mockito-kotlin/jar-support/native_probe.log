@@ -1,0 +1,34 @@
+initial:
+  Source changes: ToBeComputed
+  Non-incremental compilation will be performed: Unknown inputs changes
+  [KOTLIN] compile iteration: /tmp/struo-kotlin-native-oux8i9jx/Entry.kt, /tmp/struo-kotlin-native-oux8i9jx/Independent.kt, /tmp/struo-kotlin-native-oux8i9jx/Keep.kt, /tmp/struo-kotlin-native-oux8i9jx/Reflection.kt, /tmp/struo-kotlin-native-oux8i9jx/Removed.kt, /tmp/struo-kotlin-native-oux8i9jx/Uses.kt
+body edit:
+  Source changes: ToBeComputed
+  [KOTLIN] compile iteration: /tmp/struo-kotlin-native-oux8i9jx/Keep.kt
+  Incremental compilation completed
+no-op:
+  Source changes: ToBeComputed
+  Incremental compilation completed
+source removal:
+  Source changes: ToBeComputed
+  Incremental compilation completed
+cold removal control:
+  Source changes: ToBeComputed
+  Non-incremental compilation will be performed: Unknown inputs changes
+  [KOTLIN] compile iteration: /tmp/struo-kotlin-native-oux8i9jx/Entry.kt, /tmp/struo-kotlin-native-oux8i9jx/Independent.kt, /tmp/struo-kotlin-native-oux8i9jx/Keep.kt, /tmp/struo-kotlin-native-oux8i9jx/Reflection.kt, /tmp/struo-kotlin-native-oux8i9jx/Uses.kt
+dependency content change:
+  Source changes: ToBeComputed
+  [KOTLIN] compile iteration: /tmp/struo-kotlin-native-oux8i9jx/Uses.kt
+  Incremental compilation completed
+target option change:
+  Source changes: ToBeComputed
+  Non-incremental compilation will be performed: Compiler arguments changed
+  [KOTLIN] compile iteration: /tmp/struo-kotlin-native-oux8i9jx/Entry.kt, /tmp/struo-kotlin-native-oux8i9jx/Independent.kt, /tmp/struo-kotlin-native-oux8i9jx/Keep.kt, /tmp/struo-kotlin-native-oux8i9jx/Reflection.kt, /tmp/struo-kotlin-native-oux8i9jx/Uses.kt
+cold control:
+  Source changes: ToBeComputed
+  Non-incremental compilation will be performed: Compiler arguments changed
+  [KOTLIN] compile iteration: /tmp/struo-kotlin-native-oux8i9jx/Entry.kt, /tmp/struo-kotlin-native-oux8i9jx/Independent.kt, /tmp/struo-kotlin-native-oux8i9jx/Keep.kt, /tmp/struo-kotlin-native-oux8i9jx/Reflection.kt, /tmp/struo-kotlin-native-oux8i9jx/Uses.kt
+binary entrypoint manifest:
+  Source changes: ToBeComputed
+  Incremental compilation completed
+PASS: untouched class retained; edits/removal handled; dependencies/options invalidate; warm/cold JAR bytes identical

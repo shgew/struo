@@ -76,6 +76,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
                     ready_outputs: Vec::new(),
                     presentation,
                     history: None,
+                    local_state: None,
                     resources: struo_core::ResourceRequest::default(),
                     operation: Some(DeclaredActionOperation::ExpandActions {
                         implementation: implementation.to_string(),
@@ -218,6 +219,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] resources: Option<Value<'v>>,
         #[starlark(require = named)] input_discovery: Option<Value<'v>>,
         #[starlark(require = named)] ready_outputs: Option<Value<'v>>,
+        #[starlark(require = named)] local_state: Option<Value<'v>>,
     ) -> anyhow::Result<NoneType> {
         validate_sandbox(sandbox.as_deref())?;
         validate_network(network.as_deref())?;
@@ -309,6 +311,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
             );
         }
         let action = DeclaredAction {
+            local_state: crate::analysis::local_state::unpack(local_state)?,
             input_discovery,
             ready_outputs,
             presentation: unpack_presentation(presentation),
@@ -337,6 +340,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
             display_name,
             source_files: unpack_source_files(source_files)?,
         };
+        crate::analysis::local_state::validate(&action)?;
         record_action(action);
         Ok(NoneType)
     }

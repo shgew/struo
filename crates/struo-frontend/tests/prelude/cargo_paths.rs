@@ -152,12 +152,30 @@ result = repr([attrs["_cargo_source_root"], attrs["crate_root"]])
 fn cargo_workspace_loads_path_dependencies_from_a_canonical_root() {
     let workspace = TempDir::new().unwrap();
     for (path, contents) in [
-        ("Cargo.toml", "[workspace]\nmembers = ['crates/*']\nresolver = '2'\n"),
-        ("crates/app/Cargo.toml", "[package]\nname = 'app'\nversion = '0.1.0'\n[dependencies]\ncredentials = { path = '../credentials' }\n"),
-        ("crates/credentials/Cargo.toml", "[package]\nname = 'credentials'\nversion = '0.1.0'\n"),
-        ("crates/app/src/lib.rs", "pub fn answer() -> u32 { credentials::answer() }\n"),
-        ("crates/credentials/src/lib.rs", "pub fn answer() -> u32 { 42 }\n"),
-        ("struo.toml", "[workspace]\ninclude = ['struo.toml']\nexclude = ['**/Cargo.toml']\n[[target]]\nname = 'Desktop'\nkind = 'cargo_workspace'\nsrcs = ['Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml', 'crates/*/src/**/*.rs']\n"),
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = ['crates/*']\nresolver = '2'\n",
+        ),
+        (
+            "crates/app/Cargo.toml",
+            "[package]\nname = 'app'\nversion = '0.1.0'\n[dependencies]\ncredentials = { path = '../credentials' }\n",
+        ),
+        (
+            "crates/credentials/Cargo.toml",
+            "[package]\nname = 'credentials'\nversion = '0.1.0'\n",
+        ),
+        (
+            "crates/app/src/lib.rs",
+            "pub fn answer() -> u32 { credentials::answer() }\n",
+        ),
+        (
+            "crates/credentials/src/lib.rs",
+            "pub fn answer() -> u32 { 42 }\n",
+        ),
+        (
+            "struo.toml",
+            "[workspace]\ninclude = ['struo.toml']\nexclude = ['**/Cargo.toml']\n[[target]]\nname = 'Desktop'\nkind = 'cargo_workspace'\nsrcs = ['Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml', 'crates/*/src/**/*.rs']\n",
+        ),
     ] {
         let path = workspace.path().join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -392,6 +410,53 @@ lto = "thin"
 }
 
 #[test]
+fn cargo_strip_profile_layers_reach_workspace_and_external_crates() {
+    let manifest = r#"[workspace]
+[profile.dev]
+debug = false
+strip = true
+[profile.dev.package.app]
+strip = false
+[profile.dev.package.serde]
+strip = "none"
+[profile.dev.build-override]
+strip = "debuginfo"
+"#;
+    let result = root_package_workspace(manifest, "{}").unwrap();
+    for expected in [
+        r#"["serde", None, ["-Cdebuginfo=0", "-Cstrip=none", "-Cembed-bitcode=no"], None]"#.to_string(),
+        r#"["quote", None, ["-Cdebuginfo=0", "-Cstrip=debuginfo", "-Cembed-bitcode=no"], None]"#.to_string(),
+        format!(r#"["cargo_app", {ROOT_EXCLUDES}, ["-Cdebuginfo=0", "-Cstrip=none", "-Cembed-bitcode=no"], None]"#),
+        r#"["cargo_leaf", ["crates/util/leaf/target/**"], ["-Cdebuginfo=0", "-Cstrip=symbols", "-Cembed-bitcode=no"], None]"#.to_string(),
+    ] {
+        assert!(result.contains(&expected), "missing {expected} in {result}");
+    }
+}
+
+#[test]
+fn cargo_implicit_strip_requires_known_no_debug_units() {
+    let source = format!(
+        r#"{}
+attrs = {{}}
+_cargo_profile_debug_attrs(attrs, {{"debug": False}})
+ctx = {{"label": {{"id": "app", "package": "", "name": "app"}}, "attr": attrs}}
+result = repr([
+    _cargo_implicit_strip_flags(ctx, []),
+    _cargo_implicit_strip_flags(ctx, [{{}}]),
+    _cargo_implicit_strip_flags(ctx, [{{"cargo_profile_debug": False, "deps": [{{"cargo_profile_debug": True}}]}}]),
+    _cargo_implicit_strip_flags({{"label": ctx["label"], "attr": {{}}}}, []),
+])
+"#,
+        all_prelude_source()
+    );
+    let result = eval_prelude_source_to_repr(source).unwrap();
+    assert_eq!(
+        result,
+        r#"[["-Cstrip=debuginfo"], [], ["-Cstrip=debuginfo"], []]"#
+    );
+}
+
+#[test]
 fn cargo_build_script_data_reaches_only_the_named_build_script_package() {
     let result = root_package_workspace("[workspace]", r#"{"app": ["proto/**"]}"#).unwrap();
     assert!(
@@ -409,4 +474,234 @@ fn cargo_build_script_data_reaches_only_the_named_build_script_package() {
     assert!(error.contains("cargo.build_script_data"), "{error}");
     assert!(error.contains("`utill`"), "{error}");
     assert!(error.contains("Use one of: app"), "{error}");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn cargo_native_rustflags_precedence_and_host_roles() {
+    let source = format!(
+        r#"{}
+def host_env(name, default = ""):
+    return environment.get(name, default)
+def _rustc_toolchain(target):
+    return ("rustc", "identity", "x86_64-unknown-linux-gnu")
+def host_command(argv):
+    if "wasm32-unknown-unknown" in argv:
+        return 'target_os="unknown"\ntarget_arch="wasm32"\n'
+    return 'unix\ntarget_os="linux"\ntarget_arch="x86_64"\ntarget_feature="sse2"\ntarget_feature="fxsr"\n'
+config = '''[build]
+rustflags = "--cfg fallback"
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["--cfg", "triple"]
+[target.'cfg(unix)']
+rustflags = ["--cfg", "unix_flag"]
+[target.'cfg(all())']
+rustflags = ["--cfg", "tokio_unstable", "-C", "target-feature=-crt-static"]
+[target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", windows), not(target_feature = "avx")))']
+rustflags = ["--cfg", "nested"]
+[target.'cfg(windows)']
+rustflags = ["--cfg", "wrong"]
+'''
+def run_cases():
+    results = []
+    for target in ["", "x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]:
+        ctx = {{"label": {{"package": "", "name": "cargo", "id": "cargo"}}, "attr": {{"target": target}}, "files": {{".cargo/config.toml": config}}}}
+        flags = _cargo_config_rustflags(ctx)
+        specs = _cargo_resolver_target_specs(ctx, [
+            {{"name": "lib", "kind": "rust_library"}},
+            {{"name": "macro", "kind": "rust_proc_macro"}},
+            {{"name": "tool", "kind": "rust_library", "host_tool": True}},
+        ])
+        results.append([flags, [[s["attrs"]["rustc_flags"], s["attrs"]["_cargo_build_script_flags"]] for s in specs], _cargo_requires_host_variants(ctx, target, "x86_64-unknown-linux-gnu")])
+    return results
+environment = {{}}
+native = run_cases()
+environment = {{"RUSTFLAGS": " --cfg plain  ", "CARGO_ENCODED_RUSTFLAGS": "--cfg\x1fencoded value"}}
+encoded = run_cases()
+environment = {{"RUSTFLAGS": " --cfg plain  "}}
+plain = run_cases()
+environment = {{}}
+ctx = {{"label": {{"package": "", "name": "cargo", "id": "cargo"}}, "attr": {{}}, "files": {{".cargo/config": '[build]\nrustflags = "--cfg legacy"', ".cargo/config.toml": config}}}}
+legacy = _cargo_config_rustflags(ctx)
+fallback = _cargo_config_rustflags({{"attr": {{}}, "files": {{".cargo/config.toml": '[build]\nrustflags = "--cfg fallback"\n[target.ignored]\nrustflags = []'}}}})
+environment = {{"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS": "--cfg env_triple"}}
+target_env = _cargo_config_rustflags(ctx)
+environment = {{"CARGO_BUILD_RUSTFLAGS": "--cfg env_build"}}
+build_env = _cargo_config_rustflags(ctx)
+environment = {{"CARGO_ENCODED_RUSTFLAGS": "", "RUSTFLAGS": "--cfg plain"}}
+empty_encoded = run_cases()
+environment = {{"RUSTFLAGS": ""}}
+empty_plain = run_cases()
+result = _json_encode([native, encoded, plain, legacy, fallback, target_env, build_env, empty_encoded, empty_plain])
+"#,
+        all_prelude_source()
+    );
+    let value = with_active_store(store_for(Path::new("/workspace"), ""), || {
+        eval_prelude_source_to_repr(source)
+    })
+    .1
+    .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&value).unwrap();
+    let flags = serde_json::json!([
+        "--cfg",
+        "triple",
+        "--cfg",
+        "tokio_unstable",
+        "-C",
+        "target-feature=-crt-static",
+        "--cfg",
+        "nested",
+        "--cfg",
+        "unix_flag"
+    ]);
+    assert_eq!(value[0][0][0]["target"], flags);
+    assert_eq!(
+        value[0][2][0]["target"],
+        serde_json::json!([
+            "--cfg",
+            "tokio_unstable",
+            "-C",
+            "target-feature=-crt-static"
+        ])
+    );
+    for (group, expected) in [
+        (0, flags),
+        (1, serde_json::json!(["--cfg", "encoded value"])),
+        (2, serde_json::json!(["--cfg", "plain"])),
+    ] {
+        for role in 0..3 {
+            assert_eq!(value[group][0][1][role][0], expected);
+            assert_eq!(value[group][0][1][role][1], expected);
+            assert_eq!(value[group][1][1][role][1], serde_json::json!([]));
+            if role > 0 {
+                assert_eq!(value[group][1][1][role][0], serde_json::json!([]));
+            }
+        }
+        assert_eq!(value[group][1][2], true);
+        assert_eq!(value[group][2][2], true);
+    }
+    assert_eq!(value[3]["target"], serde_json::json!(["--cfg", "legacy"]));
+    assert_eq!(value[4]["target"], serde_json::json!(["--cfg", "fallback"]));
+    assert_eq!(
+        value[5]["target"],
+        serde_json::json!(["--cfg", "env_triple"])
+    );
+    assert_eq!(
+        value[6]["target"],
+        serde_json::json!(["--cfg", "legacy", "--cfg", "env_build"])
+    );
+    for group in [7, 8] {
+        for target in 0..3 {
+            assert_eq!(value[group][target][0]["target"], serde_json::json!([]));
+            assert_eq!(value[group][target][0]["host"], serde_json::json!([]));
+        }
+    }
+}
+
+#[test]
+fn cargo_cfg_predicates_use_rustc_facts() {
+    let source = format!(
+        r#"{}
+cfg = {{"unix": [True], "target_os": ["linux"], "target_feature": ["sse2", "fxsr"]}}
+result = repr([_cargo_cfg_matches(key, cfg) for key in [
+    "cfg(all())", "cfg(any())", "cfg(unix)", "cfg(windows)",
+    'cfg(all(unix, not(windows), any(target_os="linux", target_os="macos"),))',
+    'cfg(target_feature="fxsr")', 'cfg(target_feature="avx")',
+    'cfg(feature="user_feature")', 'cfg(not(any()))',
+]])
+"#,
+        all_prelude_source()
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        "[True, False, True, False, True, True, False, False, True]"
+    );
+}
+
+#[test]
+fn cargo_workspace_rustflags_reach_products_tests_and_encoded_build_environment() {
+    let source = format!(
+        r#"{}
+def host_env(name, default = ""):
+    return default
+def _cargo_resolved_metadata(ctx, default_vendor_dir, materialize_sources):
+    return {{"metadata": {{"packages": [{{
+        "id": "app", "name": "app", "version": "0.1.0", "edition": "2024",
+        "manifest_path": "/workspace/Cargo.toml",
+        "targets": [{{"name": "app", "kind": ["lib"], "src_path": "/workspace/src/lib.rs", "test": True}}],
+    }}, {{
+        "id": "derive", "name": "derive", "version": "0.1.0", "edition": "2024",
+        "manifest_path": "/workspace/derive/Cargo.toml",
+        "targets": [{{"name": "derive", "kind": ["proc-macro"], "src_path": "/workspace/derive/src/lib.rs", "test": True}}],
+    }}], "workspace_members": ["app", "derive"]}}, "specs": [], "split_host": False}}
+ctx = {{"label": {{"package": "", "name": "cargo", "id": "cargo"}}, "attr": {{}},
+    "files": {{"Cargo.toml": "[package]\nname='app'\nversion='0.1.0'", ".cargo/config.toml": '[target."cfg(all())"]\nrustflags=["--cfg", "tokio_unstable", "-C", "target-feature=-crt-static"]'}}}}
+targets = _cargo_workspace_resolver(ctx)["targets"]
+ctx["attr"]["target"] = "x86_64-unknown-linux-gnu"
+explicit_targets = _cargo_workspace_resolver(ctx)["targets"]
+result = _json_encode([[[s["kind"], s["attrs"]["rustc_flags"], _rust_encoded_rustflags({{"label": ctx["label"], "attr": s["attrs"]}}), s["attrs"]["_cargo_build_script_flags"]] for s in group] for group in [targets, explicit_targets]])
+"#,
+        all_prelude_source()
+    );
+    let result = with_active_store(store_for(Path::new("/workspace"), ""), || {
+        eval_prelude_source_to_repr(source)
+    })
+    .1
+    .unwrap();
+    let result: serde_json::Value = serde_json::from_str(&result).unwrap();
+    for (index, kind) in ["rust_library", "rust_test", "rust_proc_macro", "rust_test"]
+        .iter()
+        .enumerate()
+    {
+        let builtin = if index == 3 {
+            vec!["--extern", "proc_macro"]
+        } else {
+            vec![]
+        };
+        let configured = [
+            "--cfg",
+            "tokio_unstable",
+            "-C",
+            "target-feature=-crt-static",
+        ];
+        let expected = [builtin.as_slice(), configured.as_slice()].concat();
+        assert_eq!(result[0][index][0], *kind);
+        assert_eq!(result[0][index][1], serde_json::json!(expected));
+        assert_eq!(result[0][index][2], expected.join("\x1f"));
+        assert_eq!(result[0][index][3], serde_json::json!(configured));
+        assert_eq!(result[1][index][3], serde_json::json!([]));
+        if index >= 2 {
+            assert_eq!(result[1][index][1], serde_json::json!(builtin));
+        } else {
+            assert_eq!(result[1][index][1], result[0][index][1]);
+        }
+    }
+}
+
+#[test]
+fn cargo_rustflags_cfg_probe_uses_initial_flags_and_repeats_once() {
+    let source = format!(
+        r#"{}
+def host_env(name, default = ""):
+    return default
+def _rustc_toolchain(target):
+    return ("rustc", "identity", "x86_64-unknown-linux-gnu")
+probes = []
+def host_command(argv):
+    probes.append(argv)
+    return "seed\n" if "seed" in argv else ""
+ctx = {{"label": {{"id": "cargo"}}, "attr": {{}}, "files": {{".cargo/config.toml": '''[build]
+rustflags = ["--cfg", "seed"]
+[target.'cfg(seed)']
+rustflags = ["--cfg", "seed", "--cfg", "selected"]
+'''}}}}
+flags = _cargo_config_rustflags(ctx)
+result = repr([flags["target"], probes])
+"#,
+        all_prelude_source()
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["--cfg", "seed", "--cfg", "selected"], [["rustc", "--print", "cfg", "--cfg", "seed"], ["rustc", "--print", "cfg", "--cfg", "seed", "--cfg", "selected"]]]"#
+    );
 }

@@ -25,6 +25,9 @@ harness writes and the repository keeps, so anyone can check and rerun it.
    limit each way. It runs without root and on macOS, unlike `tc netem`, and
    shapes only cache traffic, not the native tool's.
 4. Fills the shared cache with one Struo build, then runs `RUNS` (3) rounds.
+   Restores that seed snapshot before each measured Struo build, outside the
+   timer, so earlier edits cannot warm later profiles or evict baseline lookups.
+   Uses the same edit for both tools and all profiles within a round.
    Each round builds every scenario from a fresh clone at the same path with
    the native tool and with Struo over every network profile, then once with
    Struo and no shared cache. Rounds interleave tools and scenarios so machine
@@ -33,7 +36,7 @@ harness writes and the repository keeps, so anyone can check and rerun it.
    build directory and Struo its local cache.
 6. Records one native build's per-unit timeline and writes `meta.json`
    (versions, date, machine, parameters), `summary.json`, `timeline.json` and
-   `RESULTS.md`.
+   `RESULTS.md`, plus `raw.tar.gz` with timing files and proxy request logs.
 
 Scenarios: `fresh` (nothing changed), `edit-<dir>` for every file in `edits`
 (appends a comment, so the file's target and its dependents rebuild), `cold`
@@ -62,8 +65,11 @@ Build or download the Struo release being measured, then:
 STRUO_BINARY=path/to/struo mise exec -- benchmarks/head-start/run.sh helix
 ```
 
-Measure a published release, not a local build, and run on an otherwise idle
-machine: no renders, browsers or other builds alongside. A run of Helix takes
+Use published releases for marketing claims. When the user asks to measure
+unreleased improvements, label the results and video as unpublished; set
+`STRUO_SOURCE_REVISION` and `STRUO_BUILD_ORIGIN` to record the exact source
+and CI artifact or local build. The harness also records the binary checksum.
+Run on an otherwise idle machine: no renders, browsers or other builds alongside. A run of Helix takes
 about 30 minutes and 5 GiB of disk under `<project>/.state/`, which is ignored.
 Commit `results/` with the project.
 

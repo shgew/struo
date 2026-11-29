@@ -1,0 +1,65 @@
+{
+  "before": {
+    "phase": "before",
+    "date": "2026-11-28T13:59:54.552711+00:00",
+    "samples": [
+      {
+        "trial": 1,
+        "seconds": 1.556193598000391,
+        "source_events": 27824,
+        "known_paths": null,
+        "source_edit_reported": false,
+        "graph_reused": false
+      },
+      {
+        "trial": 2,
+        "seconds": 1.5262003479983832,
+        "source_events": 28255,
+        "known_paths": null,
+        "source_edit_reported": false,
+        "graph_reused": false
+      },
+      {
+        "trial": 3,
+        "seconds": 1.5944247639999958,
+        "source_events": 27715,
+        "known_paths": null,
+        "source_edit_reported": false,
+        "graph_reused": false
+      }
+    ],
+    "median_s": 1.556193598000391
+  },
+  "after": {
+    "phase": "after",
+    "date": "2026-11-28T14:00:53.315176+00:00",
+    "samples": [
+      {
+        "trial": 1,
+        "seconds": 1.2495698599996103,
+        "source_events": 27968,
+        "known_paths": 10780,
+        "source_edit_reported": true,
+        "graph_reused": true
+      },
+      {
+        "trial": 2,
+        "seconds": 1.24181270400004,
+        "source_events": 28057,
+        "known_paths": 10523,
+        "source_edit_reported": true,
+        "graph_reused": true
+      },
+      {
+        "trial": 3,
+        "seconds": 1.2259301120029704,
+        "source_events": 27837,
+        "known_paths": 10523,
+        "source_edit_reported": true,
+        "graph_reused": true
+      }
+    ],
+    "median_s": 1.24181270400004
+  },
+  "median_reduction_percent": 20.201914106593822
+}

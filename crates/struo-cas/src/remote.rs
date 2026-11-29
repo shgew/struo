@@ -36,6 +36,7 @@ const MAX_ACTION_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 /// the pipe to the encoder.
 const DOWNLOAD_MEMORY_BYTES: u64 = crate::MIN_TRANSFER_MEMORY_BYTES;
 const DEFAULT_MAX_CONCURRENT_TRANSFERS: usize = 8;
+pub(crate) const MAX_HEAD_BATCH_KEYS: usize = 64;
 
 /// A streamed object body and the size the store declared for it.
 pub struct RemoteBody {
@@ -95,6 +96,12 @@ pub trait RemoteStore: Send + Sync + fmt::Debug + 'static {
             .buffered(self.max_concurrent_transfers().max(1))
             .try_collect()
             .await
+    }
+
+    /// Keys that fit in one admitted metadata transfer. A store advertising
+    /// more than one must use one wire request or serialize its fallback.
+    fn max_head_batch_keys(&self) -> usize {
+        1
     }
 
     /// Stream the object at `key`, or `None` when it is absent.
@@ -242,6 +249,15 @@ impl RemoteCache {
                 error = %error,
                 "failed to upload blob to remote cache"
             );
+        }
+    }
+
+    pub(crate) async fn publish_local_blobs(&self, digests: &[Digest]) {
+        if self.access == RemoteAccess::ReadOnly {
+            return;
+        }
+        if let Err(error) = self.upload_local_blobs(digests).await {
+            tracing::warn!(provider = self.store.provider(), error = %error, "failed to upload blobs to remote cache");
         }
     }
 
@@ -511,28 +527,16 @@ impl RemoteCache {
                 keys.push(blob_key(digest));
             }
         }
+        keys.sort_unstable();
+        keys.dedup();
         if keys.is_empty() {
             return Ok(true);
         }
-        for keys in keys.chunks(self.store.max_concurrent_transfers().max(1)) {
-            let _permits = self
-                .transfers
-                .acquire_many(u32::try_from(keys.len()).expect("batch fits semaphore capacity"))
-                .await
-                .expect("transfer semaphore remains open");
-            let sizes = self.store.head_many(keys).await?;
-            if sizes.len() != keys.len() {
-                return Err(self.error(
-                    "head many",
-                    ErrorKind::Protocol,
-                    "availability response count does not match request".into(),
-                ));
-            }
-            if sizes.iter().any(Option::is_none) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        Ok(self
+            .head_remote_many(&keys)
+            .await?
+            .iter()
+            .all(Option::is_some))
     }
 
     /// Upload every referenced blob, then the record, so a reader never sees
@@ -541,11 +545,7 @@ impl RemoteCache {
         let mut digests: Vec<Digest> = referenced_blobs(result).copied().collect();
         digests.sort_unstable_by_key(|digest| *digest.as_bytes());
         digests.dedup();
-        futures::stream::iter(digests)
-            .map(|digest| async move { self.upload_local_blob(&digest).await })
-            .buffer_unordered(self.store.max_concurrent_transfers().max(1))
-            .try_collect::<()>()
-            .await?;
+        self.upload_local_blobs(&digests).await?;
         let mut size = RecordSize(0);
         serde_json::to_writer(&mut size, result).expect("ActionResult is serializable");
         if size.0 > MAX_ACTION_RECORD_BYTES {
@@ -611,6 +611,43 @@ impl RemoteCache {
         if self.head_remote(&key).await? == Some(size) {
             return Ok(());
         }
+        self.upload_missing_local_blob(digest, size).await
+    }
+
+    async fn upload_local_blobs(&self, digests: &[Digest]) -> Result<()> {
+        for digests in digests.chunks(self.store.max_concurrent_transfers().max(1)) {
+            let mut blobs = Vec::with_capacity(digests.len());
+            for digest in digests {
+                if !is_empty_blob(digest) {
+                    blobs.push((*digest, self.local.blob_size(digest).await?));
+                }
+            }
+            if blobs.is_empty() {
+                continue;
+            }
+            let keys = blobs
+                .iter()
+                .map(|(digest, _)| blob_key(digest))
+                .collect::<Vec<_>>();
+            let sizes = self.head_remote_many(&keys).await?;
+            let missing =
+                blobs
+                    .into_iter()
+                    .zip(sizes)
+                    .filter_map(|((digest, size), remote_size)| {
+                        (remote_size != Some(size)).then_some((digest, size))
+                    });
+            futures::stream::iter(missing)
+                .map(|(digest, size)| async move { self.upload_missing_local_blob(&digest, size).await })
+                .buffer_unordered(self.store.max_concurrent_transfers().max(1))
+                .try_collect::<()>()
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn upload_missing_local_blob(&self, digest: &Digest, size: u64) -> Result<()> {
+        let key = blob_key(digest);
         let staging = self.budget.reserve_staging(size).await?;
         let memory = self
             .budget
@@ -662,6 +699,39 @@ impl RemoteCache {
             .await
             .expect("transfer semaphore remains open");
         self.store.head(key).await
+    }
+
+    async fn head_remote_many(&self, keys: &[String]) -> Result<Vec<Option<u64>>> {
+        let batch_size = self.store.max_head_batch_keys().max(1);
+        futures::stream::iter((0..keys.len()).step_by(batch_size))
+            .map(|offset| {
+                let keys = keys[offset..keys.len().min(offset.saturating_add(batch_size))].to_vec();
+                async move {
+                    let _permit = self
+                        .transfers
+                        .acquire()
+                        .await
+                        .expect("transfer semaphore remains open");
+                    let sizes = self.store.head_many(&keys).await?;
+                    if sizes.len() != keys.len() {
+                        return Err(self.error(
+                            "head many",
+                            ErrorKind::Protocol,
+                            "availability response count does not match request".into(),
+                        ));
+                    }
+                    Ok((offset, sizes))
+                }
+            })
+            .buffer_unordered(self.store.max_concurrent_transfers().max(1))
+            .try_fold(
+                vec![None; keys.len()],
+                |mut sizes, (offset, batch)| async move {
+                    sizes[offset..offset + batch.len()].copy_from_slice(&batch);
+                    Ok(sizes)
+                },
+            )
+            .await
     }
 
     fn ingest_error(&self, digest: &Digest, error: Error) -> Error {

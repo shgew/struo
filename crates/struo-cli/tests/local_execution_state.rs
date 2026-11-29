@@ -1,0 +1,474 @@
+#![cfg(target_os = "linux")]
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+#[test]
+fn timestamp_dependent_state_resets_ambiguous_edits_and_publishes_private_files() {
+    use std::fs::{File, FileTimes};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("fixture.star"), r#"
+def _impl(ctx):
+    out = ctx["build_dir"] + "/value"
+    state = local_execution_state("fixture.timestamps.v1", ["compile"], "v1", 1024,
+        timestamp_inputs = ["source"], outputs = {out: "result"})
+    run_action(
+        argv = ["/bin/sh", "-c", 'set -eu; previous=$(cat "$1/result" 2>/dev/null || printf empty); value=$(cat source); printf "%s/%s" "$previous" "$value" > "$1/result"; if [ "$value" = missing ]; then rm "$1/result"; fi; [ "$value" != fail ]', "sh", state["path"]],
+        inputs = ["source"], outputs = [out], local_state = state)
+    return {}
+timestamp_fixture = target_kind(capabilities = [capability("build", ["default"])], impl = _impl)
+"#).unwrap();
+    std::fs::write(root.path().join("struo.toml"),
+        "[modules]\npaths = ['fixture.star']\n[local_execution_state]\nenabled = true\nmax_size = '8MiB'\n[[target]]\nname = 'app'\nkind = 'timestamp_fixture'\n").unwrap();
+    let edit = |value: &str, seconds, nanos| {
+        let path = root.path().join("source");
+        std::fs::write(&path, value).unwrap();
+        File::open(path)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::new(seconds, nanos)))
+            .unwrap();
+    };
+    let run = |expected: &str| {
+        success(&command(root.path(), home.path(), "app").output().unwrap());
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(".struo/out/app/value")).unwrap(),
+            expected
+        );
+    };
+    edit("A", 100, 0);
+    run("empty/A");
+    edit("B", 100, 500_000_000);
+    run("empty/B");
+    edit("C", 102, 0);
+    run("empty/B/C");
+    edit("D", 102, 0);
+    run("empty/D");
+    std::fs::write(root.path().join(".struo/out/app/value"), "tampered").unwrap();
+    edit("E", 104, 0);
+    run("empty/D/E");
+    edit("fail", 106, 0);
+    assert!(!command(root.path(), home.path(), "app")
+        .output()
+        .unwrap()
+        .status
+        .success());
+    edit("F", 108, 0);
+    run("empty/F");
+    edit("missing", 110, 0);
+    let missing = command(root.path(), home.path(), "app").output().unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("reading local state output source"));
+    edit("G", 112, 0);
+    run("empty/G");
+}
+
+const MODULE: &str = r#"
+def _impl(ctx):
+    out = ctx["build_dir"] + "/value"
+    if ctx["label"]["name"] == "producer":
+        artifact = ctx["build_dir"] + "/artifact"
+        out = artifact + "/value"
+        state = local_execution_state(
+            namespace = "fixture.history.v1",
+            key = [ctx["label"]["id"]],
+            compatibility = {"version": host_file_read("compatibility")},
+            estimated_growth_bytes = 1024,
+        )
+        run_action(
+            argv = ["/bin/sh", "-c", 'value=$(cat source); previous=$(cat "$1/history" 2>/dev/null || printf empty); printf %s "$value" > "$1/history"; printf "%s/%s" "$previous" "$value" > "$2"; printf p >> runs.log; [ "$value" != fail ]', "sh", state["path"], out],
+            inputs = ["source"], outputs = [artifact if ctx["attr"].get("directory_output", False) else out],
+            create_dirs = [artifact], local_state = state,
+        )
+        if ctx["attr"].get("wait_for_consumer", False):
+            run_action(
+                argv = ["/bin/sh", "-c", 'set -eu; for i in $(seq 1 500); do [ -f .struo/out/consumer/value ] && break; sleep 0.01; done; test -f .struo/out/consumer/value; printf finished > "$1"', "sh", ctx["build_dir"] + "/finished"],
+                outputs = [ctx["build_dir"] + "/finished"],
+            )
+        if ctx["attr"].get("replace_parent", False):
+            run_action(
+                argv = ["/bin/sh", "-c", 'printf replacement > "$1"', "sh", out],
+                outputs = [artifact if ctx["attr"].get("directory_output", False) else out], clean_paths = [ctx["build_dir"]],
+                create_dirs = [artifact],
+            )
+    else:
+        run_action(
+            argv = ["/bin/sh", "-c", 'cat "$1" > "$2"; printf c >> runs.log', "sh", ".struo/out/producer/artifact/value", out],
+            inputs = [".struo/out/producer/artifact"], outputs = [out],
+            create_dirs = [ctx["build_dir"]],
+        )
+    return {}
+
+history_fixture = target_kind(
+    accepts_ready_dependencies = True,
+    attrs = [attr("wait_for_consumer", "bool"), attr("replace_parent", "bool"), attr("directory_output", "bool")],
+    capabilities = [capability("build", ["default"])], impl = _impl,
+)
+"#;
+
+fn command(root: &Path, home: &Path, target: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_struo"));
+    command
+        .current_dir(root)
+        .args(["--format", "json", "build", target])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_STATE_HOME", home.join("state"))
+        .env("CACHE_TOKEN", "fixture-secret")
+        .env("STRUO_CHANGE_TRACKER", "0");
+    command.env(
+        "RUSTUP_HOME",
+        std::env::var_os("RUSTUP_HOME").unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
+                .join(".rustup")
+                .into_os_string()
+        }),
+    );
+    if let Some(toolchain) = std::env::var_os("RUSTUP_TOOLCHAIN") {
+        command.env("RUSTUP_TOOLCHAIN", toolchain);
+    }
+    command
+}
+
+async fn build(root: &Path, home: &Path) -> Output {
+    let mut command = command(root, home, "consumer");
+    tokio::task::spawn_blocking(move || command.output().unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn successful_private_output_releases_consumers_before_later_producer_actions() {
+    for directory_output in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("fixture.star"), MODULE).unwrap();
+        std::fs::write(root.path().join("compatibility"), "v1").unwrap();
+        std::fs::write(root.path().join("source"), "A").unwrap();
+        std::fs::write(
+            root.path().join("struo.toml"),
+            format!(
+                r#"
+[modules]
+paths = ["fixture.star"]
+[local_execution_state]
+enabled = true
+max_size = "8MiB"
+[[target]]
+name = "producer"
+kind = "history_fixture"
+[target.attrs]
+wait_for_consumer = true
+directory_output = {directory_output}
+[[target]]
+name = "consumer"
+kind = "history_fixture"
+deps = ["producer"]
+"#
+            ),
+        )
+        .unwrap();
+        success(&build(root.path(), home.path()).await);
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(".struo/out/consumer/value")).unwrap(),
+            "empty/A"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(".struo/out/producer/finished")).unwrap(),
+            "finished"
+        );
+        let manifest = root.path().join("struo.toml");
+        let contents = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(
+            &manifest,
+            contents.replace("wait_for_consumer = true", "replace_parent = true"),
+        )
+        .unwrap();
+        std::fs::write(root.path().join("source"), "B").unwrap();
+        success(&build(root.path(), home.path()).await);
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(".struo/out/consumer/value")).unwrap(),
+            "replacement"
+        );
+    }
+}
+
+fn success(output: &Output) {
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn private_history_reuses_only_current_results_and_recovers_failed_attempts() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let directory = remote.path().to_owned();
+    let server = tokio::spawn(async move {
+        struo_cas::server::serve(
+            listener,
+            directory,
+            "fixture-secret".into(),
+            16 * 1024 * 1024,
+            struo_cas::TransferBudget::default(),
+        )
+        .await
+        .unwrap();
+    });
+    std::fs::write(root.path().join("fixture.star"), MODULE).unwrap();
+    std::fs::write(root.path().join("compatibility"), "v1").unwrap();
+    std::fs::write(
+        root.path().join("struo.toml"),
+        format!(
+            r#"
+[modules]
+paths = ["fixture.star"]
+[local_execution_state]
+enabled = true
+max_size = "8MiB"
+[infrastructures.shared]
+kind = "http_cache"
+url = "http://{address}"
+token_env = "CACHE_TOKEN"
+[infrastructure.cache]
+provider = "shared"
+[[target]]
+name = "producer"
+kind = "history_fixture"
+[[target]]
+name = "consumer"
+kind = "history_fixture"
+deps = ["producer"]
+"#
+        ),
+    )
+    .unwrap();
+    let output = root.path().join(".struo/out/consumer/value");
+    for (source, expected, runs) in [
+        ("A", "empty/A", "pc"),
+        ("A", "empty/A", "pc"),
+        ("B", "A/B", "pcpc"),
+        ("A", "B/A", "pcpcpc"),
+    ] {
+        std::fs::write(root.path().join("source"), source).unwrap();
+        success(&build(root.path(), home.path()).await);
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), expected);
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("runs.log")).unwrap(),
+            runs
+        );
+    }
+    std::fs::write(root.path().join("source"), "fail").unwrap();
+    assert!(!build(root.path(), home.path()).await.status.success());
+    std::fs::write(root.path().join("source"), "C").unwrap();
+    success(&build(root.path(), home.path()).await);
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "empty/C");
+    std::fs::write(root.path().join("compatibility"), "v2").unwrap();
+    std::fs::write(root.path().join("source"), "D").unwrap();
+    success(&build(root.path(), home.path()).await);
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "empty/D");
+    assert!(
+        std::fs::read_dir(remote.path()).unwrap().next().is_none(),
+        "stateful outputs or their stateless consumer leaked into the shared cache"
+    );
+    server.abort();
+}
+
+#[test]
+fn rust_workspace_edits_and_reverts_produce_current_executable_behavior() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("src")).unwrap();
+    std::fs::write(
+        root.path().join("Cargo.toml"),
+        "[package]\nname = 'demo'\nversion = '0.1.0'\nedition = '2021'\n[profile.dev]\ndebug = 0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("struo.toml"),
+        "[local_execution_state]\nenabled = true\nmax_size = '1GiB'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("src/main.rs"),
+        "fn main() { println!(\"{}\", demo::value()); }\n",
+    )
+    .unwrap();
+    let source = root.path().join("src/lib.rs");
+    for value in [31, 73, 31] {
+        std::fs::write(&source, format!("pub fn value() -> u32 {{ {value} }}\n")).unwrap();
+        success(
+            &command(root.path(), home.path(), "cargo_demo_bin_demo")
+                .output()
+                .unwrap(),
+        );
+        let output = Command::new(root.path().join(".struo/out/cargo_demo_bin_demo/demo"))
+            .output()
+            .unwrap();
+        success(&output);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("{value}\n")
+        );
+    }
+    std::fs::write(&source, "this is not valid Rust\n").unwrap();
+    assert!(!command(root.path(), home.path(), "cargo_demo_bin_demo")
+        .output()
+        .unwrap()
+        .status
+        .success());
+    std::fs::write(&source, "pub fn value() -> u32 { 97 }\n").unwrap();
+    success(
+        &command(root.path(), home.path(), "cargo_demo_bin_demo")
+            .output()
+            .unwrap(),
+    );
+    let output = Command::new(root.path().join(".struo/out/cargo_demo_bin_demo/demo"))
+        .output()
+        .unwrap();
+    success(&output);
+    assert_eq!(output.stdout, b"97\n");
+}
+
+#[test]
+fn a_source_edited_while_queued_cannot_publish_under_its_previous_key() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("fixture.star"), MODULE).unwrap();
+    std::fs::write(root.path().join("compatibility"), "v1").unwrap();
+    std::fs::write(root.path().join("source"), "A").unwrap();
+    std::fs::write(
+        root.path().join("struo.toml"),
+        "[modules]\npaths = ['fixture.star']\n[local_execution_state]\nenabled = true\nmax_size = '8MiB'\n[[target]]\nname = 'producer'\nkind = 'history_fixture'\n",
+    )
+    .unwrap();
+    success(
+        &command(root.path(), home.path(), "producer")
+            .output()
+            .unwrap(),
+    );
+    let lock_paths = std::fs::read_dir(root.path().join(".struo/locks/actions"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(!lock_paths.is_empty());
+    let locks = lock_paths
+        .iter()
+        .map(|path| {
+            let file = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(path)
+                .unwrap();
+            file.lock().unwrap();
+            file
+        })
+        .collect::<Vec<_>>();
+    std::fs::write(root.path().join("source"), "B").unwrap();
+    let mut child = command(root.path(), home.path(), "producer")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut queued = false;
+    while Instant::now() < deadline {
+        let opened = std::fs::read_dir(format!("/proc/{}/fd", child.id()))
+            .unwrap()
+            .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .collect::<std::collections::BTreeSet<_>>();
+        if lock_paths.is_subset(&opened) {
+            queued = true;
+            break;
+        }
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "build exited before admission"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::write(root.path().join("source"), "C").unwrap();
+    drop(locks);
+    let output = child.wait_with_output().unwrap();
+    assert!(queued, "build did not reach its output lock");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("inputs changed"));
+    std::fs::write(root.path().join("source"), "B").unwrap();
+    success(
+        &command(root.path(), home.path(), "producer")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        std::fs::read(root.path().join(".struo/out/producer/artifact/value")).unwrap(),
+        b"A/B"
+    );
+    assert_eq!(std::fs::read(root.path().join("runs.log")).unwrap(), b"pp");
+}
+
+#[test]
+fn a_discovered_source_edited_during_execution_cannot_publish_a_working_result() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("fixture.star"), r#"
+def _impl(ctx):
+    state = local_execution_state("fixture.race.v1", ["compile"], "v1", 1024)
+    out = ctx["build_dir"] + "/value"
+    depfile = ctx["build_dir"] + "/reads.d"
+    run_action(
+        argv = ["/bin/sh", "-c", 'cat source > "$1"; printf "value: source\\n" > "$2"; touch started; i=0; while [ ! -f release ] && [ "$i" -lt 500 ]; do sleep 0.01; i=$((i+1)); done; [ -f release ]', "sh", out, depfile],
+        inputs = ["source"], outputs = [out], create_dirs = [ctx["build_dir"]],
+        local_state = state,
+        input_discovery = {"depfile": depfile, "record": ctx["build_dir"] + "/reads.json", "candidates": ["source"]},
+    )
+    return {}
+race_fixture = target_kind(capabilities = [capability("build", ["default"])], impl = _impl)
+"#).unwrap();
+    std::fs::write(root.path().join("struo.toml"),
+        "[modules]\npaths = ['fixture.star']\n[local_execution_state]\nenabled = true\nmax_size = '8MiB'\n[[target]]\nname = 'app'\nkind = 'race_fixture'\n").unwrap();
+    std::fs::write(root.path().join("source"), "A").unwrap();
+    let child = command(root.path(), home.path(), "app")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !root.path().join("started").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        root.path().join("started").exists(),
+        "fixture did not read its source"
+    );
+    std::fs::write(root.path().join("source"), "B").unwrap();
+    std::fs::write(root.path().join("release"), "").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("inputs changed"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    success(&command(root.path(), home.path(), "app").output().unwrap());
+    assert_eq!(
+        std::fs::read(root.path().join(".struo/out/app/value")).unwrap(),
+        b"B"
+    );
+}

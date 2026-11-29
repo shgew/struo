@@ -1,90 +1,262 @@
 # Head Start: Helix
 
 [Helix](https://github.com/helix-editor/helix) is a modal terminal text editor
-written in Rust. This benchmark builds its `hx` binary with Cargo and with
-Struo, which loads Helix's graph straight from its `Cargo.toml` with no Struo
-configuration. Thanks to the Helix maintainers for a codebase this pleasant to
-build.
+written in Rust. We build its `hx` binary with Cargo and with Struo, which
+loads the graph from Helix's Cargo manifests without Struo configuration.
+Thanks to the Helix maintainers for making their work available.
 
-`results/RESULTS.md` has every number, with the revision, versions, machine
-and parameters in `results/meta.json`. Method and network profiles are in
-[`../AGENTS.md`](../AGENTS.md). To rerun:
+Compiler-command inspection found a configuration mismatch in the retained
+measurements: Cargo applies Helix's `tokio_unstable` and
+`target-feature=-crt-static` flags, while Struo omits them. These results are
+diagnostic observations, not an apples-to-apples parity claim. The native
+configuration handling must be corrected and the comparison rerun before
+using these numbers in a new performance claim.
+
+## Shared-cache measurement
+
+Measured on 2026-11-28, median of three runs on a 16-CPU, 8 GiB Linux orb,
+with Cargo 1.99.0 and Helix revision `1a3fdfda6dfd`.
+
+**This measures an unpublished release CI artifact**, stamped `struo 2.33.0`,
+from [source revision d60d86f9](https://github.com/tuist/struo/commit/d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7).
+The Linux packaging job succeeded in
+[Actions run 46075910899](https://github.com/tuist/struo/actions/runs/46075910899),
+but the overall release failed. Do not describe this as a published release.
+The binary checksum and complete provenance are in [meta.json](results/meta.json).
+
+| Scenario | Cargo | Struo, 2 ms / 5 Gbit/s |
+| --- | --- | --- |
+| Fresh checkout, unchanged | 18.0 s | 1.7 s |
+| Fresh checkout, leaf file edited | 18.9 s | 9.2 s |
+| Fresh checkout, core file edited | 18.2 s | 10.9 s |
+
+- A no-change fresh checkout downloads 19.6 MiB of compressed response bodies
+  and compiles none of the 232 targets in the root graph. All 21 measured
+  fresh restores were complete cache hits.
+- Network conditions still matter. A fresh restore takes 5.1 s at
+  20 ms / 1 Gbit/s, 9.5 s at 40 ms / 200 Mbit/s, and 30.0 s at
+  150 ms / unlimited bandwidth. The last case loses to Cargo.
+- Edits require more traffic: the leaf case downloads 106.3 MiB and uploads
+  111.6 MiB; the core case downloads 92.2 MiB and uploads 170.3 MiB.
+  At 40 ms / 200 Mbit/s, these builds take 26.9 s and 28.4 s, slower than Cargo.
+- With no shared cache, Struo takes 17.7 s, close to Cargo's 18.0 s fresh build.
+- Cargo's incremental compilation wins in a checkout it already built:
+  leaf edits take 1.6 s versus Struo's 7.2 s; core edits take 2.9 s versus 10.2 s.
+  Struo rebuilds crate actions without mutable incremental compiler state.
+
+## Latest live-checkout incremental profile
+
+The [20-round indexed-readiness diagnostic](warm-incremental/completed-readiness-indexed/README.md)
+retains 446 successful timings across seeded baseline → candidate → baseline
+blocks. Candidate leaf comment edits measured 1.956 s median for Struo against
+1.642 s for Cargo. Exploratory p95 was 2.146 s against 1.744 s. The compiler
+configuration caveat above applies; this does not establish parity.
+
+All 20 candidate leaf traces confirm executable compilation overlaps library
+capture, by a median of 158.429 ms. Full source and generated-input validation
+remain enabled. Core comment edits measured 1.022 s against 2.471 s, and
+consecutive no-ops 0.026 s against 0.089 s, with the same caveat. Every outlier,
+source patch, binary checksum and raw log is retained. Sequential block drift
+and shared compiler history also limit causal attribution.
+
+The run predates a subsequently reproduced and fixed admission race: a source
+edit while waiting for an output lock could cache new output under the old
+prepared key. Fresh validation now checks the source components of that key
+before execution, as well as all declared inputs before publication.
+
+### Earlier journal profile
+
+The [final 20-round live-checkout profile](warm-incremental/live-profile-journal/README.md)
+includes opt-in managed compiler state, persistent host-file digests,
+fresh generated-input validation, duplicate-output CAS reuse and the bounded
+watcher path journal. It measures unpublished local changes, with Cargo's
+incremental compilation enabled and the same comment edits for both tools.
+
+| Scenario | Cargo median / exploratory p95 | Struo median / exploratory p95 |
+| --- | ---: | ---: |
+| Consecutive no-op | 0.084 / 0.086 s | 0.026 / 0.027 s |
+| Accumulating leaf comment edits | 1.904 / 3.053 s | 2.418 / 5.074 s |
+| Accumulating core comment edits | 2.479 / 2.865 s | 1.118 / 1.228 s |
+
+Leaf edits remain 27% slower by the ratio of medians. Core comment edits and
+consecutive no-op builds favor Struo. Both tools had slower leaf timings than
+in the [preceding live profile](warm-incremental/live-profile/README.md);
+retain its different timings and the final run's outliers. These sequential
+phases do not isolate a regression or prove parity.
+
+A separate [journal control](warm-incremental/journal-control/README.md)
+verified graph reuse after about 28,000 native-build events per trial. The
+old watcher lost source history in all three trials; the new watcher retained
+the actual edit in all three. Median Struo time fell from 1.556 to 1.242 s in
+that small control, with the same main executable in both phases.
+
+The final profile keeps one live checkout and separate compiler states,
+alternates edit-build order, and retains all 120 measured builds plus two
+seeds. It does not rerun the shared-cache network matrix or measure semantic
+edits, missing-state reconstruction or other toolchains. No new video uses
+these local measurements.
+
+## Earlier snapshot-restored incremental experiment
+
+[Warm incremental results](warm-incremental/RESULTS.md) measure an unpublished
+working-tree build with managed local compiler state enabled, on the same
+pinned Helix revision and toolchain. Twenty balanced, interleaved rounds per
+case retain Cargo's native incremental compilation and Struo's workspace-local
+state. This is a local-only experiment, not a new network-profile matrix.
+
+| Scenario | Cargo median / p95 | Struo median / p95 |
+| --- | ---: | ---: |
+| No change | 0.076 / 0.086 s | 0.770 / 0.889 s |
+| First leaf comment edit | 1.602 / 1.746 s | 3.182 / 3.878 s |
+| Accumulating leaf comment edits | 1.667 / 1.843 s | 3.145 / 3.378 s |
+| First core comment edit | 2.335 / 2.503 s | 2.101 / 2.328 s |
+| Accumulating core comment edits | 2.419 / 2.655 s | 2.141 / 2.245 s |
+
+The core cases are competitive in this sample, but the leaf cases remain
+roughly twice Cargo's time and no-op overhead remains substantial. This does
+not meet the overall native warm-edit goal. Build p95 is exploratory, not an
+equivalence test or a request-latency percentile.
+
+Each trial restores an independent snapshot at the same working path and root
+inode outside the timer. Snapshot I/O warms page caches, and the change tracker
+is disabled. These are not measurements of an untouched interactive checkout.
+The edits append comments; semantic-edit performance and output-only shared
+restores are not covered. These timings do not isolate Starlark evaluation.
+
+[Validation](warm-incremental/validation.json) checks 202 successful builds,
+including two seeds, 100 matching source-patch pairs, binary and evidence
+checksums, and all measured Struo session logs. No measured build reset or
+evicted managed compiler state. No-op builds have zero rustc cache misses;
+each edit case has two. Compiler-action counts do not measure how much work
+rustc reuses internally. The raw archive retains logs, timings and patches;
+[meta.json](warm-incremental/meta.json) and the retained harness identify the
+source, setup, parameters and exact local binary.
+
+## Paired cache optimization experiment
+
+[Cache optimization results](cache-optimization/RESULTS.md) compare two
+unpublished local builds: the same baseline revision above, and that revision
+with negotiated availability batches, independent metadata admission and
+batched output publication. These are Struo-versus-Struo measurements, separate
+from the Cargo comparison above. The experiment does not enable rustc's
+incremental state.
+
+Fresh restores improve by 9.5–9.9% on the shaped network profiles. At 150 ms
+RTT the median drops from 29.690 s to 26.823 s, and requests fall from 1,226
+to 1,069. Warm-edit results remain mixed: the leaf case at 150 ms improves
+3.2%, but its loopback median regresses 5.6%. Core edits at 150 ms improve
+only 0.2%. Three runs do not establish statistical equivalence.
+
+[The native performance bar](cache-optimization/NATIVE.md) adds a subsequent
+Cargo phase with the same prepared commit, working path, toolchain, dev
+profile and comment edits. Cargo takes 16.670 s fresh, 1.505 s for a warm
+leaf edit and 2.247 s for a warm core edit. Patched Struo beats the fresh
+Cargo build at 40 ms / 200 Mbit/s, taking 8.459 s, but loses at 150 ms,
+taking 26.823 s. Even with a loopback shared cache, its warm edits take
+6.767 s and 9.110 s. These results do not meet native warm-edit parity.
+The native phase follows the Struo matrix rather than interleaving with it.
+Cargo keeps incremental compilation enabled; each edit restores the same
+native warm snapshot outside the timer.
+
+The harness restores the same baseline remote seed before each build. Fresh
+restores start without local artifacts; edit builds restore identical warm
+local and target-cache snapshots. It alternates binary order within pairs,
+uses the same edits and paths, and disables the change tracker for both
+versions because restoring snapshots invalidates watcher subscriptions.
+Both versions retain read-write caching. Snapshot restoration and server
+startup fall outside the timer.
+
+[summary.json](cache-optimization/summary.json) records binary hashes, source
+provenance, build settings, individual timings, request p95, body bytes and
+compiled-target counts. [source.patch](cache-optimization/source.patch)
+captures the runtime changes. The raw archive also retains the harness as run
+and verification logs. Request p95 is not a build-time p95 estimate.
+
+[Validation](cache-optimization/validation.json) confirms zero compiled
+targets for all fresh restores, two for leaf edits and eight for core edits,
+with no HTTP 5xx in the 72 measured Struo builds. Body totals match in all edit
+pairs; three fresh pairs differ by 45–80 bytes out of 19.6 MiB. Both mixed
+client/server version controls restore without compiling root-graph targets.
+The [batching-only pilot](cache-optimization/pilot-batching-only/RESULTS.md)
+predates the admission fix and does not show a high-latency fresh-restore gain.
+Keep it separate from the final comparison.
+
+To repeat a paired experiment, build the baseline and patched executables
+with identical toolchains, features and release settings. Use separate Cargo
+target directories to prevent one checkout from reusing the other's compiled
+packages. Move existing comparison results and ignored comparison state before
+rerunning. The comparison harness also runs the native baseline phase:
 
 ```sh
-STRUO_BINARY=path/to/struo mise exec -- benchmarks/head-start/run.sh helix
+BASELINE_REVISION='<full baseline commit>' \
+PATCHED_REVISION='<full patched commit, or baseline plus retained source patch>' \
+BUILD_NOTES='<toolchain, features and release profile settings>' \
+RUNS=3 PROFILES='loopback:0:0 rtt-50ms:50:0 rtt-150ms:150:0 home:40:200' \
+mise exec -- benchmarks/head-start/compare.sh helix /absolute/baseline /absolute/patched
 ```
 
-## Historical findings
+## Fairness and validation
 
-Measured on 2026-11-27 with a patched Struo development build and Cargo 1.99
-on a 16-CPU, 8 GiB Linux machine, Helix at `1a3fdfd`, median of three runs.
-The binary reports `struo 0.0.0`; these are not published-release results.
-The run used source base `6af79d48` with the local Rust admission patch. It
-predates the proxy handshake fix and HTTP cache connection/restore changes.
-The old proxy did not enforce its extra delay for new connections, so the
-network-profile results do not measure the current proxy or Struo. Cold
-builds use no shared cache and are unaffected by that proxy issue.
+Both tools use the same project setup and the same edit within each round.
+We disable Helix's grammar download and set dev-profile debug information to
+zero for both. The harness clears inherited Cargo build/profile overrides.
 
-Both tools build with Helix's own settings: the harness clears Cargo settings from the caller's
-environment, such as `CARGO_INCREMENTAL=0`.
+Each measured Struo build starts with a shared-cache snapshot containing only
+the original seed build. Copies and server startup happen outside the timer.
+This prevents an edit built under one network profile from warming later
+profiles, and prevents edit variants from evicting the baseline lookup.
+Fresh checkouts also start with an empty local Struo cache. Built-checkout
+measurements retain local build state for both tools.
 
-- **A fresh clone with the cache nearby restores the whole build.** With the
-  cache in the same region (2 ms, 5 Gbit/s), a fresh clone builds `hx` in 4.0 s
-  against Cargo's 27.1 s, compiling none of its 232 targets. With `helix-term`
-  edited it rebuilds 2 targets in 13.3 s, and with `helix-core` edited 8
-  targets in 17.2 s, against Cargo's 27.7 s and 31.1 s.
-- **Most commits need nothing rebuilt.** Of Helix's last 500 commits, 55%
-  touch no file of any target in the graph, and the 90th percentile
-  invalidates 8 targets. `helix-term` changes in 26% of commits and is the hot
-  path; `helix-view` changes in 11%, and each of those also invalidates
-  `helix-tui`, `helix-term` and `hx`.
-- **Distance to the cache decides the result.** Struo wins from an office
-  (20 ms, 1 Gbit/s: 14.9 s) and up to about 50 ms of latency with ample
-  bandwidth (25.7 s, about even). From home (40 ms, 200 Mbit/s: 45.1 s) and at
-  150 ms (70.4 s), Cargo compiling locally on 16 CPUs is faster.
-- **Cargo wins edits in a checkout it already built.** Its incremental
-  compilation rebuilds a `helix-term` edit in 3.0 s and a `helix-core` edit in
-  3.7 s. Struo compiles crates without incremental state and takes 9.2 s and
-  16.1 s.
-- **Cold builds now roughly match Cargo.** The patched build takes 25.7 s
-  with an empty cache against Cargo's 27.1 s. Its local Rust action estimates
-  reserve 512 MiB per job instead of 2 GiB per action, admitting more work
-  within the same memory budget. Cold runs were 25.74, 24.66 and 36.58 s;
-  this is not a claim that Struo always wins.
+The run produced 89 timing samples. We checked all 72 measured Struo logs:
+no-change builds compiled zero root-graph targets, leaf edits compiled two,
+core edits compiled eight, and cold builds compiled all 232. Two additional
+build-script helper targets sit outside the reported root graph.
+No request returned HTTP 5xx across 104,242 logged requests, including seeds.
 
-## Run validation
+The proxy simulates request RTT, an extra RTT on new connections, and shared
+bandwidth per direction. Its regression test measured about 610 ms for a new
+connection and 302 ms for a reused one at 300 ms configured RTT.
+This is application-level shaping, not TCP/TLS emulation: it does not model
+packet loss, congestion control or TLS negotiation. Transfer totals count
+HTTP bodies, excluding headers. Reported p95 values pool request samples
+across three runs; three builds are insufficient for a build-time p95 claim.
 
-The full three-round, seven-profile run completed with 89 timing samples and
-no HTTP 5xx responses across 74 proxy logs. The measured proxy reserved one
-of the old cache server's eight connection slots for downloads still closing;
-the current proxy and cache server retain their upstream fixes.
+Earlier results used a proxy that did not enforce its new-connection delay,
+and ran on different dates with different Cargo timings. Do not treat the
+old-to-new time difference as a controlled Struo speedup measurement.
 
-One of 21 no-change fresh builds, loopback round three, recompiled
-`helix-core` and `helix-term` and took 11.31 s rather than 3.31 or 3.40 s.
-Historical cache index blobs confirm variant retention caused these misses.
-Each target had accumulated the baseline plus 14 distinct edit variants;
-only the latest eight remained discoverable. Cache hits do not refresh that
-index. Before round three, every retained variant disagreed with the original
-source. The original records still match all 42 core inputs and 56 term inputs,
-but their keys were no longer in the index. Recompiling restored the baseline
-entry. The outlier remains in the results. The median compiled-target count
-of zero must not be read as every run being a complete cache hit.
+## Graph and video
 
-## What would make Struo faster here
+We map 500 first-parent commits onto the pinned revision's 232-target graph.
+55% touch no matched target sources; the 90th percentile invalidates eight
+targets. This estimates invalidation using the current graph and source globs,
+not actual builds at each historical revision. Manifest changes can alter
+dependencies and are counted separately.
 
-These come from the cache traffic in `results/summary.json`:
+The video replays Struo target completions from the median measured run.
+It uses one Cargo per-unit timeline, scaled to each scenario's median duration,
+so Cargo edit scenes illustrate dependency order rather than independently
+traced edit builds. Completion records do not expose exact action start times.
 
-- **Fewer bytes.** A no-change fresh clone downloads 871 MiB, every crate's
-  compiled output, to produce one binary. At 200 Mbit/s that alone is about
-  36 s. Fetching only the outputs a build needs, as Bazel's
-  `--remote_download_minimal` does, and compressing stored content could
-  remove much of it; neither is measured here.
-- **Fewer round trips.** The measured build makes about 2,800 cache requests,
-  12 per target, and its cache server closes each connection after responding.
-  Current Struo reuses connections and removes redundant HEADs. These
-  historical results do not include those changes or enforce the intended
-  extra handshake delay, so they cannot quantify the current latency slope.
-- **Incremental compilation for local edits.** Struo's crate actions start
-  from scratch, which is what loses the built-checkout case to Cargo. Starting
-  dependents from `.rmeta`, as Cargo does, is another possible optimization;
-  its benefit was not measured here.
+## Results and reproduction
+
+- [Results tables](results/RESULTS.md): timings, bandwidth, request p50/p95/p99,
+  transfers and graph-history estimates.
+- [Summary](results/summary.json): individual build durations and aggregates.
+- [Raw measurements](results/raw.tar.gz): timing files and proxy request logs,
+  including seed builds. No credentials or internal tracing logs.
+- [Bottleneck investigation](INVESTIGATION.md): compiler-state controls,
+  high-latency request analysis and publication isolation, with raw evidence.
+- [Method](../AGENTS.md): network profiles and project adapter contract.
+
+Use a published release for future marketing runs. To reproduce this particular
+unpublished run, download the Linux artifact from the Actions run above, verify
+its archive checksum, and retain the provenance parameters:
+
+```sh
+STRUO_BINARY=/absolute/path/to/struo \
+STRUO_SOURCE_REVISION=d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7 \
+STRUO_BUILD_ORIGIN='Unpublished Linux release CI artifact, GitHub Actions run 46075910899' \
+mise exec -- benchmarks/head-start/run.sh helix
+```

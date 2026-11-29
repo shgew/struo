@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
@@ -18,21 +18,27 @@ struct Target {
     provider: SharedProvider,
     available_inputs: BTreeMap<String, AvailableInput>,
     outputs: BTreeMap<String, watch::Sender<Option<AvailableInput>>>,
+    completed_outputs: HashSet<String>,
     announced: bool,
 }
 
 pub(super) struct Pipeline {
     targets: Mutex<HashMap<String, Target>>,
     events: mpsc::Sender<EarlyTarget>,
+    completed_producers: HashSet<String>,
 }
 
 impl Pipeline {
-    pub fn new(capacity: usize) -> (Self, mpsc::Receiver<EarlyTarget>) {
+    pub fn new(
+        capacity: usize,
+        completed_producers: HashSet<String>,
+    ) -> (Self, mpsc::Receiver<EarlyTarget>) {
         let (events, receiver) = mpsc::channel(capacity.max(1));
         (
             Self {
                 targets: Mutex::new(HashMap::new()),
                 events,
+                completed_producers,
             },
             receiver,
         )
@@ -44,42 +50,49 @@ impl Pipeline {
         provider: SharedProvider,
         actions: &[DeclaredAction],
         available_inputs: &BTreeMap<String, AvailableInput>,
+        workspace_local: bool,
     ) -> Result<()> {
-        if !actions
-            .iter()
-            .any(|action| !action.ready_outputs.is_empty())
+        if !workspace_local
+            && !actions
+                .iter()
+                .any(|action| !action.ready_outputs.is_empty())
         {
             return Ok(());
         }
-        anyhow::ensure!(
-            provider
-                .get("materialize_before_dependent_analysis")
-                .and_then(serde_json::Value::as_bool)
-                != Some(true),
-            "ready outputs cannot be published before required target materialization"
-        );
-        anyhow::ensure!(
-            !actions.iter().any(|action| matches!(
+        if provider
+            .get("materialize_before_dependent_analysis")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            anyhow::ensure!(
+                !actions
+                    .iter()
+                    .any(|action| !action.ready_outputs.is_empty()),
+                "ready outputs cannot be published before required target materialization"
+            );
+            return Ok(());
+        }
+        let deferred = actions.iter().any(|action| {
+            matches!(
                 action.operation,
                 Some(struo_frontend::analysis::DeclaredActionOperation::ExpandActions { .. })
-            )),
+            )
+        });
+        if workspace_local && deferred {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            !deferred,
             "ready-output producers cannot contain deferred action expansion"
         );
-        for (index, action) in actions.iter().enumerate() {
+        for (index, action) in actions.iter().enumerate().filter(|_| !workspace_local) {
             for ready in &action.ready_outputs {
                 anyhow::ensure!(
                     !action.intermediate && action.operation.is_none(),
                     "ready outputs require a non-intermediate command action"
                 );
                 for (other_index, other) in actions.iter().enumerate() {
-                    let writes = other
-                        .outputs
-                        .iter()
-                        .chain(&other.clean_paths)
-                        .chain(other.stdout.iter())
-                        .chain(other.stderr.iter())
-                        .chain(other.arg_files.iter().map(|file| &file.path));
-                    for path in writes {
+                    for path in action_writes(other) {
                         if other_index == index
                             && (path == &ready.path || other.clean_paths.contains(path))
                         {
@@ -96,6 +109,29 @@ impl Pipeline {
                 }
             }
         }
+        let completed_outputs = actions
+            .iter()
+            .enumerate()
+            .filter(|(_, action)| {
+                workspace_local
+                    && self.completed_producers.contains(id)
+                    && !action.intermediate
+                    && action.operation.is_none()
+            })
+            .flat_map(|(index, action)| {
+                action.outputs.iter().filter(move |output| {
+                    let output = std::path::Path::new(output);
+                    !actions.iter().enumerate().any(|(other_index, other)| {
+                        other_index != index
+                            && action_writes(other).any(|path| {
+                                let path = std::path::Path::new(path);
+                                path.starts_with(output) || output.starts_with(path)
+                            })
+                    })
+                })
+            })
+            .cloned()
+            .collect();
         let outputs = actions
             .iter()
             .flat_map(|action| &action.outputs)
@@ -107,37 +143,71 @@ impl Pipeline {
                 provider,
                 available_inputs: available_inputs.clone(),
                 outputs,
+                completed_outputs,
                 announced: false,
             },
         );
         Ok(())
     }
 
+    pub fn can_publish_completed(&self, id: &str, path: &str) -> bool {
+        self.targets
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|target| target.completed_outputs.contains(path))
+    }
+
     pub async fn ready(&self, id: &str, path: &str, digest: Digest) -> Result<()> {
+        self.publish(
+            id,
+            path,
+            AvailableInput {
+                blob_digest: digest,
+                same_target: false,
+                materialized: true,
+            },
+        )
+        .await
+    }
+
+    pub async fn action_complete(
+        &self,
+        id: &str,
+        outputs: &BTreeMap<String, Digest>,
+        materialized: bool,
+    ) -> Result<()> {
+        for (path, digest) in outputs {
+            if self.can_publish_completed(id, path) {
+                self.publish(
+                    id,
+                    path,
+                    AvailableInput {
+                        blob_digest: *digest,
+                        same_target: false,
+                        materialized,
+                    },
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn publish(&self, id: &str, path: &str, input: AvailableInput) -> Result<()> {
         let event = {
             let mut targets = self.targets.lock().unwrap();
             let target = targets
                 .get_mut(id)
                 .context("missing early-output producer")?;
             let output = target.outputs.get(path).context("unknown early output")?;
-            output.send_replace(Some(AvailableInput {
-                blob_digest: digest,
-                same_target: false,
-                materialized: true,
-            }));
+            output.send_replace(Some(input));
             if target.announced {
                 None
             } else {
                 target.announced = true;
                 let mut available_inputs = std::mem::take(&mut target.available_inputs);
-                available_inputs.insert(
-                    path.to_string(),
-                    AvailableInput {
-                        blob_digest: digest,
-                        same_target: false,
-                        materialized: true,
-                    },
-                );
+                available_inputs.insert(path.to_string(), input);
                 Some(EarlyTarget {
                     target_id: id.to_string(),
                     provider: target.provider.clone(),
@@ -232,4 +302,14 @@ impl Pipeline {
         }
         Ok(())
     }
+}
+
+fn action_writes(action: &DeclaredAction) -> impl Iterator<Item = &String> {
+    action
+        .outputs
+        .iter()
+        .chain(&action.clean_paths)
+        .chain(action.stdout.iter())
+        .chain(action.stderr.iter())
+        .chain(action.arg_files.iter().map(|file| &file.path))
 }

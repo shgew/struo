@@ -105,6 +105,12 @@ mod cargo_paths;
 #[path = "prelude/cargo_sources.rs"]
 mod cargo_sources;
 
+#[path = "prelude/rust_local_state.rs"]
+mod rust_local_state;
+
+#[path = "prelude/swift_local_state.rs"]
+mod swift_local_state;
+
 #[path = "prelude/swift_package_paths.rs"]
 mod swift_package_paths;
 
@@ -207,12 +213,13 @@ fn fake_android_ndk_for_mobile_test(workspace: &Path) -> std::path::PathBuf {
 
 fn apple_prelude_source() -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\ndef host_os():\n    return \"macos\"\n",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\ndef host_os():\n    return \"macos\"\n",
         include_str!("../prelude/common.star"),
         include_str!("../prelude/test_coverage.star"),
         include_str!("../prelude/llvm_coverage.star"),
         include_str!("../prelude/apple_coverage.star"),
         include_str!("../prelude/shellspec_coverage.star"),
+        include_str!("../prelude/apple_incremental.star"),
         include_str!("../prelude/apple_modules.star"),
         include_str!("../prelude/apple_execution.star"),
         include_str!("../prelude/apple_linux.star"),
@@ -10497,6 +10504,111 @@ fn write_executable(path: &Path, contents: &str) {
     std::fs::set_permissions(path, permissions).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn prelude_host_cached_command_partitions_persisted_output_and_check_policy() {
+    let workspace = TempDir::new().unwrap();
+    let tool = workspace.path().join("probe");
+    write_executable(
+        &tool,
+        "#!/bin/sh\nprintf x >> count\nprintf stdout\nprintf stderr >&2\n",
+    );
+    for _ in 0..2 {
+        for (options, expected) in [
+            ("", "stdout"),
+            (", merge_stderr = False, check = True", "stdout"),
+            (", merge_stderr = True", "stdoutstderr"),
+            (", check = False", "stdout"),
+            (", merge_stderr = True, check = False", "stdoutstderr"),
+        ] {
+            let source = format!(
+                "result = host_cached_command([{}], inputs = []{options})\n",
+                starlark_string_literal(tool.to_str().unwrap()),
+            );
+            let (_, result) = with_active_store(store_for(workspace.path(), "probe"), || {
+                eval_prelude_source_to_repr(source)
+            });
+            assert_eq!(result.unwrap(), expected, "{options}");
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("count")).unwrap(),
+        "xxxx"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_host_cached_command_unchecked_failures_cannot_bypass_checked_calls() {
+    let workspace = TempDir::new().unwrap();
+    let tool = workspace.path().join("probe");
+    write_executable(
+        &tool,
+        "#!/bin/sh\nprintf x >> count\nprintf stdout\nprintf stderr >&2\nexit 17\n",
+    );
+    for (merge, expected) in [("False", "stdout"), ("True", "stdoutstderr")] {
+        for check in [", check = False", "", ", check = True"] {
+            let source = format!(
+                "result = host_cached_command([{}], inputs = [], merge_stderr = {merge}{check})\n",
+                starlark_string_literal(tool.to_str().unwrap()),
+            );
+            let (_, result) = with_active_store(store_for(workspace.path(), "probe"), || {
+                eval_prelude_source_to_repr(source)
+            });
+            if check == ", check = False" {
+                assert_eq!(result.unwrap(), expected);
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains("17"), "{error}");
+                assert!(error.contains("stderr"), "{error}");
+            }
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("count")).unwrap(),
+        "xxxxxx"
+    );
+    assert!(!workspace.path().join(".struo/metadata-v1").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_host_cached_command_tracks_directory_payloads_across_stores() {
+    use struo_frontend::analysis::Observation;
+
+    let workspace = TempDir::new().unwrap();
+    let tool = workspace.path().join("probe");
+    let directory = workspace.path().join("lib");
+    std::fs::create_dir(&directory).unwrap();
+    let payload = directory.join("payload");
+    std::fs::write(&payload, "first").unwrap();
+    write_executable(&tool, "#!/bin/sh\nprintf x >> count\ncat lib/payload\n");
+    let source = format!(
+        "result = host_cached_command([{}], inputs = [{}])\n",
+        starlark_string_literal(tool.to_str().unwrap()),
+        starlark_string_literal(directory.to_str().unwrap()),
+    );
+    for expected in ["first", "other"] {
+        std::fs::write(&payload, expected).unwrap();
+        for _ in 0..2 {
+            let (store, result) = with_active_store(store_for(workspace.path(), "probe"), || {
+                eval_prelude_source_to_repr(source.clone())
+            });
+            assert_eq!(result.unwrap(), expected);
+            assert!(store.observations.entries().iter().any(|observation| {
+                matches!(observation, Observation::TreeDigest { path, .. } if Path::new(path) == directory)
+            }));
+            assert!(!store.observations.entries().iter().any(|observation| {
+                matches!(observation, Observation::FileDigest { path, .. } if Path::new(path) == directory)
+            }));
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("count")).unwrap(),
+        "xx"
+    );
+}
+
 #[test]
 fn prelude_resolve_select_picks_matching_branch() {
     let out = eval_prelude_function(
@@ -16822,6 +16934,38 @@ result = repr([
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"["archive_download", {"url": "https://downloads.example.test/URLPredictorRust.zip", "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "authorization_env": "VENDOR_AUTHORIZATION"}, "apple_xcframework_import", ["./SwiftPackage_UrlPredictor_URLPredictorRust_Artifact"], ".struo/out/clients/ios/SwiftPackage_UrlPredictor_URLPredictorRust_Artifact/archive/URLPredictorRust.xcframework"]"#
+    );
+}
+
+#[test]
+fn prelude_download_file_declares_a_checksum_pinned_regular_output() {
+    let workspace = TempDir::new().unwrap();
+    let store = store_for(workspace.path(), "downloads/File");
+    let (store, result) = with_active_store(store, || {
+        eval_prelude_source_to_repr(
+            r#"
+download_file(
+    "https://downloads.example.test/tool.bin",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "vendor/tool.bin",
+    authorization_env = "VENDOR_AUTHORIZATION",
+)
+result = repr("ok")
+"#
+            .into(),
+        )
+    });
+    assert_eq!(result.unwrap(), r#""ok""#);
+    assert_eq!(store.actions.len(), 1);
+    assert_eq!(store.actions[0].outputs, ["vendor/tool.bin"]);
+    assert_eq!(
+        store.actions[0].operation,
+        Some(DeclaredActionOperation::DownloadFile {
+            url: "https://downloads.example.test/tool.bin".into(),
+            sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+            destination: "vendor/tool.bin".into(),
+            authorization_env: Some("VENDOR_AUTHORIZATION".into()),
+        })
     );
 }
 

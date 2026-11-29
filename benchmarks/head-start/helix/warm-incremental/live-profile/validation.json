@@ -1,0 +1,16 @@
+{
+  "builds": 122,
+  "measured_builds": 120,
+  "unique_trial_labels": 122,
+  "timings_match_archive": true,
+  "edit_patches": 40,
+  "source_patch_sha256": "957ea0b0d689c3933a791ad06c33b3f5a64f7476ff92961fcca4abe09ea6132d",
+  "raw_sha256": "e15dac364389ca3136d752d1202b14b62b6a3835eb4b3bf444338167b3e5aed1",
+  "limitations": [
+    "comment edits only",
+    "pre-existing compiler state",
+    "no-op blocks not interleaved",
+    "diagnostic interrupted after completed leaf trial 17",
+    "watcher journal change not included"
+  ]
+}

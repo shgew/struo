@@ -1,0 +1,254 @@
+[
+  {
+    "mode": "before",
+    "round": 0,
+    "seconds": 13.253410891000385,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 0,
+    "seconds": 16.731299201000184,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 1,
+    "seconds": 3.378995687000497,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 1,
+    "seconds": 2.291779457999837,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 2,
+    "seconds": 2.297727940000186,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 2,
+    "seconds": 3.342636072999994,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 3,
+    "seconds": 3.402575242000239,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 3,
+    "seconds": 2.276393156999802,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 4,
+    "seconds": 2.291845311000543,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 4,
+    "seconds": 3.3337822390003566,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 5,
+    "seconds": 3.3086829929998203,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 5,
+    "seconds": 2.26734640199993,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 6,
+    "seconds": 2.31006862599952,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 6,
+    "seconds": 3.32543912500023,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 7,
+    "seconds": 3.323072272999525,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 7,
+    "seconds": 2.2981987129996924,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 8,
+    "seconds": 2.2720750950002184,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 8,
+    "seconds": 3.3583212149997053,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 9,
+    "seconds": 3.3038127850004457,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 9,
+    "seconds": 2.278485133000686,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 10,
+    "seconds": 2.2937007230002564,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 10,
+    "seconds": 3.329665254000247,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 11,
+    "seconds": 3.3886991849994956,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 11,
+    "seconds": 2.3320536779992835,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 12,
+    "seconds": 2.2923955840005874,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 12,
+    "seconds": 3.346590242000275,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 13,
+    "seconds": 3.349594498999977,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 13,
+    "seconds": 2.283622062000177,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 14,
+    "seconds": 2.3031304169999203,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 14,
+    "seconds": 3.531824384999709,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 15,
+    "seconds": 3.5614089279997643,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 15,
+    "seconds": 2.3964008599996305,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 16,
+    "seconds": 2.4110968850000063,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 16,
+    "seconds": 3.6000959000002695,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 17,
+    "seconds": 3.6617190690003554,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 17,
+    "seconds": 2.5068774769997617,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 18,
+    "seconds": 2.393751787999463,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 18,
+    "seconds": 3.4895299440004237,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 19,
+    "seconds": 3.445258302000184,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 19,
+    "seconds": 2.2925650019997192,
+    "exit": 0
+  },
+  {
+    "mode": "after",
+    "round": 20,
+    "seconds": 2.308185302000311,
+    "exit": 0
+  },
+  {
+    "mode": "before",
+    "round": 20,
+    "seconds": 3.3713187330004075,
+    "exit": 0
+  }
+]

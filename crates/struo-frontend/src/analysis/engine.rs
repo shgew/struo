@@ -43,6 +43,8 @@ type ResolverCallback<'a> =
 /// Extra execution context supplied by command surfaces.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct AnalysisOptions {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local_execution_state: bool,
     /// Selected execution binding, independent of the coordinator platform.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub execution: Option<struo_core::RemoteExecution>,
@@ -669,6 +671,7 @@ fn analyze_target_with_host_cache<P: ProviderValue>(
         host_cache,
     );
     store.execution.clone_from(&analysis.options.execution);
+    store.local_execution_state = analysis.options.local_execution_state;
 
     let (store, result) = with_active_store(store, || {
         analyze_in_starlark(
@@ -680,6 +683,7 @@ fn analyze_target_with_host_cache<P: ProviderValue>(
         )
     });
     let provider = result?;
+    super::local_state::validate_actions(&store.actions, store.local_execution_state)?;
     Ok(AnalysisResult {
         actions: store.actions,
         provider,
@@ -822,6 +826,7 @@ fn resolve_targets_in_starlark<T>(
             );
             store.resolving_graph = true;
             store.execution.clone_from(&options.execution);
+            store.local_execution_state = options.local_execution_state;
             let (store, result) = with_active_store(store, || -> Result<Option<JsonValue>> {
                 let ctx = build_resolver_ctx(&eval, target, files, configuration);
                 let graph_data = eval

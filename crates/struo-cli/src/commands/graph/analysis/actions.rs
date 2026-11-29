@@ -27,9 +27,11 @@ use super::output_state;
 use super::source_digest_cache::SourceDigestCache;
 use super::{AvailableInput, BuildOutcome, PerActionOutcome};
 
+mod completed_outputs;
 mod discovered_inputs;
 mod input_sets;
 pub(super) mod legacy_outputs;
+mod local_reuse;
 mod lowering;
 mod output_locks;
 mod pending_outputs;
@@ -249,6 +251,7 @@ impl DeclaredActionsState {
         let input_fingerprint =
             compose_target_input_fingerprint(input_digest, self.input_fingerprints);
         BuildOutcome {
+            workspace_local: false,
             provider: provider.into(),
             action_digest: compose_target_action_digest(target_id, &self.action_digests),
             cache_keys: self.action_digests,
@@ -269,6 +272,9 @@ impl DeclaredActionsState {
 struct DeclaredActionContext<'a> {
     workspace: &'a Path,
     cache: &'a CacheProvider,
+    input_cache: &'a CacheProvider,
+    module_source_digest: Digest,
+    input_action_digests: &'a [(String, Digest)],
     source_digest_cache: Option<&'a SourceDigestCache>,
     available_inputs: &'a BTreeMap<String, AvailableInput>,
     prior_cached_results: PendingResults<'a>,
@@ -292,7 +298,7 @@ impl DeclaredActionContext<'_> {
     fn repair(&self) -> Repair<'_> {
         Repair {
             workspace: self.workspace,
-            cache: self.cache,
+            cache: self.input_cache,
             source_digest_cache: self.source_digest_cache,
             resources: self.resources,
             producers: self.producers,
@@ -872,7 +878,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         target_id,
         capability,
         index,
-        declared,
+        mut declared,
         input_action_digests,
         available_inputs,
         source_digest_cache,
@@ -894,6 +900,9 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         observer.observe(struo_core::ActionOutputStream::Stdout, message.as_bytes());
     }
     let cacheable = declared.cacheable;
+    if let Some(state) = &declared.local_state {
+        producers.register_state_owner(&state.path, target_id, index)?;
+    }
     tracing::trace!(
         target = %target_id,
         action_index = index,
@@ -915,10 +924,18 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
             &workspace_path(destination, "ZIP output")?,
         )?;
     }
+    let workspace_local = producers.workspace_target(target_id);
+    if workspace_local {
+        producers.mark_workspace_outputs(&declared.outputs);
+    }
+    let input_cache = cache;
+    let local_cache = cache.local_tier();
+    let cache = if workspace_local { &local_cache } else { cache };
+    local_reuse::scope_action(producers, target_id, &mut declared)?;
     preparation::restore_generated_directories(
         &Repair {
             workspace,
-            cache,
+            cache: input_cache,
             source_digest_cache,
             resources,
             producers,
@@ -980,9 +997,28 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         }
     }
     struo_core::Executor::resolve(&action)?;
+    if declared.local_state.is_some() {
+        anyhow::ensure!(
+            workspace_local
+                && cacheable
+                && declared.operation.is_none()
+                && struo_core::Executor::resolve(&action)? == struo_core::Executor::Local
+                && matches!(
+                    &action,
+                    Action::RunCommand {
+                        sandbox: SandboxMode::Off,
+                        ..
+                    }
+                ),
+            "managed local state requires a cacheable local command with sandbox off"
+        );
+    }
     let context = DeclaredActionContext {
         workspace,
         cache,
+        input_cache,
+        module_source_digest,
+        input_action_digests,
         source_digest_cache,
         available_inputs,
         prior_cached_results,
@@ -1270,7 +1306,7 @@ async fn resolve_cacheable_declared_action(
         tracing::debug!(target = %context.target_id, action_index = context.index, %action_digest,
             "fingerprint-only input prevents action-cache reuse");
     }
-    if reusable {
+    if reusable && local_reuse::current(context, action_digest)? {
         if let Some(outcome) = probe_cached_action(context, action_digest).await? {
             context.claim_worker().await;
             return Ok((outcome, pending_outputs::Restoration::default()));
@@ -1295,7 +1331,7 @@ async fn resolve_cacheable_declared_action(
             // Another task or process may have produced the result since the
             // probe above, and may have released the lock before this one
             // tried it while this one waited for capacity.
-            if reusable {
+            if reusable && local_reuse::current(context, action_digest)? {
                 if let Some(outcome) = probe_cached_action(context, action_digest).await? {
                     context.claim_worker().await;
                     return Ok(outcome);
@@ -1326,6 +1362,8 @@ async fn probe_cached_action(
     context: &DeclaredActionContext<'_>,
     action_digest: Digest,
 ) -> Result<Option<struo_core::Outcome>> {
+    let started = std::time::Instant::now();
+    let mut availability_ms = 0;
     let probe = || {
         format!(
             "probing cache for action {} for {} ({})",
@@ -1347,6 +1385,7 @@ async fn probe_cached_action(
             continue;
         };
         next += 1;
+        let lookup_started = std::time::Instant::now();
         let result = match reusable_result(context, &key).await {
             Err(error) if error.is_unavailable() => {
                 tracing::warn!(target = %context.target_id, action_index = context.index,
@@ -1356,6 +1395,7 @@ async fn probe_cached_action(
             }
             result => result.with_context(probe)?,
         };
+        availability_ms += lookup_started.elapsed().as_millis();
         let Some(result) = result else {
             continue;
         };
@@ -1379,6 +1419,14 @@ async fn probe_cached_action(
             }));
         }
     }
+    tracing::debug!(
+        target = context.target_id,
+        identifier = context.identifier,
+        candidates = next,
+        availability_ms,
+        validation_ms = started.elapsed().as_millis() - availability_ms,
+        "no reusable cached action variant"
+    );
     Ok(None)
 }
 
@@ -1449,13 +1497,31 @@ fn action_mnemonic(target_id: &str, identifier: &str, capability: &str) -> Strin
 }
 
 /// Run a cache miss whose inputs are on disk, holding its lock and permit.
+#[allow(clippy::too_many_lines)]
 async fn execute_declared_cache_miss(
     context: &DeclaredActionContext<'_>,
     action: &Action,
     declared: &DeclaredAction,
     lease: struo_core::ExecutionPermit,
 ) -> Result<struo_core::Outcome> {
+    let started = std::time::Instant::now();
     preparation::setup(context, action, declared, &lease).await?;
+    let setup_ms = started.elapsed().as_millis();
+    let validation = context
+        .producers
+        .workspace_target(context.target_id)
+        .then(|| local_reuse::input_digest(context, declared))
+        .transpose()?;
+    let inputs_ms = started.elapsed().as_millis() - setup_ms;
+    let state = local_reuse::begin(context, declared).await?;
+    tracing::debug!(
+        target = context.target_id,
+        identifier = context.identifier,
+        setup_ms,
+        inputs_ms,
+        state_ms = started.elapsed().as_millis() - setup_ms - inputs_ms,
+        "prepared declared action execution"
+    );
     if let Some(discovery) = context.input_discovery {
         discovered_inputs::clear_depfile(context.workspace, discovery)?;
     }
@@ -1464,9 +1530,9 @@ async fn execute_declared_cache_miss(
         mnemonic: action_mnemonic(context.target_id, context.identifier, context.capability),
         target: context.target_id.to_string(),
     };
-    let result = struo_cas::request_metadata::with_action(
+    let mut result = struo_cas::request_metadata::with_action(
         label,
-        readiness::execute(context, action, declared, lease.clone()),
+        local_reuse::execute(context, action, declared, lease.clone(), state.as_ref()),
     )
     .await
     .with_context(|| {
@@ -1487,7 +1553,6 @@ async fn execute_declared_cache_miss(
         .await?;
     }
     let action_digest = action.digest();
-    let mut result = result;
     if let (0, Some(discovery)) = (result.exit_code, context.input_discovery) {
         discovered_inputs::record(
             context.workspace,
@@ -1505,7 +1570,18 @@ async fn execute_declared_cache_miss(
             )
         })?;
     }
+    if let (0, Some(expected)) = (result.exit_code, validation) {
+        local_reuse::complete(context, action, declared, &mut result, &lease, expected).await?;
+    }
     if result.exit_code == 0 {
+        if let Some(state) = state {
+            state.commit().await?;
+        }
+        if context.producers.workspace_target(context.target_id) {
+            context
+                .producers
+                .mark_workspace_outputs(result.outputs.keys());
+        }
         context
             .cache
             .put_action_result(&action_digest, &result)
@@ -1526,6 +1602,7 @@ async fn execute_declared_cache_miss(
                     )
                 })?;
         }
+        local_reuse::remember(context, action_digest)?;
     }
     Ok(struo_core::Outcome {
         action: action_digest,

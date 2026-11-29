@@ -15,6 +15,7 @@ pub(super) async fn execute(
     clean_paths: &[String],
     create_dirs: &[String],
     arg_files: &[struo_frontend::analysis::DeclaredArgFile],
+    leave_outputs: bool,
 ) -> Result<ActionResult> {
     let result = if struo_core::Executor::resolve(action)? != struo_core::Executor::Local
         && matches!(action, Action::RunCommand { .. })
@@ -41,6 +42,15 @@ pub(super) async fn execute(
             &clean_paths,
             &create_dirs,
             &post_setup_inputs,
+        )
+        .await
+    } else if leave_outputs {
+        struo_core::run_uncached_admitted_leaving_outputs(
+            action,
+            workspace,
+            cache,
+            observer,
+            Some(lease),
         )
         .await
     } else {

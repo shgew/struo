@@ -1,0 +1,89 @@
+{
+  "timings_validated": 446,
+  "successful_struo_build_logs": 223,
+  "source_patches": 80,
+  "archive_files_verified_sha256": 1641,
+  "failed_builds": 0,
+  "overlap_observations": [
+    {
+      "round": 1,
+      "capture_finishes_after_consumer_start_ms": 143.263
+    },
+    {
+      "round": 2,
+      "capture_finishes_after_consumer_start_ms": 154.057
+    },
+    {
+      "round": 3,
+      "capture_finishes_after_consumer_start_ms": 145.47299999999998
+    },
+    {
+      "round": 4,
+      "capture_finishes_after_consumer_start_ms": 157.013
+    },
+    {
+      "round": 5,
+      "capture_finishes_after_consumer_start_ms": 148.284
+    },
+    {
+      "round": 6,
+      "capture_finishes_after_consumer_start_ms": 144.69899999999998
+    },
+    {
+      "round": 7,
+      "capture_finishes_after_consumer_start_ms": 155.24599999999998
+    },
+    {
+      "round": 8,
+      "capture_finishes_after_consumer_start_ms": 147.681
+    },
+    {
+      "round": 9,
+      "capture_finishes_after_consumer_start_ms": 149.332
+    },
+    {
+      "round": 10,
+      "capture_finishes_after_consumer_start_ms": 143.711
+    },
+    {
+      "round": 11,
+      "capture_finishes_after_consumer_start_ms": 145.94899999999998
+    },
+    {
+      "round": 12,
+      "capture_finishes_after_consumer_start_ms": 145.954
+    },
+    {
+      "round": 13,
+      "capture_finishes_after_consumer_start_ms": 140.843
+    },
+    {
+      "round": 14,
+      "capture_finishes_after_consumer_start_ms": 145.833
+    },
+    {
+      "round": 15,
+      "capture_finishes_after_consumer_start_ms": 151.347
+    },
+    {
+      "round": 16,
+      "capture_finishes_after_consumer_start_ms": 151.667
+    },
+    {
+      "round": 17,
+      "capture_finishes_after_consumer_start_ms": 163.569
+    },
+    {
+      "round": 18,
+      "capture_finishes_after_consumer_start_ms": 151.867
+    },
+    {
+      "round": 19,
+      "capture_finishes_after_consumer_start_ms": 150.779
+    },
+    {
+      "round": 20,
+      "capture_finishes_after_consumer_start_ms": 157.059
+    }
+  ]
+}

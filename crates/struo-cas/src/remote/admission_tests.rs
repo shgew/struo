@@ -70,6 +70,125 @@ fn cache(root: &Path, store: &Arc<Store>, budget: TransferBudget) -> RemoteCache
     cache
 }
 
+#[derive(Debug)]
+struct SlowMetadata {
+    record: Bytes,
+    slow_key: String,
+    started: tokio::sync::Notify,
+    finished: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    puts: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl RemoteStore for SlowMetadata {
+    fn provider(&self) -> &'static str {
+        "test"
+    }
+    async fn head(&self, key: &str) -> Result<Option<u64>> {
+        if key == self.slow_key {
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok(Some(3))
+        } else {
+            self.finished.notify_one();
+            Ok(Some(7))
+        }
+    }
+    async fn get(&self, _: &str) -> Result<Option<RemoteBody>> {
+        Ok(Some(RemoteBody {
+            size: self.record.len() as u64,
+            reader: Box::pin(std::io::Cursor::new(self.record.clone())),
+        }))
+    }
+    async fn put_bytes(&self, _: &str, _: Bytes) -> Result<()> {
+        self.puts.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    async fn put_file(&self, _: &str, _: &Path, _: u64) -> Result<()> {
+        self.puts.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn upload_memory(&self, _: u64) -> u64 {
+        4096
+    }
+    fn max_concurrent_transfers(&self) -> usize {
+        2
+    }
+}
+
+#[tokio::test]
+async fn a_slow_availability_check_does_not_hold_completed_transfers() {
+    let root = tempfile::tempdir().unwrap();
+    let slow = Digest::of_bytes(b"slow");
+    let result = ActionResult {
+        exit_code: 0,
+        stdout: Some(slow),
+        stderr: Some(Digest::of_bytes(b"fast")),
+        outputs: BTreeMap::new(),
+    };
+    let store = Arc::new(SlowMetadata {
+        record: serde_json::to_vec(&result).unwrap().into(),
+        slow_key: blob_key(&slow),
+        started: tokio::sync::Notify::new(),
+        finished: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        puts: AtomicUsize::new(0),
+    });
+    let provider = crate::CacheProvider::remote(root.path(), store.clone(), RemoteAccess::ReadOnly);
+    let worker = provider.clone();
+    let lookup = tokio::spawn(async move {
+        worker
+            .lookup_action_result(&Digest::of_bytes(b"action"))
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), store.started.notified())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), store.finished.notified())
+        .await
+        .unwrap();
+    let unrelated = tokio::time::timeout(
+        Duration::from_secs(1),
+        provider.has_blob(&Digest::of_bytes(b"unrelated")),
+    )
+    .await;
+    store.release.notify_one();
+    assert!(lookup.await.unwrap().unwrap().is_some());
+    assert!(unrelated
+        .expect("a completed HEAD must release its admission")
+        .unwrap());
+}
+
+#[tokio::test]
+async fn out_of_order_availability_does_not_reupload_present_outputs() {
+    let root = tempfile::tempdir().unwrap();
+    let slow = Digest::of_bytes(b"abc");
+    let store = Arc::new(SlowMetadata {
+        record: Bytes::new(),
+        slow_key: blob_key(&slow),
+        started: tokio::sync::Notify::new(),
+        finished: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        puts: AtomicUsize::new(0),
+    });
+    let provider =
+        crate::CacheProvider::remote(root.path(), store.clone(), RemoteAccess::ReadWrite);
+    let local = provider.local_tier();
+    assert_eq!(local.put_blob(b"abc").await.unwrap(), slow);
+    let fast = local.put_blob(b"longer!").await.unwrap();
+    let upload = tokio::spawn(async move { provider.publish_blobs(&[slow, fast]).await });
+    tokio::time::timeout(Duration::from_secs(2), store.started.notified())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), store.finished.notified())
+        .await
+        .unwrap();
+    store.release.notify_one();
+    upload.await.unwrap().unwrap();
+    assert_eq!(store.puts.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn concurrent_reads_share_admission_including_metadata_and_batches() {
     let root = tempfile::tempdir().unwrap();

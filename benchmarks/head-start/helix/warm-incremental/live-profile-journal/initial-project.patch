@@ -1,0 +1,172 @@
+diff --git a/.cargo/config.toml b/.cargo/config.toml
+index af4312d..e3e1229 100644
+--- a/.cargo/config.toml
++++ b/.cargo/config.toml
+@@ -15,3 +15,6 @@ rustflags = ["--cfg", "tokio_unstable", "-C", "target-feature=-crt-static"]
+ xtask = "run --package xtask --"
+ integration-test = "test --features integration --profile integration --workspace --test integration"
+ 
++
++[env]
++HELIX_DISABLE_AUTO_GRAMMAR_BUILD = "1"
+diff --git a/Cargo.toml b/Cargo.toml
+index 3a8bfd9..6056bf4 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -72,3 +72,6 @@ repository = "https://github.com/helix-editor/helix"
+ homepage = "https://helix-editor.com"
+ license = "MPL-2.0"
+ rust-version = "1.90"
++
++[profile.dev]
++debug = 0
+diff --git a/helix-core/src/lib.rs b/helix-core/src/lib.rs
+index 09865ca..fd98802 100644
+--- a/helix-core/src/lib.rs
++++ b/helix-core/src/lib.rs
+@@ -75,3 +75,73 @@ pub mod unicode {
+ pub use uri::Uri;
+ 
+ pub use tree_house::Language;
++
++// live profile core 1
++
++// live profile core 2
++
++// live profile core 3
++
++// live profile core 4
++
++// live profile core 5
++
++// live profile core 6
++
++// live profile core 7
++
++// live profile core 8
++
++// live profile core 9
++
++// live profile core 10
++
++// live profile core 11
++
++// live profile core 12
++
++// live profile core 13
++
++// live profile core 14
++
++// live profile core 15
++
++// live profile core 16
++
++// live profile core 17
++
++// live profile core 18
++
++// live profile core 19
++
++// live profile core 20
++
++// journal pressure control
++
++// repeated journal pressure control
++
++// repeated journal pressure control
++
++// journal comparison before 1 0
++
++// journal comparison before 1 1
++
++// journal comparison before 2 0
++
++// journal comparison before 2 1
++
++// journal comparison before 3 0
++
++// journal comparison before 3 1
++
++// journal comparison after 1 0
++
++// journal comparison after 1 1
++
++// journal comparison after 2 0
++
++// journal comparison after 2 1
++
++// journal comparison after 3 0
++
++// journal comparison after 3 1
+diff --git a/helix-term/src/commands.rs b/helix-term/src/commands.rs
+index aa53920..633d959 100644
+--- a/helix-term/src/commands.rs
++++ b/helix-term/src/commands.rs
+@@ -7269,3 +7269,67 @@ fn lsp_or_syntax_workspace_symbol_picker(cx: &mut Context) {
+         syntax_workspace_symbol_picker(cx);
+     }
+ }
++
++// profile paired leaf edit
++
++// profile warm leaf 1
++
++// profile warm leaf 2
++
++// profile warm leaf 3
++
++// profile warm leaf 4
++
++// profile warm leaf 5
++
++// profile warm leaf 6
++
++// profile warm leaf 7
++
++// profile warm leaf 8
++
++// profile warm leaf 9
++
++// profile warm leaf 10
++
++// profile warm leaf 11
++
++// live profile leaf 1
++
++// live profile leaf 2
++
++// live profile leaf 3
++
++// live profile leaf 4
++
++// live profile leaf 5
++
++// live profile leaf 6
++
++// live profile leaf 7
++
++// live profile leaf 8
++
++// live profile leaf 9
++
++// live profile leaf 10
++
++// live profile leaf 11
++
++// live profile leaf 12
++
++// live profile leaf 13
++
++// live profile leaf 14
++
++// live profile leaf 15
++
++// live profile leaf 16
++
++// live profile leaf 17
++
++// live profile leaf 18
++
++// live profile leaf 19
++
++// live profile leaf 20

@@ -776,6 +776,113 @@ async fn producers_that_need_each_other_fail_instead_of_waiting_forever() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn ordered_pending_inputs_reassert_current_bytes_after_producer_repair() {
+    use super::super::{pending_outputs, AvailableInput, PendingResults};
+
+    for repair_in_first_pass in [false, true] {
+        let workspace = Workspace::new();
+        let producers = Producers::default();
+        let old = workspace.cache.put_blob(b"old").await.unwrap();
+        let current = workspace.cache.put_blob(b"current").await.unwrap();
+        std::fs::write(workspace.path().join("a.txt"), b"a:old").unwrap();
+        let produced = struo_core::capture_outputs_admitted(
+            &[struo_core::WorkspacePath::from_package_relative("", "a.txt").unwrap()],
+            workspace.path(),
+            &workspace.cache,
+            struo_core::OutputSymlinkMode::default(),
+            None,
+        )
+        .await
+        .unwrap()["a.txt"];
+        std::fs::remove_file(workspace.path().join("a.txt")).unwrap();
+        std::fs::remove_file(workspace.blob_path(produced)).unwrap();
+        std::fs::write(workspace.path().join("z.txt"), b"old").unwrap();
+        let declared = action(serde_json::json!({
+            "identifier": "produce-a",
+            "argv": ["/bin/sh", "-c", "printf a: > a.txt; cat z.txt >> a.txt; printf run >> runs.log"],
+            "inputs": ["z.txt"],
+            "outputs": ["a.txt"],
+        }));
+        let producer_action = super::super::declared_to_action(
+            workspace.path(),
+            &declared,
+            Digest::of_bytes(b"modules"),
+            &[],
+            SandboxMode::Off,
+        )
+        .unwrap();
+        producers.record(Producer {
+            target_id: "tools/recovering".into(),
+            capability: "build".into(),
+            index: 0,
+            identifier: "produce-a".into(),
+            report: ProducerReport::default(),
+            action: producers
+                .store_action(&producer_action, producer_action.digest())
+                .unwrap(),
+            setup: None,
+            inputs: BTreeMap::from([("z.txt".into(), old)]),
+            outputs: BTreeMap::from([("a.txt".into(), produced)]),
+        });
+        let mut pending = vec![single_output("z.txt", current)];
+        if repair_in_first_pass {
+            pending.push(single_output("a.txt", produced));
+        }
+        let available = BTreeMap::from([
+            (
+                "a.txt".into(),
+                AvailableInput {
+                    blob_digest: produced,
+                    same_target: true,
+                    materialized: false,
+                },
+            ),
+            (
+                "z.txt".into(),
+                AvailableInput {
+                    blob_digest: current,
+                    same_target: true,
+                    materialized: false,
+                },
+            ),
+        ]);
+        let consumer = action(serde_json::json!({
+            "inputs": ["a.txt", "z.txt"],
+            "outputs": ["copy.txt"],
+            "depends_on_prior_actions": true,
+        }));
+        let repair = Repair {
+            workspace: workspace.path(),
+            cache: &workspace.cache,
+            source_digest_cache: None,
+            resources: &workspace.resources,
+            producers: &producers,
+        };
+        pending_outputs::restore_admitted(
+            &repair,
+            PendingResults {
+                restored_at_end: &pending,
+                intermediate: &[],
+            },
+            &available,
+            &consumer,
+        )
+        .await
+        .unwrap();
+
+        assert!(repair.has_repairs());
+        assert_eq!(workspace.runs(), 1);
+        assert_eq!(workspace.read("a.txt"), "a:old");
+        assert_eq!(
+            workspace.read("z.txt"),
+            "current",
+            "repair_in_first_pass={repair_in_first_pass}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_repair_is_reported_as_another_attempt_of_the_same_action() {
     let workspace = Workspace::new();
     let producers = Producers::default();

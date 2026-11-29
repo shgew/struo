@@ -1,0 +1,61 @@
+{
+  "date": "2026-11-29T07:04:42.576867+00:00",
+  "repository": "https://github.com/mockito/mockito-kotlin.git",
+  "revision": "29a7a996b29c83cfd4c08b5f2f85c88728640da2",
+  "release": "6.1.0",
+  "runs": 20,
+  "machine": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpus": 16,
+  "memory": "MemTotal:        8154716 kB",
+  "cgroup_memory_max": null,
+  "java": "openjdk version \"17.0.21.1\" 2026-11-17\nOpenJDK Runtime Environment Temurin-17.0.21.1+2 (build 17.0.21.1+2)\nOpenJDK 64-Bit Server VM Temurin-17.0.21.1+2 (build 17.0.21.1+2, mixed mode, sharing)",
+  "kotlin": "info: kotlinc-jvm 2.4.21 (JRE 17.0.21.1+2)",
+  "binaries": {
+    "before": {
+      "path": "/tmp/struo-before-jar-support",
+      "sha256": "a612cb7122d756f945af3836e2125c7745d74d5c1e9e824670757cb49c9e60d4"
+    },
+    "after": {
+      "path": "/home/user/struo-debug-build/struo",
+      "sha256": "3bd114b197585e23dcdd462f1310c779583c3e63566569090b6b6031996cc3b2"
+    }
+  },
+  "dependencies": [
+    [
+      "org/mockito/mockito-core/5.20.0/mockito-core-5.20.0.jar",
+      "d1a96d252128d3a4247cfd8a2e76412efa3cc103977be17933c942117a24f374"
+    ],
+    [
+      "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.10.2/kotlinx-coroutines-core-jvm-1.10.2.jar",
+      "5ca175b38df331fd64155b35cd8cae1251fa9ee369709b36d42e0a288ccce3fd"
+    ]
+  ],
+  "manifest": "[[target]]\nname = \"dependencies\"\nkind = \"java_import\"\n[target.attrs]\njars = [\"libs/*.jar\"]\n\n[[target]]\nname = \"library\"\nkind = \"kotlin_jvm_library\"\nsrcs = [\"mockito-kotlin/src/main/kotlin/**/*.kt\"]\ndeps = [\"./dependencies\"]\n[target.attrs]\njvm_target = \"11\"\n",
+  "edit_file": "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/internal/CreateInstance.kt",
+  "edit": "In the existing non-inline createInstance(KClass) overload, return the round number for Int and retain castNull for other classes; check actual JVM execution",
+  "method": "Independent live checkouts, retained compiler states, rotating order, change tracker disabled, local cache only, untimed seed per mode",
+  "limitations": "Unpublished debug binaries with CLI debug symbols stripped. No Gradle, network shaping, tests or publishing. Compiler is Kotlin 2.4.21, not the upstream Gradle compiler pin. p95 is exploratory nearest-rank.",
+  "source_files": {
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/AdditionalMatchers.kt": "91482e7f587ce6f5379810e75c71dff6d4a901e2cd5c3b9746498b62768760a0",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/ArgumentCaptor.kt": "cca0a73a29bfd9e70e793c3df8496d3b9fb6584d23528f3f4b9c51b5c8d98c37",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/BDDMockito.kt": "7d80672f3ff2994cbcb98bc540d015e224aed6fa5a7d5a175095ccb602533a41",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/KInOrder.kt": "a328bf86a9f4f8091c354a38c790392c489d77779d22de1d92acaba43a464493",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/KInvocationOnMock.kt": "daefc35c574f7712fc13046e6b5b1a3bb58c387b72353bb48690f379e258fe35",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/KStubbing.kt": "4789510859a38e79edee1ec0d8d6052202502ce5ca65f50e52b89cf0b1f73eff",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/LenientStubber.kt": "163f8c8d51f78d10ba0b06d585e0ecd6ecdeceb52063d1bf0b0bd6b81cd1a29c",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/Matchers.kt": "d3b26adf86cfe53f447e206415ddaf3b890db71f1129542cd0f7c8a8d4173a26",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/Mocking.kt": "276ed170f8b59b099e2c0b408e7fc813a0171ce14bebf20fb6a39336e5c1ef04",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/Mockito.kt": "79be23c125f0074d280a72e323533d21809d6c180162bc789c23e31d807870a0",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/MockitoKotlinException.kt": "7a3011d104bb30b024278fd05677bbf1fffa16df358585b7246e0d818348dc08",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/OngoingStubbing.kt": "22fd3bdebddebb9ec9af6b74042259302d2f85d4187584d4e00ce3f4044dc02a",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/Spying.kt": "5f2cd0f8e9812d5a84b43974ba6d438577540d4a14fb9a57d01a4cceef1ed665",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/Stubber.kt": "5ca30178c493b05940a891d6831b2cba441e8133baebd81629b708282c8c369f",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/Verification.kt": "ff25aeacfa7fd16646eab06dcfe1a281fe949204450f169efac30204c0000cfd",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/VerifyScope.kt": "63d851536cdc702567ce53e3b7181daf716d142bcd3aba857a783d60de5a65e1",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/internal/CreateInstance.kt": "d008d467444d5dd5f9b39942241f1cd012a3396320814d345be2b26ddc9b326c",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/internal/KAnswer.kt": "af4e169fda00f4f7645e7b192711dacd56ff8c0b663af7ac1e4eccaf6db2ccdd",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/internal/KInOrderDecorator.kt": "b3854840f964a51fbcef73ac268f6aaf280f39db58980308224d0c282cc2a6cc",
+    "mockito-kotlin/src/main/kotlin/org/mockito/kotlin/internal/SuspendableAnswer.kt": "4ebbc7f77ae3cd97837d67dee255cfceffde21d07672b0bbd8496fe9934a1d70"
+  },
+  "source_lines": 1998
+}

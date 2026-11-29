@@ -1,0 +1,16 @@
+{
+  "status": "unpublished diagnostic, not a parity or marketing result",
+  "method": "live accumulating checkout; baseline and candidate share Struo compiler state and resolution/memo caches; binary alternation invalidates graph caches",
+  "date": "2026-11-28T15:04:11Z",
+  "finished": "2026-11-28T15:09:29Z",
+  "project_revision": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+  "source_base": "d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7",
+  "binary_checksums": [
+    "579fd0f29b0c9df86854eb649778f633f3a50457ce5fef6bedc5c91b77039f85  /tmp/struo-before-completed-readiness",
+    "c9a5ba8dbdffbd96e7d9450197af9870a5e544fdf0f0ba62754a6d09b886af90  /workspace/amp/repo/target/release/struo"
+  ],
+  "rounds": 20,
+  "network": "local only",
+  "p95": "exploratory nearest-rank build latency",
+  "claims": "Candidate does not improve leaf median; executable readiness opt-in was missing; do not attribute all baseline/candidate differences to readiness"
+}

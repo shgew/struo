@@ -17,6 +17,7 @@ pub(super) enum Method {
 pub(super) struct Request {
     pub method: Method,
     pub key: String,
+    pub head_keys: Option<Vec<String>>,
     pub length: u64,
     pub expect: bool,
     pub keep_alive: bool,
@@ -124,9 +125,30 @@ fn validate(
     if method != Method::Put && length != 0 {
         return Err(400);
     }
+    let mut batches = values("x-struo-head-keys");
+    let head_keys = batches
+        .next()
+        .map(|value| {
+            if method != Method::Head || batches.next().is_some() {
+                return Err(400u16);
+            }
+            let value = std::str::from_utf8(value).map_err(|_| 400u16)?;
+            let keys: Vec<_> = value
+                .split(',')
+                .take(crate::remote::MAX_HEAD_BATCH_KEYS + 1)
+                .collect();
+            if keys.len() > crate::remote::MAX_HEAD_BATCH_KEYS
+                || !keys.iter().all(|key| valid_key(key))
+            {
+                return Err(400);
+            }
+            Ok(keys.into_iter().map(str::to_owned).collect())
+        })
+        .transpose()?;
     Ok(Request {
         method,
         key: key.to_owned(),
+        head_keys,
         length,
         expect: values("expect").any(|value| value.eq_ignore_ascii_case(b"100-continue")),
         keep_alive: parsed.version == Some(1)
@@ -183,6 +205,16 @@ pub(super) async fn reply(
     length: u64,
     keep_alive: bool,
 ) -> io::Result<()> {
+    reply_with_headers(socket, status, length, keep_alive, "").await
+}
+
+pub(super) async fn reply_with_headers(
+    socket: &mut TcpStream,
+    status: u16,
+    length: u64,
+    keep_alive: bool,
+    headers: &str,
+) -> io::Result<()> {
     let reason = match status {
         200 => "OK",
         204 => "No Content",
@@ -198,6 +230,6 @@ pub(super) async fn reply(
         _ => "Internal Server Error",
     };
     let connection = if keep_alive { "keep-alive" } else { "close" };
-    let header = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {length}\r\nVary: Accept-Encoding\r\nConnection: {connection}\r\n\r\n");
+    let header = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {length}\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\n{headers}Connection: {connection}\r\n\r\n");
     timeout(IDLE, socket.write_all(header.as_bytes())).await?
 }

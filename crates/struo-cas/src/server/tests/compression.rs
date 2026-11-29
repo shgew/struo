@@ -197,7 +197,7 @@ async fn compressed_and_raw_responses_share_a_persistent_connection() {
     let mut remaining = Vec::new();
     socket.read_to_end(&mut remaining).await.unwrap();
     let expected = format!(
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nVary: Accept-Encoding\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\nConnection: close\r\n\r\n",
         raw.len()
     );
     assert_eq!(&remaining[..expected.len()], expected.as_bytes());

@@ -1,0 +1,1584 @@
+{
+  "meta": {
+    "date": "2026-11-28T09:45:18.067Z",
+    "project": "Helix",
+    "repository": "https://github.com/helix-editor/helix",
+    "revision": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+    "root_target": "cargo_helix_term_bin_hx",
+    "runs": 3,
+    "profiles": "loopback:0:0 rtt-50ms:50:0 rtt-150ms:150:0 home:40:200",
+    "setup": "Disables Helix's tree-sitter grammar download (HELIX_DISABLE_AUTO_GRAMMAR_BUILD) and sets debug = 0 in the dev profile, which Struo applies only when a profile names it. Both tools use the Rust toolchain mise selects for this repository.",
+    "machine": {
+      "os": "6.1.155+",
+      "architecture": "x64",
+      "cpus": 16,
+      "memory_bytes": 8350429184
+    },
+    "toolchain": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "baseline": {
+      "sha256": "9a18015e51a2b40394121fcbd98b01bc08d4043a6a10f150ea2d0b4c62b89c5e",
+      "version": "struo 0.0.0",
+      "source": "d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7"
+    },
+    "patched": {
+      "sha256": "a0e80329c0953fdba57d41c87ecf7a29a96944d3dc58da8ac01c13345ac93e2d",
+      "version": "struo 0.0.0",
+      "source": "d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7 plus source.patch"
+    },
+    "build_notes": "Rust 1.99.0; default struo-cli features; release; CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16; cargo build --release -p struo-cli -j 4; forced struo-cas rebuild between baseline and patched; no origin/main updates",
+    "controls": "Same working and executable paths; byte-identical baseline remote seed restored before every build. Edits restore the same warm local and target cache snapshots. Snapshot copies and server/proxy startup excluded from time. Change tracker disabled for both to avoid stale watcher subscriptions after snapshot restore. Read-write caching; tools alternate within pairs. Application-level shaping, one RTT per request and new connection; bytes exclude headers. p95 is request latency, not build latency.",
+    "prepared_revision": "5b23f518c3e6f940df3e1f4ead1b0d8e7118f338"
+  },
+  "summary": [
+    {
+      "scenario": "fresh",
+      "profile": "home",
+      "baseline": {
+        "seconds": 9.349,
+        "requests": 1226,
+        "request_p95_ms": 41.45413400000007,
+        "downloaded_bytes": 20561881,
+        "uploaded_bytes": 0,
+        "compiled_targets": 0
+      },
+      "patched": {
+        "seconds": 8.459,
+        "requests": 1069,
+        "request_p95_ms": 41.22856100000081,
+        "downloaded_bytes": 20561881,
+        "uploaded_bytes": 0,
+        "compiled_targets": 0
+      },
+      "improvement_percent": 9.519734730987272
+    },
+    {
+      "scenario": "fresh",
+      "profile": "loopback",
+      "baseline": {
+        "seconds": 1.293,
+        "requests": 1222,
+        "request_p95_ms": 0.5288920000000417,
+        "downloaded_bytes": 20561881,
+        "uploaded_bytes": 0,
+        "compiled_targets": 0
+      },
+      "patched": {
+        "seconds": 1.298,
+        "requests": 1069,
+        "request_p95_ms": 0.5979520000000775,
+        "downloaded_bytes": 20561881,
+        "uploaded_bytes": 0,
+        "compiled_targets": 0
+      },
+      "improvement_percent": -0.3866976024748725
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-150ms",
+      "baseline": {
+        "seconds": 29.69,
+        "requests": 1226,
+        "request_p95_ms": 151.50539500000014,
+        "downloaded_bytes": 20561881,
+        "uploaded_bytes": 0,
+        "compiled_targets": 0
+      },
+      "patched": {
+        "seconds": 26.823,
+        "requests": 1069,
+        "request_p95_ms": 151.49889200000007,
+        "downloaded_bytes": 20561881,
+        "uploaded_bytes": 0,
+        "compiled_targets": 0
+      },
+      "improvement_percent": 9.656449983159321
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-50ms",
+      "baseline": {
+        "seconds": 10.676,
+        "requests": 1226,
+        "request_p95_ms": 51.37709399999994,
+        "downloaded_bytes": 20561881,
+        "uploaded_bytes": 0,
+        "compiled_targets": 0
+      },
+      "patched": {
+        "seconds": 9.614,
+        "requests": 1069,
+        "request_p95_ms": 51.239946000000145,
+        "downloaded_bytes": 20561881,
+        "uploaded_bytes": 0,
+        "compiled_targets": 0
+      },
+      "improvement_percent": 9.947545897339827
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "home",
+      "baseline": {
+        "seconds": 11.387,
+        "requests": 171,
+        "request_p95_ms": 136.4921730000001,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 16999063,
+        "compiled_targets": 8
+      },
+      "patched": {
+        "seconds": 11.605,
+        "requests": 124,
+        "request_p95_ms": 85.38475500000004,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 16999063,
+        "compiled_targets": 8
+      },
+      "improvement_percent": -1.9144638622991206
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "loopback",
+      "baseline": {
+        "seconds": 9.244,
+        "requests": 171,
+        "request_p95_ms": 1.1484150000001137,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 16999063,
+        "compiled_targets": 8
+      },
+      "patched": {
+        "seconds": 9.11,
+        "requests": 124,
+        "request_p95_ms": 1.0689559999996163,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 16999063,
+        "compiled_targets": 8
+      },
+      "improvement_percent": 1.4495889225443537
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-150ms",
+      "baseline": {
+        "seconds": 15.702,
+        "requests": 171,
+        "request_p95_ms": 164.59119899999996,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 16999063,
+        "compiled_targets": 8
+      },
+      "patched": {
+        "seconds": 15.678,
+        "requests": 124,
+        "request_p95_ms": 155.2481069999999,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 16999063,
+        "compiled_targets": 8
+      },
+      "improvement_percent": 0.15284677111195855
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-50ms",
+      "baseline": {
+        "seconds": 11.49,
+        "requests": 171,
+        "request_p95_ms": 67.71587200000022,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 16999063,
+        "compiled_targets": 8
+      },
+      "patched": {
+        "seconds": 11.503,
+        "requests": 124,
+        "request_p95_ms": 54.612685000000056,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 16999063,
+        "compiled_targets": 8
+      },
+      "improvement_percent": -0.11314186248911895
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "home",
+      "baseline": {
+        "seconds": 14.472,
+        "requests": 73,
+        "request_p95_ms": 82.96172899999988,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 117059616,
+        "compiled_targets": 2
+      },
+      "patched": {
+        "seconds": 14.306,
+        "requests": 51,
+        "request_p95_ms": 84.81394399999999,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 117059616,
+        "compiled_targets": 2
+      },
+      "improvement_percent": 1.1470425649530158
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "loopback",
+      "baseline": {
+        "seconds": 6.409,
+        "requests": 73,
+        "request_p95_ms": 1.3751700000000255,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 117059616,
+        "compiled_targets": 2
+      },
+      "patched": {
+        "seconds": 6.767,
+        "requests": 51,
+        "request_p95_ms": 4.140057999999954,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 117059616,
+        "compiled_targets": 2
+      },
+      "improvement_percent": -5.585894835387739
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-150ms",
+      "baseline": {
+        "seconds": 14.908,
+        "requests": 73,
+        "request_p95_ms": 301.9869469999999,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 117059616,
+        "compiled_targets": 2
+      },
+      "patched": {
+        "seconds": 14.435,
+        "requests": 51,
+        "request_p95_ms": 304.10429,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 117059616,
+        "compiled_targets": 2
+      },
+      "improvement_percent": 3.172793131204721
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-50ms",
+      "baseline": {
+        "seconds": 9.305,
+        "requests": 73,
+        "request_p95_ms": 101.77115300000014,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 117059616,
+        "compiled_targets": 2
+      },
+      "patched": {
+        "seconds": 9.398,
+        "requests": 51,
+        "request_p95_ms": 104.21046000000001,
+        "downloaded_bytes": 0,
+        "uploaded_bytes": 117059616,
+        "compiled_targets": 2
+      },
+      "improvement_percent": -0.9994626544868268
+    }
+  ],
+  "samples": [
+    {
+      "scenario": "fresh",
+      "profile": "home",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 9.337,
+      "requests": 1226,
+      "methods": {
+        "GET": 547,
+        "HEAD": 679,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 41.45413400000007,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "home",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 9.349,
+      "requests": 1226,
+      "methods": {
+        "GET": 547,
+        "HEAD": 679,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 41.33071299999983,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "home",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 9.684,
+      "requests": 1226,
+      "methods": {
+        "GET": 547,
+        "HEAD": 679,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 41.87214900000026,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "home",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 8.444,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 41.17633299999943,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "home",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 8.459,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 41.22856100000081,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "home",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 8.704,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 42.05514200000016,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "loopback",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 1.326,
+      "requests": 1222,
+      "methods": {
+        "GET": 547,
+        "HEAD": 675,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 0.5623249999999871,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "loopback",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 1.293,
+      "requests": 1223,
+      "methods": {
+        "GET": 547,
+        "HEAD": 676,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 0.5288920000000417,
+      "downloaded_bytes": 20561926,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "loopback",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 1.256,
+      "requests": 1222,
+      "methods": {
+        "GET": 547,
+        "HEAD": 675,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 0.4339039999999841,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "loopback",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 1.298,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 0.5979520000000775,
+      "downloaded_bytes": 20561827,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "loopback",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 1.488,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 0.7039310000000114,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "loopback",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 1.214,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 0.4715039999999817,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-150ms",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 29.673,
+      "requests": 1226,
+      "methods": {
+        "GET": 547,
+        "HEAD": 679,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 151.50539500000014,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-150ms",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 29.699,
+      "requests": 1226,
+      "methods": {
+        "GET": 547,
+        "HEAD": 679,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 151.50171699999964,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-150ms",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 29.69,
+      "requests": 1226,
+      "methods": {
+        "GET": 547,
+        "HEAD": 679,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 151.78876600000012,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-150ms",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 26.791,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 151.49889200000007,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-150ms",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 26.823,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 151.41583700000047,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-150ms",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 26.937,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 151.87357500000144,
+      "downloaded_bytes": 20561801,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-50ms",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 10.774,
+      "requests": 1226,
+      "methods": {
+        "GET": 547,
+        "HEAD": 679,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 51.37709399999994,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-50ms",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 10.676,
+      "requests": 1226,
+      "methods": {
+        "GET": 547,
+        "HEAD": 679,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 51.332831000000624,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-50ms",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 10.577,
+      "requests": 1226,
+      "methods": {
+        "GET": 547,
+        "HEAD": 679,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 51.41488500000014,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-50ms",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 9.62,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 51.239946000000145,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-50ms",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 9.614,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 51.22231300000021,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-50ms",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 9.559,
+      "requests": 1069,
+      "methods": {
+        "GET": 547,
+        "HEAD": 522,
+        "PUT": 0
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 51.258160999999745,
+      "downloaded_bytes": 20561881,
+      "uploaded_bytes": 0,
+      "compiled_targets": 0
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "home",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 11.387,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 136.4921730000001,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "home",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 11.11,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 84.40072900000018,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "home",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 11.64,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 137.43419100000028,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "home",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 11.605,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 85.09092400000009,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "home",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 11.139,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 85.58709599999997,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "home",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 14.146,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 85.38475500000004,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "loopback",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 9.244,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 0.992432000000008,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "loopback",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 9.254,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 1.6067250000000968,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "loopback",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 9.031,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 1.1484150000001137,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "loopback",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 9.302,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 1.0689559999996163,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "loopback",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 9.11,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 1.3838070000001608,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "loopback",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 9.1,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 0.8750820000000203,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-150ms",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 15.702,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 164.59119899999996,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-150ms",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 16.593,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 167.2550470000001,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-150ms",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 15.688,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 163.21164999999974,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-150ms",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 15.553,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 161.89966800000002,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-150ms",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 19.077,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 154.796339,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-150ms",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 15.678,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 155.2481069999999,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-50ms",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 11.49,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 67.95681400000012,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-50ms",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 13.142,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 67.71587200000022,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-50ms",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 11.134,
+      "requests": 171,
+      "methods": {
+        "GET": 35,
+        "HEAD": 101,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 64.58398500000021,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-50ms",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 11.36,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 55.25849699999981,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-50ms",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 11.781,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 54.612685000000056,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "profile": "rtt-50ms",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 11.503,
+      "requests": 124,
+      "methods": {
+        "GET": 35,
+        "HEAD": 54,
+        "PUT": 35
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 51.86929699999973,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063,
+      "compiled_targets": 8
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "home",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 13.302,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 82.63341300000002,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "home",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 15.493,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 83.67825300000004,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "home",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 14.472,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 82.96172899999988,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "home",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 13.524,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 84.71914600000014,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "home",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 15.692,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 85.3553609999999,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "home",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 14.306,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 84.81394399999999,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "loopback",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 6.409,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 1.1689139999998588,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "loopback",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 6.284,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 1.3751700000000255,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "loopback",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 9.295,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 1.8166590000000724,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "loopback",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 6.564,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 3.797956000000113,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "loopback",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 6.767,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 4.140057999999954,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "loopback",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 7.34,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 4.535340000000133,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-150ms",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 14.908,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 302.0373320000001,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-150ms",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 14.89,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 301.7163299999993,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-150ms",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 16.288,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 301.9869469999999,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-150ms",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 14.435,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 305.045607,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-150ms",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 13.926,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 304.10429,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-150ms",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 14.615,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 303.9327380000002,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-50ms",
+      "variant": "baseline",
+      "round": 1,
+      "seconds": 9.305,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 101.77115300000014,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-50ms",
+      "variant": "baseline",
+      "round": 2,
+      "seconds": 9.168,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 101.01484400000004,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-50ms",
+      "variant": "baseline",
+      "round": 3,
+      "seconds": 9.757,
+      "requests": 73,
+      "methods": {
+        "GET": 5,
+        "HEAD": 48,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 102.34173399999986,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-50ms",
+      "variant": "patched",
+      "round": 1,
+      "seconds": 9.398,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 104.21046000000001,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-50ms",
+      "variant": "patched",
+      "round": 2,
+      "seconds": 8.867,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 103.7590929999999,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "profile": "rtt-50ms",
+      "variant": "patched",
+      "round": 3,
+      "seconds": 9.999,
+      "requests": 51,
+      "methods": {
+        "GET": 5,
+        "HEAD": 26,
+        "PUT": 20
+      },
+      "failed_requests": 0,
+      "request_p95_ms": 104.42391099999986,
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616,
+      "compiled_targets": 2
+    }
+  ]
+}

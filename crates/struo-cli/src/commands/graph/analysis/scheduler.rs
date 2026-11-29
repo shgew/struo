@@ -51,8 +51,6 @@ impl<'a> BuildScheduler<'a> {
     pub(super) async fn run(mut self) -> Result<HashMap<String, BuildOutcome>> {
         let mut state = BuildState::new(self.targets, self.reachable, self.retained)?;
         let mut running = JoinSet::new();
-        let (pipeline, mut ready_outputs) = super::pipeline::Pipeline::new(self.reachable.len());
-        self.context.pipeline = Some(Arc::new(pipeline));
         let eligible = self
             .targets
             .iter()
@@ -63,6 +61,15 @@ impl<'a> BuildScheduler<'a> {
             })
             .map(|(id, _)| id.clone())
             .collect::<HashSet<_>>();
+        let completed_producers = eligible
+            .iter()
+            .filter(|id| self.reachable.contains(*id))
+            .flat_map(|id| self.targets[id].dependency_ids())
+            .cloned()
+            .collect();
+        let (pipeline, mut ready_outputs) =
+            super::pipeline::Pipeline::new(self.reachable.len(), completed_producers);
+        self.context.pipeline = Some(Arc::new(pipeline));
 
         if let Some(bus) = &self.context.event_bus {
             let suppressed = &self.context.suppressed_target_lifecycle;

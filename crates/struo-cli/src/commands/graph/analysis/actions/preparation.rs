@@ -14,7 +14,9 @@ pub(super) async fn restore_generated_directories(
             continue;
         }
         for (path, value) in super::generated_input_children(available, input) {
-            outputs.insert(path.clone(), value.blob_digest);
+            if !value.materialized {
+                outputs.insert(path.clone(), value.blob_digest);
+            }
         }
     }
     if !outputs.is_empty() {

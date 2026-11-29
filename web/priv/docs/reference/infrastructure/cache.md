@@ -113,6 +113,33 @@ request zstd continue to receive raw responses.
 outages. Any other status is a protocol error. Ordering and verification match
 the object storage layout above.
 
+### Optional batched availability
+
+A server can advertise `X-Struo-Head-Many: 1` on a normal response. Once
+advertised, clients may send a `HEAD` to the first key's ordinary URL with
+`X-Struo-Head-Keys` containing up to 64 comma-separated versioned keys, such as
+`v1.cas.<digest>,v1.cas.<digest>`. Keys are relative to the configured cache
+namespace, not arbitrary URLs. Each key must satisfy the ordinary key rules.
+
+The authenticated batch response is `200` with `Content-Length: 0`, no body,
+and `X-Struo-Head-Sizes` listing the corresponding uncompressed sizes in
+request order. A dash (`-`) denotes absence; `0` denotes a present empty
+object. Repeated keys retain their positions. Struo's server bounds and
+validates the entire batch before looking up any keys, and returns
+`Cache-Control: no-store` to prevent stale availability responses.
+
+Clients never assume availability from an earlier check. A malformed size or
+wrong result count is a protocol error, not a miss. If a server that previously
+advertised batching stops returning the sizes header on an otherwise ordinary
+successful or missing-key response, clients retry with individual `HEAD`s.
+Authentication failures and outages remain errors. Servers without the
+advertisement receive only ordinary requests, with no capability probe.
+
+Each wire batch reserves one transfer slot. Without batch support, individual
+checks acquire and release their own slots, so a slow response does not retain
+the slots of checks that already completed. A negotiated batch that falls back
+to ordinary requests runs those requests serially within its reserved slot.
+
 ### Struo's HTTP server
 
 `struo cache serve` implements these HTTP operations at the URL root with

@@ -24,6 +24,7 @@ pub(super) struct BuildState {
     critical_depths: HashMap<String, usize>,
     remaining_readers: HashMap<String, usize>,
     early: HashMap<String, super::super::pipeline::EarlyTarget>,
+    incomplete_dependencies: HashSet<String>,
     released: HashSet<(String, String)>,
     pub(super) ready: BinaryHeap<(usize, Reverse<String>)>,
     pub(super) outcomes: HashMap<String, BuildOutcome>,
@@ -82,6 +83,7 @@ impl BuildState {
             critical_depths,
             remaining_readers,
             early: HashMap::new(),
+            incomplete_dependencies: HashSet::new(),
             released: HashSet::new(),
             ready,
             outcomes: HashMap::new(),
@@ -154,7 +156,10 @@ impl BuildState {
     ) -> Result<DependencyInputs> {
         let early_dependencies = target
             .dependency_ids()
-            .any(|id| self.early.contains_key(id));
+            .any(|id| self.early.contains_key(id) || self.incomplete_dependencies.contains(id));
+        if early_dependencies {
+            self.incomplete_dependencies.insert(target.label.id.clone());
+        }
         let mut providers = Vec::new();
         let mut providers_by_role = BTreeMap::new();
         let mut action_digests = Vec::new();

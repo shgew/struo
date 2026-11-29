@@ -185,14 +185,12 @@ impl CacheProvider {
                 small.push(*digest);
             }
         }
+        small.sort_unstable_by_key(|digest| *digest.as_bytes());
+        small.dedup();
         match self {
             Self::Local(_) => {}
             Self::Tuist(cache) => cache.publish_local_blobs(&small).await,
-            Self::Remote(cache) => {
-                for digest in &small {
-                    cache.publish_local_blob(digest).await;
-                }
-            }
+            Self::Remote(cache) => cache.publish_local_blobs(&small).await,
         }
         Ok(())
     }
@@ -414,6 +412,22 @@ impl CacheProvider {
             Self::Tuist(cache) => cache.has_local_blob(digest).await,
             Self::Remote(cache) => cache.local().has_blob(digest).await,
         }
+    }
+
+    /// Reuse an already stored local blob, refreshing its collection grace.
+    /// Like a duplicate put, this checks presence, not contents. Reads still
+    /// verify integrity. No remote request is made.
+    pub async fn reuse_local_blob(&self, digest: &Digest) -> Result<bool> {
+        let cas = match self {
+            Self::Local(cas) => cas,
+            Self::Tuist(cache) => cache.local(),
+            Self::Remote(cache) => cache.local(),
+        };
+        if !cas.has_blob(digest).await? {
+            return Ok(false);
+        }
+        crate::filesystem::mark_used(vec![cas.blob_path(digest)]).await;
+        Ok(true)
     }
 
     /// Record the result of an action under its action digest.

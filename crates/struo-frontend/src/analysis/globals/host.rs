@@ -89,12 +89,18 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         Ok(host_os_str().to_string())
     }
 
-    /// Read one host environment variable. Missing variables return
-    /// `""`. Schema parsing returns `""`.
+    /// Read one host environment variable. Missing variables and schema
+    /// parsing return `default`, which defaults to `""`. Pass `None` to
+    /// distinguish an unset variable from an explicitly empty value.
     #[allow(clippy::unnecessary_wraps)]
-    fn host_env(name: &str) -> anyhow::Result<String> {
+    fn host_env<'v>(
+        name: &str,
+        default: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        let default = default.unwrap_or_else(|| eval.heap().alloc(""));
         if !analysis_active() {
-            return Ok(String::new());
+            return Ok(default);
         }
         let value = with_store(|store| -> Result<Option<String>> {
             let store = store.ok_or_else(|| anyhow!("host_env called outside analysis"))?;
@@ -104,7 +110,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             name: name.to_string(),
             value: value.clone(),
         });
-        Ok(value.unwrap_or_default())
+        Ok(value.map_or(default, |value| eval.heap().alloc(value)))
     }
 
     #[allow(clippy::unnecessary_wraps)]
@@ -362,6 +368,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         env: Option<Value<'v>>,
         cwd: Option<&str>,
         check: Option<bool>,
+        merge_stderr: Option<bool>,
     ) -> anyhow::Result<String> {
         if !analysis_active() {
             return Ok(String::new());
@@ -372,6 +379,8 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             .map(|value| unpack_string_dict(value, "env"))
             .transpose()?
             .unwrap_or_default();
+        let merge_stderr = merge_stderr.unwrap_or(false);
+        let check = check.unwrap_or(true);
         if cwd.is_some_and(|path| !Path::new(path).is_absolute()) {
             anyhow::bail!("host_cached_command cwd must be absolute");
         }
@@ -388,36 +397,58 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         observe(Observation::EnvironmentDigest {
             sha256: environment.clone(),
         });
-        let ((output, success), digests) = with_store(|store| -> Result<_> {
+        let ((output, success), observations) = with_store(|store| -> Result<_> {
             let store = store.context("host_cached_command called outside analysis")?;
-            let mut digests = Vec::new();
+            let mut observations = Vec::new();
             for path in std::iter::once(&resolved).chain(inputs.iter()) {
                 if !Path::new(path).is_absolute() {
-                    anyhow::bail!("host_cached_command inputs must be absolute file paths");
+                    anyhow::bail!(
+                        "host_cached_command inputs must be absolute file or directory paths"
+                    );
                 }
                 store.host_cache.observe_path(Path::new(path));
-                let digest = store
-                    .host_cache
-                    .host_file_digest(Path::new(path), || file_sha256_hex(Path::new(path)))?;
-                digests.push((path.clone(), digest));
+                let observation = if Path::new(path).is_dir() {
+                    Observation::TreeDigest {
+                        path: path.clone(),
+                        sha256: cached_host_tree_digest(
+                            &store.host_cache,
+                            &store.workspace_root,
+                            Path::new(path),
+                        )?,
+                    }
+                } else {
+                    Observation::FileDigest {
+                        path: path.clone(),
+                        sha256: store.host_cache.host_file_digest(Path::new(path), || {
+                            file_sha256_hex(Path::new(path))
+                        })?,
+                    }
+                };
+                observations.push(observation);
             }
-            let slot = sha256_hex(&serde_json::to_vec(&(&argv, &env, &cwd))?);
-            let key = sha256_hex(&serde_json::to_vec(&(&digests, &environment))?);
+            let slot = sha256_hex(&serde_json::to_vec(&(
+                &argv,
+                &env,
+                &cwd,
+                merge_stderr,
+                check,
+            ))?);
+            let key = sha256_hex(&serde_json::to_vec(&(&observations, &environment))?);
             let output =
                 crate::analysis::metadata::command(&store.workspace_root, &slot, &key, || {
                     store.host_cache.run_command(
                         &argv,
                         &env,
                         Some(&cwd),
-                        false,
-                        check.unwrap_or(true),
+                        merge_stderr,
+                        check,
                         HOST_COMMAND_OUTPUT_LIMIT,
                     )
                 })?;
-            Ok((output, digests))
+            Ok((output, observations))
         })?;
-        for (path, sha256) in digests {
-            observe(Observation::FileDigest { path, sha256 });
+        for observation in observations {
+            observe(observation);
         }
         if !success {
             observe_unrecordable();

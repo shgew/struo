@@ -1,0 +1,52 @@
+[
+  {
+    "label": "seed",
+    "seconds": 13.11297385600028,
+    "traced": false
+  },
+  {
+    "label": "noop-1",
+    "seconds": 1.3603398779996496,
+    "traced": false
+  },
+  {
+    "label": "noop-2",
+    "seconds": 1.353384105999794,
+    "traced": false
+  },
+  {
+    "label": "edit-1",
+    "seconds": 3.365499261999503,
+    "traced": false
+  },
+  {
+    "label": "edit-2",
+    "seconds": 3.34261472199978,
+    "traced": false
+  },
+  {
+    "label": "edit-3",
+    "seconds": 3.393050730000141,
+    "traced": false
+  },
+  {
+    "label": "edit-4",
+    "seconds": 3.3501566750001075,
+    "traced": false
+  },
+  {
+    "label": "edit-5",
+    "seconds": 3.362495807000414,
+    "traced": false
+  },
+  {
+    "label": "process",
+    "seconds": 6.445955251000669,
+    "traced": true
+  },
+  {
+    "label": "filesystem",
+    "seconds": 7.488421111000207,
+    "traced": true
+  }
+]

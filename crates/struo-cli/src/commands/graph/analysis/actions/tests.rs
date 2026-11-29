@@ -168,6 +168,7 @@ fn missing_declared_inputs_reports_only_absent_paths() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("present.rs"), b"fn main() {}").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -243,6 +244,7 @@ async fn same_target_outputs_materialize_before_a_later_miss() {
 fn declared_action_uses_direct_argv_without_creating_output_parents() {
     let workspace = tempfile::tempdir().unwrap();
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -349,6 +351,7 @@ async fn declared_command_setup_cleans_paths_and_creates_dirs() {
     .unwrap();
     std::fs::write(workspace.path().join(".struo/out/stale-file.txt"), b"stale").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -914,6 +917,7 @@ async fn single_action_outcome_preserves_streams_for_capability_evidence() {
     };
     let analysis = AnalysisResult {
         actions: vec![DeclaredAction {
+            local_state: None,
             input_discovery: None,
             ready_outputs: Vec::new(),
             resources: ResourceRequest::default(),
@@ -1082,6 +1086,7 @@ demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
 fn cached_test_analysis(dependency_path: &str) -> AnalysisResult {
     AnalysisResult {
         actions: vec![DeclaredAction {
+            local_state: None,
             input_discovery: None,
             ready_outputs: Vec::new(),
             resources: ResourceRequest::default(),
@@ -1549,6 +1554,7 @@ async fn declared_actions_record_success_evidence_per_action() {
         diagnostics: Vec::new(),
     };
     let action = |name: &str| DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -1660,6 +1666,7 @@ async fn declared_action_can_skip_prior_same_target_digests() {
     let analysis = |first_value: &str| AnalysisResult {
         actions: vec![
             DeclaredAction {
+                local_state: None,
                 input_discovery: None,
                 ready_outputs: Vec::new(),
                 resources: ResourceRequest::default(),
@@ -1694,6 +1701,7 @@ async fn declared_action_can_skip_prior_same_target_digests() {
                 source_files: Vec::new(),
             },
             DeclaredAction {
+                local_state: None,
                 input_discovery: None,
                 ready_outputs: Vec::new(),
                 resources: ResourceRequest::default(),
@@ -1830,6 +1838,7 @@ fn input_digest_changes_with_toolchain_identity() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -1904,6 +1913,7 @@ fn input_fingerprint_explains_inputs_without_exposing_values() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -2034,6 +2044,7 @@ fn presentation_and_history_do_not_change_action_cache_identity() {
 fn input_digest_changes_with_command_setup_paths() {
     let workspace = tempfile::tempdir().unwrap();
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -2080,6 +2091,7 @@ fn input_digest_changes_with_declared_arg_files() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -2132,6 +2144,7 @@ fn input_digest_ignores_unrelated_module_source_changes() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -2183,6 +2196,7 @@ fn same_target_generated_input_uses_its_content_digest() {
     let workspace = tempfile::tempdir().unwrap();
     let input = ".struo/out/fingerprint.txt";
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -2249,6 +2263,7 @@ fn dependency_generated_input_uses_its_content_digest() {
     let workspace = tempfile::tempdir().unwrap();
     let input = ".struo/out/dependency.txt";
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -2326,6 +2341,7 @@ fn input_digest_ignores_unconsumed_dependency_digests() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
@@ -2655,6 +2671,7 @@ fn shell_action(
     intermediate: bool,
 ) -> DeclaredAction {
     DeclaredAction {
+        local_state: None,
         input_discovery: None,
         ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),

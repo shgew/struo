@@ -1,0 +1,50 @@
+   Compiling struo-core v0.0.0 (/workspace/amp/repo/crates/struo-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 33.71s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (target/debug/deps/struo_core-81588e4ebc1a23e6)
+
+running 33 tests
+test execute::download::redaction_tests::download_urls_without_credentials_are_unchanged ... ok
+test execute::download::redaction_tests::download_urls_drop_credentials_before_reaching_errors ... ok
+test execute::download::zip_preflight::tests::the_decoder_read_budget_stops_reads_until_lifted ... ok
+test execute::download::zip_preflight::tests::multi_disk_archives_are_refused ... ok
+test execute::download::zip_preflight::tests::declared_entries_beyond_the_limit_are_refused ... ok
+test execute::download::zip_preflight::tests::a_central_directory_that_overruns_its_records_is_refused ... ok
+test execute::download::zip_preflight::tests::trailing_bytes_and_missing_records_are_refused ... ok
+test execute::download::zip_preflight::tests::a_multi_disk_zip64_locator_is_refused ... ok
+test execute::download::zip_preflight::tests::a_fallback_record_declaring_huge_counts_is_refused ... ok
+test execute::download::zip_preflight::tests::an_ordinary_archive_passes_with_its_entry_count ... ok
+test remote::http::progress::tests::download_response_headers_have_a_stall_bound ... ok
+test execute::download::tests::a_cancelled_archive_write_keeps_its_file_staging_and_admission_until_it_finishes ... ok
+test execute::download::zip_preflight::tests::zip64_archives_pass_and_still_decode ... ok
+test execute::download::zip_preflight::tests::metadata_heavy_archives_are_refused_before_decoding ... ok
+test execute::download::tests::a_declared_length_over_the_limit_is_refused_before_reading ... ok
+test execute::download::tests::compression_beyond_the_ratio_is_refused_before_writing ... ok
+test remote::runloop::tests::ownership::binary_captures_share_one_download_budget ... ok
+test execute::download::tests::an_undeclared_body_over_the_limit_stops_the_download ... ok
+test remote::blaxel::tests::resources::progressing_binary_download_can_exceed_sixty_seconds ... ok
+test runner::tests::download_and_extract_restores_a_cached_archive_directory ... ok
+test remote::boat::tests::binary_download_rejects_partial_files_and_overflow ... ok
+test execute::download::tests::small_known_length_downloads_reserve_side_by_side ... ok
+test execute::download::tests::staging_below_the_archive_and_expansion_bound_fails_closed ... ok
+test remote::together::tests::oversized_or_text_encoded_downloads_fail_closed_and_terminate ... ok
+test remote::opensandbox::tests::missing_exit_code_and_oversized_download_fail_closed ... ok
+test runner::tests::download_file_verifies_publishes_and_restores_bytes_without_extraction ... ok
+test remote::blaxel::tests::rejects_partial_json_and_oversized_binary_downloads ... ok
+test remote::runloop::tests::ownership::missing_exit_status_partial_and_oversized_downloads_fail_closed ... ok
+test remote::vercel::tests::downloads_reject_json_partial_and_oversized_bodies ... ok
+test execute::download::tests::a_body_that_stops_arriving_fails_after_the_stall_timeout ... ok
+test execute::download::tests::a_download_that_keeps_trickling_fails_at_the_absolute_deadline ... ok
+test remote::docker::process::tests::download_stalls_before_body_between_chunks_and_after_eof_are_bounded ... ok
+test remote::docker::process::tests::download_progress_extends_stall_but_not_total_deadline ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 807 filtered out; finished in 2.67s
+
+     Running unittests src/lib.rs (target/debug/deps/struo_frontend-2b5a938932c154a5)
+
+running 1 test
+test analysis::tests::download_and_extract_records_a_checksum_pinned_operation ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 451 filtered out; finished in 0.01s
+

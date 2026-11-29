@@ -1,0 +1,114 @@
+Randomized with seed 18955
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+struo cache stats
+  emits a single TOON object under --format toon
+
+struo cache gc
+  previews reclaimable space with --dry-run without deleting
+
+struo cache runtime commands
+  stores and fetches an action result by positional digest
+
+struo cache gc
+  is a no-op on an empty workspace
+
+struo cache stats
+  emits a single JSON object under --format json
+
+struo cache runtime commands
+  rejects a malformed digest argument
+
+struo cache runtime commands
+  stores and fetches a blob from stdin
+
+struo cache stats
+  counts blobs and actions after an exec
+
+struo cache gc
+  defaults to [local_cache] max_size from struo.toml
+
+struo cache runtime commands
+  fails with a clear message when putting a non-existent file
+
+struo cache gc
+  lets STRUO_CACHE_MAX_SIZE override struo.toml
+
+struo cache runtime commands
+  stores a file blob and writes it back to an output path
+
+struo cache gc
+  reclaims the whole store under a zero budget
+
+struo cache runtime commands
+  reports an action miss as JSON
+
+struo cache stats
+  reports zero counts on an empty workspace
+
+struo cache runtime commands
+  defaults --exit-code to 0 on put
+
+struo cache gc
+  trims entries unused for longer than the grace period once the cache exceeds STRUO_CACHE_MAX_SIZE
+
+struo cache runtime commands
+  records an action result without stdout or stderr
+
+struo cache runtime commands
+  restores an output blob recorded under an action declared by inputs
+
+struo cache runtime commands
+  --if-success exits non-zero on a cached failure
+
+struo cache gc
+  leaves the cache intact when it already fits the budget
+
+struo cache runtime commands
+  walks a directory deterministically when used as --input
+
+struo cache runtime commands
+  --if-success exits 0 on a cached success
+
+struo cache gc
+  rejects a malformed size
+
+struo cache runtime commands
+  rederives an action key when a directory file changes
+
+struo cache gc
+  rejects a malformed [local_cache] max_size when the manifest loads
+
+struo cache runtime commands
+  exits non-zero when blob is missing
+
+struo cache runtime commands
+  derives different action keys from different env values
+
+struo cache gc
+  emits a structured record under --format json
+
+struo cache runtime commands
+  fails with a clear message when fetching a missing blob
+
+struo cache runtime commands
+  reports blob existence as JSON without erroring on miss
+
+struo cache runtime commands
+  exits 0 when blob exists
+
+struo cache gc
+  warns about a malformed STRUO_CACHE_MAX_SIZE once per check, without failing the command
+
+struo cache runtime commands
+  puts and gets an action result by --input declaration
+
+struo cache runtime commands
+  --if-success exits non-zero on a cache miss
+
+struo cache runtime commands
+  forgets an action result
+
+Finished in 1.21 seconds (user 1.80 seconds, sys 0.48 seconds)
+36 examples, 0 failures
+

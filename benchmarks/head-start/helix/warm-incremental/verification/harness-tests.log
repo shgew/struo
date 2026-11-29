@@ -1,0 +1,13 @@
+✔ median, exploratory p95 threshold and smoke disclaimer (0.512642ms)
+✔ ratios pair by round rather than divide medians; invalid evidence fails (0.872116ms)
+✔ shell syntax and streaming file hash (8.203773ms)
+✔ measurement wrapper propagates errors and retains timing and logs (41.904319ms)
+✔ fake-tool driver: independent snapshots, stable root, paired edits, hooks, provenance and collision refusal (3094.829339ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3183.310664

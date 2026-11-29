@@ -1,0 +1,64 @@
+{
+  "date": "2026-11-29T07:12:50.610441+00:00",
+  "checks": [
+    {
+      "command": "mise exec -- cargo test -j 1 -p struo-core -p struo-cli -p struo-frontend --lib download",
+      "passed": 34,
+      "log": "download_tests.log",
+      "rustc_wrapper": "strip-cli-rustc.sh for Cargo test commands"
+    },
+    {
+      "command": "mise exec -- cargo test -j 1 -p struo-cli -p struo-frontend --test local_execution_state --test kotlin_local_state",
+      "passed": 16,
+      "log": "local_state_tests.log",
+      "rustc_wrapper": "strip-cli-rustc.sh for Cargo test commands"
+    },
+    {
+      "command": "mise exec -- cargo test -j 1 -p struo-cli -p struo-frontend --test prelude download",
+      "passed": 2,
+      "log": "download_prelude_tests.log",
+      "rustc_wrapper": "strip-cli-rustc.sh for Cargo test commands"
+    },
+    {
+      "command": "mise exec -- target/debug/deps/prelude-1251d8ccf0ae5fcf kotlin",
+      "passed": 9,
+      "log": "kotlin_prelude_tests.log",
+      "rustc_wrapper": "strip-cli-rustc.sh for Cargo test commands"
+    },
+    {
+      "command": "mise exec -- cargo test -j 1 -p struo-cli -p struo-frontend --bin struo commands::graph::analysis::actions::",
+      "passed": 133,
+      "log": "shared_action_tests.log",
+      "rustc_wrapper": "strip-cli-rustc.sh for Cargo test commands"
+    }
+  ],
+  "total_tests_passed": 194,
+  "native_probe": {
+    "command": "mise exec -- python3 crates/struo-frontend/tests/kotlin_incremental_native.py --artifacts /tmp/struo-kotlin-bta",
+    "passed": true,
+    "log": "native_probe.log"
+  },
+  "library_clippy": {
+    "command": "mise exec -- cargo clippy -j 1 -p struo-core -p struo-cli -p struo-frontend --lib -- -D warnings",
+    "exit": 0,
+    "log": "library_clippy.log"
+  },
+  "cli_clippy": {
+    "command": "mise exec -- cargo clippy -j 1 -p struo-cli -p struo-frontend --lib --bins -- -D warnings",
+    "exit": 101,
+    "log": "cli_clippy.log",
+    "blocker": "Existing function-length lints in pending_outputs::restore_with (106/100) and build_receipt::load (102/100); neither function was changed in this optimization."
+  },
+  "formatting": {
+    "command": "mise exec -- cargo fmt --all -- --check",
+    "exit": 0
+  },
+  "whitespace": {
+    "command": "git diff --check",
+    "exit": 0
+  },
+  "benchmark": "40 semantic edits, each followed by executing the edited function in a JVM and checking unrelated class mtime. Every measured session asserts one compiler miss and two input checks in phases.json.",
+  "profile": "Five untraced edits plus two traced edits pass actual JVM behavior checks. Traced durations excluded from timing claims.",
+  "limitations": "Not the full workspace suite. No Gradle/Cargo or remote-cache performance comparison.",
+  "build_note": "Initial unstripped core unit-test link exhausted available root storage. Disposable stale build artifacts were removed and the same tests rerun successfully. The benchmark executable was subsequently built with CLI/frontend-only package selection to match baseline feature unification."
+}

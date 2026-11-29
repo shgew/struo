@@ -1,0 +1,14 @@
+[
+  {
+    "label": "baseline-client-patched-server",
+    "compiled_targets": 0,
+    "requests": 1222,
+    "http_5xx": 0
+  },
+  {
+    "label": "patched-client-baseline-server",
+    "compiled_targets": 0,
+    "requests": 1222,
+    "http_5xx": 0
+  }
+]

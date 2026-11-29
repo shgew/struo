@@ -33,6 +33,7 @@ fn target(package: &str, name: &str) -> struo_frontend::GraphTarget {
 
 fn outcome(outputs: &[&str]) -> BuildOutcome {
     BuildOutcome {
+        workspace_local: false,
         provider: serde_json::json!({"ok": true}).into(),
         action_digest: Digest::of_bytes(b"action"),
         input_digest: None,

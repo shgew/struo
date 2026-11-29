@@ -77,10 +77,20 @@ fn search_path(
 impl GroupChild {
     // Only the local invocation builder may use this: Command's opaque
     // pre_exec hooks and stdio cannot be inspected or reproduced here.
+    #[cfg(test)]
     pub(in crate::local) fn spawn_native(
         command: &Command,
         stdout: Option<&File>,
         stderr: Option<&File>,
+    ) -> io::Result<Option<Self>> {
+        Self::spawn_native_with_leases(command, stdout, stderr, &[])
+    }
+
+    pub(in crate::local) fn spawn_native_with_leases(
+        command: &Command,
+        stdout: Option<&File>,
+        stderr: Option<&File>,
+        leases: &[std::sync::Arc<crate::local_state::KernelLease>],
     ) -> io::Result<Option<Self>> {
         let args = std::iter::once(command.get_program())
             .chain(command.get_args())
@@ -113,9 +123,12 @@ impl GroupChild {
         let (stderr_fd, stderr) = output(stderr)?;
         let stdin = sys::duplicate(&File::open("/dev/null")?)?;
         let fds = [stdin, stdout_fd, stderr_fd];
-        let Some(actions) = sys::Actions::new(&cwd, &fds)? else {
+        let Some(mut actions) = sys::Actions::new(&cwd, &fds)? else {
             return Ok(None);
         };
+        for lease in leases {
+            actions.inherit(lease.fd())?;
+        }
         let stdout = stdout
             .map(|fd| ChildStdout::from_std(fd.into()))
             .transpose()?;
@@ -140,7 +153,7 @@ impl GroupChild {
                     Some(libc::ENOEXEC | libc::ENAMETOOLONG)
                 ) =>
             {
-                return Ok(None)
+                return Ok(None);
             }
             Err(error) => return Err(error),
         };
