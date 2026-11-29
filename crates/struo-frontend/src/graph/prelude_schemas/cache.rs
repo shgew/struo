@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -52,10 +52,20 @@ fn load_at(source: &str, path: Option<&Path>) -> PreludeExports {
 
 fn read(path: &Path) -> Option<Record> {
     let file = File::open(path).ok()?;
-    if file.metadata().ok()?.len() > MAX_RECORD_BYTES {
+    let len = file.metadata().ok()?.len();
+    if len > MAX_RECORD_BYTES {
         return None;
     }
-    serde_json::from_reader(BufReader::new(file.take(MAX_RECORD_BYTES))).ok()
+    read_exact_record(file, usize::try_from(len).ok()?)
+}
+
+fn read_exact_record(mut reader: impl Read, len: usize) -> Option<Record> {
+    let mut bytes = vec![0; len];
+    reader.read_exact(&mut bytes).ok()?;
+    if reader.read(&mut [0]).ok()? != 0 {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn write(path: &Path, exports: &PreludeExports) -> Option<()> {
@@ -149,5 +159,16 @@ mod tests {
         assert_eq!(cached.target_kinds, evaluated.target_kinds);
         assert_eq!(cached.native_projects, evaluated.native_projects);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn cached_schema_reader_rejects_size_changes_and_invalid_records() {
+        let valid = br#"{"built_in_target_kinds":null,"target_kinds":[],"native_projects":[]}"#;
+        assert!(read_exact_record(&valid[..], valid.len()).is_some());
+        assert!(read_exact_record(&valid[..], valid.len() + 1).is_none());
+        let mut grown = valid.to_vec();
+        grown.push(b' ');
+        assert!(read_exact_record(&grown[..], valid.len()).is_none());
+        assert!(read_exact_record(&b"{truncated"[..], 10).is_none());
     }
 }

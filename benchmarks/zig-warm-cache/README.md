@@ -161,6 +161,40 @@ and for built-in entries whose source bytes do not match the generated index.
 It does not change workspace module loading, receipts, or native membership
 validation. The raw logs, exact patch, and fresh-wrapper check are retained.
 
+`results/combined-startup/` pairs the benchmarked export-index release above
+against unmodified `1acf1903a3bf8775c3a5dcf4903a24586e94e6af`, which also
+includes selective built-in resolver loading, and native Zig 0.16.0.
+Median / exploratory p95 over 20 paired rounds:
+
+| Scenario | Export-index control | Combined main | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 53.42 / 55.02 ms | 54.09 / 55.13 ms | 17.30 / 18.54 ms |
+| Semantic edit | 474.53 / 481.36 ms | 475.28 / 486.38 ms | 432.58 / 438.02 ms |
+
+All 123 builds including seeds validated the outputs. Across the 20 combined
+no-op traces, median markers from session start were: receipt miss +0.97 ms,
+cached schemas +16.54 ms, derived graph reuse +34.03 ms, target analysis start
++34.34 ms, and session end +49.89 ms. These are elapsed markers, not isolated
+stage costs. The schema cache record for this fixture was 1,405,641 bytes.
+
+`results/schema-reader/` keeps the same `1acf1903` control and changes only
+cached prelude schema decoding. The candidate reads exactly the checked file
+size into a bounded buffer before decoding. Short reads, extra bytes and
+malformed JSON miss the cache; keying and reevaluation are unchanged.
+
+| Scenario | Combined main | Exact-size reader | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 52.28 / 54.78 ms | 50.26 / 52.63 ms | 16.87 / 18.51 ms |
+| Semantic edit | 471.47 / 489.31 ms | 470.19 / 487.44 ms | 429.73 / 452.32 ms |
+
+Each cell has 20 samples (median / exploratory p95). All 123 builds including
+seeds validated their outputs. The candidate won 18 of 20 no-op pairs and
+14 of 20 edit pairs against Struo; the median paired ratios were 0.959 and
+0.996. Across the 40 measured builds per Struo binary, the median elapsed
+time from session start to the schema cache-hit marker fell from 16.37 ms
+to 14.37 ms. The result supports a small no-op gain, not a meaningful edit
+gain or native parity.
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not
