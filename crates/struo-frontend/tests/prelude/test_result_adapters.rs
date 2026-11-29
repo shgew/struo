@@ -608,6 +608,61 @@ def test_package_configuration():
         assert result.returncode == 0, result.stdout + result.stderr
         report = json.load(open('out/package.json'))
         assert [case['name'] for case in report['cases']] == ['test_import']
+
+def test_source_ancestor_boundaries():
+    from pathlib import Path
+    for folder in ['scoped', 'scoped/nested', 'scoped/nested_extra', 'scoped/nested_extra/deeper']:
+        Path(folder).mkdir()
+    Path('scoped/nested_extra/deeper/test_kept.py').write_text('def test_deep(): pass\n')
+    Path('scoped/nested/conftest.py').write_text('raise RuntimeError(\'sibling directory was entered\')\n')
+    Path('scoped/test_root.py').write_text('def test_root(): pass\n')
+    Path('test_top.py').write_text('def test_top(): pass\n')
+    command = [sys.executable, 'adapter.py', '--struo-target', 'tests',
+               '--struo-source', 'scoped/./nested_extra/deeper/test_kept.py',
+               '--struo-source', 'scoped/test_root.py', '--struo-source', 'test_top.py',
+               '--struo-results', 'out/ancestors.json', '--struo-native-results', 'out/ancestors-native.json']
+    result = subprocess.run(command + ['--struo-inventory', '--', '-q'], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.load(open('out/ancestors.json'))['units'] == [
+        'tests::scoped/nested_extra/deeper/test_kept.py::test_deep',
+        'tests::scoped/test_root.py::test_root',
+        'tests::test_top.py::test_top',
+    ]
+
+    Path('aliases').mkdir()
+    Path('aliases/linked').symlink_to('../scoped/nested_extra', target_is_directory=True)
+    Path('aliases/unlisted').symlink_to('../scoped/nested_extra', target_is_directory=True)
+    command = [sys.executable, 'adapter.py', '--struo-target', 'tests',
+               '--struo-source', 'aliases/linked/deeper/test_kept.py',
+               '--struo-results', 'out/symlink.json', '--struo-native-results', 'out/symlink-native.json']
+    result = subprocess.run(command + ['--struo-inventory', '--', '-q'], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.load(open('out/symlink.json'))['units'] == [
+        'tests::aliases/linked/deeper/test_kept.py::test_deep',
+    ]
+
+def test_windows_lexical_boundaries(monkeypatch):
+    import ntpath
+    from pathlib import PureWindowsPath
+    from types import SimpleNamespace
+    import adapter
+    monkeypatch.setattr(adapter, 'os', SimpleNamespace(path=ntpath, sep=ntpath.sep))
+    sources = [r'C:\suite\nested\test_file.py', r'\\server\share\suite\test_unc.py']
+    plugin = adapter.StruoPlugin('tests', sources, [])
+    class Directory(PureWindowsPath):
+        def is_dir(self):
+            return True
+    for path, allowed in [(r'C:\suite\nested', True), (r'C:/suite', True), (r'C:\suite\nest', False),
+                          (r'c:\suite', False), ('C:\\', False), (r'\\server\share\suite', True),
+                          ('\\\\server\\share\\', False), (r'\\server\share\other', False)]:
+        hook = plugin.pytest_ignore_collect(Directory(path))
+        next(hook)
+        forced = []
+        try:
+            hook.send(SimpleNamespace(force_result=forced.append))
+        except StopIteration:
+            pass
+        assert forced == ([] if allowed else [True]), path
 ").unwrap();
     let output = run(Command::new("pytest")
         .args(["-q", "check_collection.py"])

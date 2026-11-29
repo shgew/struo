@@ -52,11 +52,9 @@ def _python_env(ctx, test_dir):
         env[name] = value
     return env
 
-def _python_test_inputs(ctx):
-    return _unique(glob(ctx["srcs"]) + _file_globs(_python_attr(ctx, "config", [])) + _file_globs(_python_attr(ctx, "data", [])))
-
 def _python_pytest_adapter():
     return '''import argparse
+from bisect import bisect_left
 import json
 import os
 import platform
@@ -89,6 +87,7 @@ class StruoPlugin:
     def __init__(self, target, sources, selected):
         self.target = target
         self.sources = {os.path.abspath(source) for source in sources}
+        self.sorted_sources = sorted(self.sources)
         self.selected = set(selected)
         self.items = {}
         self.inventory = []
@@ -104,7 +103,9 @@ class StruoPlugin:
         outcome = yield
         path = os.path.abspath(collection_path)
         if collection_path.is_dir():
-            if not any(source.startswith(path + os.sep) for source in self.sources):
+            prefix = path + os.sep
+            index = bisect_left(self.sorted_sources, prefix)
+            if index == len(self.sorted_sources) or not self.sorted_sources[index].startswith(prefix):
                 outcome.force_result(True)
         elif path not in self.sources:
             outcome.force_result(True)
@@ -265,8 +266,11 @@ if __name__ == "__main__":
 
 def _python_pytest_impl(ctx):
     python = _python_executable(ctx)
-    inputs = _python_test_inputs(ctx)
+    sources = glob(ctx["srcs"])
+    inputs = _unique(sources + _file_globs(_python_attr(ctx, "config", [])) + _file_globs(_python_attr(ctx, "data", [])))
     test_dir = _test_output_dir(ctx)
+    env = _python_env(ctx, test_dir)
+    measured = _python_attr(ctx, "coverage_per_test", False)
     results = test_dir + "/test_results.json"
     log = test_dir + "/pytest.log"
     native_results = test_dir + "/pytest-results.json"
@@ -276,22 +280,20 @@ def _python_pytest_impl(ctx):
         "schema": "struo.test_info.v1",
         "target": ctx["label"]["id"],
         "runner": {"type": "pytest", "display_name": "pytest", "metadata": {}},
-        "command": {"argv": [python, adapter], "env": _python_env(ctx, test_dir), "cwd": "."},
+        "command": {"argv": [python, adapter], "env": env, "cwd": "."},
         "outputs": {"results": results, "logs": [log], "native_results": [native_results], "coverage": []},
         "listing": {"supported": True, "strategy": "normalized_results"},
         "filtering": {"case_filtering": "runner_args"},
         "sharding": {"supported": True, "granularity": _python_attr(ctx, "batching", "file")},
         "retries": {"supported": False, "default_attempts": 1},
-        "execution": {"cacheable": not _python_attr(ctx, "coverage_per_test", False), "timeout_ms": _python_attr(ctx, "timeout_ms", None), "run_from_workspace_root": True},
+        "execution": {"cacheable": not measured, "timeout_ms": _python_attr(ctx, "timeout_ms", None), "run_from_workspace_root": True},
         "labels": _python_attr(ctx, "labels", []),
         "metadata": {},
     }
     provider = {"label_id": ctx["label"]["id"], "target_kind": "pytest_test", "affected_inputs": inputs, "test_discovery_inputs": inputs, "test_info": info}
-    provider["portable_test_configuration"] = _portable_test_configuration(ctx, ["python"], [
-        host_command([python, "--version"], merge_stderr = True).strip(),
-        host_command([python, "-c", "import pytest; print(pytest.__version__)"]).strip(),
-    ], _python_env(ctx, test_dir))
-    measured = _python_attr(ctx, "coverage_per_test", False)
+    version = host_command([python, "--version"], merge_stderr = True).strip()
+    pytest_version = host_command([python, "-c", "import pytest; print(pytest.__version__)"]).strip()
+    provider["portable_test_configuration"] = _portable_test_configuration(ctx, ["python"], [version, pytest_version], env)
     coverage_sources = _file_globs(_python_attr(ctx, "coverage_sources", []))
     if measured:
         provider["affected_inputs"] = _unique(inputs + coverage_sources)
@@ -312,27 +314,26 @@ def _python_pytest_impl(ctx):
     if ctx["capability"] != "test" and not discovery:
         return provider
     write_path(adapter, _python_pytest_adapter())
+    action_inputs = _unique(inputs + [adapter])
+    runner_args = ["--"] + _python_attr(ctx, "args", [])
     argv = [python, adapter, "--struo-results", inventory if discovery or measured else results, "--struo-native-results", native_results, "--struo-target", ctx["label"]["id"]]
     if discovery or measured:
         argv.append("--struo-inventory")
-    for source in glob(ctx["srcs"]):
+    for source in sources:
         argv.extend(["--struo-source", source])
     for unit in ([] if discovery or measured else filters):
         argv.extend(["--struo-test-unit", unit])
-    argv.append("--")
-    argv.extend(_python_attr(ctx, "args", []))
-    version = host_command([python, "--version"], merge_stderr = True).strip()
-    pytest_version = host_command([python, "-c", "import pytest; print(pytest.__version__)"]).strip()
+    argv.extend(runner_args)
     run_action(
         display_name = "Run Python tests · " + ctx["label"]["name"],
         presentation = _action_metadata(context = [_action_context("python.runner", "pytest")]),
-        source_files = _action_source_files(_unique(inputs + [adapter])),
+        source_files = _action_source_files(action_inputs),
         argv = argv,
-        inputs = _unique(inputs + [adapter]),
+        inputs = action_inputs,
         outputs = [inventory, log] if discovery or measured else [test_dir, results, log, native_results],
         clean_paths = [inventory, log] if discovery or measured else [results, log, native_results],
         create_dirs = [test_dir, test_dir + "/home"],
-        env = _python_env(ctx, test_dir),
+        env = env,
         stdout = log,
         stderr = log,
         cacheable = not discovery and not measured,
@@ -341,7 +342,7 @@ def _python_pytest_impl(ctx):
     )
     if measured and not discovery:
         isolated_argv = [python, adapter, "--struo-target", ctx["label"]["id"]]
-        for source in glob(ctx["srcs"]):
+        for source in sources:
             isolated_argv.extend(["--struo-source", source])
         for source in coverage_sources:
             isolated_argv.extend(["--struo-coverage-source", source])
@@ -351,7 +352,7 @@ def _python_pytest_impl(ctx):
             outputs = [results],
             args = {"target": ctx["label"]["id"], "inventory": inventory, "directory": test_dir,
                     "argv": isolated_argv, "inputs": _unique(inputs + coverage_sources + [adapter]),
-                    "env": _python_env(ctx, test_dir), "runner_args": ["--"] + _python_attr(ctx, "args", []),
+                    "env": env, "runner_args": runner_args,
                     "filters": filters, "output": results, "success_exit_codes": [0, 1, 2, 3, 4, 5],
                     "identity": "struo.pytest.coverage.v1\x00" + content_sha256(_json_encode(provider["coverage_selection"]))},
         )
