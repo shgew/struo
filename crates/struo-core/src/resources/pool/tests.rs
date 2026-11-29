@@ -43,6 +43,22 @@ async fn cpu_slots_block_until_released() {
 }
 
 #[tokio::test]
+async fn idle_transition_can_observe_existing_memory_pressure() {
+    let pool = pool(ResourceLimits::new(2, 4096));
+    let resident = pool.try_reserve_memory(512).unwrap();
+    assert!(!pool.has_queued_memory_pressure());
+
+    let mut waiting = pin!(pool.acquire(ResourceRequest::new(1, 4096)));
+    assert!(futures::poll!(&mut waiting).is_pending());
+    assert!(pool.has_queued_memory_pressure());
+
+    drop(resident);
+    assert!(!pool.has_queued_memory_pressure());
+    drop(ready(waiting).await);
+    assert!(pool.is_idle());
+}
+
+#[tokio::test]
 async fn memory_budget_blocks_until_released() {
     let pool = pool(ResourceLimits::new(4, 100));
     let first = pool.acquire(ResourceRequest::new(1, 80)).await;

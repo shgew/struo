@@ -100,6 +100,23 @@ fn dropping_worker_after_runtime_shutdown_reaps_leader() {
 
 #[tokio::test]
 async fn failed_exchange_reaps_before_returning_admission() {
+    assert_failed_exchange(
+        "printf '%s' \"$$\" > \"$1/pid\"; printf '\\000\\000\\000\\000'; exec sleep 600",
+        ErrorKind::InvalidData,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn partial_response_timeout_reaps_before_returning_admission() {
+    assert_failed_exchange(
+        "printf '\\000\\000\\000\\040{'; printf '%s' \"$$\" > \"$1/pid\"; exec sleep 600",
+        ErrorKind::TimedOut,
+    )
+    .await;
+}
+
+async fn assert_failed_exchange(script: &str, expected: ErrorKind) {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
     let permit = pool
         .acquire_required(ResourceRequest::new(1, 4096))
@@ -108,11 +125,7 @@ async fn failed_exchange_reaps_before_returning_admission() {
     let stage = tempfile::tempdir().unwrap();
     let path = stage.path().to_owned();
     let mut command = Command::new("/bin/sh");
-    command.args([
-        "-c",
-        "printf '%s' \"$$\" > \"$1/pid\"; printf '\\000\\000\\000\\000'; exec sleep 600",
-        "worker",
-    ]);
+    command.args(["-c", script, "worker"]);
     let saved = tempfile::tempdir().unwrap();
     command.arg(saved.path());
     let process = Process::spawn(&mut command, permit).unwrap();
@@ -126,7 +139,7 @@ async fn failed_exchange_reaps_before_returning_admission() {
             Instant::now() + Duration::from_secs(2),
         )
         .await;
-    assert!(matches!(result, Err(error) if error.kind() == ErrorKind::InvalidData));
+    assert!(matches!(result, Err(error) if error.kind() == expected));
     let pid = std::fs::read_to_string(saved.path().join("pid")).unwrap();
     assert!(!std::path::Path::new("/proc").join(pid).exists());
     assert!(!path.exists());

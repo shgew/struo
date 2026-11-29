@@ -123,6 +123,15 @@ impl ResourcePool {
         }
     }
 
+    /// Whether queued claims exceed the memory currently available. An
+    /// evictable owner can recheck this under its own lock before parking a
+    /// reservation, so pressure observed while it was busy is not lost.
+    /// This does not change admission or invoke eviction callbacks.
+    #[must_use]
+    pub fn has_queued_memory_pressure(&self) -> bool {
+        self.lock().memory_pressure(&self.limits)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Queue> {
         // Accounting stays consistent under a panic elsewhere, and a permit
         // released while unwinding must not panic again.
