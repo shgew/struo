@@ -10,6 +10,17 @@
 
 set -eu
 
+canonical_path() {
+  node --input-type=module - "$1" <<'JS'
+import fs from 'node:fs';
+import path from 'node:path';
+const destination = path.resolve(process.argv[2]);
+let parent = destination;
+while (!fs.existsSync(parent)) parent = path.dirname(parent);
+console.log(path.join(fs.realpathSync(parent), path.relative(parent, destination)));
+JS
+}
+
 root="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 if [ $# -ne 1 ] || [ ! -f "$root/$1/project.sh" ]; then
   printf 'usage: %s <project>\nprojects: %s\n' "$0" "$(cd "$root" && ls -d */ | tr -d / | tr '\n' ' ')" >&2
@@ -24,7 +35,8 @@ profiles="${PROFILES:-loopback:0:0 rtt-10ms:10:0 rtt-50ms:50:0 rtt-150ms:150:0 s
 history_commits="${HISTORY_COMMITS:-500}"
 port="${PORT:-18093}"
 state="$project/.state"
-results="$project/results"
+canonical_state="$(canonical_path "$state")"
+results="$(canonical_path "${RESULTS_DIR:-$project/results}")"
 . "$project/project.sh"
 # Both tools must build with the project's own settings, not the caller's.
 isolate_env
@@ -34,7 +46,17 @@ if [ ! -x "$binary" ]; then
   exit 2
 fi
 
-rm -rf "$state" "$results"
+case "$results" in
+  "$canonical_state"|"$canonical_state"/*)
+    printf 'Keep results outside disposable state: %s\n' "$state" >&2
+    exit 2 ;;
+esac
+if [ -e "$results" ] || [ -L "$results" ]; then
+  printf 'Results path exists; refusing to overwrite evidence. Set RESULTS_DIR to a new path: %s\n' "$results" >&2
+  exit 2
+fi
+
+rm -rf "$state"
 mkdir -p "$state/config/struo" "$state/server" "$state/runs" "$results"
 upstream="$state/upstream"
 source="$state/source.git"

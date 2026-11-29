@@ -1,6 +1,6 @@
 ---
 name: head-start
-description: Runs a Head Start benchmark, Struo's series comparing a popular open source project's native build with Struo from fresh checkouts with a shared cache, over simulated network latencies and with commit-history invalidation, then makes its animated social card and posts for X and LinkedIn. Use when asked to benchmark Struo on an open source project, add a project to Head Start, rerun one, or make a benchmark card or post.
+description: Runs reproducible Struo benchmarks against native builds or baseline Struo binaries, including warm edits, shared-cache network profiles and graph invalidation. Use when asked to benchmark Struo, add or rerun a Head Start project, structure benchmark evidence, or make a benchmark social card or post.
 ---
 
 # Head Start
@@ -8,16 +8,9 @@ description: Runs a Head Start benchmark, Struo's series comparing a popular ope
 Head Start is a benchmark series with a fixed method and format, so every
 project is measured and shown the same way.
 
-1. Read `benchmarks/head-start/AGENTS.md` and follow it: add
-   `benchmarks/head-start/<project>/project.sh`, smoke-test, then run
-   `benchmarks/head-start/run.sh <project>` against a published Struo release
-   on an idle machine. Commit `<project>/results/` and a `<project>/README.md`
-   that states what Struo wins and where it doesn't.
-2. Read `socials/head-start/AGENTS.md` and follow it: add
-   `socials/head-start/<project>.json`, render the video, watch it, and draft
-   the X and LinkedIn posts.
-3. Show Pedro the video, the still and both posts, and wait for his approval.
-   Nothing is posted without it.
+1. Read `benchmarks/head-start/README.md` for experiment selection, the evidence contract and report format, then `benchmarks/head-start/AGENTS.md` for the adapter and shared-cache method. Choose the runner that answers the requested question; warm local edits, shared-cache restores and compiler diagnostics are different experiments.
+2. Reuse or add `benchmarks/head-start/<project>/project.sh`. Smoke-test, then measure on an idle host. Retain a new run directory and report its provenance, correctness checks, wins, losses and limitations. Follow the README's sample-count and p95 rules. Use published releases for marketing comparisons; label unreleased optimization measurements unpublished.
+3. Only when a card or social post is requested, read `socials/head-start/AGENTS.md`, render from the exact retained run, inspect the video and still, and draft the X and LinkedIn posts. Show Pedro the media and drafts for approval before publishing.
 
 When the project needs something the harness lacks, such as a new native tool
 timeline format, extend the generic scripts rather than forking them per
