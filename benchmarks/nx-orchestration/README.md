@@ -157,6 +157,18 @@ Rebuilt `27fc5acc62075e624a6c910accce0e7c4a95fc709` with `mise exec -- cargo bui
 
 In a separate subprocess-only diagnostic, the same Nx graph program ran with `NODE_COMPILE_CACHE` pointing to an ignored scratch directory or with `NODE_DISABLE_COMPILE_CACHE=1`. Both used the same warmed fixture and native Nx cache, with both daemons off. An untimed seed preceded 20 alternating pairs; each invocation recomputed the graph normally. The decoded graph and named inputs matched in all 42 invocations. Median / exploratory p95 was 219 / 251 ms with Node's compile cache and 252 / 264 ms without it. The enabled variant lost three pairs and produced 367 cache files. This measures only module startup and graph computation, not end-to-end builds or invalidation. Changing the adapter would require a cache outside Nx's observed workspace, a bounded lifetime and size, and verification that task execution and caller-supplied Node settings remain unchanged. No adapter change was made. The [samples, binary metadata, and raw archive](node-compile-cache/daemonless/) include the subprocess measurements and all paired builds.
 
+### End-to-end environment trial
+
+Built `00c5acba1499ea25c05d239463a8700c8c93f96e` with `mise exec -- cargo build --release --locked -j 1 -p struo-cli`. Passed the same binary to both Struo arms with `--candidate-node-compile-cache --native --pairs 20 --trace`. Only the candidate's Struo invocations and their inherited host processes received `NODE_COMPILE_CACHE`, pointing outside all three checkouts. The native reference did not receive it. This is a build-scoped environment trial, not a graph-only cache implementation.
+
+| Tool | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | ---: | ---: |
+| Struo, unchanged | 0.494 / 0.527 s | 0.546 / 0.579 s |
+| Struo, compile cache | 0.454 / 0.495 s | 0.501 / 0.539 s |
+| Native Nx | 0.295 / 0.312 s | 0.306 / 0.327 s |
+
+The compile-cache arm won 20 of 20 pairs against unchanged Struo per phase, with median paired savings of 35 ms no-op and 37 ms edit. It lost all pairs to native Nx. The harness verified both task cache outcomes and both output files. The untimed candidate seed left 367 nonempty cache entries totaling 794,012 bytes. The untimed edit and no-op traces each show successful opens of seeded entries; those traces are not timing samples. See the [complete end-to-end run](node-compile-cache/end-to-end/). The result does not establish cold-start economics or safe cache limits for other workspaces.
+
 ## Reference behavior
 
 - Nx 22.6.5's [`run-one`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/command-line/run/run-one.ts) requests the project graph. [`createProjectGraphAsync`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/project-graph/project-graph.ts) selects the daemon or computes through the installed plugins and validates workspace files. Reusing its graph snapshot without these checks is not equivalent. Both observed daemonless modes started Nx plugin workers.

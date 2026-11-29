@@ -81,6 +81,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True, type=Path)
     parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--candidate-node-compile-cache", action="store_true",
+                        help="Enable Node's module compile cache for candidate build invocations only")
     parser.add_argument("--native", action="store_true", help="Include native Nx task execution with its local cache")
     parser.add_argument("--watched", action="store_true", help="Enable both Struo's change tracker and the Nx daemon")
     parser.add_argument("--output", required=True, type=Path)
@@ -89,6 +91,8 @@ def main():
     args = parser.parse_args()
     if args.pairs < 1 or (args.pairs < 2 and args.candidate):
         parser.error("provide at least two pairs for a comparison")
+    if args.candidate_node_compile_cache and (not args.candidate or args.watched):
+        parser.error("--candidate-node-compile-cache requires a daemonless --candidate")
     node = subprocess.check_output(["node", "--version"], text=True).strip()
     npm = subprocess.check_output(["npm", "--version"], text=True).strip()
     if (node, npm) != ("v26.10.0", "11.19.1"):
@@ -99,6 +103,10 @@ def main():
     raw.mkdir()
     binaries = {name: path.resolve() for name, path in vars(args).items()
                 if name in ("baseline", "candidate") and path}
+    digests = {name: hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
+               for name, path in binaries.items()}
+    if args.candidate_node_compile_cache and digests["baseline"] != digests["candidate"]:
+        parser.error("--candidate-node-compile-cache requires identical binaries")
     settings = {
         "CI": "1",
         "NX_NO_CLOUD": "true", "NX_TUI": "false", "NO_COLOR": "1",
@@ -110,13 +118,15 @@ def main():
                            "NX_DAEMON": "true" if args.watched and name == "native" else "false",
                            "STRUO_CHANGE_TRACKER": "1" if args.watched and name != "native" else "0"}
                     for name in names}
+    compile_cache = {"NODE_COMPILE_CACHE": str(output / "candidate-node-compile-cache")} if args.candidate_node_compile_cache else {}
     write_json(output / "meta.json", {
-        "binaries": {name: {"sha256": hashlib.file_digest(path.open("rb"), "sha256").hexdigest(),
+        "binaries": {name: {"sha256": digests[name],
                             "version": subprocess.check_output([path, "--version"], text=True).strip()}
                      for name, path in binaries.items()},
         "fixture_projects": PROJECTS + 1, "node": node, "npm": npm, "nx": "22.6.5",
         "pairs": args.pairs, "cpu_count": os.cpu_count(), "system": list(os.uname()),
-        "environments": environments,
+        "environments": {name: env | (compile_cache if name == "candidate" else {})
+                         for name, env in environments.items()},
     })
     workspaces = output / "workspaces"
     workspaces.mkdir()
@@ -148,9 +158,11 @@ def main():
                 if name == "native" else [binaries[name], "--format", "json", *BUILD])
         label = f"{name}-{phase}-{edit:02d}"
         if trace:
-            argv = ["strace", "-f", "-e", "trace=execve", "-o", raw / f"{label}.execve", *argv]
+            events = "execve,openat" if name == "candidate" and compile_cache else "execve"
+            argv = ["strace", "-f", "-s", "512", "-e", f"trace={events}", "-o", raw / f"{label}.execve", *argv]
         logfile = raw / f"{label}.log"
-        seconds = execute(argv, root, envs[name], logfile)
+        env = envs[name] | compile_cache if name == "candidate" else envs[name]
+        seconds = execute(argv, root, env, logfile)
         log = logfile.read_text()
         cache_path = "tasks"
         watcher_observed = False
@@ -218,6 +230,14 @@ def main():
     samples = []
     for name in names:
         samples.append(run(name, "seed", 0))
+    if compile_cache:
+        files = {str(path): path.stat().st_size for path in Path(compile_cache["NODE_COMPILE_CACHE"]).rglob("*")
+                 if path.is_file() and path.stat().st_size}
+        if not files:
+            raise RuntimeError("the candidate seed did not populate Node's compile cache")
+        write_json(raw / "candidate-node-compile-cache.json", {
+            "seed_files": len(files), "seed_bytes": sum(files.values()),
+        })
     for edit in range(1, args.pairs + 1):
         offset = (edit - 1) % len(names)
         order = names[offset:] + names[:offset]
@@ -229,6 +249,14 @@ def main():
     if args.trace:
         for name in names:
             run(name, "trace", args.pairs + 1, trace=True)
+    if compile_cache and args.trace:
+        run("candidate", "noop", args.pairs + 1, trace=True)
+        for phase in ("trace", "noop"):
+            trace = (raw / f"candidate-{phase}-{args.pairs + 1:02d}.execve").read_text()
+            if not any(f'"{path}", O_RDONLY' in line and " = -1 " not in line
+                       for line in trace.splitlines() if "openat(" in line and " = " in line
+                       for path in files):
+                raise RuntimeError(f"candidate {phase} did not open any seeded compile-cache entries")
     for name in names:
         logs = workspaces / f"{name}-state" / "struo" / "logs"
         if logs.exists():
