@@ -1,0 +1,26 @@
+{
+  "baseline": {
+    "edit": {
+      "median_s": 0.74993102,
+      "exploratory_p95_s": 0.931308194,
+      "max_s": 0.945172353
+    },
+    "noop": {
+      "median_s": 0.691737148,
+      "exploratory_p95_s": 0.82611129,
+      "max_s": 0.829082418
+    }
+  },
+  "native": {
+    "edit": {
+      "median_s": 0.39780748349999995,
+      "exploratory_p95_s": 0.462962569,
+      "max_s": 0.469497392
+    },
+    "noop": {
+      "median_s": 0.39145920700000003,
+      "exploratory_p95_s": 0.458395138,
+      "max_s": 0.464658249
+    }
+  }
+}

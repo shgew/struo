@@ -82,6 +82,7 @@ def main():
     parser.add_argument("--baseline", required=True, type=Path)
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--native", action="store_true", help="Include native Nx task execution with its local cache")
+    parser.add_argument("--watched", action="store_true", help="Enable both Struo's change tracker and the Nx daemon")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--pairs", type=int, default=20)
     parser.add_argument("--trace", action="store_true", help="Trace an extra semantic edit; exclude it from timings")
@@ -99,19 +100,24 @@ def main():
     binaries = {name: path.resolve() for name, path in vars(args).items()
                 if name in ("baseline", "candidate") and path}
     settings = {
-        "CI": "1", "NX_DAEMON": "false", "NX_NO_CLOUD": "true", "NX_TUI": "false",
-        "NO_COLOR": "1", "STRUO_CACHE_PROVIDER": "local", "STRUO_CHANGE_TRACKER": "0",
+        "CI": "1",
+        "NX_NO_CLOUD": "true", "NX_TUI": "false", "NO_COLOR": "1",
+        "STRUO_CACHE_PROVIDER": "local",
         "STRUO_ANALYSIS_MEMO": "1", "STRUO_TARGET_OUTCOMES": "1", "STRUO_LOG": "debug",
     }
+    names = list(binaries) + (["native"] if args.native else [])
+    environments = {name: {**settings,
+                           "NX_DAEMON": "true" if args.watched and name == "native" else "false",
+                           "STRUO_CHANGE_TRACKER": "1" if args.watched and name != "native" else "0"}
+                    for name in names}
     write_json(output / "meta.json", {
         "binaries": {name: {"sha256": hashlib.file_digest(path.open("rb"), "sha256").hexdigest(),
                             "version": subprocess.check_output([path, "--version"], text=True).strip()}
                      for name, path in binaries.items()},
         "fixture_projects": PROJECTS + 1, "node": node, "npm": npm, "nx": "22.6.5",
         "pairs": args.pairs, "cpu_count": os.cpu_count(), "system": list(os.uname()),
-        "environment": settings,
+        "environments": environments,
     })
-    names = list(binaries) + (["native"] if args.native else [])
     workspaces = output / "workspaces"
     workspaces.mkdir()
     envs = {}
@@ -122,7 +128,7 @@ def main():
             (workspaces / f"{name}-{directory}").mkdir()
         env = {
             **{key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ},
-            **settings,
+            **environments[name],
             "XDG_CACHE_HOME": str(workspaces / f"{name}-cache"),
             "XDG_DATA_HOME": str(workspaces / f"{name}-data"),
             "XDG_STATE_HOME": str(workspaces / f"{name}-state"),
@@ -134,6 +140,8 @@ def main():
         root = workspaces / name
         sessions = workspaces / f"{name}-state" / "struo" / "logs"
         previous_sessions = set(sessions.glob("*.log"))
+        daemon_log = root / ".nx/workspace-data/d/daemon.log"
+        daemon_offset = daemon_log.stat().st_size if daemon_log.exists() else 0
         if phase != "noop":
             (root / "projects/lib00/value.txt").write_text(f"{edit}\n")
         argv = (["node", "node_modules/nx/bin/nx.js", "run", "app:build", "--parallel=1"]
@@ -144,28 +152,68 @@ def main():
         logfile = raw / f"{label}.log"
         seconds = execute(argv, root, envs[name], logfile)
         log = logfile.read_text()
+        cache_path = "tasks"
+        watcher_observed = False
         if name == "native":
-            cached = log.count("[local cache]")
-            if cached != (2 if phase == "noop" else 0):
-                raise RuntimeError(f"{label}: unexpected native cache status; see {logfile}")
+            kept = "[existing outputs match the cache, left as is]"
+            kept_count = 0
+            for task in ("lib00:build", "app:build"):
+                prefix = f"> nx run {task}"
+                statuses = [line.removeprefix(prefix).strip() for line in log.splitlines()
+                            if line == prefix or line.startswith(prefix + " ")]
+                allowed = {"[local cache]", kept} if args.watched else {"[local cache]"}
+                if len(statuses) != 1 or statuses[0] not in (allowed if phase == "noop" else {""}):
+                    raise RuntimeError(f"{label}: unexpected {task} native cache status; see {logfile}")
+                kept_count += statuses[0] == kept
+            if kept_count:
+                cache_path = "existing outputs" if kept_count == 2 else "mixed existing outputs and cache restore"
+            if args.watched and daemon_log.exists():
+                with daemon_log.open("rb") as daemon:
+                    daemon.seek(daemon_offset)
+                    daemon_slice = daemon.read()
+                (raw / f"{label}.daemon.log").write_bytes(daemon_slice)
+                watcher_observed = b"Handled json message REQUEST_PROJECT_GRAPH." in daemon_slice
         else:
             expected = "hit" if phase == "noop" else "miss"
             if json.loads(log)["cache"] != expected:
                 raise RuntimeError(f"{label}: unexpected Struo root cache status; see {logfile}")
-            session, = set(sessions.glob("*.log")) - previous_sessions
+            build_sessions = []
+            for session in set(sessions.glob("*.log")) - previous_sessions:
+                with session.open() as stream:
+                    for line in stream:
+                        if not line.endswith("\n"):
+                            break
+                        fields = json.loads(line)["fields"]
+                        if fields.get("message") == "session started":
+                            if fields.get("command") == "build":
+                                build_sessions.append(session)
+                            break
+            if len(build_sessions) != 1:
+                raise RuntimeError(f"{label}: expected one build session in {sessions}")
+            session = build_sessions[0]
+            events = [json.loads(line)["fields"] for line in session.read_text().splitlines()]
             actions = {}
-            for line in session.read_text().splitlines():
-                fields = json.loads(line)["fields"]
+            receipt = False
+            for fields in events:
                 if fields.get("message") == "completed cacheable declared graph action":
                     actions[fields["identifier"]] = fields["cache"]
-            for task in ("lib00__build", "app__build"):
-                if actions.get(f"{task}:nx-run-commands") != expected:
-                    raise RuntimeError(f"{label}: unexpected {task} action cache status; see {session}")
+                if fields.get("message") == "reused unchanged build receipt" and fields.get("target") == "app__build":
+                    receipt = True
+                if fields.get("message") == "reused the derived graph":
+                    watcher_observed = True
+            if args.watched and phase == "noop" and receipt and not actions:
+                cache_path = "verified receipt"
+                watcher_observed = True
+            else:
+                for task in ("lib00__build", "app__build"):
+                    if actions.get(f"{task}:nx-run-commands") != expected:
+                        raise RuntimeError(f"{label}: unexpected {task} action cache status; see {session}")
         for project in ("lib00", "app"):
             actual = (root / f"dist/{project}/build.txt").read_text()
             if actual != f"{edit}\n":
                 raise RuntimeError(f"{label}: stale {project} output: {actual!r}")
-        return {"variant": name, "phase": phase, "edit": edit, "seconds": seconds}
+        return {"variant": name, "phase": phase, "edit": edit, "seconds": seconds,
+                "cache_path": cache_path, "watcher_observed": watcher_observed}
 
     samples = []
     for name in names:
@@ -181,16 +229,21 @@ def main():
     if args.trace:
         for name in names:
             run(name, "trace", args.pairs + 1, trace=True)
+    for name in names:
+        logs = workspaces / f"{name}-state" / "struo" / "logs"
+        if logs.exists():
+            shutil.copytree(logs, raw / f"{name}-sessions")
+    if args.watched:
+        unverified = [f"{row['variant']}-{row['phase']}-{row['edit']:02d}" for row in samples
+                      if row["phase"] != "seed" and not row["watcher_observed"]]
+        if unverified:
+            raise RuntimeError(f"watcher use unverified for {', '.join(unverified)}; see {raw}")
     write_json(output / "summary.json", {
         name: {phase: metrics([row["seconds"] for row in samples
                                if row["phase"] == phase and row["variant"] == name])
                for phase in ("edit", "noop")}
         for name in names
     })
-    for name in names:
-        logs = workspaces / f"{name}-state" / "struo" / "logs"
-        if logs.exists():
-            shutil.copytree(logs, raw / f"{name}-sessions")
 
 
 if __name__ == "__main__":
