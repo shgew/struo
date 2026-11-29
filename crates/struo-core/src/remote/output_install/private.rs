@@ -157,6 +157,14 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
+    #[allow(unsafe_code)]
+    fn fifo(path: &Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is NUL-terminated and valid through the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o400) }, 0);
+    }
+
     #[test]
     fn metadata_open_swaps_cannot_import_external_or_special_files() {
         for defect in ["symlink", "ancestor", "fifo", "hardlink"] {
@@ -186,14 +194,7 @@ mod tests {
                     "hardlink" => std::fs::hard_link(&path, tree.join("alias")).unwrap(),
                     "fifo" => {
                         std::fs::remove_file(&path).unwrap();
-                        rustix::fs::mknodat(
-                            rustix::fs::CWD,
-                            &path,
-                            rustix::fs::FileType::Fifo,
-                            rustix::fs::Mode::RUSR,
-                            0,
-                        )
-                        .unwrap();
+                        fifo(&path);
                     }
                     _ => {
                         std::fs::remove_file(&path).unwrap();
@@ -299,14 +300,7 @@ mod tests {
                     if defect == "symlink" {
                         symlink(workspace.path().join("first"), path).unwrap();
                     } else {
-                        rustix::fs::mknodat(
-                            rustix::fs::CWD,
-                            &path,
-                            rustix::fs::FileType::Fifo,
-                            rustix::fs::Mode::RUSR,
-                            0,
-                        )
-                        .unwrap();
+                        fifo(&path);
                     }
                 }
                 "ancestor" => {

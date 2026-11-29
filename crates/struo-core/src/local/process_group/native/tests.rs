@@ -1,21 +1,31 @@
+#[cfg(target_os = "linux")]
 mod stress;
 
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+use tokio::io::AsyncBufReadExt;
+use tokio::io::AsyncReadExt;
 
-use super::super::{registered, GroupChild};
+use super::super::registered;
+use super::super::GroupChild;
 
 #[allow(unsafe_code)]
 fn available() -> bool {
-    // SAFETY: glibc returns a process-lifetime, NUL-terminated version string.
-    let version = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
-    let mut components = version.to_str().unwrap().split('.');
-    let major: u32 = components.next().unwrap().parse().unwrap();
-    let minor: u32 = components.next().unwrap().parse().unwrap();
-    (major, minor) >= (2, 29)
+    #[cfg(target_os = "macos")]
+    {
+        true
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: glibc returns a process-lifetime, NUL-terminated version string.
+        let version = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
+        let mut components = version.to_str().unwrap().split('.');
+        let major: u32 = components.next().unwrap().parse().unwrap();
+        let minor: u32 = components.next().unwrap().parse().unwrap();
+        (major, minor) >= (2, 29)
+    }
 }
 
 #[tokio::test]
@@ -42,7 +52,13 @@ async fn optional_chdir_support_selects_native_or_fallback() {
         .await
         .unwrap();
     assert_eq!(child.reap().await.unwrap().code(), Some(17));
-    assert_eq!(stdout, "/tmp:isolated");
+    assert_eq!(
+        stdout,
+        format!(
+            "{}:isolated",
+            std::fs::canonicalize("/tmp").unwrap().display()
+        )
+    );
 }
 
 fn spawn(script: &str) -> GroupChild {
@@ -99,11 +115,19 @@ fn cancelling_reap_then_dropping_after_runtime_shutdown_reaps_the_leader() {
     drop(child);
     assert!(!registered(leader.parse().unwrap()));
     for _ in 0..100 {
-        let reaped = !std::path::Path::new(&format!("/proc/{leader}")).exists();
-        let descendant_dead = std::fs::read_to_string(format!("/proc/{descendant}/stat"))
-            .map_or(true, |stat| {
-                stat.split(") ").nth(1).unwrap().starts_with('Z')
-            });
+        let reaped = super::super::sys::has_exited(leader.parse().unwrap())
+            .is_err_and(|error| error.raw_os_error() == Some(libc::ECHILD));
+        let stat = Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", &descendant])
+            .output()
+            .unwrap();
+        assert!(stat.stderr.is_empty(), "ps diagnostic: {stat:?}");
+        assert!(
+            stat.status.success() || (stat.status.code() == Some(1) && stat.stdout.is_empty()),
+            "ps failed: {stat:?}"
+        );
+        let stat = String::from_utf8_lossy(&stat.stdout);
+        let descendant_dead = stat.trim().is_empty() || stat.trim().starts_with('Z');
         if reaped && descendant_dead {
             return;
         }
@@ -134,25 +158,21 @@ fn the_child_preserves_the_original_nonempty_signal_mask() {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let mut child = spawn("exec /bin/cat /proc/self/status");
+            let mut child = spawn("kill -USR1 $$; printf survived; kill -TERM $$; sleep 30");
             let mut stdout = String::new();
-            child
-                .take_stdout()
-                .unwrap()
-                .read_to_string(&mut stdout)
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                child.take_stdout().unwrap().read_to_string(&mut stdout),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let status = tokio::time::timeout(Duration::from_secs(3), child.reap())
                 .await
+                .unwrap()
                 .unwrap();
-            assert!(child.reap().await.unwrap().success());
-            let blocked = stdout
-                .lines()
-                .find_map(|line| line.strip_prefix("SigBlk:\t"))
-                .unwrap();
-            let blocked = u64::from_str_radix(blocked, 16).unwrap();
-            assert_ne!(blocked & (1 << (libc::SIGUSR1 - 1)), 0);
-            assert_eq!(
-                blocked & ((1 << (libc::SIGINT - 1)) | (1 << (libc::SIGTERM - 1))),
-                0
-            );
+            assert_eq!(stdout, "survived");
+            assert_eq!(status.signal(), Some(libc::SIGTERM));
         });
     })
     .join()

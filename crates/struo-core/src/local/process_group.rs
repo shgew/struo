@@ -17,7 +17,10 @@
 mod blocking;
 pub use blocking::wait_bounded_command;
 mod leader;
-#[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+#[cfg(any(
+    target_os = "macos",
+    all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
+))]
 mod native;
 mod registry;
 mod sys;

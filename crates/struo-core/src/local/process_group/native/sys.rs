@@ -99,14 +99,15 @@ impl Attributes {
             ))?;
             check(libc::posix_spawnattr_setsigmask(&raw mut attrs.0, mask))?;
             check(libc::posix_spawnattr_setpgroup(&raw mut attrs.0, 0))?;
+            let flags = libc::POSIX_SPAWN_SETPGROUP
+                | libc::POSIX_SPAWN_SETSIGMASK
+                | libc::POSIX_SPAWN_SETSIGDEF;
+            // The confined launcher must not inherit writable host descriptors.
+            #[cfg(target_os = "macos")]
+            let flags = flags | libc::POSIX_SPAWN_CLOEXEC_DEFAULT;
             check(libc::posix_spawnattr_setflags(
                 &raw mut attrs.0,
-                libc::c_short::try_from(
-                    libc::POSIX_SPAWN_SETPGROUP
-                        | libc::POSIX_SPAWN_SETSIGMASK
-                        | libc::POSIX_SPAWN_SETSIGDEF,
-                )
-                .expect("spawn flags fit c_short"),
+                libc::c_short::try_from(flags).expect("spawn flags fit c_short"),
             ))?;
             Ok(attrs)
         }
@@ -142,14 +143,32 @@ pub(super) fn spawn(
     // SAFETY: strings and null-terminated pointer arrays stay alive through
     // spawn; actions and attrs are initialized. No Rust code runs in the child.
     unsafe {
-        check(libc::posix_spawn(
+        let code = libc::posix_spawn(
             &raw mut pid,
             program.as_ptr(),
             &raw const actions.0,
             &raw const attrs.0,
             argv.as_ptr(),
             env.as_ptr(),
-        ))?;
+        );
+        #[cfg(target_os = "macos")]
+        let code = if code == libc::ENOEXEC {
+            let shell_argv = std::iter::once(argv[0])
+                .chain(std::iter::once(program.as_ptr().cast_mut()))
+                .chain(argv.iter().skip(1).copied())
+                .collect::<Vec<_>>();
+            libc::posix_spawn(
+                &raw mut pid,
+                c"/bin/sh".as_ptr(),
+                &raw const actions.0,
+                &raw const attrs.0,
+                shell_argv.as_ptr(),
+                env.as_ptr(),
+            )
+        } else {
+            code
+        };
+        check(code)?;
     }
     Ok(pid)
 }

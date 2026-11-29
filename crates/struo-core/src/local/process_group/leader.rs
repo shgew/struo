@@ -5,7 +5,10 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 
 pub(super) enum Leader {
     Tokio(Child),
-    #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+    #[cfg(any(
+        target_os = "macos",
+        all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
+    ))]
     Native(super::native::Child),
 }
 
@@ -13,7 +16,10 @@ impl Leader {
     pub(super) fn take_stdin(&mut self) -> Option<ChildStdin> {
         match self {
             Self::Tokio(child) => child.stdin.take(),
-            #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+            #[cfg(any(
+                target_os = "macos",
+                all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
+            ))]
             Self::Native(_) => None,
         }
     }
@@ -21,7 +27,10 @@ impl Leader {
     pub(super) fn take_stdout(&mut self) -> Option<ChildStdout> {
         match self {
             Self::Tokio(child) => child.stdout.take(),
-            #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+            #[cfg(any(
+                target_os = "macos",
+                all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
+            ))]
             Self::Native(child) => child.stdout.take(),
         }
     }
@@ -29,7 +38,10 @@ impl Leader {
     pub(super) fn take_stderr(&mut self) -> Option<ChildStderr> {
         match self {
             Self::Tokio(child) => child.stderr.take(),
-            #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+            #[cfg(any(
+                target_os = "macos",
+                all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
+            ))]
             Self::Native(child) => child.stderr.take(),
         }
     }
@@ -37,7 +49,10 @@ impl Leader {
     pub(super) async fn wait(&mut self) -> io::Result<ExitStatus> {
         match self {
             Self::Tokio(child) => child.wait().await,
-            #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+            #[cfg(any(
+                target_os = "macos",
+                all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
+            ))]
             Self::Native(child) => child.reap(),
         }
     }
@@ -52,7 +67,10 @@ impl Leader {
     pub(super) fn tokio(&mut self) -> &mut Child {
         match self {
             Self::Tokio(child) => child,
-            #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+            #[cfg(any(
+                target_os = "macos",
+                all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
+            ))]
             Self::Native(_) => panic!("native leaders cannot be reaped through Tokio"),
         }
     }

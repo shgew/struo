@@ -127,18 +127,34 @@ fn spawn(
     stdout: Option<std::fs::File>,
     stderr: Option<std::fs::File>,
 ) -> std::io::Result<GroupChild> {
-    #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
-    if !network.is_denied() {
-        if let Some(child) =
-            GroupChild::spawn_native(command.as_std(), stdout.as_ref(), stderr.as_ref())?
-        {
-            return Ok(child);
-        }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = network;
+        // Avoid running libSystem fork handlers in a multithreaded process.
+        GroupChild::spawn_native(command.as_std(), stdout.as_ref(), stderr.as_ref())?.ok_or_else(
+            || {
+                std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "local execution requires posix_spawn working-directory support",
+                )
+            },
+        )
     }
-    let _ = network;
-    command.stdout(stdout.map_or_else(Stdio::piped, Stdio::from));
-    command.stderr(stderr.map_or_else(Stdio::piped, Stdio::from));
-    GroupChild::spawn(command)
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+        if !network.is_denied() {
+            if let Some(child) =
+                GroupChild::spawn_native(command.as_std(), stdout.as_ref(), stderr.as_ref())?
+            {
+                return Ok(child);
+            }
+        }
+        let _ = network;
+        command.stdout(stdout.map_or_else(Stdio::piped, Stdio::from));
+        command.stderr(stderr.map_or_else(Stdio::piped, Stdio::from));
+        GroupChild::spawn(command)
+    }
 }
 
 pub(crate) async fn execute_command(

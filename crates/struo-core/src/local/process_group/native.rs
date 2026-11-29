@@ -64,11 +64,14 @@ fn search_path(
         match error.raw_os_error() {
             Some(libc::EACCES) => denied = true,
             Some(libc::ENOENT | libc::ENOTDIR | libc::ESTALE | libc::ENODEV | libc::ETIMEDOUT) => {}
+            Some(libc::ELOOP | libc::ENAMETOOLONG) if cfg!(target_os = "macos") => {}
             _ => return Err(error),
         }
     }
     Err(if denied {
         io::Error::from_raw_os_error(libc::EACCES)
+    } else if cfg!(target_os = "macos") {
+        io::Error::from_raw_os_error(libc::ENOENT)
     } else {
         error
     })
@@ -103,12 +106,9 @@ impl GroupChild {
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        let cwd = cstring(
-            command
-                .get_current_dir()
-                .expect("local invocation has cwd")
-                .as_os_str(),
-        )?;
+        let directory =
+            std::path::absolute(command.get_current_dir().expect("local invocation has cwd"))?;
+        let cwd = cstring(directory.as_os_str())?;
         let (stdout_fd, stdout) = output(stdout)?;
         let (stderr_fd, stderr) = output(stderr)?;
         let stdin = sys::duplicate(&File::open("/dev/null")?)?;
@@ -126,7 +126,17 @@ impl GroupChild {
         let held = TerminationSignalsHeld::new()?;
         let mut group = registry::Registration::reserve()?;
         let attrs = sys::Attributes::new(held.previous())?;
-        let run = |program: &std::ffi::CStr| sys::spawn(program, &args, &env, &actions, &attrs);
+        let run = |program: &std::ffi::CStr| {
+            #[cfg(target_os = "macos")]
+            let absolute = {
+                let path = std::path::Path::new(OsStr::from_bytes(program.to_bytes()));
+                cstring(directory.join(path).as_os_str())?
+            };
+            // Darwin can report ENOENT after launching a relative program with chdir.
+            #[cfg(target_os = "macos")]
+            let program = absolute.as_c_str();
+            sys::spawn(program, &args, &env, &actions, &attrs)
+        };
         let result = if args[0].as_bytes().contains(&b'/') {
             run(&args[0])
         } else {
@@ -135,10 +145,11 @@ impl GroupChild {
         let pid = match result {
             Ok(pid) => pid,
             Err(error)
-                if matches!(
-                    error.raw_os_error(),
-                    Some(libc::ENOEXEC | libc::ENAMETOOLONG)
-                ) =>
+                if cfg!(target_os = "linux")
+                    && matches!(
+                        error.raw_os_error(),
+                        Some(libc::ENOEXEC | libc::ENAMETOOLONG)
+                    ) =>
             {
                 return Ok(None)
             }

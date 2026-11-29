@@ -4,7 +4,7 @@ use std::process::Output;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use crate::local::{process_group::GroupChild, supervise};
+use crate::local::{spawn, supervise};
 use crate::{Error, NetworkPolicy, Result};
 
 /// Capture an original-path probe with private scratch, denied network and no
@@ -64,7 +64,7 @@ pub async fn capture_read_only_command(
         std::fs::create_dir_all(&resolved_cwd).map_err(spawn_error)?;
     }
     command.current_dir(resolved_cwd);
-    let mut group = GroupChild::spawn(&mut command).map_err(spawn_error)?;
+    let mut group = spawn(&mut command, NetworkPolicy::Deny, None, None).map_err(spawn_error)?;
     let stdout = group
         .take_stdout()
         .expect("read-only command uses piped stdout");

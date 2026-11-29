@@ -61,7 +61,10 @@ pub(super) struct TerminationSignalsHeld {
 }
 
 impl TerminationSignalsHeld {
-    #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+    #[cfg(any(
+        target_os = "macos",
+        all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
+    ))]
     pub(super) fn previous(&self) -> &libc::sigset_t {
         &self.previous
     }
