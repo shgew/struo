@@ -452,3 +452,25 @@ outputs as above. Both tools were slower than in the earlier run; this
 is a current baseline, not an isolated estimate of the Linux wait change.
 See the [timings](query-phase-profile/latest-main-timings.json) and
 [raw evidence](query-phase-profile/latest-main-evidence.tar.gz).
+
+### Settled configuration probes read the driver without launching it
+
+On the same `d03b6cc5` release binary and fixture, a settled `query targets`
+returned the same graph before and under a path-filtered `strace`. The trace
+observed zero Go driver executions, four opens, and 68,656,888 bytes read
+from the 17,164,222-byte driver. The prior paired run's traced warm edit also
+showed no configuration subprocesses, only build and package-list actions.
+This is an I/O count, not a wall-time attribution.
+
+The four reads are consistent with the four warm command-cache lookups:
+workspace/CGO, version, toolchain environment, and download policy. Each
+lookup validates the executable by hashing its bytes before reusing the
+answer. A candidate must preserve executable-change detection and the
+pre/post input checks on misses. Eliminating a native subprocess alone does
+not address cold versus settled behavior alike. In particular, `cmd/go`
+reports `runtime.Version()` via `go env GOVERSION`, while `go version` also
+reports the runtime platform and honors its internal test version override.
+`rules_go` uses `VERSION` for SDK repository metadata, falling back to the
+driver when the file is absent; that does not establish equivalence to
+probing Struo's selected executable. No probe or cache behavior was changed.
+See the [driver trace and query output](query-phase-profile/settled-driver-reads.tar.gz).
