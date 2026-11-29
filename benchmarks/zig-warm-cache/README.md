@@ -374,6 +374,35 @@ would not cap tool subprocesses, and would remove real compiler/linker
 overlap for large individual targets. The existing opt-in lets projects
 choose the tradeoff without changing compiler or wrapper defaults.
 
+### Re-measurement after the shared prelude lookup change
+
+`results/lookup-f20c31eb/` pairs release `f084daf9` with `e26acc35`, which
+includes the shared prelude lookup change `f20c31eb`. No Zig settings differ.
+`results/lookup-jobs-e26acc35/` then uses the same `e26acc35` executable in
+both Struo modes and adds `--candidate-jobs 1`. Build the releases with the
+command above. Compare within each run, not across runs.
+
+| Run | Scenario | Struo control | Struo candidate | Native Zig |
+| --- | --- | ---: | ---: | ---: |
+| Shared lookup | No-op | 35.99 / 37.28 ms | 27.70 / 28.97 ms | 16.57 / 17.69 ms |
+| Shared lookup | Semantic edit | 446.30 / 451.88 ms | 440.47 / 445.08 ms | 419.14 / 429.16 ms |
+| Compiler opt-in | No-op | 27.09 / 28.02 ms | 27.18 / 27.94 ms | 15.62 / 16.89 ms |
+| Compiler opt-in | Semantic edit | 434.32 / 438.77 ms | 419.62 / 432.00 ms | 416.44 / 428.56 ms |
+
+Median / exploratory nearest-rank p95, 20 paired rounds per run. All 123
+builds in each run passed the fixture checks; corresponding output hashes
+matched across modes. The lookup run won 20 no-op and 18 edit pairs against
+the older Struo build and none against native. Median no-op intervals fell
+from 11.60 to 6.29 ms (receipt to schema hit) and 13.08 to 10.18 ms (schema hit
+to derived graph reuse). Edit time outside the compiler window fell from
+37.62 to 29.94 ms.
+
+After the lookup change, the compiler opt-in won 19 edit pairs against stock
+Struo and six against native. Its edit compiler window fell from 405.53 to
+389.33 ms. Its remaining median paired edit gap to native was 4.07 ms. It won
+10 no-op pairs against stock and none against native. Neither scenario
+establishes native parity, and no production compiler defaults changed.
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not

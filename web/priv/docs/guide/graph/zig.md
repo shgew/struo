@@ -271,6 +271,24 @@ declared outputs of a target with:
 struo build tools/hello/hello --verify-reproducible
 ```
 
+### Tune compiler jobs for independent targets
+
+If several small Zig targets compile concurrently and do not use standalone
+`translate-c`, try limiting Zig's internal compiler jobs. With Zig 0.16,
+append `-j1` to the existing `zigopt` or `host_zigopt` list. If neither is
+set, add this to the target attributes:
+
+```toml
+[target.attrs]
+zigopt = ["-j1"]
+```
+
+Measure before adopting it. One job can slow down a large target that
+benefits from compiler and linker parallelism. This is a Zig compiler
+setting, not a Struo scheduler limit or a limit on subprocesses. It does
+not change the target program's threading mode. Leave it unset if your
+compiler wrapper already chooses its own job count.
+
 ## Limitations
 
 - Test execution is host-only. A cross-target test binary can be built, but
