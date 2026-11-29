@@ -1,0 +1,6 @@
+{
+  "name": "struo-nx-orchestration-benchmark",
+  "private": true,
+  "version": "1.0.0",
+  "devDependencies": { "nx": "22.6.5" }
+}

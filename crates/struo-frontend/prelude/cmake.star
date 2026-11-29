@@ -89,9 +89,13 @@ foreach(_struo_product IN ITEMS@STRUO_PRODUCTS@)
   endif()
   get_filename_component(_struo_parent "${_struo_copy}" DIRECTORY)
   file(MAKE_DIRECTORY "${_struo_parent}")
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E ${_struo_mode} "${_struo_real}" "${_struo_copy}" RESULT_VARIABLE _struo_copy_result)
-  if(NOT _struo_copy_result EQUAL 0)
-    message(FATAL_ERROR "Copying CMake product `${_struo_product}` failed")
+  if(_struo_mode STREQUAL "copy" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.21 AND NOT CMAKE_HOST_WIN32 AND NOT IS_DIRECTORY "${_struo_copy}")
+    file(COPY_FILE "${_struo_real}" "${_struo_copy}" RESULT _struo_copy_result)
+  else()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E ${_struo_mode} "${_struo_real}" "${_struo_copy}" RESULT_VARIABLE _struo_copy_result)
+  endif()
+  if(NOT _struo_copy_result STREQUAL "0")
+    message(FATAL_ERROR "Copying CMake product `${_struo_product}` from `${_struo_real}` to `${_struo_copy}` failed: ${_struo_copy_result}")
   endif()
 endforeach()
 """
@@ -335,13 +339,15 @@ set(_struo_walk_stamp "${STRUO_BUILD_DIR}/struo-tree-walk")
 set(_struo_skip FALSE)
 if(NOT _struo_fresh AND EXISTS "${_struo_state_stamp}" AND EXISTS "${_struo_work_stamp}" AND EXISTS "${_struo_walk_stamp}")
   file(READ "${_struo_state_stamp}" _struo_recorded_state)
-  file(READ "${_struo_walk_stamp}" _struo_recorded_walk)
-  _struo_walk_state(_struo_walk)
-  if(_struo_recorded_state STREQUAL _struo_state AND _struo_walk STREQUAL _struo_recorded_walk)
-    _struo_pending_work(_struo_work)
-    file(READ "${_struo_work_stamp}" _struo_recorded_work)
-    if(_struo_work STREQUAL "" OR (NOT _struo_work STREQUAL "unknown" AND _struo_work STREQUAL _struo_recorded_work))
-      set(_struo_skip TRUE)
+  if(_struo_recorded_state STREQUAL _struo_state)
+    file(READ "${_struo_walk_stamp}" _struo_recorded_walk)
+    _struo_walk_state(_struo_walk)
+    if(_struo_walk STREQUAL _struo_recorded_walk)
+      _struo_pending_work(_struo_work)
+      file(READ "${_struo_work_stamp}" _struo_recorded_work)
+      if(_struo_work STREQUAL "" OR (NOT _struo_work STREQUAL "unknown" AND _struo_work STREQUAL _struo_recorded_work))
+        set(_struo_skip TRUE)
+      endif()
     endif()
   endif()
 endif()
@@ -444,21 +450,8 @@ def _cmake_project_impl(ctx):
     if not cmake:
         fail(ctx["label"]["id"] + ": CMake executable was not found")
     version = host_command([cmake, "--version"]).strip()
-    source_dir = _cmake_package_path(ctx, _cmake_attr(ctx, "source_dir", "."))
     build_root = ctx["scratch_dir"] + "/cmake-build"
     driver = ctx["scratch_dir"] + "/StruoCMakeBuild.cmake"
-    generator = _cmake_attr(ctx, "generator", "Ninja")
-    build_type = _cmake_attr(ctx, "build_type", "Debug")
-    build_program, build_program_version = _cmake_build_program(ctx, generator)
-    # A tree CTest runs in place keeps native paths, because tests may locate
-    # their data through __FILE__.
-    prefix_map = "" if _cmake_attr(ctx, "native_paths", False) else ctx["scratch_dir"] + "/StruoPrefixMap.cmake"
-    if prefix_map:
-        write_path(prefix_map, _CMAKE_PREFIX_MAP)
-    driver_files = [driver] + ([prefix_map] if prefix_map else [])
-    configure_args = _cmake_attr(ctx, "configure_args", [])
-    if build_program:
-        configure_args = ["-DCMAKE_MAKE_PROGRAM:FILEPATH=" + build_program] + configure_args
     products_dir = ctx["scratch_dir"] + "/cmake-products"
     raw_products = [products_dir + "/" + product for product in products]
     tree_marker = products_dir + "/struo-build-tree" if export_tree else ""
@@ -492,6 +485,19 @@ def _cmake_project_impl(ctx):
         )
         return _cmake_project_provider(ctx, products, raw_products, headers, inputs, export_tree, build_root, tree_marker)
 
+    source_dir = _cmake_package_path(ctx, _cmake_attr(ctx, "source_dir", "."))
+    generator = _cmake_attr(ctx, "generator", "Ninja")
+    build_type = _cmake_attr(ctx, "build_type", "Debug")
+    build_program, build_program_version = _cmake_build_program(ctx, generator)
+    # A tree CTest runs in place keeps native paths, because tests may locate
+    # their data through __FILE__.
+    prefix_map = "" if _cmake_attr(ctx, "native_paths", False) else ctx["scratch_dir"] + "/StruoPrefixMap.cmake"
+    if prefix_map:
+        write_path(prefix_map, _CMAKE_PREFIX_MAP)
+    driver_files = [driver] + ([prefix_map] if prefix_map else [])
+    configure_args = _cmake_attr(ctx, "configure_args", [])
+    if build_program:
+        configure_args = ["-DCMAKE_MAKE_PROGRAM:FILEPATH=" + build_program] + configure_args
     build_targets = _cmake_attr(ctx, "build_targets", [])
     build_driver = _cmake_build_driver(generator, build_type, configure_args, build_targets, _cmake_attr(ctx, "build_args", []))
     inputs_list = ctx["scratch_dir"] + "/StruoTreeInputs.txt"

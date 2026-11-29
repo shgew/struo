@@ -28,9 +28,6 @@ def _ruby_env(ctx, test_dir):
         env[name] = value
     return env
 
-def _ruby_test_inputs(ctx):
-    return _unique(glob(ctx["srcs"]) + _file_globs(_ruby_attr(ctx, "config", [])) + _file_globs(_ruby_attr(ctx, "data", [])))
-
 def _ruby_rspec_adapter():
     return _ruby_coverage_adapter_support() + '''require "fileutils"
 require "json"
@@ -70,8 +67,20 @@ $stdout.write(stdout)
 $stderr.write(stderr)
 exit_code = status.exitstatus || 1
 native = File.exist?(native_results) ? JSON.parse(File.read(native_results)) : {"examples" => []}
-cases = native.fetch("examples", []).map do |example|
-  id = example["id"] || "#{example["file_path"]}:#{example["line_number"]}"
+def example_id(example)
+  example["id"] || "#{example["file_path"]}:#{example["line_number"]}"
+end
+
+examples = native.fetch("examples", [])
+if options[:inventory]
+  if exit_code == 0
+    units = examples.map { |example| prefix + example_id(example) }.sort
+    File.write(options[:results], JSON.generate({"schema" => "struo.test_inventory.v1", "target" => options[:target], "units" => units}))
+  end
+  exit exit_code
+end
+cases = examples.map do |example|
+  id = example_id(example)
   native_status = example["status"] || "failed"
   status = native_status == "pending" ? "skipped" : native_status
   file = example["file_path"].to_s.sub(%r{\A\./}, "")
@@ -96,12 +105,6 @@ end
 passed = cases.count { |item| item["status"] == "passed" }
 failed = cases.count { |item| item["status"] == "failed" }
 skipped = cases.count { |item| item["status"] == "skipped" }
-if options[:inventory]
-  if exit_code == 0
-    File.write(options[:results], JSON.generate({"schema" => "struo.test_inventory.v1", "target" => options[:target], "units" => cases.map { |item| item["id"] }.sort}))
-  end
-  exit exit_code
-end
 normalized = {
   "schema" => "struo.test_results.v1",
   "target" => options[:target],
@@ -188,12 +191,12 @@ File.write(options[:results], JSON.pretty_generate(normalized))
 exit(failed == 0 ? 0 : 1)
 '''
 
-def _ruby_test_info(ctx, runner_type, display_name, ruby, adapter, results, log, native_results, test_dir, file_units):
+def _ruby_test_info(ctx, runner_type, display_name, ruby, adapter, results, log, native_results, env):
     return {
         "schema": "struo.test_info.v1",
         "target": ctx["label"]["id"],
         "runner": {"type": runner_type, "display_name": display_name, "metadata": {}},
-        "command": {"argv": [ruby, adapter], "env": _ruby_env(ctx, test_dir), "cwd": "."},
+        "command": {"argv": [ruby, adapter], "env": env, "cwd": "."},
         "outputs": {"results": results, "logs": [log], "native_results": [native_results], "coverage": []},
         "listing": {"supported": True, "strategy": "normalized_results"},
         "filtering": {"case_filtering": "runner_args"},
@@ -206,18 +209,19 @@ def _ruby_test_info(ctx, runner_type, display_name, ruby, adapter, results, log,
 
 def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name, file_units, runner = None):
     ruby = _ruby_executable(ctx)
-    inputs = _ruby_test_inputs(ctx)
+    sources = glob(ctx["srcs"])
+    inputs = _unique(sources + _file_globs(_ruby_attr(ctx, "config", [])) + _file_globs(_ruby_attr(ctx, "data", [])))
     test_dir = _test_output_dir(ctx)
+    env = _ruby_env(ctx, test_dir)
     results = test_dir + "/test_results.json"
     log = test_dir + "/" + runner_type + ".log"
     native_results = test_dir + "/" + runner_type + ("-results.txt" if file_units else "-results.json")
     adapter = test_dir + "/" + adapter_name
-    info = _ruby_test_info(ctx, runner_type, display_name, ruby, adapter, results, log, native_results, test_dir, file_units)
+    info = _ruby_test_info(ctx, runner_type, display_name, ruby, adapter, results, log, native_results, env)
     provider = {"label_id": ctx["label"]["id"], "target_kind": runner_type + "_test", "affected_inputs": inputs, "test_discovery_inputs": inputs, "test_info": info}
-    provider["portable_test_configuration"] = _portable_test_configuration(ctx, ["ruby", "runner"], [
-        host_command([ruby, "--version"]).strip(),
-        host_command([runner, "--version"]).strip() if runner else "minitest",
-    ], _ruby_env(ctx, test_dir))
+    version = host_command([ruby, "--version"]).strip()
+    runner_version = host_command([runner, "--version"]).strip() if runner else "minitest"
+    provider["portable_test_configuration"] = _portable_test_configuration(ctx, ["ruby", "runner"], [version, runner_version], env)
     measured = _ruby_attr(ctx, "coverage_per_test", False)
     coverage_sources = _file_globs(_ruby_attr(ctx, "coverage_sources", []))
     if measured:
@@ -236,15 +240,15 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
     if ctx["capability"] != "test" and not discovery:
         return provider
     if file_units and (discovery or measured):
-        write_path(inventory, _json_encode({"schema": "struo.test_inventory.v1", "target": ctx["label"]["id"], "units": [ctx["label"]["id"] + "::" + source for source in glob(ctx["srcs"])]}))
+        write_path(inventory, _json_encode({"schema": "struo.test_inventory.v1", "target": ctx["label"]["id"], "units": [ctx["label"]["id"] + "::" + source for source in sources]}))
         if discovery:
             return provider
-    write_path(adapter, adapter_source)
+    write_path(adapter, adapter_source())
     argv = [ruby, adapter, "--struo-results", inventory if discovery or measured else results, "--struo-native-results", native_results]
     if runner:
         argv.extend(["--struo-runner", runner])
     argv.extend(["--struo-target", ctx["label"]["id"]])
-    for source in glob(ctx["srcs"]):
+    for source in sources:
         argv.extend(["--struo-source", source])
     filters = (ctx.get("test") or {}).get("filters") or []
     for unit in ([] if discovery or measured else filters):
@@ -253,10 +257,9 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
         argv.append("--struo-inventory")
     argv.append("--")
     argv.extend(_ruby_attr(ctx, "args", []))
-    version = host_command([ruby, "--version"]).strip()
     runner_identity = ""
     if runner:
-        runner_identity = "\x00runner\x00" + runner + "\x00" + host_command([runner, "--version"]).strip()
+        runner_identity = "\x00runner\x00" + runner + "\x00" + runner_version
     if not measured or not file_units:
         run_action(
             display_name = "Run " + runner_type + " tests · " + ctx["label"]["name"],
@@ -267,7 +270,7 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
             outputs = [inventory, log, native_results] if discovery or measured else [test_dir, results, log, native_results],
             clean_paths = [inventory, log, native_results] if discovery or measured else [results, log, native_results],
             create_dirs = [test_dir, test_dir + "/home"],
-            env = _ruby_env(ctx, test_dir),
+            env = env,
             stdout = log,
             stderr = log,
             cacheable = not discovery and not measured,
@@ -280,7 +283,7 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
         isolated = [ruby, adapter, "--struo-target", ctx["label"]["id"], "--struo-coverage-hook", hook]
         if runner:
             isolated.extend(["--struo-runner", runner])
-        for source in glob(ctx["srcs"]):
+        for source in sources:
             isolated.extend(["--struo-source", source])
         for source in coverage_sources:
             isolated.extend(["--struo-coverage-source", source])
@@ -288,17 +291,17 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
             implementation = "isolated_test_coverage_plan", inputs = [inventory], outputs = [results],
             args = {"target": ctx["label"]["id"], "inventory": inventory, "directory": test_dir,
                     "argv": isolated, "inputs": _unique(inputs + coverage_sources + [adapter, hook]),
-                    "env": _ruby_env(ctx, test_dir), "runner_args": ["--"] + _ruby_attr(ctx, "args", []),
+                    "env": env, "runner_args": ["--"] + _ruby_attr(ctx, "args", []),
                     "filters": filters, "output": results, "success_exit_codes": [0, 1, 2],
                     "identity": "struo.ruby.coverage.v1\x00" + content_sha256(_json_encode(provider["coverage_selection"]))},
         )
     return provider
 
 def _ruby_rspec_impl(ctx):
-    return _ruby_test_impl(ctx, "rspec", "Ruby Specification", _ruby_rspec_adapter(), "struo_rspec_adapter.rb", False, _ruby_rspec_executable(ctx))
+    return _ruby_test_impl(ctx, "rspec", "Ruby Specification", _ruby_rspec_adapter, "struo_rspec_adapter.rb", False, _ruby_rspec_executable(ctx))
 
 def _ruby_minitest_impl(ctx):
-    return _ruby_test_impl(ctx, "minitest", "Minitest", _ruby_minitest_adapter(), "struo_minitest_adapter.rb", True)
+    return _ruby_test_impl(ctx, "minitest", "Minitest", _ruby_minitest_adapter, "struo_minitest_adapter.rb", True)
 
 _RUBY_TEST_ATTRS = [
     attr("ruby", "string", default = "\"ruby\"", docs = "Ruby interpreter executable name, absolute path, or workspace-relative path.", configurable = False),

@@ -439,9 +439,10 @@ def _nx_workspace_resolver(ctx):
             if task_name == "build" and (node_type == "app" or node_type == "e2e"):
                 roots.append(_nx_task_name(project_name, task_name))
 
+    workspace_outputs = sorted(_unique(workspace_outputs))
     by_name = {target["name"]: target for target in targets}
     for target in targets:
-        target["attrs"]["workspace_outputs"] = sorted(_unique(workspace_outputs))
+        target["attrs"]["workspace_outputs"] = workspace_outputs
         target["deps"] = [dependency for dependency in target["deps"] if dependency.removeprefix("./") in by_name]
     if task_filter_set:
         selected = {target["name"]: True for target in targets if task_filter_set.get(target["attrs"]["task"])}

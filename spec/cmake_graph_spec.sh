@@ -869,6 +869,37 @@ CMAKE
     The line 3 of stdout should equal 'alpha identity unchanged'
   End
 
+  copy_exported_executable() {
+    printf 'cmake_minimum_required(VERSION 3.20)\nproject(Exported C)\nadd_executable(probe probe.c)\n' > "$WORKSPACE/CMakeLists.txt"
+    printf '#include <stdio.h>\nint main(void) { puts("exported executable"); }\n' > "$WORKSPACE/probe.c"
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "tree"
+kind = "cmake_project"
+srcs = ["CMakeLists.txt", "probe.c"]
+[target.attrs]
+export_build_tree = true
+
+[[target]]
+name = "product"
+kind = "cmake_project"
+deps = ["tree"]
+[target.attrs]
+build_program = "struo-missing-build-program"
+products = ["probe{exe_suffix}"]
+TOML
+    struo --format json build product > /dev/null || return
+    "$WORKSPACE/.struo/out/product/products/probe"
+  }
+
+  It 'publishes a runnable exported executable without resolving a second build tool'
+    Skip if 'CMake native toolchain unavailable' cmake_tools_unavailable
+    Skip if 'runs a Unix executable from the product directory' [ "$(uname -s)" = Windows_NT ]
+    When call copy_exported_executable
+    The status should be success
+    The stdout should equal 'exported executable'
+  End
+
   always_run_target_data_reaches_tests() {
     mkdir "$WORKSPACE/data"
     cat > "$WORKSPACE/CMakeLists.txt" <<'CMAKE'

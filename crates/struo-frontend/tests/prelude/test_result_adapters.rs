@@ -729,6 +729,55 @@ end
 }
 
 #[test]
+fn rspec_inventory_uses_native_ids_without_normalizing_execution_results() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("adapter.rb"),
+        runner_source("_ruby_rspec_adapter"),
+    )
+    .unwrap();
+    write_executable(
+        &dir.path().join("runner"),
+        r#"#!/bin/sh
+[ "$1,$2,$3,$4,$5,$6,$7,$8" = '--tag,fast,spec.rb,--format,RSpec::Core::Formatters::JsonFormatter,--out,native.json,--dry-run' ] || exit 9
+printf '{"examples":[{"id":"./spec.rb[1:2]","exception":"not an execution report"},{"file_path":"./spec.rb","line_number":5}]}' > "$7"
+exit "${DISCOVERY_EXIT:-0}"
+"#,
+    );
+    let mut command = Command::new("ruby");
+    command.current_dir(dir.path()).args([
+        "adapter.rb",
+        "--struo-target",
+        "tests",
+        "--struo-runner",
+        "./runner",
+        "--struo-results",
+        "inventory.json",
+        "--struo-native-results",
+        "native.json",
+        "--struo-source",
+        "spec.rb",
+        "--struo-inventory",
+        "--",
+        "--tag",
+        "fast",
+    ]);
+    let output = run(&mut command);
+    assert!(output.status.success(), "{output:?}");
+    let inventory = dir.path().join("inventory.json");
+    assert_eq!(
+        read_report(&inventory),
+        serde_json::json!({"schema": "struo.test_inventory.v1", "target": "tests", "units": ["tests::./spec.rb:5", "tests::./spec.rb[1:2]"]})
+    );
+    let output = run(command.env("DISCOVERY_EXIT", "7"));
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert!(
+        !inventory.exists(),
+        "failed discovery left a stale inventory"
+    );
+}
+
+#[test]
 fn minitest_adapter_times_each_file_and_keeps_failing_output() {
     let dir = tempfile::TempDir::new().unwrap();
     let adapter = dir.path().join("adapter.rb");
