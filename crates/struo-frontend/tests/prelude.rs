@@ -4874,6 +4874,7 @@ ctx = {{
         "defines": ["NATIVE=1"],
         "copts": ["-Wall"],
         "archiver_identity": "ar test identity",
+        "deterministic_archive": True,
     }},
     "deps": [],
     "srcs": ["src/*.c"],
@@ -4914,7 +4915,8 @@ result = repr(_c_library_impl(ctx))
 
     let archive = action_by_identifier(&store, "pkg/native:c-archive");
     assert_eq!(archive.argv[0], "/tools/ar");
-    assert!(archive.depends_on_prior_actions);
+    assert!(!archive.depends_on_prior_actions);
+    assert_eq!(archive.inputs, compile.outputs);
     assert_eq!(archive.argv[1], "crs");
     assert!(archive
         .outputs
@@ -4927,12 +4929,12 @@ fn prelude_c_library_preserves_source_paths_for_object_outputs() {
     let source_dir = tmp.path().join("pkg/src");
     std::fs::create_dir_all(&source_dir).unwrap();
     std::fs::write(
-        source_dir.join("foo-bar.c"),
+        source_dir.join("foo-bar.cpp"),
         "int dash(void) { return 1; }\n",
     )
     .unwrap();
     std::fs::write(
-        source_dir.join("foo_bar.c"),
+        source_dir.join("foo_bar.cpp"),
         "int underscore(void) { return 2; }\n",
     )
     .unwrap();
@@ -4949,15 +4951,15 @@ def host_os():
     return "linux"
 
 def host_which(name):
-    if name == "cc":
-        return "/tools/cc"
+    if name == "c++":
+        return "/tools/cxx"
     if name == "ar":
         return "/tools/ar"
     fail("unexpected host_which: " + name)
 
 def host_command(argv, env = None, merge_stderr = None):
-    if argv == ["/tools/cc", "--version"]:
-        return "cc test\n"
+    if argv == ["/tools/cxx", "--version"]:
+        return "cxx test\n"
     fail("unexpected host_command: " + repr(argv))
 
 ctx = {{
@@ -4968,7 +4970,7 @@ ctx = {{
     }},
     "attr": {{}},
     "deps": [],
-    "srcs": ["src/*.c"],
+    "srcs": ["src/*.cpp"],
     "build_dir": ".struo/out/pkg/native",
     "scratch_dir": ".struo/tmp/analysis/pkg/native",
     "capability": "build",
@@ -4985,8 +4987,8 @@ result = repr(_c_library_impl(ctx))
         .iter()
         .flat_map(|action| action.outputs.iter().map(String::as_str))
         .collect::<Vec<_>>();
-    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo-bar.c.o"));
-    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo_bar.c.o"));
+    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo-bar.cpp.o"));
+    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo_bar.cpp.o"));
 }
 
 #[test]
@@ -18368,20 +18370,20 @@ def host_file_exists(path):
 
 def host_file_read(path):
     if path == "Base.xcconfig":
-        return "#include \"Shared.xcconfig\"\nPRODUCT_NAME = FromBase\nOTHER_SWIFT_FLAGS = $(inherited) -warnings-as-errors\n#include? \"User.xcconfig\"\n"
+        return "#include \"Shared.xcconfig\"\nPRODUCT_NAME = $(inherited)-Base\nOTHER_SWIFT_FLAGS = $(inherited) -warnings-as-errors\n#include? \"User.xcconfig\"\nFEATURE[sdk=macosx*] = $(inherited)-Base\n"
     if path == "Shared.xcconfig":
-        return "PRODUCT_NAME = FromShared // overridden\nSWIFT_VERSION = 5.9\nOTHER_SWIFT_FLAGS = -D SHARED\n"
+        return "#include \"Base.xcconfig\"\nPRODUCT_NAME = FromShared // extended\nSWIFT_VERSION = 5.9\nOTHER_SWIFT_FLAGS = -D SHARED\nFEATURE[sdk=macosx*] = Shared\n"
     if path == "User.xcconfig":
-        return "OTHER_SWIFT_FLAGS = $(inherited) -no-warnings-as-errors\n"
+        return "OTHER_SWIFT_FLAGS = $(inherited) -no-warnings-as-errors\nFEATURE[sdk=macosx*] = $(inherited)-User\n"
     return ""
 
 flat = _xcode_read_xcconfig({{}}, "Base.xcconfig")
-result = repr([flat.get("PRODUCT_NAME"), flat.get("SWIFT_VERSION"), _xcode_setting_to_list(flat.get("OTHER_SWIFT_FLAGS"))])
+result = repr([list(flat.keys()), flat["PRODUCT_NAME"], flat["SWIFT_VERSION"], _xcode_setting_to_list(flat["OTHER_SWIFT_FLAGS"]), flat["FEATURE[sdk=macosx*]"]])
 "##
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["FromBase", "5.9", ["-D", "SHARED", "-warnings-as-errors", "-no-warnings-as-errors"]]"#
+        r#"[["PRODUCT_NAME", "SWIFT_VERSION", "OTHER_SWIFT_FLAGS", "FEATURE[sdk=macosx*]"], "FromShared-Base", "5.9", ["-D", "SHARED", "-warnings-as-errors", "-no-warnings-as-errors"], "-User-Base"]"#
     );
 }
 
@@ -18393,31 +18395,31 @@ fn prelude_xcode_test_host_ref_resolves_host_application() {
     // host application target name.
     let source = format!(
         r#"{prelude}
-settings = {{
-    "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App",
-}}
-name_map = {{"App": "App", "Feature": "Feature"}}
-# Both platforms' apps produce `App.app`; the product-name map keeps only one,
-# so the test's dependency on its own platform's app decides.
+settings = {{"TEST_HOST": "$(BUILT_PRODUCTS_DIR)/$(HOST_PRODUCT).app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App"}}
+subs = {{"HOST_PRODUCT": "App", "UI_TARGET": "App-iOS"}}
+name_map = {{"App": "App", "App-macOS": "App-macOS", "App-iOS": "App-iOS"}}
 objects = {{
-    "MAC": {{"isa": "PBXNativeTarget", "name": "App", "productType": "com.apple.product-type.application"}},
-    "IOS": {{"isa": "PBXNativeTarget", "name": "App-iOS", "productType": "com.apple.product-type.application"}},
+    "LIB": {{"isa": "PBXNativeTarget", "name": "App", "productType": "com.apple.product-type.library.static"}},
+    "MAC": {{"isa": "PBXNativeTarget", "name": "App-macOS", "productType": "com.apple.product-type.application", "productReference": "APP_PRODUCT"}},
+    "IOS": {{"isa": "PBXNativeTarget", "name": "App-iOS", "productType": "com.apple.product-type.application", "productReference": "APP_PRODUCT"}},
+    "APP_PRODUCT": {{"isa": "PBXFileReference", "path": "App.app"}},
     "DEP": {{"isa": "PBXTargetDependency", "target": "IOS"}},
-    # A test may also depend on an app it launches; TEST_HOST still decides.
     "HELPER": {{"isa": "PBXNativeTarget", "name": "Helper", "productType": "com.apple.product-type.application", "productReference": "HELPER_PRODUCT"}},
     "HELPER_PRODUCT": {{"isa": "PBXFileReference", "path": "Helper.app"}},
     "HELPER_DEP": {{"isa": "PBXTargetDependency", "target": "HELPER"}},
 }}
+single_host = {{key: value for key, value in objects.items() if key != "MAC"}}
 result = repr([
-    _xcode_test_host_ref({{}}, {{}}, settings, name_map),
-    _xcode_test_host_ref(objects, {{"dependencies": ["DEP"]}}, settings, name_map),
-    _xcode_test_host_ref(objects, {{"dependencies": ["HELPER_DEP"]}}, settings, name_map),
+    _xcode_test_host_ref(single_host, {{"dependencies": ["HELPER_DEP"]}}, settings, name_map, subs),
+    _xcode_test_host_ref(objects, {{"dependencies": ["DEP"]}}, settings, name_map, subs),
+    _xcode_test_host_ref(objects, {{}}, settings, name_map, subs),
+    _xcode_test_host_ref(objects, {{"productType": "com.apple.product-type.bundle.ui-testing"}}, {{"TEST_TARGET_NAME": "$(UI_TARGET)"}}, name_map, subs),
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["App", "App-iOS", "App"]"#
+        r#"["App-iOS", "App-iOS", "", "App-iOS"]"#
     );
 }
 

@@ -1,0 +1,70 @@
+{
+  "no-op": {
+    "before": {
+      "median_seconds": 1.7179978385,
+      "p95_seconds": 2.021336631,
+      "max_seconds": 2.023125262
+    },
+    "after": {
+      "median_seconds": 1.5675217255,
+      "p95_seconds": 1.920038578,
+      "max_seconds": 1.969848518
+    },
+    "gradle": {
+      "median_seconds": 0.665295317,
+      "p95_seconds": 0.967495526,
+      "max_seconds": 1.01748811
+    }
+  },
+  "warm-restore": {
+    "before": {
+      "median_seconds": 1.4164353369999998,
+      "p95_seconds": 1.46684588,
+      "max_seconds": 1.516565211
+    },
+    "after": {
+      "median_seconds": 1.3659603665,
+      "p95_seconds": 1.466718762,
+      "max_seconds": 1.517158365
+    },
+    "gradle": {
+      "median_seconds": 0.514622911,
+      "p95_seconds": 0.564915548,
+      "max_seconds": 0.6148964
+    }
+  },
+  "resource-edit": {
+    "before": {
+      "median_seconds": 8.6574442185,
+      "p95_seconds": 9.28508274,
+      "max_seconds": 9.435214911
+    },
+    "after": {
+      "median_seconds": 8.681398222,
+      "p95_seconds": 9.486097908,
+      "max_seconds": 9.585993576
+    },
+    "gradle": {
+      "median_seconds": 0.5647490749999999,
+      "p95_seconds": 0.614897993,
+      "max_seconds": 0.615214758
+    }
+  },
+  "java-edit": {
+    "before": {
+      "median_seconds": 7.6298850605,
+      "p95_seconds": 8.082599414,
+      "max_seconds": 8.334228272
+    },
+    "after": {
+      "median_seconds": 7.6801115939999995,
+      "p95_seconds": 8.232733107,
+      "max_seconds": 8.233466566
+    },
+    "gradle": {
+      "median_seconds": 0.5646569625,
+      "p95_seconds": 0.614961242,
+      "max_seconds": 0.61498695
+    }
+  }
+}

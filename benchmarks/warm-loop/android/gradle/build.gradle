@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application' version '8.12.3' apply false
+    id 'com.android.library' version '8.12.3' apply false
+    id 'org.jetbrains.kotlin.android' version '2.4.21' apply false
+}
+
+project(':greeting') {
+    apply plugin: 'com.android.library'
+    android {
+        namespace = 'dev.struo.greeting'
+        compileSdk = 35
+        buildToolsVersion = '35.0.0'
+        defaultConfig { minSdk = 23 }
+        sourceSets.main {
+            manifest.srcFile '../apps/hello/LibraryManifest.xml'
+            java.srcDirs = ['../apps/hello/src/dev/struo/greeting']
+            res.srcDirs = []
+        }
+        compileOptions {
+            sourceCompatibility = JavaVersion.VERSION_17
+            targetCompatibility = JavaVersion.VERSION_17
+        }
+    }
+}
+
+project(':app') {
+    apply plugin: 'com.android.application'
+    apply plugin: 'org.jetbrains.kotlin.android'
+    android {
+        namespace = 'dev.struo.hello'
+        compileSdk = 35
+        buildToolsVersion = '35.0.0'
+        defaultConfig {
+            applicationId = 'dev.struo.hello'
+            minSdk = 23
+            targetSdk = 35
+            versionCode = 1
+            versionName = '1.0'
+        }
+        buildTypes.debug.signingConfig = null
+        sourceSets.main {
+            manifest.srcFile '../apps/hello/AndroidManifest.xml'
+            java.srcDirs = []
+            res.srcDirs = ['../apps/hello/res']
+        }
+        compileOptions {
+            sourceCompatibility = JavaVersion.VERSION_1_8
+            targetCompatibility = JavaVersion.VERSION_1_8
+        }
+    }
+    kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+    kotlin.sourceSets.main.kotlin.srcDir '../apps/hello/src/dev/struo/hello'
+    dependencies { implementation project(':greeting') }
+}

@@ -416,6 +416,32 @@ fn development_kit_imports_are_exempt_from_strict_dependency_checks() {
 }
 
 #[test]
+fn direct_development_kit_paths_skip_alias_resolution() {
+    let (_, result) = evaluate(
+        r#"
+observed = []
+def host_path_exists(path):
+    observed.append(path)
+    return path != "/OtherKit"
+def host_path_is_within(path, root):
+    fail("unnecessary alias check: " + path + " within " + root)
+diagnostic = _apple_check_module_inputs(
+    {"args": {"host_roots": ["/OtherKit", "/DevelopmentKit", "/Frameworks"]}, "label": {"id": "Main"}},
+    _apple_scan_records({"modules": [{"clang": "Native"}, {
+        "sourceFiles": ["/DevelopmentKit/Headers/../include/Native.h"],
+        "modulePath": "/Frameworks/Native.swiftmodule",
+    }]}),
+)
+result = (diagnostic, observed)
+"#,
+    );
+    assert_eq!(
+        result.unwrap(),
+        r#"(None, ["/OtherKit", "/DevelopmentKit", "/Frameworks", "/DevelopmentKit/include/Native.h", "/Frameworks/Native.swiftmodule"])"#
+    );
+}
+
+#[test]
 fn arbitrary_host_modules_are_rejected_instead_of_silently_cached() {
     for path in [
         "/untracked/Native/module.modulemap",

@@ -1,0 +1,47 @@
+{
+  "utc": "2026-11-29T07:33:07.591352+00:00",
+  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "packages": {
+    "pytest": "8.3.5",
+    "iniconfig": "2.1.0",
+    "packaging": "25.0",
+    "pluggy": "1.5.0"
+  },
+  "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpu_affinity": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "pairs": 20,
+  "sizes": {
+    "small": 3,
+    "wide": 500
+  },
+  "cgroups": [
+    "0::/"
+  ],
+  "cpu_quota": {},
+  "harness_sha256": "b590cccb901d3a4df7cb406842bce11b22054a2460f2faab1a9c7ec969f40a0e",
+  "revisions": {
+    "before": "1ebb59e1a8509fe82a8d579e8994cb0722eec5d3",
+    "after": "97b1952587ea5cd7b7233eed9e26dad772a5e6c5e1045b3a55c1bbda7da3d819"
+  },
+  "binaries": {
+    "before": "9426fde09f3abcf6f5bcc731e002ea527a1d235e343ab9171a919c6b0074899b",
+    "after": "d88e512a2a14a874d1180a90e327133c49c838ce502d54f7832fb774b33dbe11"
+  }
+}

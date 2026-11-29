@@ -28,4 +28,42 @@ Describe 'Xcode Swift language features'
     The status should be success
     The output should equal '[["-swift-version","5"],["-enable-upcoming-feature","ConciseMagicFile"],["-enable-upcoming-feature","MemberImportVisibility:migrate"],["-enable-upcoming-feature","RegionBasedIsolation"]]'
   End
+
+  xcconfig_edit_builds_with_current_conditions() {
+    cp -R "$REPO_ROOT/fixtures/xcode_wrapper_resources/." "$WORKSPACE/" || return
+    git -C "$WORKSPACE" init -q || return
+    project="$WORKSPACE/ThemeApp.xcodeproj/project.pbxproj"
+    sed -i '' \
+      -e 's/children = (MAIN, THEMES, CREDITS)/children = (MAIN, THEMES, CREDITS, BASE)/' \
+      -e 's/DEBUG = {isa = XCBuildConfiguration;/DEBUG = {isa = XCBuildConfiguration; baseConfigurationReference = BASE;/' \
+      -e 's/objects = {/objects = { BASE = {isa = PBXFileReference; path = Base.xcconfig; sourceTree = "<group>"; };/' \
+      "$project" || return
+    printf '#include "Flags.xcconfig"\n' > "$WORKSPACE/Base.xcconfig" || return
+    cat > "$WORKSPACE/main.swift" <<'SWIFT'
+#if ALPHA
+print("alpha")
+#elseif BRAVO
+print("bravo")
+#else
+print("missing condition")
+#endif
+SWIFT
+    flags="$WORKSPACE/Flags.xcconfig"
+    printf 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = ALPHA\n' > "$flags" || return
+    touch -t 202601010101 "$flags" || return
+    (close_shellspec_fds; struo build ThemeApp --format json) > "$SPEC_ROOT/build.json" || return
+    "$WORKSPACE/.struo/out/ThemeApp/ThemeApp.app/Contents/MacOS/ThemeApp" || return
+    printf 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = BRAVO\n' > "$flags" || return
+    touch -t 202601010101 "$flags" || return
+    (close_shellspec_fds; struo build ThemeApp --format json) > "$SPEC_ROOT/build.json" || return
+    "$WORKSPACE/.struo/out/ThemeApp/ThemeApp.app/Contents/MacOS/ThemeApp"
+  }
+
+  It 'rebuilds an app after a same-size included xcconfig edit with unchanged mtime'
+    Skip if 'requires Xcode' xcode_unavailable
+    When call xcconfig_edit_builds_with_current_conditions
+    The status should be success
+    The line 1 of output should equal 'alpha'
+    The line 2 of output should equal 'bravo'
+  End
 End

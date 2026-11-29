@@ -1,0 +1,12 @@
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/pytest-orchestration/run.py", line 260, in <module>
+    main()
+  File "/workspace/amp/repo/benchmarks/pytest-orchestration/run.py", line 255, in main
+    check_invalidation(Path(work) / "upgrade", Path(work) / "home-upgrade", binaries, output / "invalidation")
+  File "/workspace/amp/repo/benchmarks/pytest-orchestration/run.py", line 176, in check_invalidation
+    changed = run(binaries["after"], root, home, files, 0, "config", output / "after-config-edit")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/amp/repo/benchmarks/pytest-orchestration/run.py", line 97, in run
+    assert outcome["cache"] == ("hit" if warm else "miss"), record
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: /workspace/amp/repo/.amp/in/python/bench-bootstrap/invalidation/after-config-edit

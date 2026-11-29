@@ -1,0 +1,9 @@
+1795938241.216647 execve("/home/user/workspace/repo/.amp/in/python/bootstrap-bisect", ["/home/user/workspace/repo/.amp/i"..., "-C", "/home/user/workspace/repo/.amp/i"..., "--format", "json", "test", "tests"], 0x7ffd17229ef0 /* 65 vars */) = 0
+1795938241.438827 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/i"..., "--version"], 0x7ffe84d9faa8 /* 65 vars */) = 0
+1795938241.440598 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/i"..., "-c", "import pytest; print(pytest.__ve"...], 0x7ffe84d9faa8 /* 65 vars */) = 0
+1795938241.565914 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/i"..., "--version"], 0x7ffe84d9faa8 /* 65 vars */) = 0
+1795938241.567400 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/i"..., "-c", "import pytest; print(pytest.__ve"...], 0x7ffe84d9faa8 /* 65 vars */) = 0
+1795938241.862710 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/i"..., "--version"], 0x7ffe84d9faa8 /* 65 vars */) = 0
+1795938241.865964 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/i"..., "-c", "import pytest; print(pytest.__ve"...], 0x7ffe84d9faa8 /* 65 vars */) = 0
+1795938242.185857 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/i"..., "--version"], 0x7ffe84d9faa8 /* 65 vars */) = 0
+1795938242.188213 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/i"..., "-c", "import pytest; print(pytest.__ve"...], 0x7ffe84d9faa8 /* 65 vars */) = 0

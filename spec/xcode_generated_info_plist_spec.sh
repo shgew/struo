@@ -14,7 +14,7 @@ Describe 'Xcode generated Info.plist'
 
   build_generated_info_plists() {
     cp -R "$REPO_ROOT/fixtures/xcode_generated_info_plist/." "$WORKSPACE/"
-    STRUO_CHANGE_TRACKER=0 struo build --format json > "$WORKSPACE/build.json" 2> "$WORKSPACE/build.err" || { cat "$WORKSPACE/build.err"; return 1; }
+    STRUO_CHANGE_TRACKER=0 struo build ReproApp --format json > "$WORKSPACE/build.json" 2> "$WORKSPACE/build.err" || { cat "$WORKSPACE/build.err"; return 1; }
     phone="$WORKSPACE/.struo/out/ReproApp/ReproApp.app/Info.plist"
     watch="$WORKSPACE/.struo/out/WatchApp/WatchApp.app/Info.plist"
     plutil -lint "$phone" "$watch" >/dev/null || return 1
@@ -43,6 +43,24 @@ Describe 'Xcode generated Info.plist'
   It 'matches Xcode: INFOPLIST_KEY settings, template merging, versions, and platform keys'
     Skip if 'requires Xcode with the watchOS SDK' watchos_toolchain_unavailable
     When call build_generated_info_plists
+    The status should be success
+    The output should equal ''
+  End
+
+  build_hosted_tests() {
+    cp -R "$REPO_ROOT/fixtures/xcode_generated_info_plist/." "$WORKSPACE/"
+    struo query 'MATCH (a:Target {kind: "apple_test_bundle"})-[:DEPENDS_ON]->(d:Target) RETURN a.id, d.id' --format json > "$WORKSPACE/edges.json" || return 1
+    jq -e '.rows | sort == [["ReproAppTests","ReproApp"],["ReproAppTests","WatchApp"],["ReproAppUITests","ReproApp"],["ReproAppUITests","WatchApp"]]' "$WORKSPACE/edges.json" >/dev/null || return 1
+    STRUO_CHANGE_TRACKER=0 struo build --all --format json > "$WORKSPACE/build.json" 2> "$WORKSPACE/build.err" || { cat "$WORKSPACE/build.err"; return 1; }
+    output="$WORKSPACE/.struo/out"
+    [ -x "$output/WatchApp/WatchApp.app/WatchApp" ] &&
+      [ -x "$output/ReproAppTests/ReproAppTests.xctest/ReproAppTests" ] &&
+      [ -x "$output/ReproAppUITests/ReproAppUITests-Runner.app/PlugIns/ReproAppUITests.xctest/ReproAppUITests" ]
+  }
+
+  It 'builds both kinds of iOS tests when their host depends on a watchOS companion app'
+    Skip if 'requires Xcode with the watchOS SDK' watchos_toolchain_unavailable
+    When call build_hosted_tests
     The status should be success
     The output should equal ''
   End

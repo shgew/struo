@@ -1035,11 +1035,12 @@ def _xcode_read_xcconfig(ctx, path, visited = None):
         include = _xcode_parse_include(line)
         if include != None:
             resolved = include if include.startswith("/") else _xcode_join(base_dir, include)
-            flattened = _xcode_merge_settings(flattened, _xcode_read_xcconfig(ctx, resolved, visited))
+            for key, value in _xcode_read_xcconfig(ctx, resolved, visited).items():
+                _xcode_apply_setting(flattened, key, value)
             continue
         pair = _xcode_parse_setting(line)
         if pair != None:
-            flattened = _xcode_merge_settings(flattened, {pair[0]: pair[1]})
+            _xcode_apply_setting(flattened, pair[0], pair[1])
     return flattened
 
 def _xcode_parse_include(line):
@@ -1171,33 +1172,31 @@ def _xcode_base_config_xcconfig(ctx, objects, config, path_maps):
     return {}
 
 def _xcode_merge_settings(lower, higher):
-    # Overlay higher-priority settings onto lower. List settings keep
-    # `$(inherited)` sem a resolved against the lower value.
-    merged = {}
-    for key, value in lower.items():
-        merged[key] = value
+    merged = dict(lower)
     for key, value in higher.items():
-        if key.split("[", 1)[0] == _XCODE_SWIFT_CONDITIONS:
-            # These tokens can contain quoted whitespace. Don't split them again.
-            merged[key] = tuple(_xcode_resolve_inherited_list(value, merged.get(key)))
-        elif key in _XCODE_LIST_SETTINGS:
-            parts = _xcode_resolve_inherited_list(value, merged.get(key))
-            if key == "OTHER_SWIFT_FLAGS":
-                # Later setting layers and Swift flag lowering tokenize these entries again.
-                parts = [
-                    '"' + part.replace("\\", "\\\\").replace('"', '\\"') + '"'
-                    if part.strip() != part or any([ch in part for ch in [" ", "\t", "\\", '"', "'"]]) else part
-                    for part in parts
-                ]
-            merged[key] = parts
-        elif value == "$(inherited)":
-            merged[key] = merged.get(key, "")
-        elif type(value) == type("") and "$(inherited)" in value:
-            inherited = merged.get(key, "")
-            merged[key] = value.replace("$(inherited)", inherited)
-        else:
-            merged[key] = value
+        _xcode_apply_setting(merged, key, value)
     return merged
+
+def _xcode_apply_setting(settings, key, value):
+    if key.split("[", 1)[0] == _XCODE_SWIFT_CONDITIONS:
+        # These tokens can contain quoted whitespace. Don't split them again.
+        settings[key] = tuple(_xcode_resolve_inherited_list(value, settings.get(key)))
+    elif key in _XCODE_LIST_SETTINGS:
+        parts = _xcode_resolve_inherited_list(value, settings.get(key))
+        if key == "OTHER_SWIFT_FLAGS":
+            # Later setting layers and Swift flag lowering tokenize these entries again.
+            parts = [
+                '"' + part.replace("\\", "\\\\").replace('"', '\\"') + '"'
+                if part.strip() != part or any([ch in part for ch in [" ", "\t", "\\", '"', "'"]]) else part
+                for part in parts
+            ]
+        settings[key] = parts
+    elif value == "$(inherited)":
+        settings[key] = settings.get(key, "")
+    elif type(value) == type("") and "$(inherited)" in value:
+        settings[key] = value.replace("$(inherited)", settings.get(key, ""))
+    else:
+        settings[key] = value
 
 def _xcode_resolve_inherited_list(value, inherited):
     parts = _xcode_setting_to_list(value)
@@ -5428,37 +5427,28 @@ def _xcode_test_plan_settings(ctx):
             settings[name] = current
     return settings
 
-def _xcode_test_host_ref(objects, target, settings, name_map):
-    # A unit-test target embeds its host through TEST_HOST; resolve the host
-    # application target name and wire it as the Struo test_host dependency.
-    # TEST_HOST values look like
-    #   $(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App
-    # so the host is identified by the `/<name>.app` fragment.
-    raw = _xcode_scalar(settings.get("TEST_HOST"))
-    if not raw:
+def _xcode_test_host_ref(objects, target, settings, name_map, subs):
+    if target.get("productType") == "com.apple.product-type.bundle.ui-testing":
+        name = _xcode_resolve_vars(_xcode_scalar(settings.get("TEST_TARGET_NAME")), subs)
+        return name if name in name_map else ""
+    host = _xcode_resolve_vars(_xcode_scalar(settings.get("TEST_HOST")), subs)
+    if not host:
         return ""
-    # Products of different platforms share names, as when a macOS and an iOS
-    # app both produce `App.app`. Xcode's host setting also adds a dependency
-    # on the host, which names the application of the test's own platform.
-    applications = {}
-    for object_id, value in objects.items():
-        if value.get("isa") == "PBXNativeTarget" and _xcode_product_kind(value.get("productType") or "") == "application":
-            applications[value.get("name") or ""] = value.get("productReference") or True
-    # TEST_HOST decides; a dependency only breaks a tie between applications
-    # whose product it names. One without a product reference cannot be ruled out.
-    dependency_hosts = []
-    for name in _xcode_target_dependencies(objects, target):
-        if not applications.get(name):
+    components = host.split("/")[:-1]
+    matches = []
+    for app in objects.values():
+        if app.get("isa") != "PBXNativeTarget" or _xcode_product_kind(app.get("productType") or "") not in ["application", "watch_app"]:
             continue
-        product = (objects.get(applications[name]) or {}).get("path") or ""
-        if not product or "/" + product in raw:
-            dependency_hosts.append(name)
-    if len(dependency_hosts) == 1:
-        return dependency_hosts[0]
-    for name, target_name in name_map.items():
-        marker = "/" + name + ".app"
-        if marker in raw:
-            return target_name
+        name = app.get("name") or ""
+        product = (objects.get(app.get("productReference")) or {}).get("path") or ((app.get("productName") or name) + ".app")
+        if name and product.endswith(".app") and _basename(product) in components:
+            matches.append(name)
+    if len(matches) == 1:
+        return matches[0]
+    # macOS and iOS targets can produce identically named bundles.
+    direct_matches = [name for name in _xcode_target_dependencies(objects, target) if name in matches]
+    if len(direct_matches) == 1:
+        return direct_matches[0]
     return ""
 
 # ---------------------------------------------------------------------------
@@ -5621,6 +5611,8 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             for field in ["exported_deps", "_declared_deps"]:
                 if field in spec["attrs"]:
                     spec["attrs"][field] = [dep for dep in _xcode_renamed_deps(spec["attrs"][field], rename) if dep != "./" + spec["name"]]
+            if spec["attrs"].get("_xcode_test_host"):
+                spec["attrs"]["_xcode_test_host"] = _xcode_renamed_deps([spec["attrs"]["_xcode_test_host"]], rename)[0]
             spec["deps"] = [dep for dep in _xcode_renamed_deps(spec["deps"], rename) if dep != "./" + spec["name"]]
             if spec["name"] in import_deps:
                 import_deps[spec["name"]] = _xcode_renamed_deps(import_deps[spec["name"]], rename)
@@ -6048,10 +6040,6 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     deps = [_xcode_dep_ref(name_to_id, name) for name in dep_names]
     deps = [dep for dep in deps if dep]
 
-    test_host = _xcode_test_host_ref(objects, target, settings, name_to_id) if is_test else ""
-    if test_host and _xcode_dep_ref(name_to_id, test_host) not in deps:
-        deps.append(_xcode_dep_ref(name_to_id, test_host))
-
     if kind == "application" or kind == "extension" or kind == "watch_app":
         attrs, product_name = _xcode_application_attrs(ctx, target, settings, subs, platform, files)
         spec_kind = "apple_application"
@@ -6076,6 +6064,11 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         spec_kind = "apple_library"
     elif kind == "test":
         attrs, product_name = _xcode_test_attrs(ctx, target, settings, subs, platform, files)
+        test_host = _xcode_test_host_ref(objects, target, settings, name_to_id, subs)
+        if test_host:
+            host_ref = _xcode_dep_ref(name_to_id, test_host)
+            deps.append(host_ref)
+            attrs["_xcode_test_host"] = host_ref
         if product_type == "com.apple.product-type.bundle.ui-testing":
             attrs["ui_testing"] = True
         plan_settings = test_plan_settings.get(target_name) or {}

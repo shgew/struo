@@ -225,6 +225,11 @@ def _apple_check_module_dependencies(ctx, records, main):
             }
 
 def _apple_check_module_inputs(ctx, records):
+    roots = ctx["args"].get("host_roots") or []
+    # A deferred plan must observe even missing roots for the build receipt.
+    # Target analysis can replay their existence without registering the paths.
+    for root in roots:
+        host_path_exists(root)
     for entry in records.values():
         record = entry["record"]
         details = _apple_module_record_details(entry)
@@ -242,7 +247,11 @@ def _apple_check_module_inputs(ctx, records):
             if path.startswith("/"):
                 path = _apple_normalize_absolute_path(path)
             if not _apple_module_input(path) and path.startswith("/"):
-                if not any([path.startswith(root + "/") or (host_path_exists(path) and host_path_exists(root) and host_path_is_within(path, root)) for root in ctx["args"].get("host_roots") or []]):
+                # Keep the scan path in the build receipt even if the lexical root matches.
+                exists = host_path_exists(path)
+                if any([path.startswith(root + "/") for root in roots]):
+                    continue
+                if not exists or not any([host_path_exists(root) and host_path_is_within(path, root) for root in roots]):
                     return {
                         "code": "untracked_host_module_input",
                         "message": "Explicit module input is outside the workspace and identified toolchain: " + path,

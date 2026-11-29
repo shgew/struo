@@ -355,6 +355,10 @@ The generated test-run configuration is cacheable and deterministic; test
 execution continues to run fresh.
 Test settings come from each scheme's default test plan, or its first plan
 when no default is marked. Alternative plans do not add exclusions or arguments.
+For imported Xcode tests, `TEST_HOST` names the unit test host and
+`TEST_TARGET_NAME` names the application under UI test. When Struo resolves
+that application, other app dependencies, such as a watchOS companion, do not
+compete with it for the host role.
 
 `apple_test_bundle` accepts runtime executables through `test_tools`, separately
 from linked dependencies and host applications. Swift package imports populate

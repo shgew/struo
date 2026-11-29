@@ -1,0 +1,8 @@
+{
+  "name": "struo-javascript-warm-loop",
+  "private": true,
+  "devDependencies": {
+    "jest": "30.5.2",
+    "vitest": "4.1.11"
+  }
+}

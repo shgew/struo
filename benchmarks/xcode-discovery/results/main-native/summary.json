@@ -1,0 +1,81 @@
+{
+  "xcode": "Xcode 26.6\nBuild version 17F113",
+  "host": "ProductName:\t\tmacOS\nProductVersion:\t\t26.6.2\nBuildVersion:\t\t25G83",
+  "cpu": "arm64",
+  "vcpus": "8",
+  "memory_bytes": "8589934592",
+  "development_directory": "/Applications/Xcode_26.6.app/Contents/Developer",
+  "fixture_files": {
+    "Host/Helper.swift": "c66b6e68b5bdd8d96fc170faddf75a54330408318c3b6e060babf65840868b8c",
+    "Host/main.swift": "dd85d4d5af05aa3b488db4b522cac2676b0b8ad760c33701c9c22bb1905e3b8e",
+    "Native.xcodeproj/project.pbxproj": "5d3abb2093b13ff336f95384efbd076fc456cc2048b040cfbcfc212d8a584182",
+    "Widget/Helper.swift": "32a38988d574b1c8bea8b7b390de60c28c3538cb2ba1b6b0999ade3097689dc1",
+    "Widget/Info.plist": "57db4ce20a5012999719ac3f3987ce495ae584ccdbfce38d1115fda1e71bc3ae",
+    "Widget/Principal.swift": "6077c1da6f2164344a0352775acc4b17f23dfe8ec9faf18bee10ffc9908eb72e",
+    "prepare.sh": "59ce66c40204c7e9f2af87574f0d217dc3b3462dab7c6e394f489c1f9653eeb4",
+    "value.txt": "a25d3735134e1bed59eeb4975eac558d834d2a67f6c8bf52cf8f59c4cf2babf3"
+  },
+  "binaries": {
+    "before": "23a10f34ea98602fa3532d62f230d860237ba1320f800e4362c14431d3a705fc"
+  },
+  "instrumented": false,
+  "xcconfig_settings": 0,
+  "summary": {
+    "seed": {
+      "before": {
+        "n": 1,
+        "median_s": 4.252681084,
+        "max_s": 4.252681084,
+        "exploratory_p95_s": null
+      },
+      "native": {
+        "n": 1,
+        "median_s": 7.870220959,
+        "max_s": 7.870220959,
+        "exploratory_p95_s": null
+      }
+    },
+    "discovery": {
+      "before": {
+        "n": 20,
+        "median_s": 0.1281855415,
+        "max_s": 0.197859917,
+        "exploratory_p95_s": 0.147836667
+      },
+      "native": {
+        "n": 20,
+        "median_s": 0.5153925835,
+        "max_s": 0.9557475,
+        "exploratory_p95_s": 0.693416417
+      }
+    },
+    "no-op": {
+      "before": {
+        "n": 20,
+        "median_s": 0.240971042,
+        "max_s": 0.318616375,
+        "exploratory_p95_s": 0.259766083
+      },
+      "native": {
+        "n": 20,
+        "median_s": 0.674902646,
+        "max_s": 1.464420541,
+        "exploratory_p95_s": 0.901212792
+      }
+    },
+    "warm-edit": {
+      "before": {
+        "n": 20,
+        "median_s": 0.5426955,
+        "max_s": 0.94550775,
+        "exploratory_p95_s": 0.567046042
+      },
+      "native": {
+        "n": 20,
+        "median_s": 0.9001963955000001,
+        "max_s": 1.523697542,
+        "exploratory_p95_s": 1.186132917
+      }
+    }
+  }
+}

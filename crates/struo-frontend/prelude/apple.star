@@ -6651,11 +6651,16 @@ def _apple_test_bundle_impl(ctx):
     _validate_apple_native_deps(deps, ctx["label"]["id"])
     needs_swift_testing = swift_testing or any([dep.get("swift_testing") for dep in deps])
     testing_library_dir = _swift_testing_library_dir(swiftc["swiftc_path"], swiftc["sdk_name"]) if needs_swift_testing else ""
+    host_ref = attrs.get("_xcode_test_host") or ""
+    host_id = _package_relative(ctx, host_ref[2:]) if host_ref else ""
     host_applications = [
         dep
         for dep in deps
         if dep.get("target_kind") == "apple_application" and not dep.get("application_extension") and dep.get("app_executable")
+        and (not host_id or dep.get("label_id") == host_id)
     ]
+    if host_id and not host_applications:
+        fail(ctx["label"]["id"] + ": Xcode test host `" + host_id + "` is not an application with an executable")
     if len(host_applications) > 1:
         fail(ctx["label"]["id"] + ": test bundle has more than one host application executable")
     host_application = host_applications[0] if host_applications else {}
@@ -8769,6 +8774,7 @@ apple_test_bundle = target_kind(
         attr("product_name", "string", docs = "Test bundle product name. Defaults to the target name", configurable = False),
         attr("bundle_id", "string", docs = "Test bundle identifier. Defaults to `dev.struo.tests.<product_name>`", configurable = False),
         attr("test_host", "target", docs = "Application target hosting the test bundle"),
+        attr("_xcode_test_host", "string", docs = "Resolver-owned reference to the application designated by Xcode as the test host.", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Resource glob patterns bundled into the test bundle"),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the test bundle"),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalog paths compiled into the test bundle"),

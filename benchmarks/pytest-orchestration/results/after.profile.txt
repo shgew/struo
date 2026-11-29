@@ -1,0 +1,19 @@
+Sun Nov 29 08:04:16 2026    /workspace/amp/repo/.amp/in/python/bench-ship/after.prof
+
+         4851213 function calls (4479589 primitive calls) in 1.422 seconds
+
+   Ordered by: cumulative time
+   List reduced from 2764 to 11 due to restriction <'pytest_ignore_collect|struo_pytest_adapter.py|builtins.any'>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    1.411    1.411 struo_pytest_adapter.py:1(<module>)
+        1    0.000    0.000    1.338    1.338 struo_pytest_adapter.py:133(main)
+     1504    0.005    0.000    0.145    0.000 main.py:391(pytest_ignore_collect)
+     3140    0.002    0.000    0.069    0.000 {built-in method builtins.any}
+        1    0.000    0.000    0.014    0.014 struo_pytest_adapter.py:15(parse_args)
+     3008    0.002    0.000    0.009    0.000 struo_pytest_adapter.py:46(pytest_ignore_collect)
+        1    0.000    0.000    0.003    0.003 struo_pytest_adapter.py:32(__init__)
+        1    0.000    0.000    0.001    0.001 struo_pytest_adapter.py:69(pytest_collection_finish)
+        1    0.000    0.000    0.000    0.000 struo_pytest_adapter.py:31(StruoPlugin)
+        1    0.000    0.000    0.000    0.000 struo_pytest_adapter.py:42(pytest_sessionstart)
+        1    0.000    0.000    0.000    0.000 struo_pytest_adapter.py:58(pytest_collection_modifyitems)

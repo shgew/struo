@@ -225,6 +225,78 @@ process.exit(1)
 }
 
 #[test]
+fn javascript_selection_matches_file_and_full_name_and_rejects_extra_cases() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let adapter = dir.path().join("adapter.mjs");
+    std::fs::write(&adapter, runner_source("_javascript_test_adapter")).unwrap();
+    let runner = dir.path().join("runner.mjs");
+    std::fs::write(&runner, r"import fs from 'node:fs'
+import { resolve } from 'node:path'
+const output = process.argv.find(arg => arg.startsWith('--outputFile=')).slice('--outputFile='.length)
+const assertion = (title, status) => ({ title, fullName: 'math [signed] ' + title, status })
+const skipped = process.env.SKIPPED
+fs.writeFileSync(output, JSON.stringify({ testResults: [
+  { name: resolve('third.test.js'), assertionResults: [assertion('adds', 'passed')] },
+  { name: resolve('first.test.js'), assertionResults: [assertion('adds', 'passed'), assertion('subtracts', process.env.EXTRA === 'name' ? 'passed' : skipped)] },
+  { name: resolve('second.test.js'), assertionResults: [assertion('adds', process.env.EXTRA === 'file' ? 'passed' : skipped)] },
+] }))
+").unwrap();
+    let results = dir.path().join("results.json");
+    let native = dir.path().join("native.json");
+    let first = "tests::%5B%22first.test.js%22%2C%22math%20%5Bsigned%5D%20adds%22%5D";
+    let third = "tests::%5B%22third.test.js%22%2C%22math%20%5Bsigned%5D%20adds%22%5D";
+    for runner_type in ["vitest", "jest"] {
+        let execute = |extra| {
+            let mut command = Command::new("node");
+            command
+                .arg(&adapter)
+                .args([
+                    "--struo-target",
+                    "tests",
+                    "--struo-runner-type",
+                    runner_type,
+                ])
+                .args(["--struo-runner-via-node", "true", "--struo-runner"])
+                .arg(&runner)
+                .arg("--struo-native-results")
+                .arg(&native)
+                .arg("--struo-results")
+                .arg(&results)
+                .args(["--struo-test-unit", first, "--struo-test-unit", third])
+                .current_dir(dir.path())
+                .env("EXTRA", extra)
+                .env(
+                    "SKIPPED",
+                    if runner_type == "jest" {
+                        "pending"
+                    } else {
+                        "skipped"
+                    },
+                );
+            run(&mut command)
+        };
+        let output = execute("");
+        assert!(output.status.success(), "{output:?}");
+        let report = read_report(&results);
+        struo_core::validate_test_results_for_units(
+            &report,
+            "tests",
+            &[first.into(), third.into()],
+        )
+        .unwrap();
+        assert_eq!(report["summary"]["passed"], 2, "{report}");
+        assert_eq!(report["cases"][0]["id"], third);
+        assert_eq!(report["cases"][1]["id"], first);
+        for extra in ["name", "file"] {
+            let output = execute(extra);
+            assert_eq!(output.status.code(), Some(2));
+            assert!(String::from_utf8_lossy(&output.stderr)
+                .contains("runner executed an unrequested test unit"));
+        }
+    }
+}
+
+#[test]
 fn javascript_suite_units_preserve_duplicate_assertions_and_propagate_failures() {
     let dir = tempfile::TempDir::new().unwrap();
     let adapter = dir.path().join("adapter.mjs");
@@ -536,6 +608,61 @@ def test_package_configuration():
         assert result.returncode == 0, result.stdout + result.stderr
         report = json.load(open('out/package.json'))
         assert [case['name'] for case in report['cases']] == ['test_import']
+
+def test_source_ancestor_boundaries():
+    from pathlib import Path
+    for folder in ['scoped', 'scoped/nested', 'scoped/nested_extra', 'scoped/nested_extra/deeper']:
+        Path(folder).mkdir()
+    Path('scoped/nested_extra/deeper/test_kept.py').write_text('def test_deep(): pass\n')
+    Path('scoped/nested/conftest.py').write_text('raise RuntimeError(\'sibling directory was entered\')\n')
+    Path('scoped/test_root.py').write_text('def test_root(): pass\n')
+    Path('test_top.py').write_text('def test_top(): pass\n')
+    command = [sys.executable, 'adapter.py', '--struo-target', 'tests',
+               '--struo-source', 'scoped/./nested_extra/deeper/test_kept.py',
+               '--struo-source', 'scoped/test_root.py', '--struo-source', 'test_top.py',
+               '--struo-results', 'out/ancestors.json', '--struo-native-results', 'out/ancestors-native.json']
+    result = subprocess.run(command + ['--struo-inventory', '--', '-q'], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.load(open('out/ancestors.json'))['units'] == [
+        'tests::scoped/nested_extra/deeper/test_kept.py::test_deep',
+        'tests::scoped/test_root.py::test_root',
+        'tests::test_top.py::test_top',
+    ]
+
+    Path('aliases').mkdir()
+    Path('aliases/linked').symlink_to('../scoped/nested_extra', target_is_directory=True)
+    Path('aliases/unlisted').symlink_to('../scoped/nested_extra', target_is_directory=True)
+    command = [sys.executable, 'adapter.py', '--struo-target', 'tests',
+               '--struo-source', 'aliases/linked/deeper/test_kept.py',
+               '--struo-results', 'out/symlink.json', '--struo-native-results', 'out/symlink-native.json']
+    result = subprocess.run(command + ['--struo-inventory', '--', '-q'], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.load(open('out/symlink.json'))['units'] == [
+        'tests::aliases/linked/deeper/test_kept.py::test_deep',
+    ]
+
+def test_windows_lexical_boundaries(monkeypatch):
+    import ntpath
+    from pathlib import PureWindowsPath
+    from types import SimpleNamespace
+    import adapter
+    monkeypatch.setattr(adapter, 'os', SimpleNamespace(path=ntpath, sep=ntpath.sep))
+    sources = [r'C:\suite\nested\test_file.py', r'\\server\share\suite\test_unc.py']
+    plugin = adapter.StruoPlugin('tests', sources, [])
+    class Directory(PureWindowsPath):
+        def is_dir(self):
+            return True
+    for path, allowed in [(r'C:\suite\nested', True), (r'C:/suite', True), (r'C:\suite\nest', False),
+                          (r'c:\suite', False), ('C:\\', False), (r'\\server\share\suite', True),
+                          ('\\\\server\\share\\', False), (r'\\server\share\other', False)]:
+        hook = plugin.pytest_ignore_collect(Directory(path))
+        next(hook)
+        forced = []
+        try:
+            hook.send(SimpleNamespace(force_result=forced.append))
+        except StopIteration:
+            pass
+        assert forced == ([] if allowed else [True]), path
 ").unwrap();
     let output = run(Command::new("pytest")
         .args(["-q", "check_collection.py"])

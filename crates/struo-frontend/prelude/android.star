@@ -693,6 +693,15 @@ def _android_compile_resources(ctx, attrs, tools, resource_files, resource_dirs)
         )
     return compiled_zips
 
+def _android_output_setup(ctx, directory, step, clean_files = [], inline = True):
+    # Some remote executors only support directories staged as action inputs.
+    if inline and not ctx.get("execution"):
+        return ([directory] + clean_files, [directory])
+    label_id = ctx["label"]["id"]
+    prepare_path(directory, kind = "remove", identifier = step + "_clean:" + label_id)
+    prepare_path(directory, kind = "directory", identifier = step + "_prepare:" + label_id)
+    return ([], [])
+
 def _android_link_resources(ctx, attrs, tools, manifest, compiled_zips, dep_compiled_zips, static_lib, asset_roots, asset_files, rename_package = ""):
     label_id = ctx["label"]["id"]
     resource_apk = declare_output("resources.apk")
@@ -732,10 +741,8 @@ def _android_link_resources(ctx, attrs, tools, manifest, compiled_zips, dep_comp
     link_tool_source = declare_output("aapt2_link_tool/StruoAndroidAapt2Link.java")
     link_tool_classes = declare_output("aapt2_link_tool/classes")
     link_tool_hash = declare_output("aapt2_link_tool/classes.sha256")
-    prepare_path(r_src_dir, kind = "remove", identifier = "android_resource_link_clean:" + label_id)
-    prepare_path(r_src_dir, kind = "directory", identifier = "android_resource_link_prepare:" + label_id)
-    prepare_path(link_tool_classes, kind = "remove", identifier = "android_resource_link_tool_clean:" + label_id)
-    prepare_path(link_tool_classes, kind = "directory", identifier = "android_resource_link_tool_prepare:" + label_id)
+    link_clean, link_dirs = _android_output_setup(ctx, r_src_dir, "android_resource_link", [r_txt])
+    tool_clean, tool_dirs = _android_output_setup(ctx, link_tool_classes, "android_resource_link_tool")
     write_path(link_tool_source, _android_aapt2_link_tool_source())
     run_action(
         display_name = "Compile resource linker adapter · " + ctx["label"]["name"],
@@ -743,6 +750,8 @@ def _android_link_resources(ctx, attrs, tools, manifest, compiled_zips, dep_comp
         argv = [tools["javac"], "-encoding", "UTF-8", "-d", link_tool_classes, link_tool_source],
         inputs = [link_tool_source],
         outputs = [link_tool_classes],
+        clean_paths = tool_clean,
+        create_dirs = tool_dirs,
         env = _android_env(tools),
         toolchain_identity = tools["identity"] + "\x00aapt2_link_tool_javac.v1",
         identifier = "android_resource_link_tool_compile:" + label_id,
@@ -759,6 +768,8 @@ def _android_link_resources(ctx, attrs, tools, manifest, compiled_zips, dep_comp
         argv = [tools["java"], "-cp", link_tool_classes, "StruoAndroidAapt2Link", r_txt] + argv,
         inputs = _unique([manifest, link_tool_hash] + compiled_zips + dep_compiled_zips + asset_files),
         outputs = [resource_apk, r_src_dir, r_txt],
+        clean_paths = link_clean,
+        create_dirs = link_dirs,
         env = _android_env(tools),
         toolchain_identity = tools["identity"] + "\x00aapt2_link\x00static\x00" + str(static_lib),
         identifier = "android_resource_link:" + label_id,
@@ -869,10 +880,9 @@ def _android_compile_java(ctx, attrs, tools, java_sources, r_src_dir, r_src_hash
     r_java = _android_r_java_source(attrs, r_src_dir)
     if r_java:
         sources_to_compile.append(r_java)
-    prepare_path(classes_dir, kind = "remove", identifier = "android_java_clean:" + ctx["label"]["id"])
-    prepare_path(classes_dir, kind = "directory", identifier = "android_java_prepare:" + ctx["label"]["id"])
-    prepare_path(source_list_tool_classes, kind = "remove", identifier = "android_java_source_list_tool_clean:" + ctx["label"]["id"])
-    prepare_path(source_list_tool_classes, kind = "directory", identifier = "android_java_source_list_tool_prepare:" + ctx["label"]["id"])
+    compile_java = len(sources_to_compile) > 0
+    classes_clean, classes_dirs = _android_output_setup(ctx, classes_dir, "android_java", inline = compile_java)
+    tool_clean, tool_dirs = _android_output_setup(ctx, source_list_tool_classes, "android_java_source_list_tool")
     write_path(base_source_list, "\n".join(java_sources) + "\n")
     write_path(source_list_tool, _android_java_source_list_tool_source())
     run_action(
@@ -881,6 +891,8 @@ def _android_compile_java(ctx, attrs, tools, java_sources, r_src_dir, r_src_hash
         argv = [tools["javac"], "-encoding", "UTF-8", "-d", source_list_tool_classes, source_list_tool],
         inputs = [source_list_tool],
         outputs = [source_list_tool_classes],
+        clean_paths = tool_clean,
+        create_dirs = tool_dirs,
         env = _android_env(tools),
         toolchain_identity = tools["identity"] + "\x00java_source_list_tool_javac.v1",
         identifier = "android_java_source_list_tool_compile:" + ctx["label"]["id"],
@@ -900,7 +912,7 @@ def _android_compile_java(ctx, attrs, tools, java_sources, r_src_dir, r_src_hash
         toolchain_identity = tools["identity"] + "\x00java_source_list.v1",
         identifier = "android_java_source_list:" + ctx["label"]["id"],
     )
-    if len(sources_to_compile) > 0:
+    if compile_java:
         compile_script = """set -eu
 if [ -s {source_list} ]; then
   exec {command}
@@ -915,6 +927,8 @@ fi
             argv = [_android_host_shell(ctx["label"]["id"]), "-c", compile_script],
             inputs = _unique(java_sources + [r_src_hash, source_list] + _android_workspace_inputs(dep_jars)),
             outputs = [classes_dir],
+            clean_paths = classes_clean,
+            create_dirs = classes_dirs,
             env = _android_env(tools),
             toolchain_identity = tools["identity"] + "\x00javac\x00level\x00" + source_level,
             identifier = "android_java_compile:" + ctx["label"]["id"],
@@ -1717,8 +1731,7 @@ def _android_dex(ctx, attrs, tools, runtime_jars):
         "--lib", tools["android_jar"],
         "--output", dex_dir,
     ] + dexopts + runtime_jars
-    prepare_path(dex_dir, kind = "remove", identifier = "android_dex_clean:" + ctx["label"]["id"])
-    prepare_path(dex_dir, kind = "directory", identifier = "android_dex_prepare:" + ctx["label"]["id"])
+    dex_clean, dex_dirs = _android_output_setup(ctx, dex_dir, "android_dex")
     run_action(
         display_name = "Compile DEX bytecode · " + ctx["label"]["name"],
         presentation = _action_metadata(context = [_action_context("android.min_sdk", min_sdk, "minSdk " + min_sdk)]),
@@ -1726,6 +1739,8 @@ def _android_dex(ctx, attrs, tools, runtime_jars):
         argv = base_args,
         inputs = _android_workspace_inputs(runtime_jars),
         outputs = [dex_dir],
+        clean_paths = dex_clean,
+        create_dirs = dex_dirs,
         env = _android_env(tools),
         toolchain_identity = tools["identity"] + "\x00d8\x00min\x00" + min_sdk,
         identifier = "android_dex:" + ctx["label"]["id"],
