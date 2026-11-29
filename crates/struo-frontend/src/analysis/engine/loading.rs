@@ -68,7 +68,7 @@ mod tests {
                     "kind": "custom", "capabilities": []
                 }))
                 .unwrap();
-                target.deferred = Some(Box::new(crate::deferred_graph::DeferredExpansion {
+                target.deferred = Some(Arc::new(crate::deferred_graph::DeferredExpansion {
                     owner: target.label.clone(),
                     request: crate::deferred_graph::DeferredGraph {
                         key: "expansion".into(),

@@ -912,7 +912,7 @@ fn catch_all_excludes_nested_catalog_leaves_from_fallback() {
 
 fn promised(id: &str) -> GraphTarget {
     let mut target = target(id, "check", &[], &[], true);
-    target.deferred = Some(Box::new(
+    target.deferred = Some(std::sync::Arc::new(
         struo_frontend::deferred_graph::DeferredExpansion {
             owner: target.label.clone(),
             request: struo_frontend::deferred_graph::DeferredGraph {

@@ -17,17 +17,21 @@ pub(super) fn evaluate(
     target: &GraphTarget,
     inputs: &serde_json::Value,
 ) -> Result<ExpandedGraph> {
-    let key = memo.executable_identity().and_then(|identity| {
-        let base = engine.analysis_key(
-            target,
-            workspace,
-            &[],
-            &BTreeMap::new(),
-            "expand_graph.v1",
-            identity,
-        )?;
-        Some(Digest::of_bytes(&serde_json::to_vec(&(base, inputs)).ok()?).to_hex())
-    });
+    let key = memo
+        .is_enabled()
+        .then_some(())
+        .and_then(|()| memo.executable_identity())
+        .and_then(|identity| {
+            let base = engine.analysis_key(
+                target,
+                workspace,
+                &[],
+                &BTreeMap::new(),
+                "expand_graph.v2",
+                identity,
+            )?;
+            Some(Digest::of_bytes(&serde_json::to_vec(&(base, inputs)).ok()?).to_hex())
+        });
     if let Some(cached) = key.as_deref().and_then(|key| memo.read(key)) {
         if let Ok(targets) = serde_json::from_value::<Vec<GraphTarget>>(cached.provider) {
             if engine.observations_hold(
@@ -46,7 +50,13 @@ pub(super) fn evaluate(
         }
     }
     let result = engine.expand_graph(workspace, target, inputs)?;
-    if let Some(key) = key {
+    if let Some(key) = key.filter(|_| {
+        result.observations.is_complete()
+            && result
+                .targets
+                .iter()
+                .all(|target| target.deferred.is_none())
+    }) {
         memo.write(
             &key,
             &AnalysisResult {

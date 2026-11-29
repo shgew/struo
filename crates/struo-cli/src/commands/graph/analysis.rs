@@ -202,8 +202,7 @@ pub(super) struct BuildSession {
     /// execution.
     targets: HashMap<String, Arc<GraphTarget>>,
     resolved_targets: Arc<Mutex<HashMap<String, Arc<GraphTarget>>>>,
-    completed_expansions:
-        Arc<Mutex<HashMap<String, struo_frontend::deferred_graph::DeferredExpansion>>>,
+    completed_expansions: Arc<Mutex<HashMap<String, Digest>>>,
     replay: Option<Arc<deferred_replay::ReplayState>>,
     discovery_outcomes: Mutex<HashMap<String, BuildOutcome>>,
     discovery_memory: crate::commands::test_schedule::DiscoveryHandoff,
@@ -1386,8 +1385,7 @@ struct BuildContext {
     pub workers: crate::bus_events::WorkerSlots,
     pub producers: Producers,
     pub resolved_targets: Arc<Mutex<HashMap<String, Arc<GraphTarget>>>>,
-    pub completed_expansions:
-        Arc<Mutex<HashMap<String, struo_frontend::deferred_graph::DeferredExpansion>>>,
+    pub completed_expansions: Arc<Mutex<HashMap<String, Digest>>>,
     pub replay: Option<Arc<deferred_replay::ReplayState>>,
     pub pipeline: Option<Arc<pipeline::Pipeline>>,
 }

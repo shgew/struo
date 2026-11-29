@@ -960,7 +960,7 @@ fn settled_definitions_replay_without_running_metadata_actions() {
         "capability(\"run\", [\"default\"]), capability(\"test\", [\"default\"])",
     );
     let workspace = Workspace::new(&module);
-    succeeds(workspace.invoke(&["build", "app"]));
+    succeeds(workspace.invoke(&["--memory-limit", "1100MiB", "build", "app"]));
     std::fs::remove_dir_all(workspace.root.path().join(".struo/out")).unwrap();
     let queries = [
         vec!["query", "targets"],
@@ -1202,8 +1202,8 @@ fn rediscovery_reuses_a_completed_key_but_rejects_a_conflicting_request() {
 #[test]
 fn completed_requests_survive_definition_resolution_before_execution() {
     let module = r#"
-def _first():
-    return defer_graph(key = "first", after = [], implementation = "first", promises = {"a": "product"})
+def _first(args = {"left": 1, "right": 2}):
+    return defer_graph(key = "first", after = [], implementation = "first", promises = {"a": "product"}, args = args)
 
 def _seed(ctx):
     return {"roots": ["./a"], "deferred": [_first()]}
@@ -1215,7 +1215,7 @@ def first(ctx):
     }
 
 def second(ctx):
-    return {"targets": [{"name": "b", "kind": "product", "attrs": {"value": "b"}}], "deferred": [_first()]}
+    return {"targets": [{"name": "b", "kind": "product", "attrs": {"value": "b"}}], "deferred": [_first({"right": 2, "left": 1})]}
 
 def _product(ctx):
     out = declare_output("result.txt")
@@ -1228,6 +1228,15 @@ product = target_kind(attrs = [attr("value", "string", required = True)], deps =
     let workspace = Workspace::new(module);
     succeeds(workspace.invoke(&["build", "a"]));
     assert_eq!(workspace.text(".struo/out/a/result.txt"), "ab");
+
+    let conflicting = module.replace(
+        "_first({\"right\": 2, \"left\": 1})",
+        "_first({\"right\": 2, \"left\": 3})",
+    );
+    let workspace = Workspace::new(&conflicting);
+    let output = workspace.invoke(&["build", "a"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("conflicting expansion key"));
 }
 
 #[test]

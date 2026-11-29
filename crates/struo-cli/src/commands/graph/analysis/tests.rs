@@ -919,7 +919,7 @@ async fn raw_graph_convenience_does_not_authorize_source_guards_handoff_or_repla
             .unwrap();
     let (mut graph, loading) = resolved.load_graph_recorded(workspace.path()).unwrap();
     resolved.loading = loading;
-    graph[0].deferred = Some(Box::new(serde_json::from_value(serde_json::json!({
+    graph[0].deferred = Some(Arc::new(serde_json::from_value(serde_json::json!({
         "owner": graph[0].label,
         "request": {"key": "pending", "after": [], "implementation": "expand_fixture", "promises": {"probe": "guarded"}}
     })).unwrap()));

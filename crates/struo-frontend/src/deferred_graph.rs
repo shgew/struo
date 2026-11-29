@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,8 @@ pub struct DeferredExpansion {
     pub request: DeferredGraph,
 }
 
+pub(crate) type DeferredExpansions = BTreeMap<String, Arc<DeferredExpansion>>;
+
 impl DeferredExpansion {
     pub fn id(&self) -> String {
         crate::target_ref::target_id(&self.owner.package, &self.request.key)
@@ -39,13 +42,13 @@ impl DeferredExpansion {
 
 pub(crate) fn lower(
     owner: &crate::Target,
-    mut requests: Vec<DeferredGraph>,
+    requests: Vec<DeferredGraph>,
     schemas: &[crate::TargetKindSchema],
-) -> crate::Result<(Vec<crate::Target>, BTreeMap<String, DeferredExpansion>)> {
+) -> crate::Result<(Vec<crate::Target>, DeferredExpansions)> {
     let mut targets = Vec::new();
     let mut expansions = BTreeMap::new();
     let mut keys = BTreeMap::new();
-    for request in &mut requests {
+    for mut request in requests {
         let invalid = |message: String| crate::Error::Eval {
             path: crate::modules::COMBINED_MODULE_PATH.to_string(),
             message: format!("deferred graph for `{}`: {message}", owner.id()),
@@ -81,24 +84,29 @@ pub(crate) fn lower(
             read.insert(reference, patterns);
         }
         request.read = read;
-        if let Some(previous) = keys.insert(request.key.clone(), request.clone()) {
-            if previous != *request {
-                return Err(invalid(format!(
-                    "conflicting expansion key `{}`; converge requests before publishing targets",
-                    request.key
-                )));
+        let entry = match keys.entry(request.key.clone()) {
+            Entry::Occupied(previous) => {
+                let previous: &Arc<DeferredExpansion> = previous.get();
+                if previous.request != request {
+                    return Err(invalid(format!(
+                        "conflicting expansion key `{}`; converge requests before publishing targets",
+                        request.key
+                    )));
+                }
+                continue;
             }
-            continue;
-        }
-        let expansion = DeferredExpansion {
+            Entry::Vacant(entry) => entry,
+        };
+        let expansion = Arc::new(DeferredExpansion {
             owner: crate::TargetLabel {
                 package: owner.package.clone(),
                 name: owner.name.clone(),
                 id: owner.id(),
             },
-            request: request.clone(),
-        };
-        for (name, kind) in &request.promises {
+            request,
+        });
+        entry.insert(expansion.clone());
+        for (name, kind) in &expansion.request.promises {
             if !schemas.iter().any(|schema| &schema.kind == kind) {
                 return Err(invalid(format!(
                     "promised target `{name}` has unknown kind `{kind}`"
@@ -107,7 +115,7 @@ pub(crate) fn lower(
             let spec = crate::resolution::ResolvedTargetSpec {
                 name: name.clone(),
                 kind: kind.clone(),
-                deps: request.after.clone(),
+                deps: expansion.request.after.clone(),
                 dependencies: BTreeMap::new(),
                 srcs: Vec::new(),
                 visibility: Vec::new(),
@@ -138,4 +146,40 @@ pub fn validate_promises(
         build_deps::validate_retained(expansion, name, fulfilled.unwrap())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promises_share_one_expansion_payload() {
+        let owner = crate::Target {
+            package: String::new(),
+            kind: "script".into(),
+            name: "owner".into(),
+            deps: vec![],
+            dependency_edges: BTreeMap::new(),
+            srcs: vec![],
+            visibility: vec![],
+            attrs: BTreeMap::new(),
+            typed_attrs: BTreeMap::new(),
+            resolver_input_exclude: vec![],
+        };
+        let request = serde_json::from_value(serde_json::json!({
+            "key": "discover",
+            "after": [],
+            "implementation": "discover",
+            "promises": {"first": "script", "second": "script"},
+            "args": {"payload": "package metadata"}
+        }))
+        .unwrap();
+        let (_, expansions) = lower(
+            &owner,
+            vec![request],
+            &crate::graph::built_in_target_kind_schemas(),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&expansions["first"], &expansions["second"]));
+    }
 }

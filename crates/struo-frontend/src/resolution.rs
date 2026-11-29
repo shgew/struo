@@ -18,7 +18,7 @@ const MAX_RESOLVER_FILES_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) struct ExpandedWorkspaceTargets {
     pub(crate) targets: Vec<Target>,
     pub(crate) diagnostics: BTreeMap<String, Vec<crate::Diagnostic>>,
-    pub(crate) deferred: BTreeMap<String, crate::deferred_graph::DeferredExpansion>,
+    pub(crate) deferred: crate::deferred_graph::DeferredExpansions,
     pub(crate) record: ResolutionRecord,
 }
 
@@ -608,7 +608,7 @@ pub(crate) fn deferred_output(
             return Err(resolution_error(&owner.id(), format!("duplicate deferred target `{}`", target.id())));
         }
         let mut graph_target = graph_target_from_schema(&target, schemas);
-        graph_target.deferred = deferred.remove(&target.id()).map(Box::new);
+        graph_target.deferred = deferred.remove(&target.id());
         if graph_target.deferred.is_none() && target_kind_has_resolver(schemas, &target.kind) {
             return Err(resolution_error(&owner.id(), "deferred callbacks must emit concrete targets or further deferred declarations, not load-time resolvers"));
         }

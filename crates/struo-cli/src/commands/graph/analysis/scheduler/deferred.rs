@@ -1,5 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{self, BufWriter, Write};
 
+use serde::Serialize;
+use struo_cas::Digest;
+use struo_core::ResourcePermit;
 use struo_frontend::analysis::ExpandedGraph;
 use struo_frontend::deferred_graph::DeferredExpansion;
 
@@ -10,7 +14,7 @@ use super::{
 
 enum Completion {
     Built(String, Box<BuildOutcome>),
-    Expanded(Arc<GraphTarget>, ExpandedGraph),
+    Expanded(Arc<GraphTarget>, ExpandedGraph, ResourcePermit),
 }
 
 struct DeferredState {
@@ -18,7 +22,7 @@ struct DeferredState {
     reachable: HashSet<String>,
     builds: BuildState,
     active: HashSet<String>,
-    expanded: HashMap<String, DeferredExpansion>,
+    expanded: HashMap<String, Digest>,
     expanding: HashSet<String>,
 }
 
@@ -79,8 +83,12 @@ impl BuildScheduler<'_> {
                     }
                     state.builds.record_completion(&id, *outcome)?;
                 }
-                Completion::Expanded(target, result) => {
+                Completion::Expanded(target, result, permit) => {
                     state.apply_expansion(&self, &target, result)?;
+                    drop(permit);
+                    if let Some(replay) = &self.context.replay {
+                        replay.store(&self.context.workspace, &state.targets);
+                    }
                 }
             }
         }
@@ -183,21 +191,21 @@ impl DeferredState {
                     super::deferred_inputs::MEMORY_BYTES,
                 ))
                 .await?;
-            let result = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
+            let (result, permit) = tokio::task::spawn_blocking(move || -> Result<_> {
                 let mut inputs =
                     super::deferred_inputs::gather(&workspace, &deferred_target, &outputs)?;
                 inputs["digests"] = serde_json::to_value(digests)?;
-                super::deferred_cache::evaluate(
+                let result = super::deferred_cache::evaluate(
                     &engine,
                     &memo,
                     &workspace,
                     &deferred_target,
                     &inputs,
-                )
+                )?;
+                Ok((result, permit))
             })
             .await??;
-            Ok(Completion::Expanded(target, result))
+            Ok(Completion::Expanded(target, result, permit))
         });
         Ok(())
     }
@@ -213,6 +221,7 @@ impl DeferredState {
             .as_ref()
             .context("missing deferred request")?;
         let key = expansion.id();
+        let fingerprint = expansion_fingerprint(expansion)?;
         self.expanding.remove(&key);
         if let Some(replay) = &scheduler.context.replay {
             replay.expanded(
@@ -250,16 +259,12 @@ impl DeferredState {
             return Err(struo_frontend::analysis::AnalysisFailure { diagnostic }.into());
         }
         self.targets = candidate;
-        self.expanded
-            .insert(key.clone(), expansion.as_ref().clone());
+        self.expanded.insert(key.clone(), fingerprint);
         anyhow::ensure!(
             self.targets.len() <= 100_000,
             "deferred graph exceeds 100000 targets"
         );
         validate_keys(&self.targets)?;
-        if let Some(replay) = &scheduler.context.replay {
-            replay.store(&scheduler.context.workspace, &self.targets);
-        }
         self.reachable = next_reachable;
         let previous = std::mem::take(&mut self.builds.outcomes);
         self.builds = BuildState::new(&self.targets, &self.reachable, &self.reachable)?;
@@ -277,7 +282,7 @@ impl DeferredState {
             .completed_expansions
             .lock()
             .expect("completed expansions lock")
-            .insert(key, expansion.as_ref().clone());
+            .insert(key, fingerprint);
         Ok(())
     }
 
@@ -293,12 +298,19 @@ impl DeferredState {
             .context("missing deferred request")?;
         let key = expansion.id();
         let mut additions = HashMap::new();
+        let mut fingerprints = HashMap::new();
         for mut emitted in emitted_targets {
             let id = emitted.label.id.clone();
             if let Some(request) = emitted.deferred.as_deref() {
                 if let Some(completed) = self.expanded.get(&request.id()) {
+                    let fingerprint = match fingerprints.entry(std::ptr::from_ref(request)) {
+                        std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                        std::collections::hash_map::Entry::Vacant(entry) => {
+                            *entry.insert(expansion_fingerprint(request)?)
+                        }
+                    };
                     anyhow::ensure!(
-                        request == completed,
+                        fingerprint == *completed,
                         "conflicting expansion key `{}`; converge requests before publishing targets",
                         request.id()
                     );
@@ -316,7 +328,10 @@ impl DeferredState {
                     continue;
                 }
                 anyhow::ensure!(
-                    previous.deferred.as_deref() == Some(expansion.as_ref()),
+                    previous
+                        .deferred
+                        .as_deref()
+                        .is_some_and(|previous| same_expansion(previous, expansion)),
                     "deferred expansion `{key}` conflicts with existing target `{id}`"
                 );
                 anyhow::ensure!(
@@ -343,6 +358,78 @@ impl DeferredState {
     }
 }
 
+fn expansion_fingerprint(expansion: &DeferredExpansion) -> Result<Digest> {
+    struct EqualFloats;
+    impl serde_json::ser::Formatter for EqualFloats {
+        fn write_f64<W: Write + ?Sized>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
+            serde_json::ser::CompactFormatter
+                .write_f64(writer, if value == 0.0 { 0.0 } else { value })
+        }
+    }
+
+    struct CanonicalArgs<'a>(&'a serde_json::Value);
+    impl Serialize for CanonicalArgs<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::{SerializeMap, SerializeSeq};
+            match self.0 {
+                serde_json::Value::Object(map) => {
+                    let mut entries = map.iter().collect::<Vec<_>>();
+                    entries.sort_unstable_by_key(|(key, _)| *key);
+                    let mut map = serializer.serialize_map(Some(entries.len()))?;
+                    for (key, value) in entries {
+                        map.serialize_entry(key, &Self(value))?;
+                    }
+                    map.end()
+                }
+                serde_json::Value::Array(items) => {
+                    let mut seq = serializer.serialize_seq(Some(items.len()))?;
+                    for item in items {
+                        seq.serialize_element(&Self(item))?;
+                    }
+                    seq.end()
+                }
+                value => value.serialize(serializer),
+            }
+        }
+    }
+
+    let request = &expansion.request;
+    let struo_frontend::deferred_graph::DeferredGraph {
+        key,
+        after,
+        implementation,
+        promises,
+        build_deps,
+        selectors,
+        args,
+        read,
+    } = request;
+    let mut hasher = blake3::Hasher::new();
+    let mut writer = BufWriter::with_capacity(16 * 1024, &mut hasher);
+    (
+        &expansion.owner,
+        key,
+        after,
+        implementation,
+        promises,
+        build_deps,
+        selectors,
+        CanonicalArgs(args),
+        read,
+    )
+        .serialize(&mut serde_json::Serializer::with_formatter(
+            &mut writer,
+            EqualFloats,
+        ))?;
+    writer.flush()?;
+    drop(writer);
+    Ok(Digest::from_bytes(*hasher.finalize().as_bytes()))
+}
+
+fn same_expansion(left: &DeferredExpansion, right: &DeferredExpansion) -> bool {
+    std::ptr::eq(left, right) || left == right
+}
+
 fn validate_keys(targets: &HashMap<String, Arc<GraphTarget>>) -> Result<()> {
     let mut keys = HashMap::new();
     for target in targets.values() {
@@ -351,7 +438,7 @@ fn validate_keys(targets: &HashMap<String, Arc<GraphTarget>>) -> Result<()> {
         };
         if let Some(previous) = keys.insert(expansion.id(), expansion) {
             anyhow::ensure!(
-                previous == expansion,
+                same_expansion(previous, expansion),
                 "conflicting expansion key `{}`; converge requests before publishing targets",
                 expansion.id()
             );
@@ -391,4 +478,87 @@ fn extend_reachable(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matching_expansion_keys_allow_shared_or_equal_requests_but_reject_conflicts() {
+        let request: DeferredExpansion = serde_json::from_value(serde_json::json!({
+            "owner": {"package": "", "name": "owner", "id": "owner"},
+            "request": {"key": "discover", "after": [], "implementation": "discover",
+                "promises": {"a": "product", "b": "product"}, "args": {"source": "original"}}
+        }))
+        .unwrap();
+        let target = |name: &str, request: Arc<DeferredExpansion>| {
+            let mut target: GraphTarget = serde_json::from_value(serde_json::json!({
+                "label": {"package": "", "name": name, "id": name},
+                "kind": "product", "capabilities": []
+            }))
+            .unwrap();
+            target.deferred = Some(request);
+            Arc::new(target)
+        };
+        let shared = Arc::new(request.clone());
+        let mut targets = HashMap::from([
+            ("a".into(), target("a", shared.clone())),
+            ("b".into(), target("b", shared)),
+        ]);
+        validate_keys(&targets).unwrap();
+        targets.insert("b".into(), target("b", Arc::new(request.clone())));
+        validate_keys(&targets).unwrap();
+        let mut changed = request;
+        changed.request.args["source"] = "changed".into();
+        targets.insert("b".into(), target("b", Arc::new(changed)));
+        assert!(validate_keys(&targets)
+            .unwrap_err()
+            .to_string()
+            .contains("conflicting expansion key"));
+    }
+
+    #[test]
+    fn completed_request_fingerprint_preserves_structural_equality() {
+        let reference: DeferredExpansion = serde_json::from_value(serde_json::json!({
+            "owner": {"package": "", "name": "owner", "id": "owner"},
+            "request": {
+                "key": "discover", "after": [], "implementation": "discover",
+                "promises": {"result": "product"},
+                "args": {"array": [{"left": 7, "right": 0.0}, 2]}
+            }
+        }))
+        .unwrap();
+        for args in [
+            serde_json::json!({"array": [{"right": -0.0, "left": 7}, 2]}),
+            serde_json::json!({"array": [2, {"right": 0.0, "left": 7}]}),
+            serde_json::json!({"array": [{"right": 0, "left": 7}, 2]}),
+        ] {
+            let mut other = reference.clone();
+            other.request.args = args;
+            assert_eq!(
+                reference == other,
+                expansion_fingerprint(&reference).unwrap()
+                    == expansion_fingerprint(&other).unwrap()
+            );
+        }
+        let mut other = reference.clone();
+        other
+            .request
+            .read
+            .insert("producer".into(), vec!["data".into()]);
+        assert_ne!(
+            expansion_fingerprint(&reference).unwrap(),
+            expansion_fingerprint(&other).unwrap()
+        );
+        other = reference.clone();
+        other
+            .request
+            .build_deps
+            .insert("result".into(), vec!["dependency".into()]);
+        assert_ne!(
+            expansion_fingerprint(&reference).unwrap(),
+            expansion_fingerprint(&other).unwrap()
+        );
+    }
 }

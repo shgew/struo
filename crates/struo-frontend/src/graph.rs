@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -69,7 +70,7 @@ pub struct GraphTarget {
     pub diagnostics: Vec<Diagnostic>,
     /// Deferred producer of this target's final definition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deferred: Option<Box<crate::deferred_graph::DeferredExpansion>>,
+    pub deferred: Option<Arc<crate::deferred_graph::DeferredExpansion>>,
 }
 
 impl GraphTarget {
@@ -441,7 +442,7 @@ fn load_graph_workspace_recorded_with_context(
     let record = std::mem::take(&mut expanded.record);
     let mut graph = graph_from_owned_targets_with_schemas(expanded.targets, schemas);
     for target in &mut graph {
-        target.deferred = expanded.deferred.remove(&target.label.id).map(Box::new);
+        target.deferred = expanded.deferred.remove(&target.label.id);
         let Some(diagnostics) = expanded.diagnostics.remove(&target.label.id) else {
             continue;
         };
