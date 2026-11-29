@@ -1,0 +1,471 @@
+diff --git a/crates/struo-cas/Cargo.toml b/crates/struo-cas/Cargo.toml
+index d5c57741..46836979 100644
+--- a/crates/struo-cas/Cargo.toml
++++ b/crates/struo-cas/Cargo.toml
+@@ -36,7 +36,7 @@ reqwest.workspace = true
+ schlussel.workspace = true
+ tempfile.workspace = true
+ uuid = { workspace = true, features = ["v4"] }
+-zstd.workspace = true
++zstd = { workspace = true, features = ["zstdmt"] }
+ 
+ [dev-dependencies]
+ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+diff --git a/crates/struo-cas/src/provider/producer.rs b/crates/struo-cas/src/provider/producer.rs
+index 0f9e6e60..f4a93756 100644
+--- a/crates/struo-cas/src/provider/producer.rs
++++ b/crates/struo-cas/src/provider/producer.rs
+@@ -98,6 +98,44 @@ impl CacheProvider {
+         self.mirror_produced(digest).await
+     }
+ 
++    /// Produce and hash on one worker and compress on two zstd workers.
++    /// Supply a guard covering all three reservations; the encoder and its
++    /// workers are destroyed before this guard is released, even on cancellation.
++    pub async fn put_produced_parallel_sized<W, G>(
++        &self,
++        guard: G,
++        expected: u64,
++        produce: W,
++    ) -> Result<Digest>
++    where
++        W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
++        G: Send + 'static,
++    {
++        let digest = self
++            .local()
++            .put_produced_parallel_sized(guard, expected, produce)
++            .await?;
++        self.mirror_produced(digest).await
++    }
++
++    #[doc(hidden)]
++    pub async fn put_produced_raw_sized<W, G>(
++        &self,
++        guard: G,
++        expected: u64,
++        produce: W,
++    ) -> Result<Digest>
++    where
++        W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
++        G: Send + 'static,
++    {
++        let digest = self
++            .local()
++            .put_produced_raw_sized(guard, expected, produce)
++            .await?;
++        self.mirror_produced(digest).await
++    }
++
+     async fn mirror_produced(&self, digest: Digest) -> Result<Digest> {
+         if let Self::Tuist(cache) = self {
+             if cache.local().blob_size(&digest).await? <= STREAM_REMOTE_UPLOAD_LIMIT {
+diff --git a/crates/struo-cas/src/store/producer.rs b/crates/struo-cas/src/store/producer.rs
+index 3028284b..31006819 100644
+--- a/crates/struo-cas/src/store/producer.rs
++++ b/crates/struo-cas/src/store/producer.rs
+@@ -31,7 +31,7 @@ impl Cas {
+         W: FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send + 'static,
+         G: Send + 'static,
+     {
+-        stream::produce(self, guard, produce, false, expected).await
++        stream::produce(self, guard, produce, stream::Mode::Inline, expected).await
+     }
+ 
+     pub(crate) async fn put_produced_pipelined_sized<W, G>(
+@@ -44,7 +44,33 @@ impl Cas {
+         W: FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send + 'static,
+         G: Send + 'static,
+     {
+-        stream::produce(self, guard, produce, true, expected).await
++        stream::produce(self, guard, produce, stream::Mode::Pipelined, expected).await
++    }
++
++    pub(crate) async fn put_produced_parallel_sized<W, G>(
++        &self,
++        guard: G,
++        expected: u64,
++        produce: W,
++    ) -> Result<Digest>
++    where
++        W: FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send + 'static,
++        G: Send + 'static,
++    {
++        stream::produce(self, guard, produce, stream::Mode::Parallel, Some(expected)).await
++    }
++
++    pub(crate) async fn put_produced_raw_sized<W, G>(
++        &self,
++        guard: G,
++        expected: u64,
++        produce: W,
++    ) -> Result<Digest>
++    where
++        W: FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send + 'static,
++        G: Send + 'static,
++    {
++        stream::produce(self, guard, produce, stream::Mode::Raw, Some(expected)).await
+     }
+ }
+ 
+diff --git a/crates/struo-cas/src/store/producer_tests.rs b/crates/struo-cas/src/store/producer_tests.rs
+index 35fa8264..ef66fd3e 100644
+--- a/crates/struo-cas/src/store/producer_tests.rs
++++ b/crates/struo-cas/src/store/producer_tests.rs
+@@ -4,6 +4,62 @@ use std::io;
+ use std::sync::Arc;
+ use std::time::Duration;
+ 
++#[tokio::test]
++async fn parallel_compression_preserves_order_and_rejects_incomplete_production() {
++    let temp = tempfile::tempdir().unwrap();
++    let cas = Cas::open(temp.path());
++    let provider = crate::CacheProvider::Local(cas.clone());
++    let permits = Arc::new(tokio::sync::Semaphore::new(3));
++    let mut payload = ZSTD_BLOB_MAGIC.to_vec();
++    for i in 0..13_u8 {
++        payload.extend(std::iter::repeat_n(i, 813_973));
++    }
++    let digest = Digest::of_bytes(&payload);
++    let len = payload.len() as u64;
++    for (fail_at_eof, expected) in [(true, len), (false, len + 1), (false, len)] {
++        let bytes = payload.clone();
++        let guard = permits.clone().acquire_many_owned(3).await.unwrap();
++        let result = provider
++            .put_produced_parallel_sized(guard, expected, move |out| {
++                out.write_all(&bytes)?;
++                if fail_at_eof {
++                    return Err(io::Error::other("producer failed at EOF"));
++                }
++                Ok(())
++            })
++            .await;
++        if fail_at_eof || expected != len {
++            assert!(result.is_err());
++            assert!(!cas.has_blob(&digest).await.unwrap());
++        } else {
++            assert_eq!(result.unwrap(), digest);
++            assert_eq!(cas.get_blob(&digest).await.unwrap(), payload);
++        }
++        assert_eq!(permits.available_permits(), 3);
++        assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
++    }
++}
++
++#[tokio::test]
++async fn raw_storage_preserves_identity_and_escapes_the_encoded_magic() {
++    let temp = tempfile::tempdir().unwrap();
++    let cas = Cas::open(temp.path());
++    let ordinary = vec![42; 1024 * 1024 + 13];
++    let mut magic = ZSTD_BLOB_MAGIC.to_vec();
++    magic.extend_from_slice(&ordinary);
++    for (bytes, stored_raw) in [(ordinary, true), (magic, false)] {
++        let payload = bytes.clone();
++        let digest = cas
++            .put_produced_raw_sized((), bytes.len() as u64, move |out| out.write_all(&payload))
++            .await
++            .unwrap();
++        assert_eq!(digest, Digest::of_bytes(&bytes));
++        let stored = std::fs::read(cas.blob_path(&digest)).unwrap();
++        assert_eq!(stored == bytes, stored_raw);
++        assert_eq!(cas.get_blob(&digest).await.unwrap(), bytes);
++    }
++}
++
+ #[tokio::test]
+ async fn produced_raw_compressed_magic_and_empty_blobs_match_streamed_identity() {
+     let temp = tempfile::tempdir().unwrap();
+@@ -184,22 +240,32 @@ async fn publication_failure_cleans_scratch_without_replacing_a_blocking_shard_f
+ 
+ #[tokio::test]
+ async fn cancelling_after_actual_writes_retains_worker_guard_and_cleans_scratch() {
++    for workers in [2, 3] {
++        cancel_after_actual_writes(workers).await;
++    }
++}
++
++async fn cancel_after_actual_writes(workers: u32) {
+     let temp = tempfile::tempdir().unwrap();
+     let cas = Cas::open(temp.path());
+-    let resources = Arc::new(tokio::sync::Semaphore::new(2));
+-    let guard = Arc::clone(&resources).acquire_many_owned(2).await.unwrap();
++    let resources = Arc::new(tokio::sync::Semaphore::new(workers as usize));
++    let guard = Arc::clone(&resources).acquire_many_owned(workers).await.unwrap();
+     let (started, ready) = tokio::sync::oneshot::channel();
+     let (release, wait) = std::sync::mpsc::channel();
+     let cache = cas.clone();
++    let length = 9 * 1024 * 1024;
+     let task = tokio::spawn(async move {
+-        cache
+-            .put_produced_pipelined(guard, move |writer| {
+-                writer.write_all(&vec![9; 3 * 512 * 1024])?;
+-                started.send(()).unwrap();
+-                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+-                writer.write_all(b"must fail after cancellation")
+-            })
+-            .await
++        let produce = move |writer: &mut dyn io::Write| {
++            writer.write_all(&vec![9; length - 512 * 1024])?;
++            started.send(()).unwrap();
++            wait.recv_timeout(Duration::from_secs(5)).unwrap();
++            writer.write_all(&vec![9; 512 * 1024])
++        };
++        if workers == 3 {
++            cache.put_produced_parallel_sized(guard, length as u64, produce).await
++        } else {
++            cache.put_produced_pipelined(guard, produce).await
++        }
+     });
+     tokio::time::timeout(Duration::from_secs(5), ready)
+         .await
+@@ -218,7 +284,7 @@ async fn cancelling_after_actual_writes_retains_worker_guard_and_cleans_scratch(
+     assert!(resources.try_acquire().is_err());
+     assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
+     release.send(()).unwrap();
+-    let permit = tokio::time::timeout(Duration::from_secs(5), resources.acquire_many(2))
++    let permit = tokio::time::timeout(Duration::from_secs(5), resources.acquire_many(workers))
+         .await
+         .unwrap()
+         .unwrap();
+diff --git a/crates/struo-cas/src/store/stream.rs b/crates/struo-cas/src/store/stream.rs
+index 0b6720c8..aa201e77 100644
+--- a/crates/struo-cas/src/store/stream.rs
++++ b/crates/struo-cas/src/store/stream.rs
+@@ -24,6 +24,7 @@ mod output;
+ mod producer;
+ #[path = "stream_window.rs"]
+ mod window;
++pub(super) use encoder::Mode;
+ pub(super) use producer::produce;
+ 
+ pub(super) fn window_limit_exceeded(error: &Error) -> bool {
+@@ -188,7 +189,8 @@ fn encode(
+         let captured = decoder.finish().into_inner().finish()?;
+         finish(output, Some(captured), deferred_sync)
+     } else {
+-        let mut output = output::Writer::new(raw, encoded, expected, false)?.with_sha256(sha256);
++        let mut output =
++            output::Writer::new(raw, encoded, expected, Mode::Inline)?.with_sha256(sha256);
+         loop {
+             let chunk = receiver.blocking_recv().ok_or_else(|| {
+                 io::Error::new(io::ErrorKind::UnexpectedEof, "blob stream interrupted")
+diff --git a/crates/struo-cas/src/store/stream_encoder.rs b/crates/struo-cas/src/store/stream_encoder.rs
+index f98cca3f..14fd4e3e 100644
+--- a/crates/struo-cas/src/store/stream_encoder.rs
++++ b/crates/struo-cas/src/store/stream_encoder.rs
+@@ -6,6 +6,14 @@ use std::thread::JoinHandle;
+ pub(super) const PIPELINE_CHUNK: usize = 512 * 1024;
+ type Encoder = zstd::stream::write::Encoder<'static, BufWriter<File>>;
+ 
++#[derive(Clone, Copy)]
++pub(in crate::store) enum Mode {
++    Inline,
++    Pipelined,
++    Parallel,
++    Raw,
++}
++
+ pub(super) enum Compression {
+     Inline(Encoder),
+     Pipelined(Worker),
+diff --git a/crates/struo-cas/src/store/stream_producer.rs b/crates/struo-cas/src/store/stream_producer.rs
+index 032f1f86..7e6f92ea 100644
+--- a/crates/struo-cas/src/store/stream_producer.rs
++++ b/crates/struo-cas/src/store/stream_producer.rs
+@@ -3,6 +3,7 @@ use std::path::Path;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::Arc;
+ 
++use super::encoder::Mode;
+ use super::{output, temporary, STREAM_CHUNK};
+ use crate::{Cas, Digest, Error, Result};
+ 
+@@ -16,13 +17,13 @@ impl Drop for Cancellation {
+ struct Sink {
+     output: output::Writer,
+     cancelled: Arc<AtomicBool>,
+-    pipelined: bool,
++    bounded_writes: bool,
+ }
+ 
+ impl Write for Sink {
+     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+         check(&self.cancelled)?;
+-        let bytes = if self.pipelined {
++        let bytes = if self.bounded_writes {
+             &bytes[..bytes.len().min(super::encoder::PIPELINE_CHUNK)]
+         } else {
+             bytes
+@@ -50,7 +51,7 @@ pub(in crate::store) async fn produce<W, G>(
+     cas: &Cas,
+     guard: G,
+     produce: W,
+-    pipelined: bool,
++    mode: Mode,
+     expected: Option<u64>,
+ ) -> Result<Digest>
+ where
+@@ -69,9 +70,9 @@ where
+     let worker = tokio::task::spawn_blocking(move || {
+         let _guard = guard;
+         let mut sink = Sink {
+-            output: output::Writer::new(raw, encoded, expected, pipelined)?,
++            output: output::Writer::new(raw, encoded, expected, mode)?,
+             cancelled,
+-            pipelined,
++            bounded_writes: !matches!(mode, Mode::Inline),
+         };
+         {
+             let mut writer = io::BufWriter::with_capacity(STREAM_CHUNK, &mut sink);
+diff --git a/crates/struo-cas/src/store/stream_writer.rs b/crates/struo-cas/src/store/stream_writer.rs
+index dc3b6bd0..bb913d60 100644
+--- a/crates/struo-cas/src/store/stream_writer.rs
++++ b/crates/struo-cas/src/store/stream_writer.rs
+@@ -1,5 +1,6 @@
+ use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+ 
++use super::encoder::{Compression, Mode};
+ use crate::{blob, Digest};
+ 
+ #[cfg(test)]
+@@ -16,6 +17,7 @@ pub(super) struct Writer {
+     prefix: Vec<u8>,
+     expected: Option<u64>,
+     sha256: Option<(sha2::Sha256, String)>,
++    encode_magic_only: Option<std::fs::File>,
+ }
+ 
+ impl Writer {
+@@ -23,20 +25,32 @@ impl Writer {
+         raw: std::fs::File,
+         mut encoded: std::fs::File,
+         expected: Option<u64>,
+-        pipelined: bool,
++        mode: Mode,
+     ) -> io::Result<Self> {
++        let mut output = Self::raw(raw, expected);
++        if matches!(mode, Mode::Raw) {
++            output.encode_magic_only = Some(encoded);
++            return Ok(output);
++        }
+         encoded.write_all(blob::ZSTD_BLOB_MAGIC)?;
+         encoded.write_all(&0_u64.to_le_bytes())?;
+-        let mut output = Self::raw(raw, expected);
+         let mut compressor = zstd::stream::write::Encoder::new(
+             BufWriter::with_capacity(512 * 1024, encoded),
+             blob::ZSTD_LEVEL,
+         )?;
+         compressor.set_pledged_src_size(expected)?;
+-        output.encoded = Some(if pipelined {
+-            super::encoder::Compression::pipelined(compressor)?
+-        } else {
+-            super::encoder::Compression::Inline(compressor)
++        output.encoded = Some(match mode {
++            Mode::Inline => Compression::Inline(compressor),
++            Mode::Pipelined => Compression::pipelined(compressor)?,
++            Mode::Parallel => {
++                if compressor.multithread(2).is_ok() {
++                    compressor.set_parameter(zstd::zstd_safe::CParameter::JobSize(1024 * 1024))?;
++                    Compression::Inline(compressor)
++                } else {
++                    Compression::pipelined(compressor)?
++                }
++            }
++            Mode::Raw => unreachable!(),
+         });
+         Ok(output)
+     }
+@@ -52,6 +66,7 @@ impl Writer {
+             prefix: Vec::with_capacity(blob::ZSTD_BLOB_MAGIC.len()),
+             expected,
+             sha256: None,
++            encode_magic_only: None,
+         }
+     }
+ 
+@@ -119,8 +134,20 @@ impl Writer {
+             .raw
+             .into_inner()
+             .map_err(io::IntoInnerError::into_error)?;
++        let digest = Digest::from_bytes(*self.hasher.finalize().as_bytes());
+         let mut encoded = if let Some(encoder) = self.encoded {
+             encoder.finish()?
++        } else if let Some(mut file) = self.encode_magic_only {
++            if self.prefix != blob::ZSTD_BLOB_MAGIC {
++                return Ok((false, digest, raw));
++            }
++            file.write_all(blob::ZSTD_BLOB_MAGIC)?;
++            file.write_all(&self.size.to_le_bytes())?;
++            raw.rewind()?;
++            let mut encoder = zstd::stream::write::Encoder::new(file, blob::ZSTD_LEVEL)?;
++            encoder.set_pledged_src_size(Some(self.size))?;
++            io::copy(&mut raw, &mut encoder)?;
++            return Ok((true, digest, encoder.finish()?));
+         } else {
+             captured.ok_or_else(|| io::Error::other("missing captured encoding"))?
+         };
+@@ -138,11 +165,7 @@ impl Writer {
+             }
+             raw
+         };
+-        Ok((
+-            compressed,
+-            Digest::from_bytes(*self.hasher.finalize().as_bytes()),
+-            file,
+-        ))
++        Ok((compressed, digest, file))
+     }
+ }
+ 
+diff --git a/crates/struo-core/src/outputs.rs b/crates/struo-core/src/outputs.rs
+index 47b79d77..57ae0f18 100644
+--- a/crates/struo-core/src/outputs.rs
++++ b/crates/struo-core/src/outputs.rs
+@@ -652,13 +652,43 @@ async fn capture_scoped(
+                     write_file_blob(&abs, &metadata, &mut writer)
+                 }
+             };
+-            if let Some(extra) = guard
++            if let Some(size) = expected.filter(|size| {
++                *size >= 8 * 1024 * 1024 && std::env::var_os("STRUO_BENCH_RAW_CAS").is_some()
++            }) {
++                cache
++                    .put_produced_raw_sized((guard, owner.clone()), size, produce)
++                    .await?
++            } else if let Some(extra) = guard
+                 .as_ref()
+                 .and_then(|guard| guard.try_additional_default())
+             {
+-                cache
+-                    .put_produced_pipelined_sized((guard, extra, owner.clone()), expected, produce)
+-                    .await?
++                if let Some((size, second)) = expected
++                    .filter(|size| *size >= 8 * 1024 * 1024)
++                    .filter(|_| {
++                        guard
++                            .as_ref()
++                            .is_some_and(|base| base.request().cpu_slots >= 1)
++                    })
++                    .filter(|_| extra.request().memory_bytes >= 32 * 1024 * 1024)
++                    .and_then(|size| extra.try_additional_default().map(|second| (size, second)))
++                {
++                    tracing::trace!(output_bytes = size, "using two CAS compression workers");
++                    cache
++                        .put_produced_parallel_sized(
++                            (guard, extra, second, owner.clone()),
++                            size,
++                            produce,
++                        )
++                        .await?
++                } else {
++                    cache
++                        .put_produced_pipelined_sized(
++                            (guard, extra, owner.clone()),
++                            expected,
++                            produce,
++                        )
++                        .await?
++                }
+             } else {
+                 cache
+                     .put_produced_sized((guard, owner.clone()), expected, produce)

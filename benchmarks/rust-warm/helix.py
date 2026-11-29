@@ -78,7 +78,7 @@ def isolated_environment(work):
     return environment() | {"CARGO_HOME": str(cargo_home)}
 
 
-def summarize(measurements):
+def summarize(measurements, variants=("before", "after", "cargo")):
     summary = {}
     for case in ["no-op", "leaf"]:
         by_round = {}
@@ -86,22 +86,23 @@ def summarize(measurements):
             if row["case"] == case:
                 by_round.setdefault(row["round"], {})[row["variant"]] = row
         for trial in by_round.values():
-            if set(trial) != {"before", "after", "cargo"} or len({row["source_sha256"] for row in trial.values()}) != 1:
+            if set(trial) != set(variants) or len({row["source_sha256"] for row in trial.values()}) != 1:
                 raise ValueError(f"incomplete or mismatched pair for {case}: {trial}")
         summary[case] = {}
-        for name in ["before", "after", "cargo"]:
+        for name in variants:
             samples = sorted(trial[name]["ns"] for trial in by_round.values())
             summary[case][name] = {
                 "median_ms": statistics.median(samples) / 1e6,
             }
             if len(samples) >= 20:
                 summary[case][name]["exploratory_p95_ms"] = samples[math.ceil(len(samples) * 0.95) - 1] / 1e6
-        for reference in ["before", "cargo"]:
-            summary[case][f"after_vs_{reference}"] = {
-                "median_paired_ratio": statistics.median(trial["after"]["ns"] / trial[reference]["ns"] for trial in by_round.values()),
-                "median_paired_delta_ms": statistics.median(trial["after"]["ns"] - trial[reference]["ns"] for trial in by_round.values()) / 1e6,
-                "after_faster_pairs": sum(trial["after"]["ns"] < trial[reference]["ns"] for trial in by_round.values()),
-            }
+        for name in set(variants) - {"before", "cargo"}:
+            for reference in ["before", "cargo"]:
+                summary[case][f"{name}_vs_{reference}"] = {
+                    "median_paired_ratio": statistics.median(trial[name]["ns"] / trial[reference]["ns"] for trial in by_round.values()),
+                    "median_paired_delta_ms": statistics.median(trial[name]["ns"] - trial[reference]["ns"] for trial in by_round.values()) / 1e6,
+                    "after_faster_pairs": sum(trial[name]["ns"] < trial[reference]["ns"] for trial in by_round.values()),
+                }
     return summary
 
 

@@ -15,6 +15,8 @@ def main():
     parser.add_argument("work", type=Path)
     parser.add_argument("--rounds", type=int, default=24)
     parser.add_argument("--slots", type=int, default=4)
+    parser.add_argument("--raw-trial", action="store_true",
+                        help="also run after with the experimental local raw-storage patch")
     args = parser.parse_args()
     if args.rounds <= 0 or args.rounds % 6 or args.slots < 1:
         parser.error("use a positive multiple of six rounds and at least one slot")
@@ -23,7 +25,10 @@ def main():
     tools = [run(command, cwd=work, env=env).decode().strip()
              for command in (["rustc", "-Vv"], ["cargo", "-V"])]
     variants = []
-    for name, binary in [("before", args.before), ("after", args.after), ("cargo", None)]:
+    entries = [("before", args.before), ("after", args.after), ("cargo", None)]
+    if args.raw_trial:
+        entries.insert(2, ("raw", args.after))
+    for name, binary in entries:
         root = work / name
         root.mkdir()
         (root / "src").mkdir()
@@ -31,6 +36,9 @@ def main():
         (root / "Cargo.toml").write_text('[package]\nname = "cas-leaf"\nversion = "0.1.0"\nedition = "2024"\n[profile.dev]\ndebug = 0\n')
         variant_env = env | {f"XDG_{directory.upper()}_HOME": str(work / f"{name}-{directory}")
                              for directory in ("cache", "config", "state")}
+        variant_env.pop("STRUO_BENCH_RAW_CAS", None)
+        if name == "raw":
+            variant_env["STRUO_BENCH_RAW_CAS"] = "1"
         run(["cargo", "generate-lockfile", "--offline"], cwd=root, env=variant_env)
         # Pin a representative mixed-content payload, not an all-zero blob.
         (root / "src/payload").hardlink_to(args.before.resolve())
@@ -67,15 +75,27 @@ def main():
     for variant in variants:
         sample(variant, 0, "seed")
     for index in range(1, args.rounds + 1):
-        order = range(3) if index % 2 else reversed(range(3))
+        order = range(len(variants)) if index % 2 else reversed(range(len(variants)))
+        shift = (index - 1) // 2 if args.raw_trial else index - 1
         for offset in order:
-            variant = variants[(index - 1 + offset) % 3]
+            variant = variants[(shift + offset) % len(variants)]
             sample(variant, index, "no-op")
             sample(variant, index, "leaf")
         print(f"completed pair {index}", flush=True)
     results = dict(platform=platform.platform(), tools=tools, rounds=args.rounds,
                    slots=args.slots, before_sha256=sha(args.before), after_sha256=sha(args.after),
-                   samples=samples, summary=summarize(samples))
+                   samples=samples, summary=summarize(samples, tuple(name for name, _ in entries)))
+    if args.raw_trial:
+        results["cas_disk"] = {}
+        for name, binary in entries:
+            if binary is not None:
+                cas = work / f"{name}-cache" / "struo" / "cas" / "cas"
+                blobs = [path.stat() for path in cas.glob("*/*") if path.is_file()]
+                assert blobs, ("no CAS blobs found", cas)
+                results["cas_disk"][name] = dict(
+                    blobs=len(blobs), bytes=sum(blob.st_size for blob in blobs),
+                    allocated_bytes=sum(blob.st_blocks * 512 for blob in blobs),
+                )
     (work / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     print(json.dumps(results["summary"], indent=2))
 
