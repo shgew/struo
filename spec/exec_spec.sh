@@ -109,6 +109,38 @@ Describe 'struo exec'
     The stderr should include 'cache miss'
   End
 
+  It 'refreshes glob membership before looking up an annotated script result'
+    mkdir -p "$WORKSPACE/src"
+    printf 'one' > "$WORKSPACE/src/1.txt"
+    cat > "$WORKSPACE/build.sh" <<'SH'
+#!/bin/sh
+# struo input "src/*.txt"
+cat src/*.txt
+SH
+    struo exec -- /bin/sh build.sh >/dev/null 2>&1 || exit 1
+    printf 'two' > "$WORKSPACE/src/2.txt"
+
+    When call struo exec -- /bin/sh build.sh
+    The status should be success
+    The stdout should equal 'onetwo'
+    The stderr should include 'cache miss'
+  End
+
+  It 'rejects annotated globs that resolve outside the workspace'
+    mkdir -p "$WORKSPACE/src"
+    printf 'outside' > "$SPEC_ROOT/outside.txt"
+    ln -s "$SPEC_ROOT/outside.txt" "$WORKSPACE/src/link.txt"
+    cat > "$WORKSPACE/build.sh" <<'SH'
+#!/bin/sh
+# struo input "src/*.txt"
+printf 'should not run'
+SH
+
+    When call struo exec -- /bin/sh build.sh
+    The status should be failure
+    The stderr should include 'is outside the workspace'
+  End
+
   It 'runs annotated scripts in an input sandbox with symlinked declared files'
     mkdir -p "$WORKSPACE/scripts"
     printf 'declared-input' > "$WORKSPACE/declared.txt"

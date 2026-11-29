@@ -1247,10 +1247,9 @@ fn shared_ancestor(mut left: PathBuf, right: &Path) -> Result<PathBuf> {
     Ok(left)
 }
 
-fn workspace_path_for_file(workspace: &Path, abs: &Path) -> Result<WorkspacePath> {
-    let workspace = std::fs::canonicalize(workspace).context("canonicalizing workspace root")?;
+fn workspace_path_for_file(canonical_workspace: &Path, abs: &Path) -> Result<WorkspacePath> {
     let rel = abs
-        .strip_prefix(&workspace)
+        .strip_prefix(canonical_workspace)
         .with_context(|| format!("script `{}` is outside the workspace", abs.display()))?
         .to_string_lossy()
         .replace(std::path::MAIN_SEPARATOR, "/");
@@ -1369,12 +1368,12 @@ fn expand_script_globs(
 }
 
 fn expand_script_globs_with_limit(
-    workspace: &Path,
+    canonical_workspace: &Path,
     script_dir: &WorkspacePath,
     pattern: &str,
     limit: usize,
 ) -> Result<Vec<WorkspacePath>> {
-    let abs_pattern = script_dir.resolve(workspace).join(pattern);
+    let abs_pattern = script_dir.resolve(canonical_workspace).join(pattern);
     let pattern_str = abs_pattern
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("non-utf8 glob pattern: {}", abs_pattern.display()))?;
@@ -1387,7 +1386,7 @@ fn expand_script_globs_with_limit(
             continue;
         }
         out.push(workspace_path_for_file(
-            workspace,
+            canonical_workspace,
             &std::fs::canonicalize(&path)?,
         )?);
         if out.len() > limit {
