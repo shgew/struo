@@ -195,6 +195,57 @@ time from session start to the schema cache-hit marker fell from 16.37 ms
 to 14.37 ms. The result supports a small no-op gain, not a meaningful edit
 gain or native parity.
 
+### Release phase breakdown
+
+`results/phase-baseline-02080483/` measures unmodified release commit
+`020804838b54683532348bf41c9ea75c15416296` against native Zig 0.16.0 and the
+previously benchmarked schema-reader candidate. All 123 builds validated.
+On this repeat, Struo main took 52.71 / 56.04 ms for no-ops and
+478.00 / 513.65 ms for edits, versus native's 17.68 / 20.81 ms and
+437.68 / 466.32 ms (median / exploratory p95, 20 samples per cell).
+
+| Warm no-op interval | Median |
+| --- | ---: |
+| Outside the session log markers | 4.42 ms |
+| Session start to receipt validation | 1.00 ms |
+| Receipt validation to cached schema marker | 13.71 ms |
+| Cached schema marker to derived graph reuse | 17.93 ms |
+| Graph reuse to analysis start | 0.32 ms |
+| Analysis start to session finish | 15.06 ms |
+
+These are consecutive marker intervals, not isolated costs; their medians
+are computed independently. In particular, the 17.93 ms interval includes
+remaining workspace loading, analysis-prelude compilation and graph-reuse
+validation. The no-op had no Zig compile action, but a separate `execve`
+diagnostic confirmed that it still runs `zig version`.
+
+For edits, the median window from first Zig action spawn to last Zig action
+completion was 423.93 ms. The three compiler actions overlapped, so summing
+their durations would overstate elapsed compiler time. The median wall time
+outside that window was 55.58 ms, including startup, graph and target analysis,
+the tool probe, output handling and shutdown. Within the compiler window,
+Struo's three actions together took 15.64 ms less than the full native command
+at the paired median; that is not a comparison of compiler-only timings.
+The median paired end-to-end edit gap was 38.75 ms. `phases.py` reconstructs
+the intervals and differences from the retained samples and session logs.
+
+`results/source-split-02080483/` compares that release with the same code
+plus the source split. Compile-only analysis no longer loads Zig package
+resolution or the ZON manifest editor. The package and update paths still
+select their dependencies. In 20 paired rounds, all 123 builds validated:
+
+| Scenario | Struo control | Source split | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 49.22 / 50.49 ms | 44.93 / 46.76 ms | 15.69 / 16.94 ms |
+| Semantic edit | 457.70 / 464.94 ms | 453.74 / 462.35 ms | 416.88 / 427.61 ms |
+
+The split won 20 of 20 no-op and 14 of 20 edit pairs, with median paired
+ratios of 0.909 and 0.992. The no-op schema-to-graph-reuse interval fell from
+16.57 to 12.83 ms. On edits, time outside the compiler window fell from
+52.39 to 47.14 ms, while compiler-window medians were essentially unchanged
+(405.83 / 405.98 ms). Native remained faster in both scenarios. This paired
+comparison does not include the later Linux host-command wait change.
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not

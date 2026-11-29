@@ -754,6 +754,22 @@ demo_kind = target_kind(docs = "Demo")
     }
 
     #[test]
+    fn zig_compile_only_source_excludes_package_resolution() {
+        let source = built_in_analysis_module_source(&BTreeSet::from(["zig_binary".into()]));
+        assert!(source.contains("zig_binary = target_kind("));
+        assert!(!source.contains("zig_dependencies = target_kind("));
+        assert!(!source.contains("def _zig_zon_tokens("));
+        assert!(crate::analysis::AnalysisEngine::from_source(source)
+            .unwrap()
+            .target_kind_has_impl("zig_binary"));
+
+        let source = built_in_analysis_module_source(&BTreeSet::from(["zig_dependencies".into()]));
+        assert!(crate::analysis::AnalysisEngine::from_source(source)
+            .unwrap()
+            .target_kind_has_impl("zig_dependencies"));
+    }
+
+    #[test]
     fn analysis_module_includes_declared_source_dependencies() {
         let source =
             built_in_analysis_module_source(&BTreeSet::from(["react_native_metro".to_string()]));
