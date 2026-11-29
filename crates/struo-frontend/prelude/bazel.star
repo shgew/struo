@@ -121,10 +121,15 @@ def _bazel_path_of_pf(pf_by_id, pf_id):
     return "/".join(segments)
 
 def _bazel_path_of_artifact(pf_by_id, art_by_id, art_id):
-    art = art_by_id.get(art_id)
-    if art == None:
+    fragment_or_path = art_by_id.get(art_id)
+    if fragment_or_path == None:
         return ""
-    return _bazel_path_of_pf(pf_by_id, art.get("pathFragmentId") or 0)
+    if type(fragment_or_path) == "tuple":
+        return fragment_or_path[0]
+    path = _bazel_path_of_pf(pf_by_id, fragment_or_path)
+    # JSON cannot supply a tuple; tag resolved paths without a second index.
+    art_by_id[art_id] = (path,)
+    return path
 
 def _bazel_expand_depset(depset_by_id, ds_id, seen, out):
     if seen.get(ds_id):
@@ -145,7 +150,7 @@ def _bazel_parse_aquery(text):
         pf_by_id[pf.get("id")] = pf
     art_by_id = {}
     for art in doc.get("artifacts") or []:
-        art_by_id[art.get("id")] = art
+        art_by_id[art.get("id")] = art.get("pathFragmentId") or 0
     depset_by_id = {}
     for ds in doc.get("depSetOfFiles") or []:
         depset_by_id[ds.get("id")] = ds
@@ -215,15 +220,16 @@ def _bazel_classify_action(action):
 def _bazel_shadow_dir(ctx):
     return (ctx["label"]["package"] + "/" if ctx["label"]["package"] else "") + ".struo/bazel-actions"
 
-def _bazel_prepare_shadow(ctx, bazel, workspace_abs):
-    execution_root = host_command(
-        [bazel, "info", "execution_root"],
-        cwd = workspace_abs,
-        env = _bazel_env(ctx),
-    ).strip()
+def _bazel_prepare_shadow(ctx, bazel, workspace_abs, actions):
+    env = _bazel_env(ctx)
+    execution_root = None
+    for action in actions:
+        if action["mnemonic"] == "SourceSymlinkManifest" and action["file_contents"] != None:
+            execution_root = host_command([bazel, "info", "execution_root"], cwd = workspace_abs, env = env).strip()
+            break
     return {
         "execution_root": execution_root,
-        "output_base": host_command([bazel, "info", "output_base"], cwd = workspace_abs, env = _bazel_env(ctx)).strip(),
+        "output_base": host_command([bazel, "info", "output_base"], cwd = workspace_abs, env = env).strip(),
         "shadow_abs": workspace_root() + "/" + _bazel_shadow_dir(ctx),
     }
 
@@ -683,7 +689,7 @@ def _bazel_own_execution_or_fallback(ctx, bazel, workspace_abs, capability):
     if unsupported:
         _bazel_delegate_action(ctx, bazel, capability)
         return {"mode": "delegated", "unsupported": unsupported, "action_count": len(actions)}
-    prep = _bazel_prepare_shadow(ctx, bazel, workspace_abs)
+    prep = _bazel_prepare_shadow(ctx, bazel, workspace_abs, actions)
     shadow_rel = _bazel_shadow_dir(ctx)
     toolchain_identity = _bazel_toolchain_identity(ctx)
     manifests = {}

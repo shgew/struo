@@ -1032,3 +1032,34 @@ fn dockerfile_instruction_snapshots_are_intermediate_and_the_export_is_not() {
     assert!(action_by_identifier(&store, "image:2:copy").intermediate);
     assert!(!action_by_identifier(&store, "image:dockerfile-export").intermediate);
 }
+
+#[test]
+fn dockerfile_auto_exports_trailing_labels_without_rebuilding_the_copy() {
+    let recipe = "FROM scratch\nCOPY early.txt /early\nLABEL example=one\n";
+    let (before, _) = analyze(recipe, "build");
+    let (after, _) = analyze(&recipe.replace("example=one", "example=two"), "build");
+    let copy = action_by_identifier(&before, "image:2:copy");
+    assert!(copy.intermediate);
+    assert_eq!(copy.argv, action_by_identifier(&after, "image:2:copy").argv);
+    assert_eq!(
+        written(&before, "instructions/2/Dockerfile"),
+        written(&after, "instructions/2/Dockerfile")
+    );
+    assert!(!before
+        .actions
+        .iter()
+        .any(|action| action.identifier.as_deref() == Some("image:3:label")));
+    let export = action_by_identifier(&before, "image:dockerfile-export");
+    assert!(!export.intermediate);
+    assert!(export
+        .display_name
+        .as_deref()
+        .unwrap()
+        .contains("LABEL line 3"));
+    assert!(export
+        .inputs
+        .iter()
+        .any(|path| path.ends_with("instructions/2/image")));
+    assert!(written(&before, "export/Dockerfile").contains("LABEL example=one"));
+    assert!(written(&after, "export/Dockerfile").contains("LABEL example=two"));
+}

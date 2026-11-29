@@ -1,0 +1,192 @@
+{"mode": "before", "scenario": "seed", "round": 0, "order": 0, "wall_ns": 3264877417, "app_stdout": "native host"}
+{"mode": "after", "scenario": "seed", "round": 0, "order": 0, "wall_ns": 2951156333, "app_stdout": "native host"}
+{"mode": "native", "scenario": "seed", "round": 0, "order": 0, "wall_ns": 3099867083, "app_stdout": "native host"}
+{"mode": "before", "scenario": "discovery", "round": 1, "order": 0, "wall_ns": 128818708, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 1, "order": 1, "wall_ns": 130864417, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 1, "order": 2, "wall_ns": 555480500}
+{"mode": "before", "scenario": "no-op", "round": 1, "order": 0, "wall_ns": 254958542, "app_stdout": "native host"}
+{"mode": "after", "scenario": "no-op", "round": 1, "order": 1, "wall_ns": 250011583, "app_stdout": "native host"}
+{"mode": "native", "scenario": "no-op", "round": 1, "order": 2, "wall_ns": 1021378958, "app_stdout": "native host"}
+{"mode": "before", "scenario": "warm-edit", "round": 1, "order": 0, "wall_ns": 551515792, "app_stdout": "native host 01"}
+{"mode": "after", "scenario": "warm-edit", "round": 1, "order": 1, "wall_ns": 550803000, "app_stdout": "native host 01"}
+{"mode": "native", "scenario": "warm-edit", "round": 1, "order": 2, "wall_ns": 905241916, "app_stdout": "native host 01"}
+{"mode": "after", "scenario": "discovery", "round": 2, "order": 0, "wall_ns": 136606375, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 2, "order": 1, "wall_ns": 514592792}
+{"mode": "before", "scenario": "discovery", "round": 2, "order": 2, "wall_ns": 147359875, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "no-op", "round": 2, "order": 0, "wall_ns": 241855375, "app_stdout": "native host 01"}
+{"mode": "native", "scenario": "no-op", "round": 2, "order": 1, "wall_ns": 678911958, "app_stdout": "native host 01"}
+{"mode": "before", "scenario": "no-op", "round": 2, "order": 2, "wall_ns": 250504875, "app_stdout": "native host 01"}
+{"mode": "after", "scenario": "warm-edit", "round": 2, "order": 0, "wall_ns": 549743917, "app_stdout": "native host 02"}
+{"mode": "native", "scenario": "warm-edit", "round": 2, "order": 1, "wall_ns": 907430125, "app_stdout": "native host 02"}
+{"mode": "before", "scenario": "warm-edit", "round": 2, "order": 2, "wall_ns": 562329125, "app_stdout": "native host 02"}
+{"mode": "native", "scenario": "discovery", "round": 3, "order": 0, "wall_ns": 515505958}
+{"mode": "before", "scenario": "discovery", "round": 3, "order": 1, "wall_ns": 133608500, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 3, "order": 2, "wall_ns": 122315750, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "no-op", "round": 3, "order": 0, "wall_ns": 676167792, "app_stdout": "native host 02"}
+{"mode": "before", "scenario": "no-op", "round": 3, "order": 1, "wall_ns": 290841417, "app_stdout": "native host 02"}
+{"mode": "after", "scenario": "no-op", "round": 3, "order": 2, "wall_ns": 250645375, "app_stdout": "native host 02"}
+{"mode": "native", "scenario": "warm-edit", "round": 3, "order": 0, "wall_ns": 1125079709, "app_stdout": "native host 03"}
+{"mode": "before", "scenario": "warm-edit", "round": 3, "order": 1, "wall_ns": 569050500, "app_stdout": "native host 03"}
+{"mode": "after", "scenario": "warm-edit", "round": 3, "order": 2, "wall_ns": 542041084, "app_stdout": "native host 03"}
+{"mode": "before", "scenario": "discovery", "round": 4, "order": 0, "wall_ns": 130634083, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 4, "order": 1, "wall_ns": 126961708, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 4, "order": 2, "wall_ns": 530192333}
+{"mode": "before", "scenario": "no-op", "round": 4, "order": 0, "wall_ns": 254088750, "app_stdout": "native host 03"}
+{"mode": "after", "scenario": "no-op", "round": 4, "order": 1, "wall_ns": 240151792, "app_stdout": "native host 03"}
+{"mode": "native", "scenario": "no-op", "round": 4, "order": 2, "wall_ns": 701385292, "app_stdout": "native host 03"}
+{"mode": "before", "scenario": "warm-edit", "round": 4, "order": 0, "wall_ns": 569977917, "app_stdout": "native host 04"}
+{"mode": "after", "scenario": "warm-edit", "round": 4, "order": 1, "wall_ns": 557368458, "app_stdout": "native host 04"}
+{"mode": "native", "scenario": "warm-edit", "round": 4, "order": 2, "wall_ns": 906662042, "app_stdout": "native host 04"}
+{"mode": "after", "scenario": "discovery", "round": 5, "order": 0, "wall_ns": 130782709, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 5, "order": 1, "wall_ns": 519471625}
+{"mode": "before", "scenario": "discovery", "round": 5, "order": 2, "wall_ns": 129025750, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "no-op", "round": 5, "order": 0, "wall_ns": 239775917, "app_stdout": "native host 04"}
+{"mode": "native", "scenario": "no-op", "round": 5, "order": 1, "wall_ns": 678829958, "app_stdout": "native host 04"}
+{"mode": "before", "scenario": "no-op", "round": 5, "order": 2, "wall_ns": 246884250, "app_stdout": "native host 04"}
+{"mode": "after", "scenario": "warm-edit", "round": 5, "order": 0, "wall_ns": 549635334, "app_stdout": "native host 05"}
+{"mode": "native", "scenario": "warm-edit", "round": 5, "order": 1, "wall_ns": 904830167, "app_stdout": "native host 05"}
+{"mode": "before", "scenario": "warm-edit", "round": 5, "order": 2, "wall_ns": 561021000, "app_stdout": "native host 05"}
+{"mode": "native", "scenario": "discovery", "round": 6, "order": 0, "wall_ns": 515984042}
+{"mode": "before", "scenario": "discovery", "round": 6, "order": 1, "wall_ns": 124342042, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 6, "order": 2, "wall_ns": 134149292, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "no-op", "round": 6, "order": 0, "wall_ns": 681887375, "app_stdout": "native host 05"}
+{"mode": "before", "scenario": "no-op", "round": 6, "order": 1, "wall_ns": 259973875, "app_stdout": "native host 05"}
+{"mode": "after", "scenario": "no-op", "round": 6, "order": 2, "wall_ns": 241648584, "app_stdout": "native host 05"}
+{"mode": "native", "scenario": "warm-edit", "round": 6, "order": 0, "wall_ns": 897725000, "app_stdout": "native host 06"}
+{"mode": "before", "scenario": "warm-edit", "round": 6, "order": 1, "wall_ns": 553496042, "app_stdout": "native host 06"}
+{"mode": "after", "scenario": "warm-edit", "round": 6, "order": 2, "wall_ns": 542463292, "app_stdout": "native host 06"}
+{"mode": "before", "scenario": "discovery", "round": 7, "order": 0, "wall_ns": 140486917, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 7, "order": 1, "wall_ns": 124643458, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 7, "order": 2, "wall_ns": 510822958}
+{"mode": "before", "scenario": "no-op", "round": 7, "order": 0, "wall_ns": 247794584, "app_stdout": "native host 06"}
+{"mode": "after", "scenario": "no-op", "round": 7, "order": 1, "wall_ns": 239511041, "app_stdout": "native host 06"}
+{"mode": "native", "scenario": "no-op", "round": 7, "order": 2, "wall_ns": 680576458, "app_stdout": "native host 06"}
+{"mode": "before", "scenario": "warm-edit", "round": 7, "order": 0, "wall_ns": 551231875, "app_stdout": "native host 07"}
+{"mode": "after", "scenario": "warm-edit", "round": 7, "order": 1, "wall_ns": 546830708, "app_stdout": "native host 07"}
+{"mode": "native", "scenario": "warm-edit", "round": 7, "order": 2, "wall_ns": 1135370791, "app_stdout": "native host 07"}
+{"mode": "after", "scenario": "discovery", "round": 8, "order": 0, "wall_ns": 134478709, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 8, "order": 1, "wall_ns": 512607375}
+{"mode": "before", "scenario": "discovery", "round": 8, "order": 2, "wall_ns": 130588792, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "no-op", "round": 8, "order": 0, "wall_ns": 239629125, "app_stdout": "native host 07"}
+{"mode": "native", "scenario": "no-op", "round": 8, "order": 1, "wall_ns": 699068459, "app_stdout": "native host 07"}
+{"mode": "before", "scenario": "no-op", "round": 8, "order": 2, "wall_ns": 245290125, "app_stdout": "native host 07"}
+{"mode": "after", "scenario": "warm-edit", "round": 8, "order": 0, "wall_ns": 550797208, "app_stdout": "native host 08"}
+{"mode": "native", "scenario": "warm-edit", "round": 8, "order": 1, "wall_ns": 903551000, "app_stdout": "native host 08"}
+{"mode": "before", "scenario": "warm-edit", "round": 8, "order": 2, "wall_ns": 554322667, "app_stdout": "native host 08"}
+{"mode": "native", "scenario": "discovery", "round": 9, "order": 0, "wall_ns": 514914917}
+{"mode": "before", "scenario": "discovery", "round": 9, "order": 1, "wall_ns": 132948500, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 9, "order": 2, "wall_ns": 122826209, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "no-op", "round": 9, "order": 0, "wall_ns": 708149584, "app_stdout": "native host 08"}
+{"mode": "before", "scenario": "no-op", "round": 9, "order": 1, "wall_ns": 251343417, "app_stdout": "native host 08"}
+{"mode": "after", "scenario": "no-op", "round": 9, "order": 2, "wall_ns": 239847667, "app_stdout": "native host 08"}
+{"mode": "native", "scenario": "warm-edit", "round": 9, "order": 0, "wall_ns": 1149809500, "app_stdout": "native host 09"}
+{"mode": "before", "scenario": "warm-edit", "round": 9, "order": 1, "wall_ns": 555910584, "app_stdout": "native host 09"}
+{"mode": "after", "scenario": "warm-edit", "round": 9, "order": 2, "wall_ns": 546504750, "app_stdout": "native host 09"}
+{"mode": "before", "scenario": "discovery", "round": 10, "order": 0, "wall_ns": 134364292, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 10, "order": 1, "wall_ns": 124975959, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 10, "order": 2, "wall_ns": 507160000}
+{"mode": "before", "scenario": "no-op", "round": 10, "order": 0, "wall_ns": 247144834, "app_stdout": "native host 09"}
+{"mode": "after", "scenario": "no-op", "round": 10, "order": 1, "wall_ns": 241814125, "app_stdout": "native host 09"}
+{"mode": "native", "scenario": "no-op", "round": 10, "order": 2, "wall_ns": 672760708, "app_stdout": "native host 09"}
+{"mode": "before", "scenario": "warm-edit", "round": 10, "order": 0, "wall_ns": 549894208, "app_stdout": "native host 10"}
+{"mode": "after", "scenario": "warm-edit", "round": 10, "order": 1, "wall_ns": 536751917, "app_stdout": "native host 10"}
+{"mode": "native", "scenario": "warm-edit", "round": 10, "order": 2, "wall_ns": 1138404042, "app_stdout": "native host 10"}
+{"mode": "after", "scenario": "discovery", "round": 11, "order": 0, "wall_ns": 130361000, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 11, "order": 1, "wall_ns": 511386667}
+{"mode": "before", "scenario": "discovery", "round": 11, "order": 2, "wall_ns": 125788375, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "no-op", "round": 11, "order": 0, "wall_ns": 237708209, "app_stdout": "native host 10"}
+{"mode": "native", "scenario": "no-op", "round": 11, "order": 1, "wall_ns": 675863875, "app_stdout": "native host 10"}
+{"mode": "before", "scenario": "no-op", "round": 11, "order": 2, "wall_ns": 247257833, "app_stdout": "native host 10"}
+{"mode": "after", "scenario": "warm-edit", "round": 11, "order": 0, "wall_ns": 549643375, "app_stdout": "native host 11"}
+{"mode": "native", "scenario": "warm-edit", "round": 11, "order": 1, "wall_ns": 900786834, "app_stdout": "native host 11"}
+{"mode": "before", "scenario": "warm-edit", "round": 11, "order": 2, "wall_ns": 559438125, "app_stdout": "native host 11"}
+{"mode": "native", "scenario": "discovery", "round": 12, "order": 0, "wall_ns": 509293542}
+{"mode": "before", "scenario": "discovery", "round": 12, "order": 1, "wall_ns": 133935292, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 12, "order": 2, "wall_ns": 122569625, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "no-op", "round": 12, "order": 0, "wall_ns": 688987000, "app_stdout": "native host 11"}
+{"mode": "before", "scenario": "no-op", "round": 12, "order": 1, "wall_ns": 249644209, "app_stdout": "native host 11"}
+{"mode": "after", "scenario": "no-op", "round": 12, "order": 2, "wall_ns": 244777250, "app_stdout": "native host 11"}
+{"mode": "native", "scenario": "warm-edit", "round": 12, "order": 0, "wall_ns": 888740208, "app_stdout": "native host 12"}
+{"mode": "before", "scenario": "warm-edit", "round": 12, "order": 1, "wall_ns": 560049500, "app_stdout": "native host 12"}
+{"mode": "after", "scenario": "warm-edit", "round": 12, "order": 2, "wall_ns": 548818416, "app_stdout": "native host 12"}
+{"mode": "before", "scenario": "discovery", "round": 13, "order": 0, "wall_ns": 126421833, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 13, "order": 1, "wall_ns": 128451917, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 13, "order": 2, "wall_ns": 512063334}
+{"mode": "before", "scenario": "no-op", "round": 13, "order": 0, "wall_ns": 268535750, "app_stdout": "native host 12"}
+{"mode": "after", "scenario": "no-op", "round": 13, "order": 1, "wall_ns": 244760292, "app_stdout": "native host 12"}
+{"mode": "native", "scenario": "no-op", "round": 13, "order": 2, "wall_ns": 672134625, "app_stdout": "native host 12"}
+{"mode": "before", "scenario": "warm-edit", "round": 13, "order": 0, "wall_ns": 551493375, "app_stdout": "native host 13"}
+{"mode": "after", "scenario": "warm-edit", "round": 13, "order": 1, "wall_ns": 547392875, "app_stdout": "native host 13"}
+{"mode": "native", "scenario": "warm-edit", "round": 13, "order": 2, "wall_ns": 902708833, "app_stdout": "native host 13"}
+{"mode": "after", "scenario": "discovery", "round": 14, "order": 0, "wall_ns": 133441000, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 14, "order": 1, "wall_ns": 515318042}
+{"mode": "before", "scenario": "discovery", "round": 14, "order": 2, "wall_ns": 124447959, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "no-op", "round": 14, "order": 0, "wall_ns": 245068625, "app_stdout": "native host 13"}
+{"mode": "native", "scenario": "no-op", "round": 14, "order": 1, "wall_ns": 672042250, "app_stdout": "native host 13"}
+{"mode": "before", "scenario": "no-op", "round": 14, "order": 2, "wall_ns": 245274334, "app_stdout": "native host 13"}
+{"mode": "after", "scenario": "warm-edit", "round": 14, "order": 0, "wall_ns": 547405625, "app_stdout": "native host 14"}
+{"mode": "native", "scenario": "warm-edit", "round": 14, "order": 1, "wall_ns": 897237250, "app_stdout": "native host 14"}
+{"mode": "before", "scenario": "warm-edit", "round": 14, "order": 2, "wall_ns": 557072959, "app_stdout": "native host 14"}
+{"mode": "native", "scenario": "discovery", "round": 15, "order": 0, "wall_ns": 512930000}
+{"mode": "before", "scenario": "discovery", "round": 15, "order": 1, "wall_ns": 134303667, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 15, "order": 2, "wall_ns": 129279167, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "no-op", "round": 15, "order": 0, "wall_ns": 674250250, "app_stdout": "native host 14"}
+{"mode": "before", "scenario": "no-op", "round": 15, "order": 1, "wall_ns": 267445542, "app_stdout": "native host 14"}
+{"mode": "after", "scenario": "no-op", "round": 15, "order": 2, "wall_ns": 244593000, "app_stdout": "native host 14"}
+{"mode": "native", "scenario": "warm-edit", "round": 15, "order": 0, "wall_ns": 906948791, "app_stdout": "native host 15"}
+{"mode": "before", "scenario": "warm-edit", "round": 15, "order": 1, "wall_ns": 560296416, "app_stdout": "native host 15"}
+{"mode": "after", "scenario": "warm-edit", "round": 15, "order": 2, "wall_ns": 537377500, "app_stdout": "native host 15"}
+{"mode": "before", "scenario": "discovery", "round": 16, "order": 0, "wall_ns": 135561042, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 16, "order": 1, "wall_ns": 129457125, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 16, "order": 2, "wall_ns": 512676083}
+{"mode": "before", "scenario": "no-op", "round": 16, "order": 0, "wall_ns": 251946667, "app_stdout": "native host 15"}
+{"mode": "after", "scenario": "no-op", "round": 16, "order": 1, "wall_ns": 242560125, "app_stdout": "native host 15"}
+{"mode": "native", "scenario": "no-op", "round": 16, "order": 2, "wall_ns": 674553500, "app_stdout": "native host 15"}
+{"mode": "before", "scenario": "warm-edit", "round": 16, "order": 0, "wall_ns": 535822875, "app_stdout": "native host 16"}
+{"mode": "after", "scenario": "warm-edit", "round": 16, "order": 1, "wall_ns": 535407959, "app_stdout": "native host 16"}
+{"mode": "native", "scenario": "warm-edit", "round": 16, "order": 2, "wall_ns": 893806709, "app_stdout": "native host 16"}
+{"mode": "after", "scenario": "discovery", "round": 17, "order": 0, "wall_ns": 129692042, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 17, "order": 1, "wall_ns": 514801000}
+{"mode": "before", "scenario": "discovery", "round": 17, "order": 2, "wall_ns": 127353667, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "no-op", "round": 17, "order": 0, "wall_ns": 239523875, "app_stdout": "native host 16"}
+{"mode": "native", "scenario": "no-op", "round": 17, "order": 1, "wall_ns": 676744583, "app_stdout": "native host 16"}
+{"mode": "before", "scenario": "no-op", "round": 17, "order": 2, "wall_ns": 241401083, "app_stdout": "native host 16"}
+{"mode": "after", "scenario": "warm-edit", "round": 17, "order": 0, "wall_ns": 540653500, "app_stdout": "native host 17"}
+{"mode": "native", "scenario": "warm-edit", "round": 17, "order": 1, "wall_ns": 902193958, "app_stdout": "native host 17"}
+{"mode": "before", "scenario": "warm-edit", "round": 17, "order": 2, "wall_ns": 561810084, "app_stdout": "native host 17"}
+{"mode": "native", "scenario": "discovery", "round": 18, "order": 0, "wall_ns": 513858125}
+{"mode": "before", "scenario": "discovery", "round": 18, "order": 1, "wall_ns": 124585083, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 18, "order": 2, "wall_ns": 121402458, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "no-op", "round": 18, "order": 0, "wall_ns": 668983125, "app_stdout": "native host 17"}
+{"mode": "before", "scenario": "no-op", "round": 18, "order": 1, "wall_ns": 268563375, "app_stdout": "native host 17"}
+{"mode": "after", "scenario": "no-op", "round": 18, "order": 2, "wall_ns": 241895875, "app_stdout": "native host 17"}
+{"mode": "native", "scenario": "warm-edit", "round": 18, "order": 0, "wall_ns": 890779542, "app_stdout": "native host 18"}
+{"mode": "before", "scenario": "warm-edit", "round": 18, "order": 1, "wall_ns": 559393875, "app_stdout": "native host 18"}
+{"mode": "after", "scenario": "warm-edit", "round": 18, "order": 2, "wall_ns": 537992666, "app_stdout": "native host 18"}
+{"mode": "before", "scenario": "discovery", "round": 19, "order": 0, "wall_ns": 126924250, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 19, "order": 1, "wall_ns": 121699833, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 19, "order": 2, "wall_ns": 508587083}
+{"mode": "before", "scenario": "no-op", "round": 19, "order": 0, "wall_ns": 240744416, "app_stdout": "native host 18"}
+{"mode": "after", "scenario": "no-op", "round": 19, "order": 1, "wall_ns": 242832750, "app_stdout": "native host 18"}
+{"mode": "native", "scenario": "no-op", "round": 19, "order": 2, "wall_ns": 677015000, "app_stdout": "native host 18"}
+{"mode": "before", "scenario": "warm-edit", "round": 19, "order": 0, "wall_ns": 554716792, "app_stdout": "native host 19"}
+{"mode": "after", "scenario": "warm-edit", "round": 19, "order": 1, "wall_ns": 546881334, "app_stdout": "native host 19"}
+{"mode": "native", "scenario": "warm-edit", "round": 19, "order": 2, "wall_ns": 906010166, "app_stdout": "native host 19"}
+{"mode": "after", "scenario": "discovery", "round": 20, "order": 0, "wall_ns": 129600417, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "discovery", "round": 20, "order": 1, "wall_ns": 507439417}
+{"mode": "before", "scenario": "discovery", "round": 20, "order": 2, "wall_ns": 125940041, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "no-op", "round": 20, "order": 0, "wall_ns": 238353125, "app_stdout": "native host 19"}
+{"mode": "native", "scenario": "no-op", "round": 20, "order": 1, "wall_ns": 913735833, "app_stdout": "native host 19"}
+{"mode": "before", "scenario": "no-op", "round": 20, "order": 2, "wall_ns": 277024625, "app_stdout": "native host 19"}
+{"mode": "after", "scenario": "warm-edit", "round": 20, "order": 0, "wall_ns": 593317000, "app_stdout": "native host 20"}
+{"mode": "native", "scenario": "warm-edit", "round": 20, "order": 1, "wall_ns": 899549792, "app_stdout": "native host 20"}
+{"mode": "before", "scenario": "warm-edit", "round": 20, "order": 2, "wall_ns": 563747791, "app_stdout": "native host 20"}
+{"mode": "native", "scenario": "discovery", "round": 21, "order": 0, "wall_ns": 512674208}
+{"mode": "before", "scenario": "discovery", "round": 21, "order": 1, "wall_ns": 126029750, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "after", "scenario": "discovery", "round": 21, "order": 2, "wall_ns": 122017167, "graph_digest": "c150b1853dad9035a53789f2dc86598405c079980eb3bebb69871c928183c3e6"}
+{"mode": "native", "scenario": "no-op", "round": 21, "order": 0, "wall_ns": 898915125, "app_stdout": "native host 20"}
+{"mode": "before", "scenario": "no-op", "round": 21, "order": 1, "wall_ns": 243705333, "app_stdout": "native host 20"}
+{"mode": "after", "scenario": "no-op", "round": 21, "order": 2, "wall_ns": 240183334, "app_stdout": "native host 20"}
+{"mode": "native", "scenario": "warm-edit", "round": 21, "order": 0, "wall_ns": 894568250, "app_stdout": "native host 21"}
+{"mode": "before", "scenario": "warm-edit", "round": 21, "order": 1, "wall_ns": 571324750, "app_stdout": "native host 21"}
+{"mode": "after", "scenario": "warm-edit", "round": 21, "order": 2, "wall_ns": 572627709, "app_stdout": "native host 21"}

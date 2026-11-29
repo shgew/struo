@@ -141,6 +141,26 @@ The macOS explicit-module integration suite passed all three examples,
 including header invalidation, cached restore, and native Xcode integration.
 Native SwiftPM remains faster in both phases on this fixture.
 
+### Immutable prelude reuse remeasure on macOS
+
+The [macOS paired archive](apple-prelude-reuse-pairs.tar.gz) compares
+optimized `568ba9ab00f44850843102764e04e85c63143a0e` and
+`5452b869e25d2c044d6decf466908031d3797c8e`. The only executable source
+change is shared immutable prelude reuse. Both binaries were built in the
+same sandbox with Rust 1.99.0. The fixture and benchmark were unchanged.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo before prelude reuse | 2.968 / 3.410 s | 1.757 / 2.079 s |
+| Struo with prelude reuse | 3.164 / 3.544 s | 1.803 / 2.112 s |
+| Native SwiftPM | 0.808 / 0.933 s | 0.386 / 0.463 s |
+
+This run found no Apple speedup: the medians were 6.6% and 2.6% slower
+with reuse, respectively. Native also ran slower than on the previous
+sandbox, so do not compare absolute times across runs or infer a general
+regression from this one run. All 120 timed builds produced the expected
+executable output.
+
 ### Rejected absolute-path normalization shortcut
 
 This [paired archive](apple-normalization-pairs-3944091b.tar.gz) builds
@@ -266,6 +286,24 @@ and exploratory p95 from 168 to 141 ms. Each command returned identical
 output in both arms. This measures subprocesses only, not a Struo build.
 No concurrency change shipped: overlapping analysis commands needs shared
 resource admission and must preserve their observed inputs and error behavior.
+
+### Immutable prelude reuse remeasure on Android
+
+The [Android paired archive](android-prelude-reuse-pairs.tar.gz) compares
+optimized Struo `568ba9ab00f44850843102764e04e85c63143a0e` with
+`5452b869e25d2c044d6decf466908031d3797c8e`, which includes shared prelude
+reuse. The only executable source change between the commits is that reuse.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo before prelude reuse | 367 / 400 ms | 236 / 270 ms |
+| Struo with prelude reuse | 364 / 417 ms | 225 / 276 ms |
+| Native SwiftPM | 339 / 362 ms | 200 / 265 ms |
+
+The edit median was effectively flat and no-ops improved by 4.6%; the
+exploratory p95 rose in both Struo cases. Default SDK discovery remains
+slower than the native comparator. All 120 timed builds passed disassembly
+and linkage checks.
 
 ## Swift Android debug diagnostic
 

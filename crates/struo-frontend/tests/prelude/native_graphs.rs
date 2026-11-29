@@ -158,6 +158,8 @@ def host_env(name):
 def host_which_optional(name):
     return "/tools/bazel"
 def host_command(argv, cwd = None, env = None, max_output_bytes = None):
+    if argv[1:] == ["info", "execution_root"]:
+        fail("an action without a runfiles manifest must not probe the execution root")
     if len(argv) > 1 and argv[1] == "aquery":
         if env.get("SDK_ROOT") != "" or env.get("CUSTOM") != "declared":
             fail("missing analysis environment")
@@ -188,6 +190,37 @@ result = repr(bazel_target["impl"](ctx))
             Some(if native { "native" } else { "declared" })
         );
     }
+}
+
+#[test]
+fn bazel_aquery_resolves_shared_artifact_paths_once_per_response() {
+    let prelude = all_prelude_source().replacen(
+        "def _bazel_path_of_pf(",
+        "def _original_bazel_path_of_pf(",
+        1,
+    );
+    let source = format!(
+        r#"{prelude}
+lookups = []
+def _bazel_path_of_pf(fragments, id):
+    lookups.append(id)
+    return _original_bazel_path_of_pf(fragments, id)
+def parse(prefix):
+    return _bazel_parse_aquery(_json_encode({{
+        "pathFragments": [{{"id": 1, "label": prefix}}, {{"id": "2", "parentId": 1, "label": "input"}}, {{"id": 3, "parentId": 1, "label": "output"}}],
+        "artifacts": [{{"id": 1, "pathFragmentId": "2"}}, {{"id": 2, "pathFragmentId": 3}}],
+        "depSetOfFiles": [{{"id": 1, "directArtifactIds": [1]}}, {{"id": 2, "directArtifactIds": [2], "transitiveDepSetIds": [1]}}],
+        "actions": [{{"inputDepSetIds": [1], "outputIds": [2]}}, {{"inputDepSetIds": [1, 2]}}],
+    }}))
+first = parse("first")
+second = parse("second")
+result = repr([first[0]["outputs"], first[1]["inputs"], second[1]["inputs"], lookups])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["first/output"], ["first/input", "first/output"], ["second/input", "second/output"], ["2", 3, "2", 3]]"#,
+    );
 }
 
 #[test]

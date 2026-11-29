@@ -79,6 +79,21 @@ The November 29 rerun compared `3944091b345d977f61d31f628f0a245d58c8977b` with t
 
 Each row has 21 observations per mode; see the [shared](results/helix-shared/samples.jsonl) and [plain](results/helix-plain/samples.jsonl) samples and corresponding command [logs](results/helix-shared/logs.tar.gz) ([plain](results/helix-plain/logs.tar.gz)). Graph fingerprints agreed before and after, and all builds passed the app and extension checks. Six macOS ShellSpec examples passed separately, including the same-size, same-mtime include edit with the change tracker disabled. The shared-config discovery and no-op p95s increased versus the Struo baseline; all measured Struo candidate medians and p95s remained below native. These are successive edits of one leaf source, not independent seed restores, a core edit, or a claim of equivalence between the discovery commands.
 
+## Empty override fast path (not adopted)
+
+The [trial patch](results/round3-candidate.patch.gz) returned already-merged target settings directly when no build-setting overrides were supplied. Review found no correctness blocker, and 129 Xcode prelude tests and six macOS specs passed. The same release build command and 21-round paired protocol as above were used against `e84417df1e048c61c70fbbe1fa73551ab85c71fe`, then against `5452b869e25d2c044d6decf466908031d3797c8e`, which includes immutable built-in prelude reuse. Each summary records exact binary hashes. The four raw sample sets retain graph digest and app output checks, including outliers.
+
+| Fixture and case, after shared prelude reuse | Baseline median / p95 | Candidate median / p95 | Native median / p95 |
+| --- | ---: | ---: | ---: |
+| [Shared config](results/round3-prelude-after-shared/summary.json), discovery | 131 / 139 ms | 129 / 157 ms | 526 / 743 ms |
+| Shared config, no-op | 251 / 266 ms | 242 / 327 ms | 707 / 936 ms |
+| Shared config, warm edit | 555 / 628 ms | 545 / 575 ms | 920 / 1,210 ms |
+| [Plain](results/round3-prelude-after-plain/summary.json), discovery | 129 / 140 ms | 129 / 134 ms | 513 / 530 ms |
+| Plain, no-op | 251 / 277 ms | 242 / 250 ms | 679 / 914 ms |
+| Plain, warm edit | 559 / 570 ms | 547 / 573 ms | 904 / 1,138 ms |
+
+The trial did not improve the discovery tail it targeted on the shared fixture. Its build median gains were small, and shared no-op p95 also increased. The [pre-reuse shared](results/round3-prelude-before-shared/summary.json) and [pre-reuse plain](results/round3-prelude-before-plain/summary.json) runs are retained separately. These runs are not an isolated comparison of the prelude change itself. The published baseline was already faster than native in every measured median and exploratory p95, so the trial is not adopted.
+
 ## Source references
 
 - [Swift Build describes and caches plans](https://github.com/swiftlang/swift-build/blob/d417bbcdd46bcd5afb99cc810b3d769d3e7f922f/Sources/SWBTaskExecution/BuildDescriptionManager.swift#L372-L445) by a build-description signature, with an in-memory lookup and an on-disk fallback. [Persistent build operations](https://github.com/swiftlang/swift-build/blob/d417bbcdd46bcd5afb99cc810b3d769d3e7f922f/Sources/SWBBuildSystem/BuildOperation.swift#L451-L482) select a persistent build database; [the build system cache](https://github.com/swiftlang/swift-build/blob/d417bbcdd46bcd5afb99cc810b3d769d3e7f922f/Sources/SWBBuildSystem/BuildOperation.swift#L538-L582) also checks environment and description before reusing the engine. This source describes the open-source engine, not the closed `xcodebuild` frontend or undocumented licensing behavior.

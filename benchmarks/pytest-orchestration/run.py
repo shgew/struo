@@ -168,13 +168,16 @@ def summarize(samples):
     return {"median_ms": statistics.median(ordered), "p95_ms": ordered[math.ceil(0.95 * len(ordered)) - 1]}
 
 
-def check_invalidation(root, home, binaries, output):
+def check_invalidation(root, home, binaries, output, upgrade_cache):
     files = make_fixture(root, SIZES["small"], config=True)
     home.mkdir()
     config = root / "pytest.ini"
     config.write_text("[pytest]\n")
     seed = run(binaries["before"], root, home, files, 0, "seed", output / "before-seed")
-    upgrade = run(binaries["after"], root, home, files, 0, "upgrade", output / "after-upgrade")
+    upgrade_case = "hit" if upgrade_cache == "hit" else "upgrade"
+    upgrade = run(binaries["after"], root, home, files, 0, upgrade_case, output / "after-upgrade")
+    if upgrade_cache == "hit":
+        assert upgrade["artifact_sha256"] == seed["artifact_sha256"]
     repeat = run(binaries["after"], root, home, files, 0, "hit", output / "after-unchanged")
     assert repeat["artifact_sha256"] == upgrade["artifact_sha256"]
     config.write_text("[pytest]\naddopts = --strict-markers\n")
@@ -192,6 +195,7 @@ def main():
     parser.add_argument("--build-profile", default="bootstrap (strip=debuginfo)")
     parser.add_argument("--pairs", type=int, default=20)
     parser.add_argument("--wide-files", type=int, default=SIZES["wide"])
+    parser.add_argument("--upgrade-cache", choices=("hit", "miss"), default="miss")
     args = parser.parse_args()
     if args.pairs <= 0 or args.wide_files <= 0 or sys.flags.optimize:
         parser.error("this benchmark requires positive pairs and file counts, and Python assertions enabled")
@@ -203,6 +207,7 @@ def main():
     dump(output / "meta.json", {"utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                "python": sys.version, "packages": VERSIONS, "platform": platform.platform(),
                                "cpu_affinity": sorted(os.sched_getaffinity(0)), "pairs": args.pairs, "sizes": sizes,
+                               "upgrade_cache": args.upgrade_cache,
                                "cgroups": Path("/proc/self/cgroup").read_text().splitlines(),
                                "cpu_quota": {str(path): path.read_text().strip() for path in
                                              map(Path, ("/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpu/cpu.cfs_quota_us",
@@ -259,7 +264,8 @@ def main():
                 if case == "edit":
                     summary[f"{size}/{case}"]["runner_ms_median"] = {
                         mode: statistics.median(row["runner_ms"] for row in cell[mode]) for mode in binaries}
-        check_invalidation(Path(work) / "upgrade", Path(work) / "home-upgrade", binaries, output / "invalidation")
+        check_invalidation(Path(work) / "upgrade", Path(work) / "home-upgrade", binaries,
+                           output / "invalidation", args.upgrade_cache)
     dump(output / "summary.json", summary)
 
 

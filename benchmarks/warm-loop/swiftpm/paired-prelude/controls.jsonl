@@ -1,0 +1,9 @@
+{"scenario": "leaf", "round": 0, "mode": "before", "seed": true, "wall_ns": 411862916, "exit_status": 0, "verified_value": "12", "log": "logs/before-leaf_revert.log", "control": "leaf_revert", "expected_value": "12"}
+{"scenario": "core", "round": 0, "mode": "before", "seed": true, "wall_ns": 409575000, "exit_status": 0, "verified_value": "12", "log": "logs/before-core_revert.log", "control": "core_revert", "expected_value": "12"}
+{"scenario": "clean", "round": 0, "mode": "before", "seed": true, "wall_ns": 1136222542, "exit_status": 0, "verified_value": "12", "log": "logs/before-clean.log", "control": "clean", "expected_value": "12"}
+{"scenario": "leaf", "round": 0, "mode": "after", "seed": true, "wall_ns": 408077584, "exit_status": 0, "verified_value": "12", "log": "logs/after-leaf_revert.log", "control": "leaf_revert", "expected_value": "12"}
+{"scenario": "core", "round": 0, "mode": "after", "seed": true, "wall_ns": 414856750, "exit_status": 0, "verified_value": "12", "log": "logs/after-core_revert.log", "control": "core_revert", "expected_value": "12"}
+{"scenario": "clean", "round": 0, "mode": "after", "seed": true, "wall_ns": 1142522208, "exit_status": 0, "verified_value": "12", "log": "logs/after-clean.log", "control": "clean", "expected_value": "12"}
+{"scenario": "leaf", "round": 0, "mode": "swiftpm", "seed": true, "wall_ns": 458604375, "exit_status": 0, "verified_value": "12", "log": null, "control": "leaf_revert", "expected_value": "12"}
+{"scenario": "core", "round": 0, "mode": "swiftpm", "seed": true, "wall_ns": 448236042, "exit_status": 0, "verified_value": "12", "log": null, "control": "core_revert", "expected_value": "12"}
+{"scenario": "clean", "round": 0, "mode": "swiftpm", "seed": true, "wall_ns": 869104459, "exit_status": 0, "verified_value": "12", "log": null, "control": "clean", "expected_value": "12"}
