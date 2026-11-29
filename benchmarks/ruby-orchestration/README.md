@@ -251,3 +251,21 @@ probes in the RSpec export. The standard inventory trace also shows an
 extra Ruby interpreter before the configured runner starts. Traces are
 diagnostic only and excluded from the timings. All samples, raw outputs,
 and the traces are in `startup/1acf1903/`.
+
+### After the Linux host-command wait change
+
+Rebuilt `d03b6cc53e5a4b1c0cf15f90bd2d5839017446fa`, which includes
+`7cdfaf96`, using the same release command. Run `run.py` with that binary
+in both slots and `--base d03b6cc5 --compact --include-plans`.
+
+| Scenario, 20 observations | Standard median / p95 | Compact median / p95 | Native median / p95 |
+| --- | ---: | ---: | ---: |
+| RSpec inventory | 368 / 419 ms | 350 / 407 ms | 314 / 393 ms |
+| RSpec plan export | 485 / 555 ms | 478 / 532 ms | Not applicable |
+| Minitest plan export | 273 / 317 ms | 283 / 317 ms | Not applicable |
+
+All three inventory arms again selected the same 10,000 IDs. Compact
+was 11.7% slower than native at the median in this run. Inventory timing
+starts at the Ruby adapter and does not exercise the Rust host-command
+wait path. The plan arms do exercise it but are identical controls; this
+run does not isolate that change. Raw evidence is in `startup/d03b6cc5/`.
