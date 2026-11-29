@@ -4816,6 +4816,7 @@ ctx = {{
         "defines": ["NATIVE=1"],
         "copts": ["-Wall"],
         "archiver_identity": "ar test identity",
+        "deterministic_archive": True,
     }},
     "deps": [],
     "srcs": ["src/*.c"],
@@ -4856,7 +4857,8 @@ result = repr(_c_library_impl(ctx))
 
     let archive = action_by_identifier(&store, "pkg/native:c-archive");
     assert_eq!(archive.argv[0], "/tools/ar");
-    assert!(archive.depends_on_prior_actions);
+    assert!(!archive.depends_on_prior_actions);
+    assert_eq!(archive.inputs, compile.outputs);
     assert_eq!(archive.argv[1], "crs");
     assert!(archive
         .outputs
@@ -4869,12 +4871,12 @@ fn prelude_c_library_preserves_source_paths_for_object_outputs() {
     let source_dir = tmp.path().join("pkg/src");
     std::fs::create_dir_all(&source_dir).unwrap();
     std::fs::write(
-        source_dir.join("foo-bar.c"),
+        source_dir.join("foo-bar.cpp"),
         "int dash(void) { return 1; }\n",
     )
     .unwrap();
     std::fs::write(
-        source_dir.join("foo_bar.c"),
+        source_dir.join("foo_bar.cpp"),
         "int underscore(void) { return 2; }\n",
     )
     .unwrap();
@@ -4891,15 +4893,15 @@ def host_os():
     return "linux"
 
 def host_which(name):
-    if name == "cc":
-        return "/tools/cc"
+    if name == "c++":
+        return "/tools/cxx"
     if name == "ar":
         return "/tools/ar"
     fail("unexpected host_which: " + name)
 
 def host_command(argv, env = None, merge_stderr = None):
-    if argv == ["/tools/cc", "--version"]:
-        return "cc test\n"
+    if argv == ["/tools/cxx", "--version"]:
+        return "cxx test\n"
     fail("unexpected host_command: " + repr(argv))
 
 ctx = {{
@@ -4910,7 +4912,7 @@ ctx = {{
     }},
     "attr": {{}},
     "deps": [],
-    "srcs": ["src/*.c"],
+    "srcs": ["src/*.cpp"],
     "build_dir": ".struo/out/pkg/native",
     "scratch_dir": ".struo/tmp/analysis/pkg/native",
     "capability": "build",
@@ -4927,8 +4929,8 @@ result = repr(_c_library_impl(ctx))
         .iter()
         .flat_map(|action| action.outputs.iter().map(String::as_str))
         .collect::<Vec<_>>();
-    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo-bar.c.o"));
-    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo_bar.c.o"));
+    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo-bar.cpp.o"));
+    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo_bar.cpp.o"));
 }
 
 #[test]

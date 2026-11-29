@@ -16,10 +16,14 @@ Object outputs preserve the workspace-relative source path under `objects/`, so
 sources with similar names such as `foo-bar.c` and `foo_bar.c` do not collide.
 Archives are recreated from the current object set on each uncached build, so
 removing a source also removes its object from the archive.
-The C compiler is probed for every source-bearing target. The C++ compiler is
-only probed when at least one source uses a C++ extension. Set
-`archiver_identity` when the selected archiver path is mutable and the action
-cache should distinguish different archiver builds.
+Only compilers for languages present in the target are probed. Set
+`deterministic_archive = true` to reuse the archive when recompilation
+produces identical objects. Enable this only if the selected archiver
+depends on the declared objects, options, and environment, not on source
+files, timestamps, ownership, or other undeclared inputs. The default
+preserves compile-action invalidation, including for custom wrappers on
+PATH. Set `archiver_identity` when the selected archiver path is mutable
+and the action cache should distinguish different archiver builds.
 
 ## Attributes
 
@@ -29,6 +33,7 @@ cache should distinguish different archiver builds.
 | `cxx_compiler` | string | no | `c++` on PATH | C++ compiler path |
 | `archiver` | string | no | `ar` on PATH | Static library archiver path |
 | `archiver_identity` | string | no | empty | Stable archiver identity, such as a version or content digest, folded into action cache keys |
+| `deterministic_archive` | bool | no | `false` | Allow a deterministic, object-only archiver to reuse results across recompilation |
 | `hdrs` | list&lt;string&gt; | no | `[]` | Public header files exposed to dependents |
 | `header_globs` | list&lt;string&gt; | no | `[]` | Public header glob patterns exposed to dependents |
 | `includes` | list&lt;string&gt; | no | `[]` | Public include directories propagated to dependents |

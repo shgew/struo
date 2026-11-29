@@ -118,26 +118,32 @@ def _c_link_context(ctx, archive):
     }
 
 def _c_toolchain(ctx, sources):
-    cc = _c_attr(ctx, "compiler", "") or host_which("cc")
-    ar = _c_attr(ctx, "archiver", "") or host_which("ar")
-    cc_version = host_command([cc, "--version"]).strip()
-    identity = "struo.c.v2\x00host\x00" + host_os() + "\x00" + host_arch() + "\x00cc\x00" + cc + "\x00" + cc_version
+    uses_c = False
+    uses_cxx = False
+    for src in sources:
+        if _c_source_uses_cxx(src):
+            uses_cxx = True
+        else:
+            uses_c = True
+        if uses_c and uses_cxx:
+            break
+    identity = "struo.c.v2\x00host\x00" + host_os() + "\x00" + host_arch()
+    cc = ""
+    if uses_c:
+        cc = _c_attr(ctx, "compiler", "") or host_which("cc")
+        cc_version = host_command([cc, "--version"]).strip()
+        identity = identity + "\x00cc\x00" + cc + "\x00" + cc_version
     cxx = ""
-    if _c_sources_use_cxx(sources):
+    if uses_cxx:
         cxx = _c_attr(ctx, "cxx_compiler", "") or host_which("c++")
         cxx_version = host_command([cxx, "--version"]).strip()
         identity = identity + "\x00cxx\x00" + cxx + "\x00" + cxx_version
+    ar = _c_attr(ctx, "archiver", "") or host_which("ar")
     identity = identity + "\x00ar\x00" + ar + "\x00" + _c_attr(ctx, "archiver_identity", "")
     return (cc, cxx, ar, identity)
 
 def _c_source_uses_cxx(src):
     return _ends_with(src, ".cc") or _ends_with(src, ".cpp") or _ends_with(src, ".cxx")
-
-def _c_sources_use_cxx(sources):
-    for src in sources:
-        if _c_source_uses_cxx(src):
-            return True
-    return False
 
 def _c_object_output(src):
     return declare_output("objects/" + src + _c_output_extension("object"))
@@ -178,6 +184,7 @@ def _c_library_impl(ctx):
             inputs = objects,
             outputs = [archive],
             clean_paths = [archive],
+            depends_on_prior_actions = not _c_attr(ctx, "deterministic_archive", False),
             env = _c_attr(ctx, "env", {}),
             toolchain_identity = identity,
             identifier = ctx["label"]["id"] + ":c-archive",
@@ -229,6 +236,7 @@ _C_LIBRARY_ATTRS = [
     attr("cxx_compiler", "string", docs = "Path to the C++ compiler. Defaults to resolving `c++` on PATH.", configurable = False),
     attr("archiver", "string", docs = "Path to the static library archiver. Defaults to resolving `ar` on PATH.", configurable = False),
     attr("archiver_identity", "string", docs = "Optional stable identity for the archiver executable, such as a version or content digest, folded into compile and archive cache keys.", configurable = False),
+    attr("deterministic_archive", "bool", default = "false", docs = "Allow archive reuse across recompilation when the archiver depends only on its declared object inputs, options, and environment, not source files or object timestamps or ownership.", configurable = False),
     attr("hdrs", "list<string>", default = "[]", docs = "Public header files exposed to dependents.", configurable = False),
     attr("header_globs", "list<string>", default = "[]", docs = "Public header glob patterns exposed to dependents.", configurable = False),
     attr("includes", "list<string>", default = "[]", docs = "Public include directories propagated to dependents.", configurable = False),
