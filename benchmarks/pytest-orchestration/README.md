@@ -218,3 +218,32 @@ collection inventories matched byte for byte. The upgrade and repeat reused
 the exact artifacts, and a declared config edit reran pytest. Separate tests
 on both revisions changed or broke the host import during execution; neither
 variant published a discovery binding. See the [raw prelude reuse evidence](results/prelude-reuse/).
+
+## Rejected integration timing: discovery admission regression
+
+The release pair from `3c4f19f5b0def812ce7385141ed6cd619e3b1561` to
+`667fb3c5a03e3dbc88f11ef3194fa9ccc215561d` used the same 512 MiB limit,
+2,500-file wide case and 20 rotating pairs. All 360 timed commands returned
+the correct test results and cache dispositions. The candidate still failed
+the stable discovery control: it omitted the discovery fingerprint, runner
+and file sharding from the unchanged manifest. The session trace reported an
+unavailable 128 MiB snapshot reservation. The hit trace ran only one pytest
+version check instead of four. This is reduced work, not an equivalent speedup.
+
+Seconds, median / exploratory nearest-rank p95:
+
+| Scenario | Before | Integrated fallback | Native pytest rerun | Slower pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 3 files, edit | 0.475 / 0.479 | 0.225 / 0.229 | 0.077 / 0.079 | 0/20 |
+| 3 files, hit | 0.395 / 0.401 | 0.146 / 0.147 | 0.076 / 0.077 | 0/20 |
+| 3 files, restore | 0.396 / 0.405 | 0.146 / 0.146 | 0.077 / 0.077 | 0/20 |
+| 2,500 files, edit | 3.644 / 4.277 | 3.592 / 4.302 | 3.870 / 4.489 | 6/20 |
+| 2,500 files, hit | 0.817 / 1.014 | 0.784 / 0.993 | 3.863 / 4.749 | 3/20 |
+| 2,500 files, restore | 0.812 / 1.006 | 0.796 / 1.006 | 3.838 / 4.908 | 4/20 |
+
+The [raw regression evidence](results/integrated-admission-regression/)
+includes both arms, the losing pairs, the direct hit trace and the failed
+portable-inventory control. The harness's standalone adapter collection
+inventories were byte-identical; that check does not cover persistence of
+the CLI's portable manifest. An optimized verification build and control
+commands overlapped later wide samples on a separate CPU affinity set.
