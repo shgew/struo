@@ -87,6 +87,21 @@ fn only_attempt<'a>(report: &'a serde_json::Value, name: &str) -> &'a serde_json
 }
 
 #[test]
+fn shellspec_scoped_analysis_does_not_load_apple_rules() {
+    use struo_frontend::analysis::AnalysisEngine;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let engine = AnalysisEngine::for_target_kinds(
+        dir.path(),
+        Default::default(),
+        &std::collections::BTreeSet::from(["shellspec_test".to_owned()]),
+    )
+    .unwrap();
+    assert!(engine.target_kind_has_impl("shellspec_test"));
+    assert!(!engine.target_kind_has_impl("apple_application"));
+}
+
+#[test]
 fn shellspec_reports_escape_strings_and_preserve_duplicate_case_identity() {
     let dir = tempfile::TempDir::new().unwrap();
     let spec = "spec/quoted\"\\\t_spec.sh";
