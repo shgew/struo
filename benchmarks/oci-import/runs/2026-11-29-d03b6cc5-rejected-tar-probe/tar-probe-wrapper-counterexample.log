@@ -1,0 +1,4 @@
+baseline	first	miss
+baseline	after delegate replacement	miss
+candidate	first	miss
+candidate	after delegate replacement	hit

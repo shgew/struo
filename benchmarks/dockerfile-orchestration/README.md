@@ -1,5 +1,62 @@
 # Dockerfile analysis reuse
 
+## Bounded host-command wait release baseline
+
+[Release `d03b6cc5`](runs/2026-11-29-d03b6cc5-release-baseline/revision),
+including the faster Linux host-command wait, versus BuildKit v0.26.3.
+Each row is 20 pairs, median / exploratory p95 in milliseconds:
+
+| Scenario | Struo | Buildx | Struo losses |
+| --- | ---: | ---: | ---: |
+| [Auto recipe and context edit](runs/2026-11-29-d03b6cc5-release-baseline/auto/summary.json) | 203 / 216 | 59 / 64 | 20/20 |
+| Auto no-op | 90 / 94 | 56 / 61 | 19/20 |
+| [Whole-file context edit](runs/2026-11-29-d03b6cc5-release-baseline/buildkit/summary.json) | 145 / 153 | 59 / 62 | 20/20 |
+| Whole-file no-op | 86 / 91 | 57 / 62 | 20/20 |
+
+The traces still show the version and fresh builder probes in both modes.
+Auto runs Buildx for the changed instruction and then for export. The previous
+Struo binary was not included in these pairs, so the differences from the
+previous run cannot be attributed to the host wait change alone.
+
+## Selective resolver loading release baseline
+
+Clean release `1acf1903a3bf8775c3a5dcf4903a24586e94e6af` versus pinned
+BuildKit v0.26.3, 20 pairs, median / exploratory p95 in milliseconds:
+
+| Scenario | Struo | Buildx |
+| --- | ---: | ---: |
+| [Auto recipe and context edit](runs/2026-11-29-1acf1903-release-baseline/auto/summary.json) | 252 / 282 | 71 / 86 |
+| Auto no-op | 107 / 125 | 60 / 67 |
+| [Whole-file context edit](runs/2026-11-29-1acf1903-release-baseline/buildkit/summary.json) | 160 / 169 | 68 / 80 |
+| Whole-file no-op | 94 / 97 | 58 / 62 |
+
+Struo lost all 20 pairs in each row. The edit traces show a Buildx version
+probe and a fresh builder inspection in both modes. Auto then invokes Buildx
+twice, for the changed instruction and the final export. The worker was
+restarted with fresh snapshot metadata and external telemetry exporters disabled
+before the measured run. These are paired comparisons with native, not paired
+comparisons against the previous Struo binary.
+
+## Combined resolver baseline and rejected scratch experiment
+
+Clean, optimized Struo at `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d`
+versus native Buildx, 20 pairs per row, median / exploratory p95 in seconds:
+
+| Scenario | Struo | Buildx |
+| --- | ---: | ---: |
+| [Auto recipe and context edit](runs/2026-11-29-667fb3c5-release-baseline/auto/summary.json) | 0.324 / 0.547 | 0.078 / 0.138 |
+| Auto no-op | 0.174 / 0.276 | 0.068 / 0.125 |
+| [Whole-file context edit](runs/2026-11-29-667fb3c5-release-baseline/buildkit/summary.json) | 0.242 / 0.254 | 0.075 / 0.082 |
+| Whole-file no-op | 0.165 / 0.169 | 0.071 / 0.079 |
+
+Buildx won every pair. The next candidate skipped staging the empty scratch
+layout before the first `COPY`. An adversarial source review found no blocker,
+but both release smoke runs rejected the candidate on digest equality. With
+both source mtimes fixed at zero, the baseline and candidate still produced
+different layer mtimes and digests. The candidate was not timed or shipped.
+The [layer observations](runs/2026-11-29-667fb3c5-rejected-scratch/layer-observations.json),
+logs and patch are retained with the rejected experiment.
+
 ## Terminal labels and export, reviewed release candidate
 
 This [paired run](runs/2026-11-29-5452b869-terminal-labels/summary.json) used
