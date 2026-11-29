@@ -321,3 +321,42 @@ Outside the timed runs, the candidate built Decimal with `MIX_ENV=test` and
 `HEX_OFFLINE=true`, using the locked StreamData archive from a private Hex
 cache. A warm rerun in the same checkout with `HEX_UNSAFE_REGISTRY=1` failed
 with the required registry signature and repository origin verification error.
+
+## Selective resolver baseline
+
+[`selective-resolver-baseline/`](selective-resolver-baseline/) measures main at
+[`1acf1903`](https://github.com/tuist/struo/commit/1acf1903a3bf8775c3a5dcf4903a24586e94e6af),
+which includes the prebuilt export index and selective built-in resolver loading.
+The release binary used the same settings as above on an 8-vCPU arm64 Tuist
+macOS sandbox. The 20 interleaved trials per scenario compare this checkout with
+native Mix, not with a pre-index binary.
+
+| Scenario | Native Mix median / p95 | Current Struo median / p95 |
+| --- | ---: | ---: |
+| No-op | 0.258 / 0.303 s | 1.589 / 1.773 s |
+| Semantic warm edit | 0.600 / 0.983 s | 2.766 / 3.829 s |
+
+All 82 production BEAM behavior checks passed. A separate, untimed no-op process
+sample saw seven BEAM processes, including Elixir and Mix version probes, and no
+compile. Raw evidence retains all trials (205 records, SHA-256
+`faea60a2b484b320c232dbb837995561b8d2650c192f2981af5f8d267f96f344`).
+
+## Rejected legacy probe removal
+
+[`rejected-legacy-probe/`](rejected-legacy-probe/) repeats the 20-round paired
+protocol on the same sandbox, with native Mix, the same baseline binary and a
+candidate that used only the host Elixir runtime in the legacy live lock reader.
+Review found that the active resolver defers manifest evaluation, while the
+explicit graph-file path returns a snapshot before reaching that probe. The
+candidate is not a production optimization and was discarded.
+
+| Scenario | Native Mix median / p95 | Before median / p95 | Candidate median / p95 |
+| --- | ---: | ---: | ---: |
+| No-op | 0.231 / 0.239 s | 1.406 / 1.462 s | 1.403 / 1.492 s |
+| Semantic warm edit | 0.425 / 0.477 s | 1.893 / 2.029 s | 1.876 / 1.946 s |
+
+The candidate lost 8 of 20 pairs in each scenario and had a worse no-op p95.
+The same baseline binary was substantially faster in this trial than in the
+first run, so cross-trial differences are not attributed to code. All 123
+production BEAM checks passed. The raw archive contains 328 records (SHA-256
+`f355740c5f2bce6f44a0d274cd870f338e5a97c88f706640c2b2d84ffec6fd9f`).
