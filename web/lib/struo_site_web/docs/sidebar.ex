@@ -345,7 +345,7 @@ defmodule StruoSiteWeb.Docs.Sidebar do
           target_group("Python", ~w(pytest_test)),
           target_group(
             "React Native",
-            ~w(react_native_dependencies react_native_module
+            ~w(react_native_workspace react_native_dependencies react_native_module
                 react_native_bundle react_native_codegen react_native_autolinking
                 react_native_apple_application react_native_android_application react_native_metro)
           ),

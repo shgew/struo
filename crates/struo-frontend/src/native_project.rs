@@ -282,26 +282,8 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
     for marker in &markers {
         validate_marker(&name, marker)?;
     }
-    let primary_json_pointer = optional_string(dict, "primary_json_pointer")?.unwrap_or_default();
-    if !primary_json_pointer.is_empty()
-        && (!primary_json_pointer.starts_with('/') || markers[0].contains('/'))
-    {
-        return Err(native_project_error(
-            &name,
-            "primary_json_pointer must start with `/` and requires a single-segment primary marker"
-                .to_string(),
-        ));
-    }
-    let marker_exclude = string_list(dict, "marker_exclude")?;
-    for pattern in &marker_exclude {
-        if pattern.contains('/') {
-            return Err(native_project_error(
-                &name,
-                format!("native project marker exclusion `{pattern}` must be a file name pattern"),
-            ));
-        }
-        validate_marker(&name, pattern)?;
-    }
+    let primary_json_pointer = primary_json_pointer(&name, dict, &markers[0])?;
+    let marker_exclude = marker_exclusions(&name, dict)?;
     // Descend matching checks the primary marker against each file name
     // as the walk visits files, so a primary marker with a parent segment
     // can only be matched by the stop-mode directory pass.
@@ -357,6 +339,32 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         enclosing_on_demand: required_bool(dict, "enclosing_on_demand")?,
         claimed_by: string_list(dict, "claimed_by")?,
     })
+}
+
+fn primary_json_pointer(name: &str, dict: &DictRef<'_>, primary_marker: &str) -> Result<String> {
+    let pointer = optional_string(dict, "primary_json_pointer")?.unwrap_or_default();
+    if !pointer.is_empty() && (!pointer.starts_with('/') || primary_marker.contains('/')) {
+        return Err(native_project_error(
+            name,
+            "primary_json_pointer must start with `/` and requires a single-segment primary marker"
+                .to_string(),
+        ));
+    }
+    Ok(pointer)
+}
+
+fn marker_exclusions(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {
+    let patterns = string_list(dict, "marker_exclude")?;
+    for pattern in &patterns {
+        if pattern.contains('/') {
+            return Err(native_project_error(
+                name,
+                format!("native project marker exclusion `{pattern}` must be a file name pattern"),
+            ));
+        }
+        validate_marker(name, pattern)?;
+    }
+    Ok(patterns)
 }
 
 fn export_roots(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {
