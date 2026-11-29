@@ -585,6 +585,31 @@ CMAKE
     The line 5 of stdout should equal 'configuration edited: 3'
   End
 
+  discovery_distinguishes_multiline_environment() {
+    cat > "$WORKSPACE/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.20)
+project(Environment C)
+if(DEFINED ENV{STRUO_SPEC_B})
+  add_library(separate STATIC value.c)
+else()
+  add_library(embedded STATIC value.c)
+endif()
+CMAKE
+    printf 'int value(void) { return 1; }\n' > "$WORKSPACE/value.c"
+    unset STRUO_SPEC_B
+    export STRUO_SPEC_A=$'value\nSTRUO_SPEC_B=present'
+    struo --format json query target embedded >/dev/null || return
+    export STRUO_SPEC_A=value STRUO_SPEC_B=present
+    struo --format json query target separate
+  }
+
+  It 'distinguishes a multiline configure variable from separate variables'
+    Skip if 'CMake native toolchain unavailable' cmake_tools_unavailable
+    When call discovery_distinguishes_multiline_environment
+    The status should be success
+    The stdout should include '"id":"separate"'
+  End
+
   select_discovered_ctest_tests() {
     mkdir "$WORKSPACE/data"
     cat > "$WORKSPACE/CMakeLists.txt" <<'CMAKE'

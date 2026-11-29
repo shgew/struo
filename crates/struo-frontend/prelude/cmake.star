@@ -988,9 +988,6 @@ def _cmake_native_place(path, source, build):
 def _cmake_native_unclaimed_repair(package):
     return "If this CMake project is not part of the build, exclude it in the root struo.toml with `[workspace]` `exclude = [\"" + (package or "CMakeLists.txt") + "\"]`. Otherwise declare its seed with `kind = \"cmake_native_workspace\"` and the `configure_args` it needs."
 
-# Variables that describe the calling shell rather than anything CMake reads.
-_CMAKE_NATIVE_SHELL_VARIABLES = ["PWD", "OLDPWD", "SHLVL", "_", "TERM", "COLUMNS", "LINES", "SSH_TTY", "SSH_CLIENT", "SSH_CONNECTION"]
-
 _CMAKE_NATIVE_QUERIES = ["codemodel-v2", "cmakeFiles-v1", "toolchains-v1"]
 
 def _cmake_native_read_reply(reply):
@@ -1023,8 +1020,7 @@ def _cmake_native_key(command, env, source, package, objects, tools):
             files.append(compiler)
     digests = [[path, host_file_sha256(path) if host_file_exists(path) else ""] for path in sorted(_unique(files))]
     listing = walk_workspace_files(package or ".", excluded_names = [".git", ".struo", "build", "out"])
-    environment = sorted([line for line in host_command([command[0], "-E", "environment"]).split("\n") if line and line.split("=", 1)[0] not in _CMAKE_NATIVE_SHELL_VARIABLES])
-    return content_sha256(_json_encode([command, env, environment, digests, listing]))
+    return content_sha256(_json_encode([command, env, host_environment_sha256(), digests, listing]))
 
 def _cmake_native_reply(cmake, source, build, build_type, configure_args, program, package):
     command = [cmake, "-S", source, "-B", build, "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM:FILEPATH=" + program] + (["-DCMAKE_BUILD_TYPE=" + build_type] if build_type else []) + configure_args
