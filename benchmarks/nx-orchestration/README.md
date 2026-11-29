@@ -140,6 +140,17 @@ Rebuilt `1acf1903a3bf8775c3a5dcf4903a24586e94e6af` with `mise exec -- cargo buil
 
 Five separate cache-hit traces using the same command as above put time before the Nx graph process at 0.082 s median, down from 0.261 s. The process still took 0.294 s median, versus 0.291 s previously. Untraced Struo session logs put the median configuration-to-analysis interval at 0.398 s across 42 invocations including the seed and extra traced edit. The startup gap narrowed, but daemonless parity is not reached. Skipping Nx's graph computation would change validation, not just startup cost.
 
+## Linux host-command wait baseline
+
+Rebuilt `a6e7b95c4b7763d7478ba894cc18363fedf574b8` with `mise exec -- cargo build --release --locked -j 1 -p struo-cli`. This revision includes the faster Linux host-command wait and other changes since the previous Struo release; the comparison across runs does not isolate that change. The same fixture ran 20 daemonless pairs per phase.
+
+| Tool | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | ---: | ---: |
+| Struo | 0.506 / 0.559 s | 0.558 / 0.582 s |
+| Nx | 0.303 / 0.345 s | 0.322 / 0.344 s |
+
+Struo lost all 20 pairs in each phase. Median paired Struo/Nx ratios were 1.66 for no-op and 1.72 for edit. Both task cache outcomes and both output files were checked on every measured invocation. Five separate cache-hit traces put the median interval before Nx's subprocess at 0.079 s and the subprocess itself at 0.268 s. The untraced configuration-to-analysis interval was 0.368 s median across 42 invocations including the seed and extra traced edit. See the [samples, summary, binary metadata, and verified raw archive](linux-host-wait/daemonless/).
+
 ## Reference behavior
 
 - Nx 22.6.5's [`run-one`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/command-line/run/run-one.ts) requests the project graph. [`createProjectGraphAsync`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/project-graph/project-graph.ts) selects the daemon or computes through the installed plugins and validates workspace files. Reusing its graph snapshot without these checks is not equivalent. Both observed daemonless modes started Nx plugin workers.

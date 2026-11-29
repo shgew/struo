@@ -31,6 +31,30 @@ Describe 'nx native project'
     struo --format json query targets | jq -r '.[] | "\(.kind) \(.id)"' | sort
   }
 
+  daemonless_graph_project_changes() (
+    set -o pipefail
+    export NX_DAEMON=false STRUO_CHANGE_TRACKER=0
+    ids=$(target_ids) || return
+    printf '%s\n' "$ids" | grep -qx 'nx_task hello_world__build' || return
+    mv "$WORKSPACE/apps/hello-world/project.json" "$WORKSPACE/app-config" || return
+    ids=$(target_ids) || return
+    printf '%s\n' "$ids" | grep -qx 'nx_workspace nx' || return
+    printf '%s\n' "$ids" | grep -qx 'nx_task greeter__build' || return
+    if printf '%s\n' "$ids" | grep -qx 'nx_task hello_world__build'; then return 1; fi
+    jq '.name = "renamed-app"' "$WORKSPACE/app-config" > "$WORKSPACE/apps/hello-world/project.json" || return
+    ids=$(target_ids) || return
+    printf '%s\n' "$ids" | grep -qx 'nx_task renamed_app__build' || return
+    if printf '%s\n' "$ids" | grep -qx 'nx_task hello_world__build'; then return 1; fi
+    cp "$WORKSPACE/app-config" "$WORKSPACE/apps/hello-world/project.json" || return
+    ids=$(target_ids) || return
+    printf '%s\n' "$ids" | grep -qx 'nx_task hello_world__build' || return
+    if printf '%s\n' "$ids" | grep -qx 'nx_task renamed_app__build'; then return 1; fi
+    jq '.name = "greeter"' "$WORKSPACE/app-config" > "$WORKSPACE/apps/hello-world/project.json" || return
+    if target_ids > "$SPEC_ROOT/duplicate.stdout" 2> "$SPEC_ROOT/duplicate.stderr"; then return 1; fi
+    grep -Fq 'defined in multiple locations' "$SPEC_ROOT/duplicate.stderr" || return
+    printf 'removed, added, and edited project seen; duplicate rejected\n'
+  )
+
   rebuild_without_output() {
     struo --format json build probe || return
     rm "$WORKSPACE/packages/app/result.txt"
@@ -70,6 +94,16 @@ Describe 'nx native project'
     The stdout should include 'nx_test hello_world__test'
     The stdout should include 'nx_task greeter__build'
     The path "$WORKSPACE/struo.toml" should not be exist
+  End
+
+  It 'refreshes the daemonless project graph on project changes and reports invalid edits'
+    Skip if 'node and npm are required' nx_toolchain_unavailable
+    copy_fixture nx_hello
+    Skip if 'npm install failed; skipping (offline?)' fixture_install_failed
+
+    When call daemonless_graph_project_changes
+    The status should be success
+    The stdout should equal 'removed, added, and edited project seen; duplicate rejected'
   End
 
   It 'runs package-local executables and restores their declared outputs from cache'
