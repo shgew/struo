@@ -246,6 +246,37 @@ ratios of 0.909 and 0.992. The no-op schema-to-graph-reuse interval fell from
 (405.83 / 405.98 ms). Native remained faster in both scenarios. This paired
 comparison does not include the later Linux host-command wait change.
 
+`results/main-d03b6cc5/` compares the benchmarked source-split binary to
+unmodified release commit `d03b6cc53e5a4b1c0cf15f90bd2d5839017446fa`, which
+also includes the Linux host-command wait change. All 123 builds validated.
+Median / exploratory p95 over 20 paired rounds:
+
+| Scenario | Previous source split | Main with faster host wait | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 44.33 / 46.99 ms | 37.44 / 40.43 ms | 15.99 / 17.21 ms |
+| Semantic edit | 457.74 / 461.85 ms | 447.47 / 461.12 ms | 422.43 / 443.86 ms |
+
+The paired gaps to native were 21.80 ms for no-ops and 27.39 ms for edits.
+Main spent 13.40 ms from receipt validation to the schema cache hit, 13.13 ms
+from there to graph reuse, and 6.02 ms from analysis start to session finish.
+On edits, 39.95 ms of build wall time fell outside the 407.86 ms compiler
+window. This comparison includes all intervening main changes, not just the
+host-command wait change.
+
+`results/schema-dedup-d03b6cc5/` isolates the new schema-cache format on the
+same commit. Identical built-in and merged schemas are decoded once; overrides
+remain inline. All 123 builds validated over the 20 paired rounds.
+
+| Scenario | Struo control | Deduplicated schema cache | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 37.75 / 39.81 ms | 36.75 / 38.82 ms | 16.15 / 17.01 ms |
+| Semantic edit | 450.33 / 462.19 ms | 448.96 / 459.03 ms | 423.96 / 434.29 ms |
+
+The candidate won 18 of 20 no-op pairs and 12 of 20 edit pairs. The no-op
+receipt-to-schema-hit median fell from 13.64 to 12.82 ms. Edit wall time
+outside the compiler window fell from 39.86 to 39.16 ms. The result supports
+a small no-op improvement, not a clear editing improvement or native parity.
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not

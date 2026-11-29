@@ -73,26 +73,42 @@ struct SchemaRef<'a>(#[serde(with = "Schema")] &'a TargetKindSchema);
 #[derive(Deserialize)]
 struct OwnedSchema(#[serde(with = "Schema")] TargetKindSchema);
 
+#[derive(Serialize, Deserialize)]
+enum MergedSchema<T> {
+    BuiltIn(usize),
+    Inline(T),
+}
+
 #[derive(Serialize)]
 pub(super) struct RecordRef<'a> {
     built_in_target_kinds: Option<Vec<SchemaRef<'a>>>,
-    target_kinds: Vec<SchemaRef<'a>>,
+    target_kinds: Vec<MergedSchema<SchemaRef<'a>>>,
     native_projects: &'a [NativeProjectSchema],
 }
 
 impl<'a> RecordRef<'a> {
     pub(super) fn new(exports: &'a PreludeExports) -> Option<Self> {
+        let built_in = match &exports.built_in_target_kinds {
+            Some(schemas) => Some(schemas.as_ref().ok()?.as_slice()),
+            None => None,
+        };
         Some(Self {
-            built_in_target_kinds: match &exports.built_in_target_kinds {
-                Some(schemas) => Some(schemas.as_ref().ok()?.iter().map(SchemaRef).collect()),
-                None => None,
-            },
+            built_in_target_kinds: built_in.map(|schemas| schemas.iter().map(SchemaRef).collect()),
             target_kinds: exports
                 .target_kinds
                 .as_ref()
                 .ok()?
                 .iter()
-                .map(SchemaRef)
+                .map(|schema| {
+                    built_in
+                        .and_then(|schemas| {
+                            schemas.iter().position(|candidate| candidate == schema)
+                        })
+                        .map_or(
+                            MergedSchema::Inline(SchemaRef(schema)),
+                            MergedSchema::BuiltIn,
+                        )
+                })
                 .collect(),
             native_projects: exports.native_projects.as_ref().ok()?,
         })
@@ -102,22 +118,34 @@ impl<'a> RecordRef<'a> {
 #[derive(Deserialize)]
 pub(super) struct Record {
     built_in_target_kinds: Option<Vec<OwnedSchema>>,
-    target_kinds: Vec<OwnedSchema>,
+    target_kinds: Vec<MergedSchema<Box<OwnedSchema>>>,
     native_projects: Vec<NativeProjectSchema>,
 }
 
-impl From<Record> for PreludeExports {
-    fn from(record: Record) -> Self {
-        Self {
-            built_in_target_kinds: record
+impl Record {
+    pub(super) fn into_exports(self) -> Option<PreludeExports> {
+        let built_in = self.built_in_target_kinds.as_deref().unwrap_or_default();
+        let mut seen = vec![false; built_in.len()];
+        let target_kinds = self
+            .target_kinds
+            .into_iter()
+            .map(|schema| match schema {
+                MergedSchema::Inline(schema) => Some(schema.0),
+                MergedSchema::BuiltIn(index) => {
+                    // Each built-in schema can be materialized at most once in the merged view.
+                    if std::mem::replace(seen.get_mut(index)?, true) {
+                        return None;
+                    }
+                    Some(built_in[index].0.clone())
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(PreludeExports {
+            built_in_target_kinds: self
                 .built_in_target_kinds
                 .map(|schemas| Ok(schemas.into_iter().map(|schema| schema.0).collect())),
-            target_kinds: Ok(record
-                .target_kinds
-                .into_iter()
-                .map(|schema| schema.0)
-                .collect()),
-            native_projects: Ok(record.native_projects),
-        }
+            target_kinds: Ok(target_kinds),
+            native_projects: Ok(self.native_projects),
+        })
     }
 }

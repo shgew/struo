@@ -28,7 +28,7 @@ pub(super) fn load(source: &str) -> PreludeExports {
 
 fn key(source: &str, executable: &str) -> String {
     let mut hash = Sha256::new();
-    hash.update(b"struo.schemas.v3\0");
+    hash.update(b"struo.schemas.v4\0");
     hash.update((executable.len() as u64).to_le_bytes());
     hash.update(executable.as_bytes());
     hash.update(source.as_bytes());
@@ -36,9 +36,9 @@ fn key(source: &str, executable: &str) -> String {
 }
 
 fn load_at(source: &str, path: Option<&Path>) -> PreludeExports {
-    if let Some(record) = path.and_then(read) {
+    if let Some(exports) = path.and_then(read) {
         tracing::debug!("reused cached prelude schemas");
-        return record.into();
+        return exports;
     }
     tracing::debug!("evaluating prelude schemas");
     let exports = evaluate_prelude_exports(source);
@@ -50,7 +50,7 @@ fn load_at(source: &str, path: Option<&Path>) -> PreludeExports {
     exports
 }
 
-fn read(path: &Path) -> Option<Record> {
+fn read(path: &Path) -> Option<PreludeExports> {
     let file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     if len > MAX_RECORD_BYTES {
@@ -59,13 +59,15 @@ fn read(path: &Path) -> Option<Record> {
     read_exact_record(file, usize::try_from(len).ok()?)
 }
 
-fn read_exact_record(mut reader: impl Read, len: usize) -> Option<Record> {
+fn read_exact_record(mut reader: impl Read, len: usize) -> Option<PreludeExports> {
     let mut bytes = vec![0; len];
     reader.read_exact(&mut bytes).ok()?;
     if reader.read(&mut [0]).ok()? != 0 {
         return None;
     }
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice::<Record>(&bytes)
+        .ok()?
+        .into_exports()
 }
 
 fn write(path: &Path, exports: &PreludeExports) -> Option<()> {
@@ -95,13 +97,23 @@ mod tests {
     fn cached_exports_preserve_resolvers_examples_and_native_projects() {
         let temp = tempfile::tempdir().unwrap();
         let combined = format!(
-            "{}\nfixture = target_kind(docs = \"Workspace kind\")\n",
+            "{}\nfixture = target_kind(docs = \"Workspace kind\")\nzig_binary = target_kind(docs = \"Overridden kind\")\n",
             crate::modules::built_in_module_source()
         );
         let source = combined.as_str();
         let path = temp.path().join(key(source, "binary-a"));
         let evaluated = load_at(source, Some(&path));
-        let cached: PreludeExports = read(&path).expect("persisted schemas").into();
+        let bytes = std::fs::read(&path).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let merged = record["target_kinds"].as_array().unwrap();
+        assert_eq!(
+            merged
+                .iter()
+                .filter(|kind| kind.get("Inline").is_some())
+                .count(),
+            2
+        );
+        let cached = read(&path).expect("persisted schemas");
         assert_eq!(
             cached.built_in_target_kinds,
             evaluated.built_in_target_kinds
@@ -120,6 +132,12 @@ mod tests {
             .iter()
             .any(|kind| kind.kind == "fixture"));
         assert_eq!(cached.target_kinds, evaluated.target_kinds);
+        assert!(cached
+            .target_kinds
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|schema| { schema.kind == "zig_binary" && schema.docs == "Overridden kind" }));
         assert_eq!(cached.native_projects, evaluated.native_projects);
         assert!(cached
             .target_kinds
@@ -138,6 +156,17 @@ mod tests {
             key(source, "binary-a"),
             key(&format!("{source}\n"), "binary-a")
         );
+        for indexes in [&[usize::MAX][..], &[0, 0][..]] {
+            let mut corrupt = record.clone();
+            corrupt["target_kinds"] = serde_json::Value::Array(
+                indexes
+                    .iter()
+                    .map(|index| serde_json::json!({"BuiltIn": index}))
+                    .collect(),
+            );
+            std::fs::write(&path, serde_json::to_vec(&corrupt).unwrap()).unwrap();
+            assert!(read(&path).is_none());
+        }
         std::fs::write(&path, b"{truncated").unwrap();
         assert_eq!(
             load_at(source, Some(&path)).target_kinds,
