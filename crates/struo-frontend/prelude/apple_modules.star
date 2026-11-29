@@ -272,7 +272,10 @@ def _apple_scan_artifact_diagnostic(ctx, path):
 
 def apple_explicit_module_plan(ctx):
     args = ctx["args"]
-    scan = json_decode(host_file_read(workspace_root() + "/" + args["scan"]))
+    workspace_prefix = workspace_root() + "/"
+    scan_cache = args["scan_cache"]
+    absolute_scan_cache = workspace_prefix + scan_cache
+    scan = json_decode(host_file_read(workspace_prefix + args["scan"]))
     records = _apple_scan_records(scan)
     main_key = "swift:" + scan["mainModuleName"]
     main = records.get(main_key)
@@ -323,16 +326,17 @@ def apple_explicit_module_plan(ctx):
             command = details.get("commandLine") or []
             if kind in ["swift", "clang"] and command:
                 path = _apple_module_input(path)
-                if not path.startswith(args["scan_cache"] + "/"):
+                if not path.startswith(scan_cache + "/"):
                     fail("compiler module output escaped its declared cache directory: " + path)
                 normalized = []
                 for arg in command:
-                    arg = arg.replace(workspace_root() + "/" + args["scan_cache"], args["scan_cache"])
-                    for old, new in replacements.items():
-                        arg = arg.replace(old, new)
-                    arg = arg.replace(path, "{module_output}")
-                    if args["scan_cache"] in arg:
-                        return _apple_scan_artifact_diagnostic(ctx, arg)
+                    if scan_cache in arg:
+                        arg = arg.replace(absolute_scan_cache, scan_cache)
+                        for old, new in replacements.items():
+                            arg = arg.replace(old, new)
+                        arg = arg.replace(path, "{module_output}")
+                        if scan_cache in arg:
+                            return _apple_scan_artifact_diagnostic(ctx, arg)
                     normalized.append(arg)
                 module_identity = content_sha256(_json_encode([args["identity"], normalized, source_identities, dependency_identities, args["action"].get("env") or {}]))
                 module_dir = args["cache_path"] + "/" + module_identity
