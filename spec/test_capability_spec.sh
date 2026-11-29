@@ -97,8 +97,10 @@ TOML
     ln -s "$ruby_bin" "$WORKSPACE/.ruby/bin/ruby"
     cat >> "$WORKSPACE/struo.toml" <<TOML
 ruby = ".ruby/bin/ruby"
-env = { GEM_HOME = "$rspec_root/libexec", GEM_PATH = "$rspec_root/libexec" }
 TOML
+    if [ -d "$rspec_root/libexec/specifications" ]; then
+      printf 'env = { GEM_HOME = "%s/libexec", GEM_PATH = "%s/libexec" }\n' "$rspec_root" "$rspec_root" >> "$WORKSPACE/struo.toml"
+    fi
   }
 
   create_javascript_test_workspace() {
@@ -1107,6 +1109,60 @@ PY
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include '"total":2'
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'spec/math_spec.rb'
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'spec/string_spec.rb'
+  End
+
+  It 'withholds RSpec discovery when a version probe changes a sibling input after reporting'
+    create_rspec_workspace
+    rspec_bin="$(command -v rspec)"
+    manifest="$WORKSPACE/.struo/test-manifests/tests/manifest.json"
+    cat >> "$WORKSPACE/struo.toml" <<'TOML'
+runner = "./rspec-probe"
+batching = "case"
+config = [".rspec", "rspec-probe"]
+TOML
+    cat > "$WORKSPACE/.rspec" <<'RSPEC'
+<% puts "marker: #{File.read('probe-marker').strip}" if ARGV.include?('--version') %>
+RSPEC
+    printf '%s\n' original > "$WORKSPACE/probe-marker"
+    cat > "$WORKSPACE/rspec-probe" <<SH
+#!/bin/sh
+if [ "\$1" = --version ]; then
+  cd "$WORKSPACE" || exit 1
+  echo probe >> "$SPEC_ROOT/probes"
+  if [ -e "$SPEC_ROOT/change" ] && [ "\$(wc -l < "$SPEC_ROOT/probes")" -eq 3 ]; then
+    "$rspec_bin" "\$@" || exit \$?
+    printf '%s\n' changed > "$WORKSPACE/probe-marker"
+    exit 0
+  fi
+fi
+exec "$rspec_bin" "\$@"
+SH
+    chmod +x "$WORKSPACE/rspec-probe"
+    struo --format json test tests > "$SPEC_ROOT/seed.json"
+    cp "$manifest" "$SPEC_ROOT/seed-manifest.json"
+
+    When call bash -ec '
+      jq -e ".cache == \"miss\"" "$3/seed.json" >/dev/null
+      for state in stable change; do
+        : > "$3/probes"
+        if [ "$state" = change ]; then touch "$3/change"; fi
+        "$1" -C "$2" --format json test tests > "$3/$state.json"
+        jq -e ".cache == \"hit\"" "$3/$state.json" >/dev/null
+        jq -e --arg state "$state" --slurpfile seed "$3/seed-manifest.json" '\''
+          .runner == "rspec" and .listing_supported and .case_filtering == "runner_args" and
+          .sharding == {supported: true, granularity: "case"} and
+          (.units | length == 2) and .units == $seed[0].units and
+          ($seed[0].discovery_fingerprint | type == "string") and
+          ($state != "stable" or .discovery_fingerprint == $seed[0].discovery_fingerprint)
+        '\'' "$4" >/dev/null
+        jq -r --arg state "$state" '\''"\($state): discovery bound = \(.discovery_fingerprint != null)"'\'' "$4"
+      done
+      cat "$2/probe-marker"
+    ' bash "$STRUO_BIN" "$WORKSPACE" "$SPEC_ROOT" "$manifest"
+    The status should be success
+    The line 1 of output should equal 'stable: discovery bound = true'
+    The line 2 of output should equal 'change: discovery bound = false'
+    The line 3 of output should equal 'changed'
   End
 
   It 'discovers and schedules Vitest files as parallel batches'

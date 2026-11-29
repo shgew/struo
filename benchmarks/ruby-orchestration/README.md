@@ -294,3 +294,57 @@ the median; that timer excludes CLI startup. Plan export medians were
 equivalent. No prior binary was timed alongside this run, so changes from
 earlier results do not isolate `ec5e235e`. The samples and raw outputs are
 in `startup/203bb505/`.
+
+### Rejected probe-free manifest projection
+
+The trial skips Ruby and RSpec version commands when projecting normalized
+results into the post-run manifest. Test execution analysis and the independent
+before-run and after-run discovery fingerprint calls still probe the configured
+tools. On warm cache hits, this removes one version invocation per tool.
+
+That change is unsafe. RSpec evaluates `.rspec` ERB before printing its version.
+The counterexample changes a sibling file after the third version invocation
+has printed its old output. The executable, options file, normalized test units,
+and test action cache hit are unchanged. The pinned baseline observes the new
+output on the fourth invocation and withholds the discovery binding. The
+candidate binds the old discovery fingerprint. Review also found that a runner
+can change the normalized report during the now-later probe and that a custom
+projection can advertise filtering or sharding that was never fingerprinted.
+The production projection was not shipped; the regression remains in Shellspec.
+
+The optimized baseline is `203bb505ea0c394a6620692d34754ccf456c628a`.
+Decompress and apply `projection/00d17fce/candidate.patch.gz` to
+`00d17fce1844b1b782dd42802d9c770e21e1e8cc` to reconstruct the isolated candidate;
+the commits differ only in benchmark evidence before applying that patch.
+Build both with `mise exec -- cargo build --release --locked -p struo-cli
+--bin struo -j 8`. Run the three-arm comparison on a Linux AMD EPYC orb with
+the tools and binary checksums recorded in `projection/00d17fce/meta.json`:
+
+```sh
+mise exec -- python3 -B benchmarks/ruby-orchestration/warm.py \
+  /path/to/baseline /path/to/new-results --candidate /path/to/candidate --base 00d17fce
+```
+
+Both Struo arms use independent workspaces, local caches, and the default
+memory budget. The warm harness checks cache hits, exact native and normalized
+unit IDs, outcomes, and agreement of the stable manifests apart from their IDs
+and build-specific fingerprints. Native reruns both units on every sample.
+Order rotates through all six permutations. The counterexample runs separately
+and does not contribute to timings.
+
+| Full warm CLI, 20 observations per arm | Baseline median / p95 | Rejected median / p95 | Native median / p95 |
+| --- | ---: | ---: | ---: |
+| RSpec, two examples | 277 / 297 ms | 216 / 238 ms | 68 / 73 ms |
+| Minitest, two files | 48 / 52 ms | 47 / 51 ms | 75 / 86 ms |
+
+The p95 is exploratory nearest rank. The median of paired candidate/baseline
+ratios was 0.79 for RSpec and 0.96 for Minitest. RSpec still took more than
+three times the native median despite hitting the cache. The small Minitest
+delta does not establish a material improvement. The trial does not measure
+cold execution, plan export, or large-suite discovery.
+
+`projection/00d17fce/` retains the build pins and checksums, all 120 timed
+observations in execution order, archived stdout, stderr, resource samples,
+and reports, plus the baseline and candidate Shellspec logs. The baseline
+passed the mutation control; the isolated release candidate failed only the
+assertion that the changed run must not bind discovery.

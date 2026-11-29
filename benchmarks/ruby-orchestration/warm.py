@@ -2,6 +2,7 @@
 """Pair warm full CLI tests with native runs of the same pinned Ruby starters."""
 
 import argparse
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -18,7 +19,7 @@ from run import ROOT, checked, command, sha256, write_json
 
 
 def validate(kind, variant, cwd, evidence, sources):
-    if variant == "struo":
+    if variant != "native":
         out = cwd / ".struo/out/tests/test/test_results.json"
         shutil.copyfile(out, evidence / out.name)
         report = json.loads(out.read_bytes())
@@ -27,6 +28,12 @@ def validate(kind, variant, cwd, evidence, sources):
             assert sorted(case["id"] for case in report["cases"]) == [f"tests::{p}" for p in sources]
         else:
             assert sorted(case["id"] for case in report["cases"]) == [f"tests::./{p}[1:1]" for p in sources]
+        out = cwd / ".struo/test-manifests/tests/manifest.json"
+        shutil.copyfile(out, evidence / "manifest.json")
+        manifest = json.loads(out.read_bytes())
+        assert manifest.pop("discovery_fingerprint"), manifest
+        del manifest["id"]
+        return manifest
     elif kind == "rspec":
         out = cwd / "native.json"
         shutil.copyfile(out, evidence / out.name)
@@ -46,19 +53,27 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("results", type=Path)
     parser.add_argument("--base", required=True)
+    parser.add_argument("--candidate", type=Path)
     parser.add_argument("--rounds", type=int, default=20)
     opts = parser.parse_args()
     assert opts.rounds > 0
     binary = opts.binary.resolve(strict=True)
+    binaries = {"struo": binary}
+    if opts.candidate:
+        binaries["candidate"] = opts.candidate.resolve(strict=True)
+    variants = (*binaries, "native")
     ruby, rspec = (Path(shutil.which(name)) for name in ("ruby", "rspec"))
     raw = opts.results.resolve() / "raw"
     raw.mkdir(parents=True, exist_ok=False)
     base = command(["git", "rev-parse", opts.base], cwd=ROOT)
     write_json(raw.parent / "meta.json", {
         "base": base, "rounds": opts.rounds, "host": platform.platform(),
+        "utc": datetime.now(timezone.utc).isoformat(),
+        "visible_cpus": os.cpu_count(),
+        "visible_memory_bytes": os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"),
         "ruby": command([ruby, "--version"]), "rspec": command([rspec, "--version"]),
         "minitest": command([ruby, "-rminitest", "-e", "print Minitest::VERSION"]),
-        "sha256": {name: sha256(path) for name, path in (("struo", binary), ("ruby", ruby), ("rspec", rspec))},
+        "sha256": {name: sha256(path) for name, path in {**binaries, "ruby": ruby, "rspec": rspec}.items()},
     })
     samples = []
     with tempfile.TemporaryDirectory(prefix="struo-ruby-warm-") as temp:
@@ -68,7 +83,7 @@ def main():
             files = command(["git", "ls-tree", "-r", "--name-only", base, prefix], cwd=ROOT).splitlines()
             sources = sorted(path.removeprefix(prefix) for path in files if path.endswith(".rb"))
             assert len(sources) == 2
-            for variant in ("struo", "native"):
+            for variant in variants:
                 root = Path(temp) / kind / variant
                 cwd = root / "workspace"
                 env = {**os.environ, "STRUO_CHANGE_TRACKER": "off", "STRUO_CACHE_PROVIDER": "local",
@@ -77,8 +92,8 @@ def main():
                     dest = cwd / path.removeprefix(prefix)
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(subprocess.check_output(["git", "show", f"{base}:{path}"], cwd=ROOT))
-                if variant == "struo":
-                    argv = [binary, "test", "tests", "--format", "json"]
+                if variant in binaries:
+                    argv = [binaries[variant], "test", "tests", "--format", "json"]
                 elif kind == "rspec":
                     argv = [rspec, *sources, "--format", "RSpec::Core::Formatters::JsonFormatter", "--out", "native.json"]
                 else:
@@ -88,8 +103,12 @@ def main():
         for turn in range(-1, opts.rounds):
             kinds = ("rspec", "minitest") if turn % 2 == 0 else ("minitest", "rspec")
             for kind in kinds:
-                order = ("struo", "native") if turn % 2 == 0 else ("native", "struo")
+                offset = turn % len(variants)
+                order = variants[offset:] + variants[:offset]
+                if len(variants) == 3 and turn % 2:
+                    order = order[::-1]
                 pair = []
+                manifests = []
                 for variant in order:
                     cwd, env, argv, sources = work[kind, variant]
                     evidence = raw / f"{turn + 1:02}-{kind}-{variant}"
@@ -97,18 +116,21 @@ def main():
                     if variant == "native" and kind == "rspec":
                         (cwd / "native.json").unlink(missing_ok=True)
                     seconds, rss = checked(argv, cwd, env, evidence)
-                    if variant == "struo":
+                    if variant in binaries:
                         result = json.loads((evidence / "stdout").read_bytes())
                         assert result["cache"] == ("miss" if turn == -1 else "hit"), result
-                    validate(kind, variant, cwd, evidence, sources)
+                    manifest = validate(kind, variant, cwd, evidence, sources)
+                    if manifest is not None:
+                        manifests.append(manifest)
                     pair.append({"variant": variant, "seconds": seconds, "peak_rss_kib": rss})
+                assert all(manifest == manifests[0] for manifest in manifests), manifests
                 if turn >= 0:
                     samples.append({"round": turn + 1, "kind": kind, "pair": pair})
     write_json(raw.parent / "samples.json", samples)
     summary = {}
     for kind in ("rspec", "minitest"):
         summary[kind] = {}
-        for variant in ("struo", "native"):
+        for variant in variants:
             values = sorted(row["seconds"] for sample in samples if sample["kind"] == kind
                             for row in sample["pair"] if row["variant"] == variant)
             summary[kind][variant] = {"median_s": statistics.median(values),
