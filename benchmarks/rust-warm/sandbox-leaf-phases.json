@@ -1,0 +1,664 @@
+{
+  "profile": {
+    "helix": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+    "struo_sha256": "570405b828184c19958da62c3e4a2b93bd2e851111f10ec141487c787f744614",
+    "samples": [
+      {
+        "variant": "struo",
+        "case": "seed",
+        "wall_ns": 25686512925,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "struo: build cargo_helix_term_bin_hx (rust_binary) cache miss, exit=0\noutputs: binary\npaths:\n  .struo/out/cargo_helix_term_bin_hx/build\n  .struo/out/cargo_helix_term_bin_hx/build-script\n  .struo/out/cargo_helix_term_bin_hx/build-script.stdout\n  .struo/out/cargo_helix_term_bin_hx/build/.struo-build-script-status\n  .struo/out/cargo_helix_term_bin_hx/hx\n",
+        "stderr": "",
+        "source_sha256": "21d452357aaba18a662e4af2ad271089a3ac89585037e0e6103d34679c7d8785"
+      },
+      {
+        "variant": "cargo",
+        "case": "seed",
+        "wall_ns": 25394859356,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "",
+        "stderr": "",
+        "source_sha256": "21d452357aaba18a662e4af2ad271089a3ac89585037e0e6103d34679c7d8785"
+      },
+      {
+        "variant": "struo",
+        "case": "leaf",
+        "round": 1,
+        "wall_ns": 2073382939,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "struo: build cargo_helix_term_bin_hx (rust_binary) cache miss, exit=0\noutputs: binary\npaths:\n  .struo/out/cargo_helix_term_bin_hx/build\n  .struo/out/cargo_helix_term_bin_hx/build-script\n  .struo/out/cargo_helix_term_bin_hx/build-script.stdout\n  .struo/out/cargo_helix_term_bin_hx/build/.struo-build-script-status\n  .struo/out/cargo_helix_term_bin_hx/hx\n",
+        "stderr": "",
+        "source_sha256": "2690c6b96c356ca53db27a845d33af93382bca6f00a728797e84722e9531c203",
+        "session": "struo-state/struo/logs/01a227da-635f-760d-8ae0-4d91e4b600a5.log"
+      },
+      {
+        "variant": "cargo",
+        "case": "leaf",
+        "round": 1,
+        "wall_ns": 1577382797,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "",
+        "stderr": "",
+        "source_sha256": "2690c6b96c356ca53db27a845d33af93382bca6f00a728797e84722e9531c203",
+        "units": [
+          {
+            "i": 144,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "run-custom-build",
+            "target": " build-script (run)",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.06,
+            "duration": 0.0,
+            "unblocked_units": [
+              142
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          },
+          {
+            "i": 142,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": "",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.07,
+            "duration": 1.07,
+            "unblocked_units": [
+              143
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": [
+              [
+                "frontend",
+                {
+                  "start": 0.0,
+                  "end": 0.81
+                }
+              ],
+              [
+                "codegen",
+                {
+                  "start": 0.81,
+                  "end": 1.07
+                }
+              ]
+            ]
+          },
+          {
+            "i": 143,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": " hx \"bin\"",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 1.14,
+            "duration": 0.42,
+            "unblocked_units": [],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          }
+        ]
+      },
+      {
+        "variant": "cargo",
+        "case": "leaf",
+        "round": 2,
+        "wall_ns": 1558508363,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "",
+        "stderr": "",
+        "source_sha256": "f1d8556dc018c0b43ba5b85a7879592c708e60b8d93ab86bb93bf71ce40a977a",
+        "units": [
+          {
+            "i": 144,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "run-custom-build",
+            "target": " build-script (run)",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.06,
+            "duration": 0.0,
+            "unblocked_units": [
+              142
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          },
+          {
+            "i": 142,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": "",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.07,
+            "duration": 1.05,
+            "unblocked_units": [
+              143
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": [
+              [
+                "frontend",
+                {
+                  "start": 0.0,
+                  "end": 0.81
+                }
+              ],
+              [
+                "codegen",
+                {
+                  "start": 0.81,
+                  "end": 1.05
+                }
+              ]
+            ]
+          },
+          {
+            "i": 143,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": " hx \"bin\"",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 1.11,
+            "duration": 0.43,
+            "unblocked_units": [],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          }
+        ]
+      },
+      {
+        "variant": "struo",
+        "case": "leaf",
+        "round": 2,
+        "wall_ns": 2093176040,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "struo: build cargo_helix_term_bin_hx (rust_binary) cache miss, exit=0\noutputs: binary\npaths:\n  .struo/out/cargo_helix_term_bin_hx/build\n  .struo/out/cargo_helix_term_bin_hx/build-script\n  .struo/out/cargo_helix_term_bin_hx/build-script.stdout\n  .struo/out/cargo_helix_term_bin_hx/build/.struo-build-script-status\n  .struo/out/cargo_helix_term_bin_hx/hx\n",
+        "stderr": "",
+        "source_sha256": "f1d8556dc018c0b43ba5b85a7879592c708e60b8d93ab86bb93bf71ce40a977a",
+        "session": "struo-state/struo/logs/01a227da-77c2-7318-ab4f-640f45099439.log"
+      },
+      {
+        "variant": "struo",
+        "case": "leaf",
+        "round": 3,
+        "wall_ns": 2074747155,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "struo: build cargo_helix_term_bin_hx (rust_binary) cache miss, exit=0\noutputs: binary\npaths:\n  .struo/out/cargo_helix_term_bin_hx/build\n  .struo/out/cargo_helix_term_bin_hx/build-script\n  .struo/out/cargo_helix_term_bin_hx/build-script.stdout\n  .struo/out/cargo_helix_term_bin_hx/build/.struo-build-script-status\n  .struo/out/cargo_helix_term_bin_hx/hx\n",
+        "stderr": "",
+        "source_sha256": "da531d028c748f5604cbb4f068799e0498501eaded4c9151848d243418e4a013",
+        "session": "struo-state/struo/logs/01a227da-7ff2-72f8-b98f-43f46b9006de.log"
+      },
+      {
+        "variant": "cargo",
+        "case": "leaf",
+        "round": 3,
+        "wall_ns": 1552158179,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "",
+        "stderr": "",
+        "source_sha256": "da531d028c748f5604cbb4f068799e0498501eaded4c9151848d243418e4a013",
+        "units": [
+          {
+            "i": 144,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "run-custom-build",
+            "target": " build-script (run)",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.06,
+            "duration": 0.0,
+            "unblocked_units": [
+              142
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          },
+          {
+            "i": 142,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": "",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.07,
+            "duration": 1.05,
+            "unblocked_units": [
+              143
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": [
+              [
+                "frontend",
+                {
+                  "start": 0.0,
+                  "end": 0.82
+                }
+              ],
+              [
+                "codegen",
+                {
+                  "start": 0.82,
+                  "end": 1.05
+                }
+              ]
+            ]
+          },
+          {
+            "i": 143,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": " hx \"bin\"",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 1.12,
+            "duration": 0.41,
+            "unblocked_units": [],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          }
+        ]
+      },
+      {
+        "variant": "cargo",
+        "case": "leaf",
+        "round": 4,
+        "wall_ns": 1568564419,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "",
+        "stderr": "",
+        "source_sha256": "605d3946ce722598888828d915a7d16e5c1505aa9f948cd13cc283e18589929b",
+        "units": [
+          {
+            "i": 144,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "run-custom-build",
+            "target": " build-script (run)",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.06,
+            "duration": 0.0,
+            "unblocked_units": [
+              142
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          },
+          {
+            "i": 142,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": "",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.07,
+            "duration": 1.06,
+            "unblocked_units": [
+              143
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": [
+              [
+                "frontend",
+                {
+                  "start": 0.0,
+                  "end": 0.81
+                }
+              ],
+              [
+                "codegen",
+                {
+                  "start": 0.81,
+                  "end": 1.06
+                }
+              ]
+            ]
+          },
+          {
+            "i": 143,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": " hx \"bin\"",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 1.13,
+            "duration": 0.43,
+            "unblocked_units": [],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          }
+        ]
+      },
+      {
+        "variant": "struo",
+        "case": "leaf",
+        "round": 4,
+        "wall_ns": 2078604892,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "struo: build cargo_helix_term_bin_hx (rust_binary) cache miss, exit=0\noutputs: binary\npaths:\n  .struo/out/cargo_helix_term_bin_hx/build\n  .struo/out/cargo_helix_term_bin_hx/build-script\n  .struo/out/cargo_helix_term_bin_hx/build-script.stdout\n  .struo/out/cargo_helix_term_bin_hx/build/.struo-build-script-status\n  .struo/out/cargo_helix_term_bin_hx/hx\n",
+        "stderr": "",
+        "source_sha256": "605d3946ce722598888828d915a7d16e5c1505aa9f948cd13cc283e18589929b",
+        "session": "struo-state/struo/logs/01a227da-9447-72a1-9e58-3a6d6ee3f0ed.log"
+      },
+      {
+        "variant": "struo",
+        "case": "leaf",
+        "round": 5,
+        "wall_ns": 2047687797,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "struo: build cargo_helix_term_bin_hx (rust_binary) cache miss, exit=0\noutputs: binary\npaths:\n  .struo/out/cargo_helix_term_bin_hx/build\n  .struo/out/cargo_helix_term_bin_hx/build-script\n  .struo/out/cargo_helix_term_bin_hx/build-script.stdout\n  .struo/out/cargo_helix_term_bin_hx/build/.struo-build-script-status\n  .struo/out/cargo_helix_term_bin_hx/hx\n",
+        "stderr": "",
+        "source_sha256": "b5ccd92933b83e9a2162b31eafd0c05c6e07113888c5d18416b287d41a1de404",
+        "session": "struo-state/struo/logs/01a227da-9c69-7609-a1cb-5ee13dcbbff8.log"
+      },
+      {
+        "variant": "cargo",
+        "case": "leaf",
+        "round": 5,
+        "wall_ns": 1562712491,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "",
+        "stderr": "",
+        "source_sha256": "b5ccd92933b83e9a2162b31eafd0c05c6e07113888c5d18416b287d41a1de404",
+        "units": [
+          {
+            "i": 144,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "run-custom-build",
+            "target": " build-script (run)",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.06,
+            "duration": 0.0,
+            "unblocked_units": [
+              142
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          },
+          {
+            "i": 142,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": "",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.07,
+            "duration": 1.05,
+            "unblocked_units": [
+              143
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": [
+              [
+                "frontend",
+                {
+                  "start": 0.0,
+                  "end": 0.82
+                }
+              ],
+              [
+                "codegen",
+                {
+                  "start": 0.82,
+                  "end": 1.05
+                }
+              ]
+            ]
+          },
+          {
+            "i": 143,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": " hx \"bin\"",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 1.12,
+            "duration": 0.43,
+            "unblocked_units": [],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          }
+        ]
+      },
+      {
+        "variant": "cargo",
+        "case": "leaf",
+        "round": 6,
+        "wall_ns": 1563991267,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "",
+        "stderr": "",
+        "source_sha256": "0fbf80b2841f18d64476be4c0cebb6ef49d93b8191b44609b1140d7de5ab240b",
+        "units": [
+          {
+            "i": 144,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "run-custom-build",
+            "target": " build-script (run)",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.06,
+            "duration": 0.0,
+            "unblocked_units": [
+              142
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          },
+          {
+            "i": 142,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": "",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 0.07,
+            "duration": 1.05,
+            "unblocked_units": [
+              143
+            ],
+            "unblocked_rmeta_units": [],
+            "sections": [
+              [
+                "frontend",
+                {
+                  "start": 0.0,
+                  "end": 0.82
+                }
+              ],
+              [
+                "codegen",
+                {
+                  "start": 0.82,
+                  "end": 1.05
+                }
+              ]
+            ]
+          },
+          {
+            "i": 143,
+            "name": "helix-term",
+            "version": "25.7.1",
+            "mode": "todo",
+            "target": " hx \"bin\"",
+            "features": [
+              "default",
+              "git"
+            ],
+            "start": 1.12,
+            "duration": 0.43,
+            "unblocked_units": [],
+            "unblocked_rmeta_units": [],
+            "sections": null
+          }
+        ]
+      },
+      {
+        "variant": "struo",
+        "case": "leaf",
+        "round": 6,
+        "wall_ns": 2049289750,
+        "version": "helix 25.07.1 (1a3fdfda)",
+        "stdout": "struo: build cargo_helix_term_bin_hx (rust_binary) cache miss, exit=0\noutputs: binary\npaths:\n  .struo/out/cargo_helix_term_bin_hx/build\n  .struo/out/cargo_helix_term_bin_hx/build-script\n  .struo/out/cargo_helix_term_bin_hx/build-script.stdout\n  .struo/out/cargo_helix_term_bin_hx/build/.struo-build-script-status\n  .struo/out/cargo_helix_term_bin_hx/hx\n",
+        "stderr": "",
+        "source_sha256": "0fbf80b2841f18d64476be4c0cebb6ef49d93b8191b44609b1140d7de5ab240b",
+        "session": "struo-state/struo/logs/01a227da-b0a9-76fc-a90a-c99f6198fc05.log"
+      }
+    ]
+  },
+  "phases_ms": {
+    "1": {
+      "struo": 2073.382939,
+      "capture_duration": 164,
+      "s_pre": 268.891845703125,
+      "s_lib": 1157.734130859375,
+      "s_bin": 413.31103515625,
+      "s_between": 30.10107421875,
+      "s_post": 203.34485306250008,
+      "s_to_capture": 164.891845703125,
+      "cargo": 1577.382797,
+      "c_pre": 70.0,
+      "c_lib": 1070.0,
+      "c_bin": 420.0,
+      "c_between": -2.220446049250313E-13,
+      "c_post": 17.38279700000021
+    },
+    "2": {
+      "cargo": 1558.508363,
+      "c_pre": 70.0,
+      "c_lib": 1050.0,
+      "c_bin": 430.0,
+      "c_between": -10.000000000000009,
+      "c_post": 18.508362999999918,
+      "struo": 2093.17604,
+      "capture_duration": 171,
+      "s_pre": 263.0,
+      "s_lib": 1166.7490234375,
+      "s_bin": 421.822998046875,
+      "s_between": 31.10595703125,
+      "s_post": 210.49806148437483,
+      "s_to_capture": 171.76025390625
+    },
+    "3": {
+      "struo": 2074.747155,
+      "capture_duration": 171,
+      "s_pre": 282.252197265625,
+      "s_lib": 1128.123779296875,
+      "s_bin": 423.10498046875,
+      "s_between": 31.465087890625,
+      "s_post": 209.80111007812502,
+      "s_to_capture": 172.10791015625,
+      "cargo": 1552.158179,
+      "c_pre": 70.0,
+      "c_lib": 1050.0,
+      "c_bin": 410.0,
+      "c_between": 0.0,
+      "c_post": 22.15817900000002
+    },
+    "4": {
+      "cargo": 1568.564419,
+      "c_pre": 70.0,
+      "c_lib": 1060.0,
+      "c_bin": 430.0,
+      "c_between": -2.220446049250313E-13,
+      "c_post": 8.564419000000271,
+      "struo": 2078.604892,
+      "capture_duration": 179,
+      "s_pre": 253.814208984375,
+      "s_lib": 1133.73388671875,
+      "s_bin": 439.56396484375,
+      "s_between": 31.948974609375,
+      "s_post": 219.54385684374984,
+      "s_to_capture": 179.598876953125
+    },
+    "5": {
+      "struo": 2047.687797,
+      "capture_duration": 177,
+      "s_pre": 248.606201171875,
+      "s_lib": 1122.03369140625,
+      "s_bin": 428.69580078125,
+      "s_between": 31.021240234375,
+      "s_post": 217.33086340625005,
+      "s_to_capture": 178.05908203125,
+      "cargo": 1562.712491,
+      "c_pre": 70.0,
+      "c_lib": 1050.0,
+      "c_bin": 430.0,
+      "c_between": 0.0,
+      "c_post": 12.712491
+    },
+    "6": {
+      "cargo": 1563.991267,
+      "c_pre": 70.0,
+      "c_lib": 1050.0,
+      "c_bin": 430.0,
+      "c_between": 0.0,
+      "c_post": 13.991267000000107,
+      "struo": 2049.28975,
+      "capture_duration": 175,
+      "s_pre": 239.77490234375,
+      "s_lib": 1134.0849609375,
+      "s_bin": 429.10791015625,
+      "s_between": 31.026123046875,
+      "s_post": 215.2958535156249,
+      "s_to_capture": 175.93310546875
+    }
+  }
+}

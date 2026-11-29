@@ -62,6 +62,22 @@ def prepare(root):
     manifest.write_text(manifest.read_text() + "\n[profile.dev]\ndebug = 0\n")
 
 
+def isolated_environment(work):
+    for ancestor in work.parents:
+        for config in [".cargo/config.toml", ".cargo/config"]:
+            if (ancestor / config).exists():
+                raise ValueError(f"benchmark path inherits {ancestor / config}")
+    work.mkdir()
+    source_cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
+    cargo_home = work / "cargo-home"
+    cargo_home.mkdir()
+    for dependency_cache in ["registry", "git"]:
+        source = source_cargo_home / dependency_cache
+        if source.is_dir():
+            (cargo_home / dependency_cache).symlink_to(source, target_is_directory=True)
+    return environment() | {"CARGO_HOME": str(cargo_home)}
+
+
 def summarize(measurements):
     summary = {}
     for case in ["no-op", "leaf"]:
@@ -77,8 +93,9 @@ def summarize(measurements):
             samples = sorted(trial[name]["ns"] for trial in by_round.values())
             summary[case][name] = {
                 "median_ms": statistics.median(samples) / 1e6,
-                "exploratory_p95_ms": samples[math.ceil(len(samples) * 0.95) - 1] / 1e6,
             }
+            if len(samples) >= 20:
+                summary[case][name]["exploratory_p95_ms"] = samples[math.ceil(len(samples) * 0.95) - 1] / 1e6
         for reference in ["before", "cargo"]:
             summary[case][f"after_vs_{reference}"] = {
                 "median_paired_ratio": statistics.median(trial["after"]["ns"] / trial[reference]["ns"] for trial in by_round.values()),
@@ -96,25 +113,17 @@ def main():
     parser.add_argument("work", type=Path, help="a new directory for worktrees and cache state")
     parser.add_argument("output", type=Path, help="JSON output written after a successful run")
     parser.add_argument("--runs", type=int, default=24)
+    parser.add_argument("--managed-before", action="store_true", help="enable 2 GiB of managed local execution state in the before checkout")
     parser.add_argument("--managed-after", action="store_true", help="enable 2 GiB of managed local execution state in the after checkout")
     args = parser.parse_args()
     if args.runs <= 0 or args.runs % 6:
         parser.error("--runs must be a positive multiple of six")
     args.checkout = args.checkout.resolve()
     args.work = args.work.resolve()
-    for ancestor in args.work.parents:
-        for config in [".cargo/config.toml", ".cargo/config"]:
-            if (ancestor / config).exists():
-                parser.error(f"benchmark path inherits {ancestor / config}")
-    args.work.mkdir()
-    source_cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
-    cargo_home = args.work / "cargo-home"
-    cargo_home.mkdir()
-    for dependency_cache in ["registry", "git"]:
-        source = source_cargo_home / dependency_cache
-        if source.is_dir():
-            (cargo_home / dependency_cache).symlink_to(source, target_is_directory=True)
-    env = environment() | {"CARGO_HOME": str(cargo_home)}
+    try:
+        env = isolated_environment(args.work)
+    except ValueError as error:
+        parser.error(str(error))
     variants = []
     measurements = []
     seed_hash = None
@@ -123,7 +132,7 @@ def main():
         root = args.work / name
         run(["git", "worktree", "add", "--detach", str(root), HELIX], cwd=args.checkout)
         prepare(root)
-        if name == "after" and args.managed_after:
+        if (name == "before" and args.managed_before) or (name == "after" and args.managed_after):
             with (root / "struo.toml").open("x") as manifest:
                 manifest.write('[local_execution_state]\nenabled = true\nmax_size = "2GiB"\n')
         original = (root / LEAF).read_bytes()
@@ -176,7 +185,7 @@ def main():
     result = {
         "helix": HELIX, "tools": tools, "host": platform.platform(),
         "cpu_count": os.cpu_count(), "runs": args.runs,
-        "managed_after": args.managed_after,
+        "managed_before": args.managed_before, "managed_after": args.managed_after,
         "before_sha256": sha(args.before), "after_sha256": sha(args.after),
         "samples": measurements, "summary": summary,
     }
