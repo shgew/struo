@@ -2,6 +2,49 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn cargo_graph_resolves_retained_pins_from_sparse_registry_history() {
+    let fixture = r#"
+def history(name):
+    old = [{"name": "historical-" + str(i), "req": "^2.13"} for i in range(67)]
+    rows = [_json_encode({"name": name, "vers": "1." + str(i) + ".0", "deps": [{"name": "leaf", "req": "1"}] if i == 37 else old, "cksum": "a" * 64}) for i in range(260)]
+    rows.append(_json_encode({"name": name, "vers": "1.999.0", "deps": [{"name": "invalid", "req": "^oops"}], "cksum": "a" * 64}))
+    observed = _cargo_registry_packages("\n".join(rows), source, name, max_work = 2000000)
+    if len(observed) != 260 or any([p["version"] == "1.999.0" for p in observed]):
+        fail("invalid historical index record was admitted")
+    return observed
+
+source = _CARGO_CRATES_IO_SOURCES[0]
+names = ["driver-a", "driver-b", "driver-c", "driver-d"]
+leaf = _cargo_registry_packages(_json_encode({"name": "leaf", "vers": "1.0.0", "deps": [], "cksum": "b" * 64}), source, "leaf")[0]
+root = {"name": "root", "version": "1.0.0", "source": "path+root", "workspace_member": True, "dependencies": [{"name": name, "req": "1", "source": source} for name in names]}
+packages = [root, leaf] + [p for name in names for p in history(name)]
+locked = [{"name": name, "version": "1.37.0", "source": source, "dependencies": [["leaf", "1.0.0", source]]} for name in names] + [leaf]
+args = {"roots": [root], "locked": locked, "resolver": "2", "host": {}, "target": {}, "rust_policy": None, "rustc_version": "1.99.0"}
+answer = _cargo_graph_solve(args, packages)
+result = _json_encode([[p["name"], p["version"], [d[0] for d in p["dependencies"]]] for p in answer["selection"]["packages"]])
+"#;
+    let answer: serde_json::Value = serde_json::from_str(
+        &eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        answer,
+        json!([
+            ["driver-a", "1.37.0", ["leaf"]],
+            ["driver-b", "1.37.0", ["leaf"]],
+            ["driver-c", "1.37.0", ["leaf"]],
+            ["driver-d", "1.37.0", ["leaf"]],
+            ["leaf", "1.0.0", []],
+            [
+                "root",
+                "1.0.0",
+                ["driver-a", "driver-b", "driver-c", "driver-d"]
+            ]
+        ])
+    );
+}
+
+#[test]
 fn cargo_solver_retains_native_locks_until_a_manifest_change_unlocks_the_source() {
     let source = "registry+https://github.com/rust-lang/crates.io-index";
     let packages = json!([

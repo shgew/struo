@@ -2,6 +2,53 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn cargo_registry_lazy_versions_replay_features_without_mutating_inputs() {
+    let fixture = r#"
+source = _CARGO_CRATES_IO_SOURCES[0]
+def packages(name, versions):
+    rows = [_json_encode(dict(v, name = name, cksum = "a" * 64)) for v in versions]
+    return _cargo_registry_packages("\n".join(rows), source, name)
+
+alias = {"name": "renamed", "package": "shared", "req": "1", "optional": True}
+drivers = packages("driver", [
+    {"vers": "1.0.0", "deps": [alias], "features": {"default": ["dep:renamed", "renamed/slow"]}},
+    {"vers": "1.1.0", "deps": [{"name": "missing", "req": "1"}, alias], "features": {"default": ["dep:renamed", "renamed/fast"]}},
+])
+shared = packages("shared", [{"vers": "1.0.0", "deps": [{"name": "fast-leaf", "req": "1", "optional": True}], "features": {"fast": ["dep:fast-leaf"], "slow": []}}])
+leaf = packages("fast-leaf", [{"vers": "1.0.0", "deps": []}])
+root = {"name": "app", "version": "1.0.0", "source": "path+app", "workspace_member": True, "dependencies": [{"name": "driver", "req": "1", "source": source}]}
+records = [root] + drivers + shared + leaf
+before = repr(records)
+answers = [_cargo_resolve_manifest_graph(records, [root], max_work = 100000, validated_registry = lazy) for lazy in [True, False, True]]
+answer = answers[0]
+result = repr((answers[0] == answers[1] and answers[0] == answers[2], repr(records) == before, answer["status"], [(p["name"], p["version"], p["features"], [d["slot"] for d in p["dependency_edges"]]) for p in answer["selection"]["packages"]]))
+"#;
+    let answer =
+        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
+    assert_eq!(
+        answer,
+        r#"(True, True, "resolved", [("app", "1.0.0", [], [0]), ("driver", "1.0.0", ["default"], [0]), ("shared", "1.0.0", ["slow"], [])])"#
+    );
+}
+
+#[test]
+fn cargo_registry_lazy_version_reports_the_dependency_that_exhausted_work() {
+    let fixture = r#"
+source = _CARGO_CRATES_IO_SOURCES[0]
+row = _json_encode({"name": "driver", "vers": "1.0.0", "deps": [{"name": "leaf", "req": "^1" + " " * 1000}], "cksum": "a" * 64})
+records = _cargo_selection_packages(_cargo_registry_packages(row, source, "driver"), [100000])
+answer = _cargo_resolve_versions([{"name": "driver", "source": source}], records, activate_features = True, validated_registry = True, max_work = 500)
+result = repr((answer["status"], answer["diagnostic"]["target"], answer["diagnostic"]["code"], answer["diagnostic"]["attribute"]))
+"#;
+    let answer =
+        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
+    assert_eq!(
+        answer,
+        r#"("limit", "leaf", "cargo.resolve.limit", "dependencies")"#
+    );
+}
+
+#[test]
 fn cargo_registry_reuses_platform_validation_in_reduced_rustix_history() {
     // Keep the repeated libc predicate from the registry history read by Helix.
     let target = concat!(

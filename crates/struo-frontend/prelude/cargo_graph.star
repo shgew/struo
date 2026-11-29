@@ -166,7 +166,8 @@ def cargo_graph_metadata(ctx):
     return _cargo_graph_round(args)
 
 def _cargo_graph_solve(args, packages, metadata_available = None):
-    answer = _cargo_resolve_manifest_graph(packages, args["roots"], locked = args["locked"], resolver = args["resolver"], host = args["host"], target = args["target"], dev_units = True, incompatible_rust_versions = args["rust_policy"], rustc_version = args["rustc_version"], max_work = 4000000, metadata_available = metadata_available)
+    # Registry observation already validates requirements, even for versions never tried by the solver.
+    answer = _cargo_resolve_manifest_graph(packages, args["roots"], locked = args["locked"], resolver = args["resolver"], host = args["host"], target = args["target"], dev_units = True, incompatible_rust_versions = args["rust_policy"], rustc_version = args["rustc_version"], max_work = 4000000, metadata_available = metadata_available, validated_registry = True)
     if answer["status"] not in ["resolved", "needs_metadata"]:
         fail(answer["diagnostic"]["message"])
     return answer
