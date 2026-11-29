@@ -955,6 +955,95 @@ exit "${DISCOVERY_EXIT:-0}"
 }
 
 #[test]
+fn compact_rspec_inventory_matches_native_filters_and_refuses_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    for (file, function) in [
+        ("adapter.rb", "_ruby_rspec_adapter"),
+        ("formatter.rb", "_ruby_rspec_inventory_formatter"),
+    ] {
+        std::fs::write(dir.path().join(file), runner_source(function)).unwrap();
+    }
+    std::fs::write(
+        dir.path().join("example_spec.rb"),
+        "raise 'load failure' if ENV['INVENTORY_LOAD_FAILURE']\nRSpec.describe 'suite' do\n  it('excluded') { raise 'body executed' }\n  context 'nested' do\n    it('selected', fast: true) { raise 'body executed' }\n    it('pending', fast: true)\n  end\nend\n",
+    )
+    .unwrap();
+    let fixture = dir.path();
+    write_executable(
+        &fixture.join("malformed-runner"),
+        r#"#!/bin/sh
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = --out ]; then printf '%s' "$BAD_IDS" > "$2"; exit 0; fi
+  shift
+done
+exit 8
+"#,
+    );
+    for compact in [false, true] {
+        let adapter = |runner: &str| {
+            let mut command = Command::new("ruby");
+            command.current_dir(fixture).args([
+                "adapter.rb",
+                "--struo-target",
+                "tests",
+                "--struo-runner",
+                runner,
+                "--struo-results",
+                "inventory.json",
+                "--struo-native-results",
+                "native.json",
+                "--struo-source",
+                "example_spec.rb",
+                "--struo-inventory",
+            ]);
+            if compact {
+                command.args(["--struo-inventory-formatter", "./formatter.rb"]);
+            }
+            command
+        };
+        let mut command = adapter("rspec");
+        let output = run(command.args(["--", "--tag", "fast", "--error-exit-code", "7"]));
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            read_report(&fixture.join("inventory.json"))["units"],
+            serde_json::json!([
+                "tests::./example_spec.rb[1:2:1]",
+                "tests::./example_spec.rb[1:2:2]"
+            ])
+        );
+        if compact {
+            assert_eq!(
+                read_report(&fixture.join("native.json")),
+                serde_json::json!(["./example_spec.rb[1:2:1]", "./example_spec.rb[1:2:2]"])
+            );
+        }
+        let output = run(command.env("INVENTORY_LOAD_FAILURE", "1"));
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert!(!fixture.join("inventory.json").exists());
+        let output = run(command.args(["--error-exit-code", "0"]));
+        assert!(!output.status.success(), "{output:?}");
+        assert!(!fixture.join("inventory.json").exists());
+        let output = run(adapter("rspec").args(["--", "--tag", "missing"]));
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            read_report(&fixture.join("inventory.json"))["units"],
+            serde_json::json!([])
+        );
+        if compact {
+            for bad in [
+                r#"["example_spec.rb"]"#,
+                r#"["--exclude-pattern=unused[1:1]"]"#,
+                r#"["./example_spec.rb[1:2:1]","./example_spec.rb[1:2:1]"]"#,
+            ] {
+                let output = run(adapter("./malformed-runner").env("BAD_IDS", bad));
+                assert!(!output.status.success(), "{output:?}");
+                assert!(!fixture.join("inventory.json").exists());
+            }
+        }
+    }
+}
+
+#[test]
 fn minitest_adapter_times_each_file_and_keeps_failing_output() {
     let dir = tempfile::TempDir::new().unwrap();
     let adapter = dir.path().join("adapter.rb");

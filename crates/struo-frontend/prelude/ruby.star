@@ -28,6 +28,27 @@ def _ruby_env(ctx, test_dir):
         env[name] = value
     return env
 
+def _ruby_rspec_inventory_formatter():
+    return '''require "json"
+require "rspec/core/formatters"
+
+class StruoRSpecInventoryFormatter
+  RSpec::Core::Formatters.register self, :stop, :dump_summary
+
+  def initialize(output)
+    @output = output
+  end
+
+  def stop(notification)
+    @ids = notification.examples.map(&:id)
+  end
+
+  def dump_summary(summary)
+    @output.write(JSON.generate(@ids)) if summary.errors_outside_of_examples_count == 0
+  end
+end
+'''
+
 def _ruby_rspec_adapter():
     return _ruby_coverage_adapter_support() + '''require "fileutils"
 require "json"
@@ -40,6 +61,7 @@ parser = OptionParser.new do |opts|
   opts.on("--struo-results PATH") { |value| options[:results] = value }
   opts.on("--struo-native-results PATH") { |value| options[:native_results] = value }
   opts.on("--struo-runner PATH") { |value| options[:runner] = value }
+  opts.on("--struo-inventory-formatter PATH") { |value| options[:inventory_formatter] = value }
   opts.on("--struo-target TARGET") { |value| options[:target] = value }
   opts.on("--struo-source PATH") { |value| options[:sources] << value }
   opts.on("--struo-test-unit UNIT") { |value| options[:units] << value }
@@ -58,7 +80,14 @@ selected = options[:units].map do |unit|
 end
 selection = selected.empty? ? options[:sources] : selected
 native_results = options.fetch(:native_results)
-args = runner_args + selection + ["--format", "RSpec::Core::Formatters::JsonFormatter", "--out", native_results]
+inventory_formatter = options[:inventory_formatter] if options[:inventory]
+args = runner_args + selection
+if inventory_formatter
+  args.concat(["--require", File.expand_path(inventory_formatter), "--format", "StruoRSpecInventoryFormatter"])
+else
+  args.concat(["--format", "RSpec::Core::Formatters::JsonFormatter"])
+end
+args.concat(["--out", native_results])
 args << "--dry-run" if options[:inventory]
 FileUtils.rm_f(options[:results]) if options[:inventory]
 FileUtils.rm_f(native_results)
@@ -66,20 +95,28 @@ stdout, stderr, status = Open3.capture3(StruoCoverage.environment(options), opti
 $stdout.write(stdout)
 $stderr.write(stderr)
 exit_code = status.exitstatus || 1
-native = File.exist?(native_results) ? JSON.parse(File.read(native_results)) : {"examples" => []}
 def example_id(example)
   example["id"] || "#{example["file_path"]}:#{example["line_number"]}"
 end
 
-examples = native.fetch("examples", [])
+exit exit_code if options[:inventory] && exit_code != 0
+native = (inventory_formatter || File.exist?(native_results)) ? JSON.parse(File.read(native_results)) : {"examples" => []}
 if options[:inventory]
-  if exit_code == 0
-    units = examples.map { |example| prefix + example_id(example) }.sort
-    File.write(options[:results], JSON.generate({"schema" => "struo.test_inventory.v1", "target" => options[:target], "units" => units}))
+  if inventory_formatter
+    valid_id = /\A[^-\x00\n][^\x00\n]*?\[[1-9]\d*(?::[1-9]\d*)+\]\z/
+    unless native.is_a?(Array) && native.all? { |id| id.is_a?(String) && id.match?(valid_id) } && native.uniq.length == native.length
+      abort "invalid RSpec inventory formatter output"
+    end
+    ids = native
+  else
+    abort "RSpec discovery reported errors outside examples" if native.dig("summary", "errors_outside_of_examples_count").to_i > 0
+    ids = native.fetch("examples", []).map { |example| example_id(example) }
   end
-  exit exit_code
+  units = ids.map { |id| prefix + id }.sort
+  File.write(options[:results], JSON.generate({"schema" => "struo.test_inventory.v1", "target" => options[:target], "units" => units}))
+  exit 0
 end
-cases = examples.map do |example|
+cases = native.fetch("examples", []).map do |example|
   id = example_id(example)
   native_status = example["status"] || "failed"
   status = native_status == "pending" ? "skipped" : native_status
@@ -253,8 +290,14 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
     filters = (ctx.get("test") or {}).get("filters") or []
     for unit in ([] if discovery or measured else filters):
         argv.extend(["--struo-test-unit", unit])
+    action_inputs = _unique(inputs + [adapter])
     if discovery or measured:
         argv.append("--struo-inventory")
+        if runner and _ruby_attr(ctx, "compact_inventory", False):
+            formatter = test_dir + "/struo_rspec_inventory_formatter.rb"
+            write_path(formatter, _ruby_rspec_inventory_formatter())
+            argv.extend(["--struo-inventory-formatter", formatter])
+            action_inputs.append(formatter)
     argv.append("--")
     argv.extend(_ruby_attr(ctx, "args", []))
     runner_identity = ""
@@ -264,9 +307,9 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
         run_action(
             display_name = "Run " + runner_type + " tests · " + ctx["label"]["name"],
             presentation = _action_metadata(context = [_action_context("ruby.runner", runner_type)]),
-            source_files = _action_source_files(_unique(inputs + [adapter])),
+            source_files = _action_source_files(action_inputs),
             argv = argv,
-            inputs = _unique(inputs + [adapter]),
+            inputs = action_inputs,
             outputs = [inventory, log, native_results] if discovery or measured else [test_dir, results, log, native_results],
             clean_paths = [inventory, log, native_results] if discovery or measured else [results, log, native_results],
             create_dirs = [test_dir, test_dir + "/home"],
@@ -321,6 +364,7 @@ rspec_test = target_kind(
     docs = "Runs Ruby Specification examples through Struo with exact example filtering, normalized results, and automatic batching.",
     attrs = _RUBY_TEST_ATTRS + [
         attr("runner", "string", default = "\"rspec\"", docs = "Ruby Specification runner executable name, absolute path, or workspace-relative path.", configurable = False),
+        attr("compact_inventory", "bool", default = "false", docs = "Use a compact discovery formatter with RSpec 3 runners that support custom formatters.", configurable = False),
     ],
     deps = [dep("deps", [], "Targets whose inputs should affect this test suite.")],
     providers = ["struo_test_info"],

@@ -1,0 +1,19 @@
+{
+  "rspec-inventory": {
+    "before": {
+      "median_s": 0.31364781900000005,
+      "p95_s": 0.325124936,
+      "median_peak_rss_kib": 64034.0
+    },
+    "after": {
+      "median_s": 0.29742186449999997,
+      "p95_s": 0.30720677,
+      "median_peak_rss_kib": 61792.0
+    },
+    "native": {
+      "median_s": 0.269799821,
+      "p95_s": 0.351730092,
+      "median_peak_rss_kib": 63998.0
+    }
+  }
+}
