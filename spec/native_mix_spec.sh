@@ -229,7 +229,9 @@ PY
     cp -R "$WORKSPACE/app" "$WORKSPACE/helper" "$destination/"
     WORKSPACE="$destination"
     native_struo build > "$SPEC_ROOT/location-second.json" 2> "$SPEC_ROOT/location-second.err" || return
-    (cd "$WORKSPACE/app" && elixir -pa "$WORKSPACE/.struo/out/app/mix_application_dev/mix/dev/lib/app/ebin" -e 'unless App.source_root() == File.cwd!(), do: raise("cached bytecode retained a different source directory")')
+    (cd "$WORKSPACE/app" && elixir -pa "$WORKSPACE/.struo/out/app/mix_application_dev/mix/dev/lib/app/ebin" -e 'unless App.source_root() == File.cwd!(), do: raise("cached bytecode retained a different source directory")') || return
+    # Path dependencies record their absolute source paths in bytecode too.
+    (cd "$WORKSPACE/helper" && elixir -pa "$WORKSPACE/.struo/out/app/mix-dev-helper/mix/prod/lib/helper/ebin" -e 'unless Path.dirname(to_string(Helper.module_info(:compile)[:source])) == Path.join(File.cwd!(), "lib"), do: raise("cached path dependency bytecode retained a different source directory")')
   }
 
   prepare_staged_tests() {
@@ -368,6 +370,42 @@ PY
     Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
     prepare_native_workspace
     When call exercise_resource_invalidation
+    The status should be success
+  End
+
+  exercise_native_build_layout() {
+    mkdir -p "$WORKSPACE/app/lib" "$WORKSPACE/app/test/fixtures" "$WORKSPACE/app/_build"
+    cat > "$WORKSPACE/app/mix.exs" <<'EX'
+defmodule App.MixProject do
+  use Mix.Project
+  def project, do: [app: :app, version: "0.1.0"]
+end
+EX
+    printf 'defmodule App do\nend\n' > "$WORKSPACE/app/lib/app.ex"
+    printf 'ExUnit.start()\n' > "$WORKSPACE/app/test/test_helper.exs"
+    printf 'expected fixture' > "$WORKSPACE/app/test/fixtures/data.txt"
+    printf 'native build state' > "$WORKSPACE/app/_build/sentinel"
+    cat > "$WORKSPACE/app/test/app_test.exs" <<'EX'
+defmodule AppTest do
+  use ExUnit.Case
+
+  test "reads a fixture relative to the compiled application" do
+    fixture = Application.app_dir(:app, "../../../../test/fixtures/data.txt")
+    assert File.read!(fixture) == "expected fixture"
+    assert File.read!("_build/sentinel") == "native build state"
+  end
+end
+EX
+    native_struo test > "$SPEC_ROOT/test.json" 2> "$SPEC_ROOT/test.err" || {
+      cat "$SPEC_ROOT/test.err" "$WORKSPACE/app/.struo/out/mix_tests/test/elixir-test.log"
+      return 1
+    }
+    [ -z "$(find "$WORKSPACE/app" -maxdepth 1 -name '.struo-scratch-*' -print)" ]
+  }
+
+  It 'keeps the Mix app directory at native depth without touching _build'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    When call exercise_native_build_layout
     The status should be success
   End
 
@@ -538,6 +576,144 @@ end
 EX
     native_struo test > "$SPEC_ROOT/test.json" 2> "$SPEC_ROOT/test.err" || { cat "$WORKSPACE/.struo/out/app/mix_tests/test/elixir-test.log" >&2; return 1; }
   }
+
+  # The layout `mix new --umbrella` generates: children share the root's
+  # lockfile, dependency sources, build directory, and configuration.
+  prepare_umbrella() {
+    umbrella="$WORKSPACE/app"
+    example="$REPO_ROOT/crates/struo-frontend/prelude/examples/elixir-library-with-mix-dependency"
+    mkdir -p "$WORKSPACE/.git" "$umbrella/config" "$umbrella/deps" "$umbrella/apps/greeter/lib" "$umbrella/apps/greeter/test" "$umbrella/apps/helper/lib"
+    cp "$example/mix.lock" "$umbrella/"
+    cp -R "$example/deps/locked_greeting" "$umbrella/deps/"
+    printf 'import Config\n' > "$umbrella/config/config.exs"
+    cat > "$umbrella/mix.exs" <<'EX'
+defmodule Umbrella.MixProject do
+  use Mix.Project
+  def project, do: [apps_path: "apps", version: "0.1.0", deps: []]
+end
+EX
+    for child in greeter helper; do
+      deps='[]'
+      module=Helper
+      [ "$child" = greeter ] && module=Greeter
+      [ "$child" = greeter ] && deps='[{:locked_greeting, "0.1.0"}, {:helper, in_umbrella: true}]'
+      # Mix leaves a dependency for another target out of the host build.
+      [ "$child" = helper ] && deps='[{:locked_greeting, "0.1.0", targets: :rpi}]'
+      cat > "$umbrella/apps/$child/mix.exs" <<EX
+defmodule ${module}.MixProject do
+  use Mix.Project
+  def project do
+    [app: :$child, version: "0.1.0", build_path: "../../_build", config_path: "../../config/config.exs",
+     deps_path: "../../deps", lockfile: "../../mix.lock", deps: $deps]
+  end
+end
+EX
+    done
+    printf 'defmodule Helper do\n  def name, do: "Umbrella"\nend\n' > "$umbrella/apps/helper/lib/helper.ex"
+    printf 'defmodule Helper.Late do\n  def value, do: :loaded\nend\n' > "$umbrella/apps/helper/lib/late.ex"
+    printf 'defmodule Greeter do\n  def greet, do: LockedGreeting.message(Helper.name())\nend\n' > "$umbrella/apps/greeter/lib/greeter.ex"
+    printf 'ExUnit.start()\n' > "$umbrella/apps/greeter/test/test_helper.exs"
+    cat > "$umbrella/apps/greeter/test/greeter_test.exs" <<'EX'
+defmodule GreeterTest do
+  use ExUnit.Case
+  test "greets through the locked package and the sibling app" do
+    assert Greeter.greet() == "Hello, Umbrella!"
+  end
+
+  # Like Mix, dependency code and the run's own files stay reachable after a
+  # test changes directory for good.
+  test "loads a dependency module after changing directory" do
+    File.cd!(System.tmp_dir!())
+    assert Helper.Late.value() == :loaded
+  end
+end
+EX
+  }
+
+  exercise_umbrella() {
+    prepare_umbrella
+    native_struo build > "$SPEC_ROOT/build.json" 2> "$SPEC_ROOT/build.err" || { cat "$SPEC_ROOT/build.err" >&2; return 1; }
+    native_struo test > "$SPEC_ROOT/test.json" 2> "$SPEC_ROOT/test.err" || { cat "$SPEC_ROOT/test.err" "$WORKSPACE/.struo/out/app/apps/greeter/mix_tests/test/elixir-test.log" >&2; return 1; }
+    "$SPEC_PYTHON3" - "$WORKSPACE/.struo/out/app/apps/greeter/mix_tests/test/test_results.json" <<'PY'
+import json, sys
+result = json.load(open(sys.argv[1]))
+assert result["status"] == "passed" and result["summary"]["passed"] == 2, result
+PY
+    # Mix builds an in-umbrella sibling in the parent's environment.
+    [ -d "$WORKSPACE/.struo/out/app/apps/helper/mix_application_test" ] || { echo "the sibling was not built for the test environment" >&2; return 1; }
+    (cd "$WORKSPACE/app/apps/greeter" && "$STRUO_BIN" --format json test > "$SPEC_ROOT/child-test.json" 2> "$SPEC_ROOT/child-test.err") || { cat "$SPEC_ROOT/child-test.err" >&2; return 1; }
+    (cd "$WORKSPACE/app/apps/helper" && "$STRUO_BIN" --format json query test-plan > /dev/null 2> "$SPEC_ROOT/child-plan.err") || { cat "$SPEC_ROOT/child-plan.err" >&2; return 1; }
+    native_struo query test-plan > /dev/null 2> "$SPEC_ROOT/plan.err" || { cat "$SPEC_ROOT/plan.err" >&2; return 1; }
+    native_struo query 'MATCH (a:Target {id: "apps/helper/mix_application_dev"})-[:DEPENDS_ON]->(d:Target) RETURN d.id' > "$SPEC_ROOT/helper-deps.json" 2>&1
+    ! grep -q locked "$SPEC_ROOT/helper-deps.json" || { echo "a dependency for another target reached the host build" >&2; return 1; }
+    for path in config/config.exs mix.lock; do
+      selected="$(native_struo query affected-tests --changed-path "$path" 2> "$SPEC_ROOT/affected.err" | "$SPEC_PYTHON3" -c 'import json, sys; print(" ".join(test["id"] for test in json.load(sys.stdin)))')"
+      [ "$selected" = apps/greeter/mix_tests ] || { echo "a change to the umbrella's $path selected '$selected'" >&2; return 1; }
+    done
+  }
+
+  exercise_lockless_umbrella() {
+    prepare_umbrella
+    rm -rf "$WORKSPACE/app/mix.lock" "$WORKSPACE/app/deps" "$WORKSPACE/app/apps/helper/lib/late.ex"
+    printf 'defmodule Greeter do\n  def greet, do: "Hello, #{Helper.name()}!"\nend\n' > "$WORKSPACE/app/apps/greeter/lib/greeter.ex"
+    sed -i.bak -e 's/{:locked_greeting, "0.1.0"}, //' -e 's/\[{:locked_greeting, "0.1.0", targets: :rpi}\]/[]/' "$WORKSPACE/app/apps/greeter/mix.exs" "$WORKSPACE/app/apps/helper/mix.exs"
+    "$SPEC_PYTHON3" - "$WORKSPACE/app/apps/greeter/test/greeter_test.exs" <<'PY'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+path.write_text(re.sub(r"\n  # Like Mix.*?\n  end\n", "\n", path.read_text(), flags=re.S))
+PY
+    native_struo test > "$SPEC_ROOT/test.json" 2> "$SPEC_ROOT/test.err" || { cat "$SPEC_ROOT/test.err" >&2; return 1; }
+  }
+
+  # Mix resolves a child's path dependency from the umbrella: its packages
+  # come from the root's lockfile and deps, never from a lockfile of its own.
+  exercise_umbrella_path_dependency() {
+    prepare_umbrella
+    mkdir -p "$WORKSPACE/app/libs/shared/lib"
+    cat > "$WORKSPACE/app/libs/shared/mix.exs" <<'EX'
+defmodule Shared.MixProject do
+  use Mix.Project
+  def project, do: [app: :shared, version: "0.1.0", deps: [{:locked_greeting, "0.1.0"}, {:helper, path: "../../apps/helper", env: :test}]]
+end
+EX
+    printf 'defmodule Shared do\n  def greet, do: LockedGreeting.message("Shared " <> Helper.name())\nend\n' > "$WORKSPACE/app/libs/shared/lib/shared.ex"
+    sed -i.bak 's|{:helper, in_umbrella: true}|{:helper, in_umbrella: true}, {:shared, path: "../../libs/shared"}|' "$WORKSPACE/app/apps/greeter/mix.exs"
+    cat > "$WORKSPACE/app/apps/greeter/test/shared_test.exs" <<'EX'
+defmodule SharedTest do
+  use ExUnit.Case
+  test "uses the path dependency built from the umbrella's lock" do
+    assert Shared.greet() == "Hello, Shared Umbrella!"
+  end
+end
+EX
+    native_struo test > "$SPEC_ROOT/test.json" 2> "$SPEC_ROOT/test.err" || { cat "$SPEC_ROOT/test.err" "$WORKSPACE/.struo/out/app/apps/greeter/mix_tests/test/elixir-test.log" >&2; return 1; }
+    "$SPEC_PYTHON3" - "$WORKSPACE/.struo/out/app/apps/greeter/mix_tests/test/test_results.json" <<'PY'
+import json, sys
+result = json.load(open(sys.argv[1]))
+assert result["status"] == "passed" and result["summary"]["passed"] == 3, result
+PY
+    native_struo query targets > /dev/null 2> "$SPEC_ROOT/targets.err" || { cat "$SPEC_ROOT/targets.err" >&2; return 1; }
+    selected="$(native_struo query affected-tests --changed-path libs/shared/lib/shared.ex 2> "$SPEC_ROOT/affected.err" | "$SPEC_PYTHON3" -c 'import json, sys; print(" ".join(test["id"] for test in json.load(sys.stdin)))')"
+    [ "$selected" = apps/greeter/mix_tests ] || { echo "a change to the path dependency selected '$selected'" >&2; cat "$SPEC_ROOT/affected.err" >&2; return 1; }
+  }
+
+  It 'builds an umbrella child path dependency from the root lockfile'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    When call exercise_umbrella_path_dependency
+    The status should be success
+  End
+
+  It 'builds an umbrella whose children depend only on each other without a lockfile'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    When call exercise_lockless_umbrella
+    The status should be success
+  End
+
+  It 'builds and tests an umbrella whose children share the root lockfile'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    When call exercise_umbrella
+    The status should be success
+  End
 
   It 'keeps the test build off the code path of processes a test spawns'
     Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable

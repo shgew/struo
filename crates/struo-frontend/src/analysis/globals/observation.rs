@@ -10,6 +10,7 @@ use super::expansion::{
     expand_globs_rejecting_symlinks, observe_glob_symlink_selection, pattern_matches,
     walk_package_entries,
 };
+use super::ignore_files::{retain_unignored, split_ignore_files};
 use super::{
     cached_host_tree_digest, expand_globs_with_excludes, file_sha256_hex, host_arch_str,
     host_os_str, inherited_environment_sha256, read_bounded_host_file, sha256_hex,
@@ -148,10 +149,17 @@ pub(super) fn expand_observed_paths(
     patterns: &[String],
     excludes: &[String],
 ) -> Result<Vec<String>> {
-    match kind {
-        "glob" => expand_globs_with_excludes(workspace_root, package, patterns, excludes),
+    let mut paths = match kind {
         "glob_reject_symlinks" => {
             expand_globs_rejecting_symlinks(workspace_root, package, patterns, excludes)
+        }
+        "glob" | "glob_regular_files" => {
+            expand_globs_with_excludes(workspace_root, package, patterns, excludes)
+        }
+        "glob_ignoring" | "glob_regular_files_ignoring" => {
+            let (names, globs) = split_ignore_files(patterns);
+            let matches = expand_globs_with_excludes(workspace_root, package, &globs, excludes)?;
+            Ok(retain_unignored(workspace_root, matches, &names))
         }
         "walk_files" | "walk_workspace_files" | "walk_symlinks" => {
             let root = patterns
@@ -178,7 +186,14 @@ pub(super) fn expand_observed_paths(
             )
         }
         other => Err(anyhow!("unknown path expansion `{other}`")),
+    }?;
+    if matches!(kind, "glob_regular_files" | "glob_regular_files_ignoring") {
+        paths.retain(|path| {
+            std::fs::symlink_metadata(workspace_root.join(path))
+                .is_ok_and(|metadata| metadata.is_file())
+        });
     }
+    Ok(paths)
 }
 
 /// What a caller already knows about which workspace paths cannot have moved.
@@ -222,7 +237,10 @@ impl UnchangedWorkspace {
 /// quiet direction means a file added under a walked directory looks
 /// irrelevant, and whatever read that walk is reused when it should not be.
 pub(super) fn expansion_selects_subtrees(expansion: &str) -> bool {
-    matches!(expansion, "walk_files" | "walk_workspace_files")
+    matches!(
+        expansion,
+        "walk_files" | "walk_workspace_files" | "walk_symlinks"
+    )
 }
 
 /// Whether re-running one recorded expansion could produce a different answer,
@@ -238,6 +256,23 @@ pub fn expansion_could_differ(
 ) -> bool {
     if changed.is_empty() {
         return false;
+    }
+    let (ignore_files, globs) = split_ignore_files(patterns);
+    let patterns = globs.as_slice();
+    let climbs = patterns.iter().any(|pattern| pattern.contains(".."));
+    // An edit to an ignore file changes the answer for paths it never names:
+    // one in the package or above it covers every match.
+    if changed.iter().any(|path| {
+        let (directory, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+        ignore_files.iter().any(|ignore_file| ignore_file == name)
+            && (climbs
+                || package.is_empty()
+                || directory.is_empty()
+                || directory == package
+                || package.starts_with(&format!("{directory}/"))
+                || directory.starts_with(&format!("{package}/")))
+    }) {
+        return true;
     }
     // A pattern that climbs out of its package is expanded against the whole
     // workspace, so there is no prefix that bounds what it can select.
@@ -524,6 +559,9 @@ pub(super) fn path_expansion_kind(kind: &str) -> &'static str {
     match kind {
         "glob" => "glob",
         "glob_reject_symlinks" => "glob_reject_symlinks",
+        "glob_ignoring" => "glob_ignoring",
+        "glob_regular_files" => "glob_regular_files",
+        "glob_regular_files_ignoring" => "glob_regular_files_ignoring",
         "walk_files" => "walk_files",
         "walk_workspace_files" => "walk_workspace_files",
         "walk_symlinks" => "walk_symlinks",
@@ -562,6 +600,39 @@ mod tests {
     }
 
     #[test]
+    fn an_ignore_file_edit_in_or_above_the_package_is_a_difference() {
+        let ignoring = patterns(&["ignore-file:.gitignore", "src/**/*.ts"]);
+
+        assert!(since(&["apps/web/.gitignore"]).expansion_could_differ(
+            "glob_ignoring",
+            "apps/web",
+            &ignoring
+        ));
+        assert!(since(&[".gitignore"]).expansion_could_differ(
+            "glob_ignoring",
+            "apps/web",
+            &ignoring
+        ));
+        assert!(
+            since(&["apps/web/src/gen/.gitignore"]).expansion_could_differ(
+                "glob_ignoring",
+                "apps/web",
+                &ignoring
+            )
+        );
+        assert!(!since(&["apps/api/.gitignore"]).expansion_could_differ(
+            "glob_ignoring",
+            "apps/web",
+            &ignoring
+        ));
+        assert!(!since(&["apps/web/.gitignore"]).expansion_could_differ(
+            "glob",
+            "apps/web",
+            &patterns(&["src/**/*.ts"])
+        ));
+    }
+
+    #[test]
     fn a_file_that_appears_under_a_matching_pattern_is_a_difference() {
         let changed = since(&["src/added.rs"]);
 
@@ -582,8 +653,10 @@ mod tests {
     fn a_walk_covers_everything_beneath_its_root() {
         let changed = since(&["assets/images/logo.png"]);
 
-        assert!(changed.expansion_could_differ("walk_files", "", &patterns(&["assets"])));
-        assert!(!changed.expansion_could_differ("walk_files", "", &patterns(&["docs"])));
+        for expansion in ["walk_files", "walk_symlinks"] {
+            assert!(changed.expansion_could_differ(expansion, "", &patterns(&["assets"])));
+            assert!(!changed.expansion_could_differ(expansion, "", &patterns(&["docs"])));
+        }
     }
 
     /// Every kind of walk owns its subtree, not just the package-relative one.

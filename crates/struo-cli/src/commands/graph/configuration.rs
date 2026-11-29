@@ -40,6 +40,9 @@ pub struct ResolvedConfiguration {
     pub native_targets: Option<Vec<struo_frontend::Target>>,
     pub loading: LoadingInputs,
     pub(crate) resolution_observations: Option<struo_frontend::analysis::AnalysisObservations>,
+    /// Native seeds loaded only when a loaded target needs one of their
+    /// targets.
+    pub native_deferred_targets: Vec<struo_frontend::Target>,
     pub execution: Option<struo_core::RemoteExecution>,
     pub(crate) discovery: crate::commands::test_schedule::DiscoveryHandoff,
 }
@@ -110,8 +113,11 @@ impl ResolvedConfiguration {
         )?
         .with_configuration(self.configuration.clone(), self.path_suffix.clone())
         .with_loading_inputs(Some(loading));
-        let (graph, record) =
-            analyzer.load_graph_workspace_from_targets_recorded(workspace, targets)?;
+        let (graph, record) = analyzer.load_graph_workspace_from_seeds_recorded(
+            workspace,
+            targets,
+            self.native_deferred_targets.clone(),
+        )?;
         let loading = record.loading.context("missing graph loading evidence")?;
         Ok((
             super::analysis::replay_deferred_graph(&analyzer, workspace, graph),
@@ -176,6 +182,7 @@ pub fn resolve(
         native_targets: None,
         loading,
         resolution_observations: None,
+        native_deferred_targets: Vec::new(),
         execution: None,
         discovery: Default::default(),
     })

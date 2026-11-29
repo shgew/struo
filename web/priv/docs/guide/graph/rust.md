@@ -69,6 +69,11 @@ binaries, procedural macros, unit and integration tests, build-script edges,
 and locked external packages. Cargo stays authoritative for workspace
 membership, default members, features, and resolved versions.
 
+Struo does not auto-discover independent projects under the top-level `tests/`
+directory of a discovered Cargo root, including a virtual workspace root.
+This does not cover `tests/` under workspace members. If a project in a root
+test fixture needs its own build, declare its targets in `struo.toml`.
+
 The identifiers printed by `struo query targets` are the source of truth. They
 carry the package and the Cargo target role: for a package named `hello` with a
 binary also named `hello`, discovery normally derives `cargo_hello_bin_hello`
@@ -112,8 +117,28 @@ The second invocation restores unchanged actions from the configured cache.
 Changing a locked dependency invalidates that package and its consumers.
 Changing a workspace package invalidates that package and its dependants.
 Changing only a test file reruns the affected test without recompiling an
-unchanged library. Build-script outputs that embed timestamps or other
-changing bytes still invalidate their consumers.
+unchanged library. Generated files and `cargo:` directives from a build
+script that embed timestamps or other changing bytes still invalidate their
+consumers. On macOS and Linux, other lines a build script prints, such as a
+parallel `make` log or `cargo:warning` lines, do not.
+
+Cache keys do not depend on where the repository is checked out, so two
+clones at different paths share cached results. The compiler records the
+checkout as `.` in the paths it embeds. On macOS and Linux, build-script
+output is stored with the checkout replaced by a placeholder that each reader
+resolves, and build scripts receive Cargo's `CARGO_TRIM_PATHS_SCOPE` and
+`CARGO_TRIM_PATHS_REMAP`, which the `cc` crate uses to remap the paths it
+compiles into C and C++ objects when the C compiler supports
+`-ffile-prefix-map`. A build script that writes the checkout path into a file
+by other means still makes its consumers' keys differ between clones.
+
+A crate that reads a path through `env!`, such as
+`env!("CARGO_MANIFEST_DIR")` or `env!("CARGO_BIN_EXE_<name>")`, writes that
+path into its output. When it compiles locally without a sandbox, its cached
+result is reused only in the checkout that built it, so another clone
+compiles its own copy instead of one that names files in the first. A path a
+procedural macro reads from the environment, or one a build script writes
+into a generated file, is not detected, and the other clone reuses it.
 
 Continue with [Caching](/guide/scripted/caching) to configure a shared remote
 cache.
@@ -600,9 +625,9 @@ requests.
 - Tests and `struo run` start with a cleared environment and a private `HOME`.
   Name host variables a generated test needs in `test_env_inherit`, or in
   `env_inherit` on an explicit target.
-- A test that reads `CARGO_BIN_EXE_<name>` with the `env!` macro pins the path
-  at compile time, which breaks under sandboxing or remote execution. Read the
-  variable at run time instead.
+- A test that reads `CARGO_BIN_EXE_<name>` or `CARGO_MANIFEST_DIR` with the
+  `env!` macro pins the path at compile time, which breaks under sandboxing or
+  remote execution. Read the variable at run time instead.
 - Cargo configuration files take part in graph resolution. Keep the
   repository's source replacement and target configuration available when
   loading the graph.

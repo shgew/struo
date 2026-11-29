@@ -512,6 +512,7 @@ mod tests {
             native_project: "native".to_string(),
             package: "apps/tool".to_string(),
             manifests: Vec::new(),
+            export_roots: Vec::new(),
             skipped_dirs: Vec::new(),
         }];
         let issue = Issue::new(&projects, Some("resolver failed: a & b"));

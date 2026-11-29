@@ -25,6 +25,24 @@ their work as explicit, cacheable actions without replacing their resolution.
 A first native build may fetch missing CocoaPods sources, a Gradle
 distribution, or Gradle artifacts.
 
+## Build a Bob library without a Struo manifest
+
+Struo discovers a library configured with `react-native-builder-bob` and a
+`prepack` script of `bob build`. With a supported React Native lockfile,
+`struo build react-native` builds the Bob output and exports declared Expo
+workspace apps that use static `app.json` configuration. Build only the
+library with `struo build library`. Expo exports JavaScript bundles and assets,
+not Hermes bytecode or native binaries. The locked build can fetch dependencies.
+Do not put registry credentials in the workspace's Yarn configuration. Struo
+rejects those settings because build inputs can be stored in a shared cache.
+
+For an embedded Jest configuration with the default test scope and a `test`
+script of `jest`, install the project's development dependencies with its
+package manager, then run `struo test jest`. Changes to inputs such as the
+library source, test files, Jest setup files, and lockfile select the suite;
+an unrelated README change does not. Use explicit targets for custom Jest
+scope, dynamic Expo configuration, or layouts outside these conventions.
+
 ## Declare targets
 
 ### Start from the bundled application
@@ -119,9 +137,12 @@ Struo supports `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and
 `packageManager` field, or the declared lockfile.
 
 Declare package-manager configuration with `package_manager_files` and include
-it in `resolver_inputs`. For Yarn's `yarnPath`, also list the checked-in release
-in `srcs`. Package-manager configuration must not contain credentials, because
-inputs can enter a shared cache.
+it in `resolver_inputs`. For Yarn's `yarnPath`, set `package_manager_executable`
+to the checked-in release path, such as `./.yarn/releases/yarn.cjs`. Struo stages
+the release automatically. If you use a host Yarn executable instead, list the
+checked-in release in `srcs` so Yarn can find it in the private tree.
+Package-manager configuration must not contain credentials, because inputs can
+enter a shared cache.
 
 ### Monorepos
 
@@ -209,10 +230,11 @@ stay relative to the workspace root. Declare every source and configuration
 file the script reads; only the declared products are cached.
 
 An Expo workspace can export JavaScript and assets the same way, with
-`script = "expo"`, `package_dir = "example"`,
+`command = "expo"`, `package_dir = "example"`,
 `args = ["export", "--platform", "all", "--no-bytecode", "--output-dir", "dist"]`,
-and `outputs = ["example/dist"]`, when its package manager supports `run` for
-binaries. Some Expo versions embed random temporary filenames in Hermes
+and `outputs = ["example/dist"]`. `command` runs an installed package binary
+through the package manager, so it works with npm, pnpm, Yarn, and Bun. Some
+Expo versions embed random temporary filenames in Hermes
 bytecode, so verify reproducibility before enabling bytecode. An export does
 not produce an APK or an Apple application.
 

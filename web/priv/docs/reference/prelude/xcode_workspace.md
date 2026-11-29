@@ -13,10 +13,29 @@ settings, and file membership are read from it rather than restated in
 `PROJECT_NAME` expands to the owning project's name, including when a workspace
 contains several projects. Products using it retain their native module names.
 
+When resolving compiler settings such as `HEADER_SEARCH_PATHS`, `$(SRCROOT)`
+defaults to the directory containing the `.xcodeproj`. A relative `SRCROOT`
+override is resolved from that directory, while `$(PROJECT_DIR)` still names
+the project directory. Relative Objective-C bridging header paths resolve
+from the project directory as well.
+
+`SWIFT_ACTIVE_COMPILATION_CONDITIONS` accepts strings and arrays whose entries
+can contain multiple conditions. Struo keeps quoted text together and resolves
+configuration-specific project conditions before expanding `$(inherited)` in
+target settings.
+
 `build_settings` supplies native command-line overrides after project, target,
 and xcconfig settings. For example, `build_settings = { MACOSX_DEPLOYMENT_TARGET = "13.0" }`
 applies the same deployment target to every lowered native target without
 editing the Xcode project.
+
+Each `OTHER_SWIFT_FLAGS` list entry can contain multiple compiler arguments.
+Whitespace inside double quotes stays in a single argument, and Struo removes
+the grouping quotes before passing the argument to the compiler.
+
+For Swift 6 targets, Struo omits `SWIFT_UPCOMING_FEATURE_*` flags for features
+that Xcode considers part of the language mode. Features that still require
+opt-in are passed through.
 
 Shared schemes contribute their `SkippedTests` exclusions to lowered test
 bundles. When several schemes reference the same bundle, only exclusions common
@@ -29,6 +48,8 @@ file references from both classic build phases and Xcode 16 file-system
 synchronized groups, reads schemes to identify testable targets, replays shell
 script phases as prebuild actions, and lowers Swift package dependencies into
 Apple libraries.
+Synchronized groups include WAV and CAF audio and OpenType and TrueType fonts
+as bundle resources unless target membership excludes them.
 
 Pointing `project` at an `.xcworkspace` resolves every `.xcodeproj` the
 workspace references and merges their targets into one graph, so dependencies
@@ -73,7 +94,7 @@ for native propagation, dependency errors, and current limitations.
 | --- | --- | --- | --- | --- |
 | `coverage_per_test` | bool | no | `false` | Instrument reachable product dependencies and measure complete test bundles as atomic LLVM coverage units |
 | `project` | string | no | single top-level `*.xcworkspace`, else single top-level `*.xcodeproj` | Package-relative path to the `.xcodeproj` or `.xcworkspace` |
-| `configuration` | string | no | `Debug` | Xcode build configuration whose settings drive target lowering |
+| `configuration` | string | no | `Debug`, with test bundles built with their schemes' Test action configuration | Xcode build configuration whose settings drive target lowering. When set, it applies to test bundles too |
 | `build_settings` | map&lt;string,string&gt; | no | `{}` | Native build-setting overrides applied after project, target, and xcconfig settings |
 | `sdk_variant` | string | no | `simulator` | `simulator` or `device` selection applied to lowered targets on non-macOS platforms |
 | `xcode_developer_dir` | string | no | active Xcode | `DEVELOPER_DIR` override folded into lowered targets' cache keys |
@@ -87,6 +108,15 @@ None of these attributes are configurable by platform select.
 | Edge | Accepts | Description |
 | --- | --- | --- |
 | `deps` | `apple_linkable`, `apple_application`, `apple_test_bundle`, `native_linkable` | Native Xcode targets lowered into Apple application, library, framework, and test targets |
+
+References to workspace products in `BUILT_PRODUCTS_DIR` create dependencies
+from both Frameworks and Copy Files phases, including install-only phases
+used by generated static package projects. An explicit target dependency is
+not required.
+
+Graph reproductions retain generated package projects and empty checkout
+source placeholders under `Tuist/.build`, while omitting unrelated package
+repositories, downloaded artifacts, and compiled-output caches.
 
 ## Lowering
 

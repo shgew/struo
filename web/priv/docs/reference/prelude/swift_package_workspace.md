@@ -24,7 +24,10 @@ are discovered for Swift tools 5.9 and later. These resources generate
 `Bundle.module` accessors and are processed into the package resource bundle.
 Explicit resource rules, source declarations, and exclusions take precedence.
 Asset catalogs under `process` rules compile into `Assets.car`; directories
-under `copy` rules retain their original contents.
+under `copy` rules retain their original contents. Relative resource paths are
+normalized before processing or copying and must stay inside the package. With
+Swift tools 6.0 or later, declarations can name resources outside the target's
+directory but inside the package.
 Ordinary files under `process` directories are flattened into the resource
 bundle, matching Swift Package Manager. Localized files retain their language
 directory and compiled resource bundles retain their own structure.
@@ -33,15 +36,20 @@ The resolved package name becomes the display label in generic run reporting.
 The reporting layer reads resolver metadata and does not identify this target
 kind by name.
 
-Executable products are linked into Apple application bundles, so their
-compiled executable is a declared build output alongside the bundle metadata.
+Swift executable products, including implicit products with Swift sources, are
+linked into Apple application bundles. The executable is a declared build
+output alongside the bundle metadata. C-only implicit executables are not
+build roots. Exported plugin products are not standalone build roots;
+build-tool plugins still run for the targets that use them.
 First-party package executables are also built and staged beside test bundles
 as runtime tools, matching SwiftPM tests that locate example commands there.
 
 Struo discovers a workspace automatically from `Package.swift`. A repository
 without `struo.toml` can therefore query and build its first-party package
 targets directly. Discovery skips generated package-manager state such as
-`.build` and `.swiftpm`.
+`.build` and `.swiftpm`. Versioned manifests such as `Package@swift-6.2.swift`
+are included in the graph fingerprint and tracked as package manifests for
+affected-test selection.
 
 Local path dependencies within the workspace are expanded transitively and
 shared package identities are deduplicated. A graph containing only local

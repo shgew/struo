@@ -19,10 +19,36 @@ use crate::analysis::presentation::{
     record_action, record_action_once, unpack_presentation, unpack_source_files,
 };
 use crate::analysis::store::{
-    analysis_active, observe, DeclaredAction, DeclaredActionOperation, DeclaredArchiveFormat,
-    DeclaredPreparePathMode, Observation,
+    analysis_active, observe, with_store, DeclaredAction, DeclaredActionOperation,
+    DeclaredArchiveFormat, DeclaredPreparePathMode, Observation,
 };
 use crate::analysis::values::{unpack_string_dict, unpack_string_list};
+
+fn validate_zip_paths(source: &str, destination: &str) -> anyhow::Result<()> {
+    let source = struo_core::WorkspacePath::try_from(source)?;
+    let destination = struo_core::WorkspacePath::try_from(destination)?;
+    let workspace = with_store(|store| store.unwrap().workspace_root.clone());
+    let source = source.resolve(&workspace);
+    let destination = destination.resolve(&workspace);
+    anyhow::ensure!(
+        !source.starts_with(&destination) && !destination.starts_with(&source),
+        "extract_zip source and destination must not overlap"
+    );
+    for path in [&source, &destination] {
+        for ancestor in path.ancestors().take_while(|part| *part != workspace) {
+            anyhow::ensure!(
+                std::fs::read_link(ancestor).is_err(),
+                "extract_zip path contains a symbolic link: {}",
+                ancestor.display()
+            );
+            observe(Observation::SymlinkTarget {
+                path: ancestor.to_string_lossy().into_owned(),
+                target: String::new(),
+            });
+        }
+    }
+    Ok(())
+}
 
 #[starlark_module]
 pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
@@ -42,6 +68,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         let bytes = unpack_write_content(content)?;
         let action = DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
@@ -78,7 +105,9 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
     }
 
     /// Declare a portable copy action. The default copies one path by value,
-    /// materializing a directory symlink at the destination. `kind = "tree"`
+    /// materializing a directory symlink at the destination.
+    /// `kind = "executable_file"` copies one file and marks the copy
+    /// executable. `kind = "tree"`
     /// copies directory contents and preserves their symlink layout. Tree
     /// copies accept one source string or a list of source directories.
     /// `kind = "files"` copies a list of files into the `destination`
@@ -112,6 +141,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         inputs.dedup();
         let action = DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
@@ -193,6 +223,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         });
         let action = DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
@@ -275,6 +306,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         });
         let action = DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
@@ -334,6 +366,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         }
         let action = DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
@@ -395,6 +428,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         };
         let action = DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
@@ -470,6 +504,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         inputs.dedup();
         let action = DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
@@ -554,6 +589,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         }
         let action = DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
@@ -649,6 +685,50 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         )
     }
 
+    fn extract_zip(source: &str, destination: &str) -> anyhow::Result<NoneType> {
+        if !analysis_active() {
+            return Ok(NoneType);
+        }
+        validate_zip_paths(source, destination)?;
+        record_action(DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
+            presentation: None,
+            history: None,
+            resources: struo_core::ResourceRequest::default(),
+            operation: Some(DeclaredActionOperation::ExtractZip {
+                source: source.to_string(),
+                destination: destination.to_string(),
+            }),
+            argv: Vec::new().into(),
+            arg_files: Vec::new(),
+            inputs: vec![source.to_string()].into(),
+            outputs: vec![destination.to_string()],
+            stdout: None,
+            stderr: None,
+            clean_paths: Vec::new(),
+            create_dirs: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+            sandbox: None,
+            network: None,
+            timeout_ms: None,
+            success_exit_codes: vec![0],
+            cacheable: true,
+            inherit_parent_env: false,
+            depends_on_prior_actions: false,
+            intermediate: false,
+            toolchain_identity: None,
+            identifier: Some(format!("extract_zip:{destination}")),
+            display_name: Some(format!(
+                "Extract {}",
+                source.rsplit('/').next().unwrap_or(source)
+            )),
+            source_files: Vec::new(),
+        });
+        Ok(NoneType)
+    }
+
     /// Download a checksum-pinned ZIP archive and expand it into a declared
     /// directory output: `download` with one URL, a sha256, and
     /// `extract = "zip"`.
@@ -733,6 +813,7 @@ fn record_download(
     }
     let action = DeclaredAction {
         input_discovery: None,
+        ready_outputs: Vec::new(),
         presentation: unpack_presentation(presentation),
         history: None,
         resources: struo_core::ResourceRequest::default(),

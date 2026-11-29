@@ -45,13 +45,15 @@ pub use globals::expansion_could_differ;
 pub use globals::globals_for_prelude;
 pub use globals::StaleObservation;
 pub use globals::UnchangedWorkspace;
-pub use globals::{expand_globs_reporting_external_links, expand_globs_with_excludes};
+pub use globals::{
+    expand_globs_reporting_external_links, expand_globs_with_excludes, retain_unignored,
+};
 pub use provider::SharedProvider;
 pub use store::{
     with_active_store, AnalysisObservations, AnalysisStore, CachedToolCommand, CommandPolicy,
     DeclaredAction, DeclaredActionOperation, DeclaredArchiveEntry, DeclaredArchiveEntryKind,
     DeclaredArchiveFormat, DeclaredArgFile, DeclaredArgFileFormat, DeclaredCopyPathMode,
-    DeclaredInputDiscovery, DeclaredPreparePathMode, Observation,
+    DeclaredInputDiscovery, DeclaredPreparePathMode, DeclaredReadyOutput, Observation,
 };
 pub use transitive_set::{transitive_sets_available, Node, TransitiveSets};
 /// If `value` is the canonical select-shape Map (`{ "select": { ... }

@@ -1,0 +1,2 @@
+import MidKit
+print(midAnswer())

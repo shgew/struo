@@ -178,6 +178,8 @@ you already have.
 
 ## JavaScript target kinds
 
+- [`javascript_dependencies`](/reference/prelude/javascript_dependencies):
+  frozen package-manager installations for JavaScript builds
 - [`javascript_build`](/reference/prelude/javascript_build): package scripts
   with locked workspace dependencies and declared build products
 - [`vitest_test`](/reference/prelude/vitest_test): Vitest suites with exact
@@ -249,6 +251,9 @@ you already have.
 
 ## CMake target kinds
 
+- [`cmake_native_workspace`](/reference/prelude/cmake_native_workspace):
+  discovered CMake project that emits one `cmake_project` per library or
+  executable and one `cmake_test` for its CTest suite
 - [`cmake_project`](/reference/prelude/cmake_project): coarse uncached CMake
   configure and build boundary with explicitly declared products
 - [`cmake_test`](/reference/prelude/cmake_test): path-bound local CMake build

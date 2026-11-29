@@ -167,6 +167,8 @@ pub struct TargetKindSchema {
     /// Whether this target kind expands locked graph data before validation.
     #[serde(skip)]
     pub(crate) has_resolver: bool,
+    #[serde(default)]
+    pub accepts_ready_dependencies: bool,
     /// Dependency expectations for this target kind.
     pub deps: Vec<DepSchema>,
     /// Providers emitted by targets of this kind.
@@ -334,6 +336,7 @@ pub fn load_graph_workspace(root: &Path) -> Result<Vec<GraphTarget>> {
     Ok(load_graph_workspace_recorded_with_context(
         root,
         targets,
+        Vec::new(),
         &schemas,
         &crate::analysis::AnalysisOptions::default(),
         &configuration,
@@ -356,6 +359,7 @@ pub fn load_graph_workspace_with_configuration(
     Ok(load_graph_workspace_recorded_with_context(
         root,
         targets,
+        Vec::new(),
         &schemas,
         &crate::analysis::AnalysisOptions::default(),
         configuration,
@@ -378,6 +382,7 @@ pub(crate) fn load_graph_workspace_with_compiled_schemas(
         root,
         compiled_schemas,
         targets,
+        Vec::new(),
         options,
         configuration,
         Some(loading),
@@ -389,6 +394,7 @@ pub(crate) fn load_graph_workspace_with_context(
     root: &Path,
     compiled_schemas: &[TargetKindSchema],
     targets: Vec<Target>,
+    deferred: Vec<Target>,
     options: &crate::analysis::AnalysisOptions,
     configuration: &BuildConfiguration,
     mut loading: Option<crate::LoadingInputs>,
@@ -404,6 +410,7 @@ pub(crate) fn load_graph_workspace_with_context(
     load_graph_workspace_recorded_with_context(
         root,
         targets,
+        deferred,
         &schemas,
         options,
         configuration,
@@ -416,6 +423,7 @@ pub(crate) fn load_graph_workspace_with_context(
 fn load_graph_workspace_recorded_with_context(
     root: &Path,
     targets: Vec<Target>,
+    deferred: Vec<Target>,
     schemas: &[TargetKindSchema],
     options: &crate::analysis::AnalysisOptions,
     configuration: &BuildConfiguration,
@@ -424,6 +432,7 @@ fn load_graph_workspace_recorded_with_context(
     let mut expanded = crate::resolution::expand_workspace_targets(
         root,
         targets,
+        deferred,
         schemas,
         options,
         configuration,

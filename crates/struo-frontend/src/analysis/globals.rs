@@ -28,6 +28,7 @@ mod fetch_response;
 mod file_actions;
 mod git;
 mod host;
+mod ignore_files;
 mod observation;
 mod paths;
 mod test_actions;
@@ -40,6 +41,7 @@ use observation::{observe_absent_link_target, observe_host_path, observed_which}
 #[cfg(test)]
 pub(super) use expansion::{expand_globs, walk_package_files};
 pub use expansion::{expand_globs_reporting_external_links, expand_globs_with_excludes};
+pub use ignore_files::retain_unignored;
 
 const CMD_ARGS_MARKER: &str = "_struo_cmd_args";
 const EXECUTION_ROOT_MARKER: &str = "{{struo.execution_root}}";
@@ -229,9 +231,10 @@ fn parse_copy_path_mode(
             "`strip_prefix` applies only to `copy_path` with kind `files`"
         )),
         ("file", None) => Ok(DeclaredCopyPathMode::File),
+        ("executable_file", None) => Ok(DeclaredCopyPathMode::ExecutableFile),
         ("tree", None) => Ok(DeclaredCopyPathMode::Tree),
         (other, None) => Err(anyhow!(
-            "expected `kind` to be `file`, `tree`, or `files`, got `{other}`"
+            "expected `kind` to be `file`, `executable_file`, `tree`, or `files`, got `{other}`"
         )),
     }
 }
@@ -267,9 +270,11 @@ fn unpack_copy_sources(source: Value<'_>, mode: &DeclaredCopyPathMode) -> Result
         unpack_string_list(source, "source")?
     };
     match mode {
-        DeclaredCopyPathMode::File if sources.len() != 1 => Err(anyhow!(
-            "`copy_path` with kind `file` requires exactly one source"
-        )),
+        DeclaredCopyPathMode::File | DeclaredCopyPathMode::ExecutableFile if sources.len() != 1 => {
+            Err(anyhow!(
+                "`copy_path` with kind `file` or `executable_file` requires exactly one source"
+            ))
+        }
         DeclaredCopyPathMode::Tree if sources.is_empty() => Err(anyhow!(
             "`copy_path` with kind `tree` requires at least one source"
         )),
@@ -713,9 +718,8 @@ mod observation_completeness_tests {
 
     /// Globals that cannot tell an implementation anything about the host.
     ///
-    /// Either they only declare work for later, or their result follows from
-    /// their arguments. Nothing about them needs recording, because replaying
-    /// the same call with the same arguments cannot produce a different answer.
+    /// They declare work for later, compute from their arguments, or coordinate
+    /// a callback whose own host reads are recorded independently.
     const PURE: &[&str] = &[
         "action_history_key",
         "analysis_warning",
@@ -738,6 +742,7 @@ mod observation_completeness_tests {
         "git_acquire",
         "glob_components",
         "glob_matches",
+        "host_with_lock",
         "json_decode",
         "link_path",
         "merge_test_coverage",
@@ -764,6 +769,7 @@ mod observation_completeness_tests {
     /// observation ledger, so a replay can ask again and compare.
     const RECORDED: &[&str] = &[
         "execution_tool",
+        "extract_zip",
         "host_arch",
         "host_cached_command",
         "host_command",

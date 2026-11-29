@@ -419,12 +419,23 @@ installation, including nested workspace dependencies and lifecycle outputs.
 Generated `javascript_node_modules` targets also provide this contract.
 Depend on the selected member layout, not the full dependency owner, to
 allow unrelated package fetches to overlap the build.
+Only `react_native_dependencies` provides React Native and Hermes identities.
+`javascript_tools.ignore_workspace` makes standalone pnpm consumers skip
+ancestor workspace discovery.
+When nonempty, `javascript_tools.staged_launcher` names the executable relative
+to the installation tree. Consumers resolve it from their own copy of that
+tree. The `version` field selects version-specific invocation and install-state
+handling.
 
-The build copies the complete installation and overlays `srcs` before invoking
+The build copies the complete installation and overlays `srcs` and optional `data` before invoking
 the package manager with `run`, the required `script`, and optional `args`.
 `package_dir` defaults to `.`. Required `outputs` are workspace-relative build
 products, exposed as `products`; they must not name the workspace root or
-escape it. `env` declares non-secret environment values and `node` selects
+escape it. If `export_products` is set, builds that share the same installation
+can depend on the build to stage its products at the same relative paths.
+`srcs_exclude` prunes source and data overlays; `ignore_source_symlinks`
+keeps those overlays from copying symbolic link targets. `env` declares
+non-secret environment values and `node` selects
 Node.js. Sources, installed dependencies, arguments, environment, Node.js
 version, and package-manager identity participate in the action cache key.
 The provider's installation remains immutable while scripts run in private
@@ -437,6 +448,10 @@ remain unchanged. Resolver-owned `_affected_srcs` paths retain native
 manifest/configuration ownership without adding the whole lockfile to each
 fetch key. Lockfile changes conservatively select all member test closures;
 member manifest changes select their reverse dependency closures.
+
+The React Native library resolver uses Jest's native discovery for its suite
+instead of passing declared paths as an allowlist. Its declared inputs still
+control cache invalidation and affected selection, even before Jest is installed.
 
 ## Loading Project Modules
 
@@ -494,6 +509,14 @@ discovery.
   declared role with an empty provider list accepts any existing target.
   Omitting the role does not grant that permission.
 - `providers`: provider names this target kind can return.
+- `accepts_ready_dependencies`: `False` by default. Set `True` only when
+  analysis uses dependency providers as descriptions, without reading their
+  generated files or probing whether those files exist. Struo may analyze
+  this target before a dependency finishes. Every generated file consumed by
+  an action, including deferred expansion, must be declared in its `inputs`.
+  Struo waits for those specific outputs before hashing or executing the action.
+  Other target kinds retain the complete-dependency analysis barrier. `rule(...)`
+  accepts the same option.
 - `capabilities`: command surfaces this target kind supports, such as
   `build`, `lint`, `run`, `test`, or `metadata`.
 - `tools`: `tool(...)` declarations for workspace tools the implementation
@@ -561,6 +584,9 @@ native = native_project(
   `*.native` or `project.*`, which matches at least one character.
 - `marker_exclude` lists file name patterns, in the same one-`*` form, that the
   first marker never matches, such as `*.bak` copies beside `project.*` files.
+- `primary_json_pointer` optionally requires an RFC 6901 pointer beginning
+  with `/` to resolve to a non-null value in a single-segment primary marker.
+  Only regular JSON files up to 1 MiB are read for this check.
 - `inputs` adds optional text globs to the seed's resolver inputs. Markers are
   always included.
 - `target_name` names the ephemeral seed target. When the first marker is a
@@ -584,6 +610,14 @@ native = native_project(
   placeholder, skipping the directories `input_exclude` names, so name every file the resolver needs the contents of to
   derive the same graph, and nothing that holds implementation code or
   secrets.
+- `export_roots` lists literal package-relative directories to include in a
+  graph reproduction even when an ancestor is pruned by `input_exclude`.
+  It defaults to `[]`. Use narrow roots for generated graph metadata or
+  dependency sources inside an otherwise disposable cache. The same
+  `manifests` patterns determine which files retain their contents; other
+  files become empty placeholders. Nested `input_exclude` directories remain
+  pruned, symbolic links are not followed, and the export's file limit still
+  applies. This does not change native discovery or resolver input gathering.
 - `on_match = "stop"` keeps the shallowest matching root, which suits native
   workspaces that own nested package manifests. `"descend"` recognizes every
   nested file marker. `"all"` recognizes every matching directory, including
@@ -603,10 +637,26 @@ native = native_project(
   Marker files and directories both count. Without a containing marker, the
   invocation directory remains the boundary. Existing `struo.toml` manifests
   take priority. The default is `[]`, preserving ordinary workspace discovery.
+- `claimed_by` lists authored target kinds without a resolver that already
+  describe the project. An authored target of one of these kinds whose `srcs`
+  cover the first marker suppresses the discovered seed. Authored targets whose
+  kind has a resolver claim covered markers without being listed.
 - `owns_descendants = true` makes a matched workspace root take precedence over
   other native project seeds beside or below it. Use this for a native
   workspace whose checked tree intentionally contains another package format,
   examples, or third-party projects that belong to the outer build.
+- `owned_descendant_dirs` lists package-relative directories owned by a native
+  project match. Other native project roots in those directories do not
+  produce independent seeds. Matches at the same project root are unchanged,
+  files remain available as inputs, and authored Struo targets still load.
+  The default is `[]`.
+- `enclosing_on_demand = true` lets a command run inside a nested project of
+  this family reach the enclosing projects of the same family. The command
+  still loads and selects only the nested project, and an enclosing or sibling
+  project joins the graph only when a loaded target depends on one of its
+  generated targets. A project loaded this way adds no default tests. Use it
+  when nested projects build against targets their enclosing project owns,
+  such as a shared set of locked dependencies. The default is `false`.
 
 ### Choosing an entry point
 
@@ -846,6 +896,16 @@ Each target record accepts only `name`, `kind`, `deps`, `dependencies`, `srcs`,
 use the same syntax as a manifest, including `./name` for a target in the owner
 package. A bare root name that matches an emitted target is also package-local.
 When `roots` is omitted, every emitted target becomes an owner dependency.
+The target-set object can return `fallback_targets` with the same target-record
+format, but without dependencies or resolver kinds. These are never implicit
+owner roots. They are added after ordinary resolution only where no declared
+or normally emitted target has the same ID and the graph has capacity. If
+multiple fallbacks share an ID, the first in resolution order wins.
+Fallback output also has a shared conversion budget. Candidates beyond it are
+omitted without blocking ordinary target resolution.
+The target-set object can also return `owner_srcs`, literal package-relative paths
+to append to the owner after resolution. Use it for inputs discovered during
+resolution that should appear in graph fingerprints and changed-path ownership.
 Resolver-owned and synthetic attributes must be declared in their target kind
 schemas, including internal bookkeeping attributes. A resolver attribute
 cannot replace a value declared by the owner target. Expansion stops at
@@ -861,6 +921,22 @@ manifest no generated target claims, `struo query affected-tests` selects
 those first-party tests. A custom resolver can
 use the same convention by declaring the attribute as `list<string>` on its
 seed target kind and returning the generated test names through `attrs`.
+The seed can also return `_workspace_test_inputs`, a non-configurable
+`list<string>` of package-relative globs. A matching change selects all its
+`_default_test_roots` in addition to tests selected by ordinary input ownership.
+
+A generated target can declare the non-configurable boolean `_default_build`
+attribute and set it to `false` to opt out of targetless `struo build`. It
+still builds when named, included by `--all`, or needed as a prerequisite.
+
+A target kind can declare the non-configurable boolean
+`srcs_respect_gitignore`. When true, `struo query graph-fingerprint` skips
+untracked sources matched by `.gitignore` files inside the workspace.
+Tracked files and sources matching workspace-relative globs in any target's
+non-configurable `srcs_ignore_exceptions` list remain in the fingerprint.
+Resolvers can report shared exceptions once on their workspace seed.
+Explicit `srcs_exclude` globs still take precedence. These settings do not
+change `srcs` globs or path ownership in `affected-tests`.
 
 A resolver can also narrow which changed paths select a generated target's
 tests. `struo query affected-tests` matches a target's `srcs` unless the target
@@ -873,7 +949,12 @@ relative to the workspace, to the directory those globs start from, or to a
 directory above that one. A search does not enter a directory that
 `srcs_exclude` or `_affected_mentions_exclude` removes with a `/**` pattern. Struo searches those files only while
 answering the query, so graph loading reads none of them. A path no target
-claims this way selects no tests. Use these when `srcs` must cover a whole
+claims this way selects no tests. A seed may set `_affected_srcs = ["**/*"]`
+to say that a file none of its generated targets claims, such as a README,
+changes none of its tests, as the Nx and Turborepo resolvers do. Such a seed
+selects nothing for a file outside its own `srcs` and leaves those files to
+other owners, and the nearest-package fallback then skips targets that set
+`_affected_srcs`. Use these when `srcs` must cover a whole
 directory for staging or input discovery but only some of its files can change
 the target's tests. The Cargo resolver sets them for workspace packages.
 
@@ -954,6 +1035,19 @@ names to known target kinds, preserving their provider contracts while their
 definitions are pending. Only reachable requests execute, after their declared
 producers complete. Independent ready consumers need not wait for unrelated
 metadata producers.
+
+Optional `build_deps` maps promised local names to committed build-dependency
+references, for example `{"package": ["./selected-library"]}`. Building that
+promise also schedules those dependencies, even before its definition is ready.
+Unlike `after`, these edges do not delay the callback. They do not provide
+callback inputs or add definition provenance. Definition-only discovery ignores
+them. Only the requested promises contribute build demand; other promises in
+the same request do not make their children reachable. Each final definition
+must retain its committed dependencies as ordinary dependency edges, and each
+continuation must preserve them in `build_deps`. Do not declare speculative or
+optional dependencies before selection has committed to building them.
+References must identify already declared targets or typed deferred promises;
+they do not trigger discovery of otherwise unloaded native packages.
 
 Optional `selectors` maps literal package-local target-name prefixes to typed
 promise names in the same request, for example `{"generated_": "./ready"}`.
@@ -1326,6 +1420,13 @@ input, including non-Rust files embedded at compile time. `compile_data` adds
 compile-time files outside those source patterns. Source-file presentation
 remains limited to Rust sources.
 
+Local Rust compiler actions reserve an estimated 512 MiB each from the shared
+resource pool. Local build scripts reserve 512 MiB per declared job, so a native
+build script with four jobs reserves four CPU slots and 2 GiB. These are
+admission estimates, not per-process memory limits. `--memory-limit` sets
+the command's total memory budget. Provider-backed Rust actions retain a
+2 GiB allocation because isolated workers may enforce it as a hard limit.
+
 Cargo seeds expose `build_script_sources`, a map from an external consumer
 package selector to sibling destination paths and locked package source files.
 The built-in resolver emits `_cargo_build_script_sources` output-to-host-file
@@ -1432,6 +1533,10 @@ separate update workflow.
   sweep remains essential, since a preexisting listening socket can otherwise
   bypass a bind restriction. This option does not relax source-write confinement,
   change action policy, or establish replay authority.
+- `host_with_lock(name, callback)` is available only to graph resolvers. It runs a zero-argument callback while holding
+  a workspace-local, cross-process lock. Use the same name for all readers
+  and writers of a shared discovery directory. Return values and failures
+  come from the callback. Calls cannot be nested, even with different names.
 - `host_cached_command(argv, inputs, env = {}, cwd = None, check = True, identity = None, files = {})` persists successful
   discovery output across graph loads. `inputs` is the complete list of absolute
   input file paths; use a recorded walk or glob to track added and removed files.
@@ -1536,7 +1641,7 @@ separate update workflow.
   class, including classes with a literal leading `]` or a leading `!`. Leading,
   trailing and repeated separators preserve empty components. Separator rules
   follow the host platform, matching `glob`.
-- `glob(patterns, exclude = [], symlinks = None)` expands patterns under the active package,
+- `glob(patterns, exclude = [], *, symlinks = None, ignore_files = [], ignore_symlinks = False)` expands patterns under the active package,
   omits matches selected by package-relative exclude patterns, and returns
   sorted workspace-relative file paths. Runtime directories named `.struo` are
   omitted unless a root-package pattern explicitly starts with `.struo/`;
@@ -1546,6 +1651,16 @@ separate update workflow.
   that ordinary expansion would omit. Excluded and unmatched links do not fail
   selection. The policy and ancestor observations participate in memoization
   and replay validation. Omitting the option preserves ordinary expansion.
+  Rejecting symbolic links cannot be combined with `ignore_files` or
+  `ignore_symlinks = True`.
+  `ignore_files`
+  names ignore files, such as `.gitignore`, whose rules also remove matches the
+  way Git applies them: each file covers the directory it sits in, a nearer
+  file overrides a farther one, and nothing under an excluded directory is
+  included again. Only files inside the workspace count, never global or
+  per-clone excludes, so two checkouts agree. Editing one of those files
+  invalidates the analysis that used the glob. `ignore_symlinks` additionally
+  omits symbolic-link matches rather than returning their logical paths.
 - `walk_files(root, excluded_paths = [], excluded_names = [], include_empty_directories = False)`
   walks a package-relative directory and returns sorted workspace-relative file
   and symbolic-link paths. Exact root-relative exclusions and file names prune
@@ -1560,6 +1675,11 @@ separate update workflow.
   a workspace-relative directory without following symbolic links. Use it
   when a resolver must inspect a path shared by targets in different packages
   or explicitly snapshot a symbolic link whose destination is host managed.
+
+Struo reserves names beginning with `.struo-scratch-` for disposable runtime
+state. Globs and directory walks omit these entries and their descendants.
+A walk rooted inside one of these directories returns an empty list.
+
 - `declare_output(name)` reserves an output under the target build
   directory.
 - `execution_path(path)` returns a stable command value for a
@@ -1605,6 +1725,9 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   path by value. A directory symlink is materialized at the destination.
   Source paths are always action inputs; `inputs` adds any other paths read
   while deciding what to copy.
+- `copy_path(source, destination, kind = "executable_file")` copies one file
+  and marks the copy executable, for tools whose source file was generated
+  without an executable mode.
 - `copy_path(source, destination, kind = "tree", inputs = [])` copies
   one or more directory contents while preserving their symlink layout. Each
   source tree is automatically hashed as an input.
@@ -1772,6 +1895,14 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   and the expansion allowance reserve staging together; cancellation retains
   admission until filesystem work stops. Invalid archives leave an existing
   destination unchanged. Successful extraction replaces the destination tree.
+- `extract_zip(source, destination)` extracts a workspace ZIP file into a declared
+  directory output. The archive is a hashed input. Neither path may pass
+  through a symbolic link within the workspace. Extraction uses the same
+  entry, expansion, and path-safety checks as `download_and_extract`.
+- Providers that expose files needed during dependent analysis can return
+  `materialize_before_dependent_analysis = True` in their provider dictionary.
+  The scheduler restores that target's cached outputs before analyzing consumers.
+  These providers cannot also publish early ready outputs.
 - `download_and_extract(url, sha256, destination, authorization_env = None)`
   is `download` with one URL, a sha256 pin, and `extract = "zip"`. It
   streams a checksum-pinned [ZIP archive](https://www.loc.gov/preservation/digital/formats/fdd/fdd000354.shtml)
@@ -2104,6 +2235,42 @@ and includes its identity in the action's cache key.
   generated output directories in `transitive_build_script_inputs`, not the
   source files that produced them, so downstream linking and build scripts
   consuming dependency metadata hash and materialize those generated files.
+- `ready_outputs`: optional list of early-output declarations, each with
+  `path`, `stream` (`"stdout"` or `"stderr"`), and `event` (a nonempty string map).
+  The path must also be in `outputs`. A newline-delimited JSON object on the
+  selected stream announces readiness when all event fields match exactly.
+  Lines over 64 KiB and malformed JSON are ignored. Streams cannot be redirected
+  when observed this way. Missing notifications fall back to normal completion.
+  Optional `rendered_field` selects a string field to display from JSON objects
+  on that stream instead of raw JSON; objects without that field are control
+  events and are hidden. Non-JSON output remains visible. Captured streams stay
+  unmodified in the cache, and failure messages apply the same projection.
+  The announced path must be an immutable regular file, not an intermediate
+  output, and must not overlap another action's writes or cleanup. Producers with
+  `ready_outputs` cannot contain deferred action expansion, and expansions cannot
+  declare early outputs. Do not change its bytes after notification. Struo captures
+  and hashes the file before releasing consumers, then checks its digest again
+  at producer completion.
+  Early readiness is not action success: the producer retains its resource
+  reservation and output ownership until it finishes, and a producer failure
+  still fails the build. Cacheable local commands with `sandbox = "off"` can
+  publish early; sandboxed commands, remote execution and cache hits use the
+  completion barrier.
+  Readiness does not replace declared inputs or change content-based cache keys.
+  Targets analyzed against incomplete dependencies do not reuse or record a
+  whole-target outcome; their individual actions retain normal cache lookup.
+
+  Built-in Rust libraries on Unix emit metadata and link output from one rustc
+  invocation. Library consumers use metadata when available, while linking,
+  procedural macros and build scripts still require full artifacts. Rust providers
+  expose the optional metadata path as `rmeta` and its dependency closure as
+  `transitive_metadata`; consumers fall back to `rlib` and `transitive_rlibs`
+  when metadata is unavailable. Registry source materialization and Windows
+  retain the full-artifact producer barrier.
+  Explicit diagnostic-format or color flags also retain that barrier rather than
+  overriding the requested diagnostics.
+  Incremental compiler state remains disabled; no mutable local state is hidden
+  from action cache identity.
 - `intermediate`: `False` by default. Set `True` on an action whose outputs only
   later actions of the same target read, such as a step that feeds the next
   one. When the action is a cache hit, its outputs stay in the cache instead of
@@ -2340,6 +2507,11 @@ the named exported Starlark function from the same module environment. This
 lets a compiler's dependency scan describe further cacheable actions without
 running the compiler during initial analysis.
 
+Declare every file the callback reads in `inputs`, including dependency
+artifacts it hashes or inspects. A cached dependency can leave those files in
+the cache rather than on disk; the planning barrier restores only declared
+inputs before calling the callback.
+
 The callback receives `ctx.args`, `ctx.inputs`, `ctx.outputs`, `ctx.build_dir`,
 and `ctx.label` (`id` and `package`). It declares ordinary actions and returns
 `None` on success, or one structured diagnostic with `code`, `message`,
@@ -2409,7 +2581,9 @@ build-tool plugins, Catalyst, and Apple test/run runtimes are rejected. See
 The provider contains `label_id`, `generated_files_root`,
 `generated_target_name`, `generated_build_role`, `generated_clang_flags`, and `build_tool_manifest`.
 The root and manifest are workspace-relative paths; the role is `tools` or
-`destination`. Consumers read the completed planning manifest
+`destination`. Native resolvers also store the package and dependency checkout
+paths relative to the workspace and expand them when invoking SwiftPM. Consumers
+read the completed planning manifest
 after the dependency finishes. They include declared command outputs and
 discovered prebuild outputs, not arbitrary plugin scratch files. Sources enter
 compilation, headers enter the compiler's search paths and declared inputs, and
@@ -2608,11 +2782,12 @@ and the effective [Docker ignore file](https://docs.docker.com/build/building/co
 automatically. Dockerfile-specific ignore files take precedence over the
 context's ignore file, matching Docker behavior.
 
-Inference recognizes simple literal ignore paths plus `**/<name>` exclusions
-and prunes their trees before walking the context. Wildcards, exceptions, and
-other complex ignore rules remain declared as inputs, then BuildKit applies
-their complete semantics during the build. This conservative direction can
-cause extra rebuilds, but it cannot hide a file that the Dockerfile may read.
+Inference prunes simple literal ignore paths before walking the context. An
+exception with a literal first path component prevents pruning under that
+component, not elsewhere. An exception without a known first path component
+disables pruning. `**/<name>` exclusions are pruned only when there are no
+exceptions. BuildKit applies the remaining rules during the build, so complex
+rules can still cause extra rebuilds in Struo.
 Workspace runtime directories named `.struo` are always excluded so outputs
 never become their own inputs.
 
@@ -2866,22 +3041,34 @@ initializing ignored suites or invoking ignored methods. Public inherited test
 methods run on concrete suites, with overridden methods selected once. Existing
 non-public methods declared on the concrete suite remain discoverable.
 
-`kotlin_jvm_library`, `kotlin_jvm_binary`, and `kotlin_jvm_test` compile
-`.java` files in `srcs` jointly with Kotlin: `kotlinc` reads them for symbol
+`kotlin_jvm_library`, `kotlin_jvm_binary`, and `kotlin_jvm_test` also accept
+Java-only `srcs`, compiling them directly with `javac`. When a target mixes
+Java and Kotlin, `kotlinc` reads the `.java` files for symbol
 resolution, then a separate `javac` action compiles them against the Kotlin
 class tree, a tree copy merges both trees, and `write_archive` packages
 libraries as deterministic ZIP archives. Each step is a declared,
-cacheable action. `java_import` exposes prebuilt archives through the same
-`transitive_compile_jars` and `transitive_runtime_jars` fields as other Java
-library providers. Absolute host archives are snapshotted
-with `materialize_host_file`, so cache identity follows their contents.
+cacheable action. A `kotlin_jvm_test` with only Java sources runs `javac`
+directly and discovers tests from its output. `java_import` exposes prebuilt
+archives through the same `transitive_compile_jars` and
+`transitive_runtime_jars` fields as other Java library providers. Absolute host
+archives are snapshotted with `materialize_host_file`, so cache identity
+follows their contents.
 
 `kotlin_jvm_library.manifest` optionally supplies a package-relative JAR manifest.
-With it, compilation emits a declared classes tree and a separate JDK archive
-action fingerprints the manifest and resolved `jar` tool identity. The `jar`
-attribute overrides that tool. Without a manifest, compiler-produced archives
-are unchanged. Kotlin manifest packaging and Android JAR/AAR packaging and APK
-additions use fixed ZIP timestamps with JDK 17 or newer.
+`resource_dirs` packages the contents of package-relative directories at the
+JAR root. `versioned_java_sources` maps Java releases to source globs. Each
+group compiles against the base class tree with `javac --release` and lands
+under `META-INF/versions/<release>` in a multi-release JAR. Set the base
+release with `jvm_target` rather than a compiler-level override in `javac_opts`.
+Resource directories cannot contain symbolic links, a manifest, or entries
+under `META-INF/versions/`. `affected-tests` retains the declared resource
+roots and source globs so deletions still select consumers. Kotlin JVM
+per-test coverage does not support first-party multi-release JARs.
+These attributes use a declared classes tree and a separate archive action
+with fixed timestamps. The `jar` attribute overrides the JDK archive tool.
+Without these attributes, the existing archive path is unchanged. Kotlin JAR
+packaging and Android JAR/AAR packaging and APK additions use fixed ZIP
+timestamps with JDK 17 or newer.
 
 Android target kinds discover installed release SDK platforms with integer or
 major/minor versions, including API 37.0. Automatic selection compares these
@@ -2904,6 +3091,10 @@ methods surface as native initialization failures. A class-level `@Ignore`
 expands to one skipped case per test method or parameterized case. Existing convention-based
 test behavior is unchanged. Prepare custom-runner SDK and configuration inputs
 explicitly; undeclared runtime downloads are not covered by the action cache.
+Both test kinds also accept `junit5`, which runs every JUnit Platform
+engine on the runtime classpath through the Platform launcher, which must be
+declared there. Parameterized and dynamic invocations report as
+`Class.method[n]`, and class-level failures as `Class.classMethod`.
 
 Nx output declarations describe potential paths or patterns, not required
 products. Runnable tasks cache a declared snapshot and manifest of existing
@@ -2926,11 +3117,18 @@ filtering, and sharding are unsupported. Its
 declared job count also bounds nested CMake builds and reserves the corresponding
 action resources.
 
+Native CMake discovery lists project-defined interface libraries reported by the
+File API as logical `cmake_target` nodes. They expose names and types, not link
+providers or source ownership. CMake 4.5 or later is needed to discover interface
+libraries without sources.
+
 The provider may also return `test_discovery_inputs`, a list of
 workspace-relative files whose contents can change discovered unit
 identifiers. Struo fingerprints those files before reusing a manifest. When the
 field is absent, Struo conservatively fingerprints the provider's complete
-`affected_inputs` list.
+`affected_inputs` list. Use `affected_input_patterns` for workspace-relative
+globs that select affected tests even after an input is deleted. Keep concrete
+files and directory roots in `affected_inputs` for portable fingerprints.
 
 For location-independent portable replay, a provider may also return
 `portable_test_configuration`, an object containing all resolved configuration

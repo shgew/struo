@@ -858,11 +858,12 @@ JSON
     printf '%s\n' '<?xml version="1.0"?><plist version="1.0"><dict><key>greeting</key><string>Aide</string></dict></plist>' > "$WORKSPACE/Guide.help/Contents/Resources/fr.lproj/Localizable.strings"
 
     compiled_messages() {
+      local resources="$WORKSPACE/.struo/out/Messages/Messages.bundle/Contents/Resources"
       struo --format json build Messages >/dev/null &&
-        plutil -extract greeting raw -o - "$WORKSPACE/.struo/out/Messages/Messages.bundle/en.lproj/Localizable.strings" &&
-        plutil -extract greeting raw -o - "$WORKSPACE/.struo/out/Messages/Messages.bundle/fr.lproj/Localizable.strings" &&
-        plutil -extract greeting raw -o - "$WORKSPACE/.struo/out/Messages/Messages.bundle/Guide.help/Contents/Resources/fr.lproj/Localizable.strings" &&
-        osascript "$WORKSPACE/.struo/out/Messages/Messages.bundle/Arithmetic.scpt"
+        plutil -extract greeting raw -o - "$resources/en.lproj/Localizable.strings" &&
+        plutil -extract greeting raw -o - "$resources/fr.lproj/Localizable.strings" &&
+        plutil -extract greeting raw -o - "$resources/Guide.help/Contents/Resources/fr.lproj/Localizable.strings" &&
+        osascript "$resources/Arithmetic.scpt"
     }
 
     When call compiled_messages
@@ -874,6 +875,9 @@ JSON
     The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Localizable.xcstrings" should not be exist
     The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Empty.xcstrings" should not be exist
     The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Arithmetic.applescript" should not be exist
+    The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Contents/Resources/Localizable.xcstrings" should not be exist
+    The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Contents/Resources/Empty.xcstrings" should not be exist
+    The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Contents/Resources/Arithmetic.applescript" should not be exist
   End
 
   It 'links Swift runtime compatibility libraries once when all archives are loaded'

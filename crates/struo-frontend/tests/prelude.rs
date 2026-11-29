@@ -813,11 +813,12 @@ fn react_native_dependency_install_does_not_stage_the_module_snapshot() {
     let prelude = react_native_prelude_source();
     let source = format!(
         r#"{prelude}
-def _react_native_tools(ctx, include_package_manager = False):
+def _react_native_tools(ctx, include_package_manager = False, standalone_pnpm = False):
     return {{
         "node": "/tools/node",
         "node_version": "v24.0.0",
         "package_manager": "/tools/npm",
+        "package_manager_source": "",
         "package_manager_name": "npm",
         "package_manager_version": "11.0.0",
         "identity": "node-v24-npm-v11",
@@ -916,7 +917,7 @@ tools = {{
     "package_manager_name": "{manager}",
     "package_manager_version": "{version}",
 }}
-result = repr(_react_native_install_plan(tools, False, ".struo/cache"))
+result = repr(_javascript_install_plan(tools, False, ".struo/cache", react_native = True))
 "#,
             react_native_prelude_source()
         );
@@ -6287,6 +6288,12 @@ fn prelude_kotlin_jvm_library_separates_compile_and_runtime_roles() {
     let stdlib = stdlib.to_string_lossy();
     let source = format!(
         r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which_optional(name):
+    return ""
+
 def host_command(argv, env = None, merge_stderr = None):
     if argv == ["/tools/kotlinc", "-version"]:
         return "kotlinc 2.4.0\n"
@@ -6370,6 +6377,12 @@ fn prelude_kotlin_jvm_binary_run_uses_runtime_role() {
     let stdlib = stdlib.to_string_lossy();
     let source = format!(
         r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which_optional(name):
+    return ""
+
 def host_command(argv, env = None, merge_stderr = None):
     if argv == ["/tools/kotlinc", "-version"]:
         return "kotlinc 2.4.0\n"
@@ -6431,6 +6444,12 @@ fn prelude_kotlin_jvm_test_emits_test_info_and_uses_runtime_role() {
     let stdlib = stdlib.to_string_lossy();
     let source = format!(
         r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which_optional(name):
+    return ""
+
 def host_command(argv, env = None, merge_stderr = None):
     if argv == ["/tools/kotlinc", "-version"]:
         return "kotlinc 2.4.0\n"
@@ -7240,8 +7259,13 @@ result = repr(_android_native_libraries(consumer, consumer["deps"]))
     assert_eq!(core_actions, 1);
     let left = action_by_identifier(&store, "Left:rustc:android");
     assert!(left.argv.iter().any(|arg| {
-        arg.starts_with("core=") && arg.contains("rust-mobile/Core/android/libcore-CORE.rlib")
+        arg.starts_with("core=")
+            && arg.contains("rust-mobile/Core/android/metadata/libcore-CORE.rmeta")
     }));
+    assert!(left
+        .inputs
+        .iter()
+        .any(|path| path.ends_with("rust-mobile/Core/android/metadata/libcore-CORE.rmeta")));
     let root = action_by_identifier(&store, "Root:rustc:android");
     assert!(root.argv.iter().any(|arg| arg.starts_with("left=")
         && Path::new(arg)
@@ -8004,7 +8028,7 @@ result = repr([
     assert!(codesign
         .inputs
         .iter()
-        .any(|input| input.ends_with("SharedResources.bundle/_CodeSignature/CodeResources")));
+        .any(|input| input.ends_with("/SharedResources.bundle")));
     // The launch finds or creates the simulator in the same action, so it
     // holds the slot test batches take before they create one.
     let run_source = format!(
@@ -8965,6 +8989,10 @@ result = repr(provider["test_bundle_path"])
     assert!(compile
         .argv
         .windows(2)
+        .any(|args| args == ["-Xlinker".to_string(), "-reproducible".to_string()]));
+    assert!(compile
+        .argv
+        .windows(2)
         .any(|args| { args == ["-framework".to_string(), "Security".to_string()] }));
     assert!(compile.argv.windows(4).any(|args| {
         args == [
@@ -9375,7 +9403,7 @@ result = repr(provider["test_bundle_path"])
     assert!(codesign
         .inputs
         .iter()
-        .any(|input| input.ends_with("Data_Data.bundle/_CodeSignature/CodeResources")));
+        .any(|input| input.ends_with("/Data_Data.bundle")));
 }
 
 #[test]
@@ -9885,8 +9913,10 @@ fn assert_android_local_test_actions(store: &AnalysisStore, out: &str) {
         assert!(runner_compile.inputs.iter().any(|input| input == jar));
     }
     let run = action_by_identifier(store, "android_local_test:apps/hello/GreetingTests");
-    assert_eq!(run.argv[0], "/jdk/bin/java");
-    assert_eq!(run.argv[1], "-Duser.language=en");
+    assert_eq!(
+        run.argv[..3],
+        ["/jdk/bin/java", "-ea", "-Duser.language=en"]
+    );
     assert_eq!(
         run.env.get("ANDROID_HOST_FLAG").map(String::as_str),
         Some("host-value")
@@ -10810,14 +10840,15 @@ result = repr([
     let values: serde_json::Value = serde_json::from_str(&out).unwrap();
 
     // The target's own rustc_env wins over the inherited package values, and
-    // the manifest directory is the package's, not the consuming target's.
+    // the manifest directory is the package's, not the consuming target's,
+    // spelled against the execution root so the key names no checkout.
     assert_eq!(
         values[0],
         serde_json::json!({
             "CARGO_PKG_NAME": "app",
             "CARGO_PKG_VERSION": "9.9.9",
             "CARGO_PKG_VERSION_MINOR": "1",
-            "CARGO_MANIFEST_DIR": "/workspace/app",
+            "CARGO_MANIFEST_DIR": "{{struo.execution_root}}/app",
             "CARGO_CRATE_NAME": "",
         }),
         "{out}"
@@ -13396,9 +13427,14 @@ result = repr("ok")
         .inputs
         .iter()
         .any(|input| input == ".struo/tmp/analysis/crates/app/app/rustc.rsp"));
-    // Only the toolchain and the response-file reference remain on the command
-    // line; everything else is written to the response file.
-    assert_eq!(rustc.argv.len(), 2);
+    // Only the toolchain, the source path remap whose execution root resolves
+    // at launch, and the response-file reference remain on the command line;
+    // everything else is written to the response file.
+    assert_eq!(rustc.argv.len(), 3);
+    assert_eq!(
+        rustc.argv[1],
+        "--remap-path-prefix={{struo.execution_root}}=."
+    );
     assert_eq!(rustc.arg_files.len(), 1);
     let arg_file = &rustc.arg_files[0];
     assert_eq!(
@@ -13751,7 +13787,7 @@ fn assert_release_dependency_response_file(store: &AnalysisStore) {
         rustc.identifier.as_deref(),
         Some("crates/struo-core/struo_core_x86_64_pc_windows_msvc:rustc")
     );
-    assert_eq!(rustc.argv.len(), 2);
+    assert_eq!(rustc.argv.len(), 3);
     assert_eq!(rustc.arg_files.len(), 1);
     let arg_file = &rustc.arg_files[0];
     assert_eq!(
@@ -16007,17 +16043,17 @@ phase = _xcode_shell_script_phases(
     {{"label": {{"package": "App", "id": "App/Seed"}}, "attr": {{"project": "App.xcodeproj"}}}},
     objects,
     objects["TARGET"],
-    {{"PRODUCT_NAME": "App", "CONFIGURATION": "Debug", "DEPENDENCY_ROOT": "${{SRCROOT}}/Dependencies"}},
+    {{"PRODUCT_NAME": "App", "CONFIGURATION": "Debug", "DEPENDENCY_ROOT": "${{SRCROOT}}/Dependencies", "SEARCH_FLAGS": "-I ${{SRCROOT}}/A -I ${{SRCROOT}}/B"}},
     "App",
     "App",
 )
 action = json_decode(phase["actions"][0])
-result = repr([phase["sources"], action["inputs"], action["outputs"], action["cwd"], action["env"]["DERIVED_FILE_DIR"], action["env"]["DEPENDENCY_ROOT"], action["env"]["PROJECT"], action["cacheable"]])
+result = repr([phase["sources"], action["inputs"], action["outputs"], action["cwd"], action["env"]["DERIVED_FILE_DIR"], action["env"]["DEPENDENCY_ROOT"], action["env"]["SEARCH_FLAGS"], action["env"]["PROJECT"], action["cacheable"]])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[[".struo/out/App/App/SecretKey.swift"], ["App/buildscripts/secrets.gyb"], [".struo/out/App/App/SecretKey.swift"], "App", "/workspace/.struo/out/App/App", "/workspace/App/Dependencies", "App", True]"#
+        r#"[[".struo/out/App/App/SecretKey.swift"], ["App/buildscripts/secrets.gyb"], [".struo/out/App/App/SecretKey.swift"], "App", "{{struo.execution_root}}/.struo/out/App/App", "{{struo.execution_root}}/App/Dependencies", "-I {{struo.execution_root}}/App/A -I {{struo.execution_root}}/App/B", "App", True]"#
     );
 }
 
@@ -16858,6 +16894,27 @@ result = repr("ok")
             authorization_env: None,
         })
     );
+}
+
+#[test]
+fn prelude_archive_extract_declares_the_local_zip_as_a_cache_input() {
+    let prelude = archive_prelude_source();
+    let source = format!(
+        r#"{prelude}
+result = repr(_archive_extract_impl({{
+    "label": {{"id": "vendor/Extract", "package": "vendor"}},
+    "attr": {{"source": "Binary.zip"}},
+}})["artifact_root"])
+"#
+    );
+    let workspace = TempDir::new().unwrap();
+    let (store, result) = with_active_store(store_for(workspace.path(), "vendor/Extract"), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(result.unwrap(), r#"".struo/out/vendor/Extract/archive""#);
+    assert_eq!(store.actions.len(), 1);
+    assert_eq!(store.actions[0].inputs.to_vec(), ["vendor/Binary.zip"]);
+    assert!(store.actions[0].cacheable);
 }
 
 #[test]
@@ -18379,10 +18436,28 @@ settings = {{
     "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App",
 }}
 name_map = {{"App": "App", "Feature": "Feature"}}
-result = repr(_xcode_test_host_ref({{}}, settings, name_map))
+# Both platforms' apps produce `App.app`; the product-name map keeps only one,
+# so the test's dependency on its own platform's app decides.
+objects = {{
+    "MAC": {{"isa": "PBXNativeTarget", "name": "App", "productType": "com.apple.product-type.application"}},
+    "IOS": {{"isa": "PBXNativeTarget", "name": "App-iOS", "productType": "com.apple.product-type.application"}},
+    "DEP": {{"isa": "PBXTargetDependency", "target": "IOS"}},
+    # A test may also depend on an app it launches; TEST_HOST still decides.
+    "HELPER": {{"isa": "PBXNativeTarget", "name": "Helper", "productType": "com.apple.product-type.application", "productReference": "HELPER_PRODUCT"}},
+    "HELPER_PRODUCT": {{"isa": "PBXFileReference", "path": "Helper.app"}},
+    "HELPER_DEP": {{"isa": "PBXTargetDependency", "target": "HELPER"}},
+}}
+result = repr([
+    _xcode_test_host_ref({{}}, {{}}, settings, name_map),
+    _xcode_test_host_ref(objects, {{"dependencies": ["DEP"]}}, settings, name_map),
+    _xcode_test_host_ref(objects, {{"dependencies": ["HELPER_DEP"]}}, settings, name_map),
+])
 "#
     );
-    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), r#""App""#);
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["App", "App-iOS", "App"]"#
+    );
 }
 
 #[test]
@@ -18858,7 +18933,7 @@ fn prelude_xcode_recovers_built_framework_target_dependencies() {
     let source = format!(
         r#"{prelude}
 objects = json_decode({objects:?})
-result = repr(_xcode_framework_product_dependencies(objects, objects["APP"], {{"Pods-Sample Mac": "Pods-Sample_Mac"}}))
+result = repr(_xcode_framework_product_dependencies(objects, objects["APP"], {{"Pods-Sample Mac": "Pods-Sample_Mac"}}, "macos"))
 "#
     );
     assert_eq!(

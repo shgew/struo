@@ -192,7 +192,7 @@ def _rust_materialized_cargo_sources(ctx):
     output_root = _rust_attr(ctx, "_cargo_materialized_source_root", "")
     if not host_root or not output_root:
         return []
-    materialize_host_tree(host_root, output_root)
+    materialize_host_tree(_workspace_absolute(host_root), output_root)
     inputs = [output_root]
     for destination, source in _rust_attr(ctx, "_cargo_build_script_sources", {}).items():
         materialize_host_file(source, destination)
@@ -300,6 +300,14 @@ def _rust_execution_tool(rustc, name = "rustc"):
         resolve = ["rustc", "--print", "sysroot"],
         suffix = "bin/" + _host_exe(name),
     )
+
+def _rust_action_resources(jobs = 1):
+    execution = execution_context()
+    executor = (execution.get("executor") or execution.get("provider")) if execution else "local"
+    # Isolated workers enforce this allocation as a hard limit, rather than
+    # using it only as an estimate for local admission.
+    memory = 2 * 1024 * 1024 * 1024 if executor != "local" else jobs * 512 * 1024 * 1024
+    return {"cpu_slots": jobs, "memory_bytes": memory}
 
 def _rust_host_triple_from_version(version):
     for line in version.split("\n"):
@@ -492,6 +500,13 @@ def _rust_materialized_cwd_arg(arg):
         return parts[0] + "=" + execution_path(parts[1])
     return arg
 
+# Crates compiled from copied sources name them by absolute path, which rustc
+# records in the artifact. Spelling the execution root as `.`, as rules_rust
+# does, keeps a crate's bytes, and so its consumers' keys, the same in every
+# checkout. Outside any response file so the runner resolves the marker.
+def _rust_remap_execution_root_args():
+    return ["--remap-path-prefix=" + execution_path(".") + "=."]
+
 def _rust_user_flags(ctx):
     return _rust_attr(ctx, "rustc_flags", [])
 
@@ -663,6 +678,13 @@ def _workspace_absolute(path):
         return root
     return root + "/" + path
 
+# A workspace path as a command value that resolves against the execution
+# root at launch, so action keys stay the same in every checkout.
+def _rust_execution_absolute(path):
+    if not path or _is_absolute_path(path) or ".." in path.replace("\\", "/").split("/"):
+        return _workspace_absolute(path)
+    return execution_path(path)
+
 def _rust_bin_exe_deps(ctx):
     return _rust_dependency_role(ctx, "bin_deps")
 
@@ -700,10 +722,10 @@ def _rust_compile_env(ctx):
             env[key] = value
     manifest_dir = env.get("CARGO_MANIFEST_DIR")
     if manifest_dir:
-        env["CARGO_MANIFEST_DIR"] = _workspace_absolute(_rust_manifest_dir(ctx, manifest_dir))
+        env["CARGO_MANIFEST_DIR"] = _rust_execution_absolute(_rust_manifest_dir(ctx, manifest_dir))
     for key, value in _rust_cargo_package_env(ctx).items():
         if key not in env:
-            env[key] = _workspace_absolute(value) if key == "CARGO_MANIFEST_DIR" else value
+            env[key] = _rust_execution_absolute(value) if key == "CARGO_MANIFEST_DIR" else value
     return env
 
 # What Cargo sets for the package a first-party crate belongs to, recorded by
@@ -1026,6 +1048,16 @@ def _rust_dep_args(deps, aliases):
             args.extend(["--extern", crate_name + "=" + artifact])
     return args
 
+def _rust_metadata_deps(deps):
+    result = []
+    for dep in deps:
+        if dep.get("rlib"):
+            dep = dict(dep)
+            dep["rlib"] = dep.get("rmeta") or dep["rlib"]
+            dep["transitive_rlibs"] = dep.get("transitive_metadata") or dep.get("transitive_rlibs") or []
+        result.append(dep)
+    return result
+
 def _rust_dep_search_artifacts(deps):
     artifacts = []
     for dep in deps:
@@ -1294,7 +1326,7 @@ def _rust_build_script_env(ctx, rustc, target, host_triple, out_dir, script_path
     for feature in _unique(_rust_attr(ctx, "features", []) + _rust_attr(ctx, "crate_features", [])):
         env["CARGO_FEATURE_" + _ascii_env_key(feature)] = "1"
     if not env.get("CARGO_MANIFEST_DIR"):
-        env["CARGO_MANIFEST_DIR"] = _workspace_absolute(_parent_dir(script_path))
+        env["CARGO_MANIFEST_DIR"] = _rust_execution_absolute(_parent_dir(script_path))
     for key, value in _rust_build_script_profile_env(ctx).items():
         if key not in env:
             env[key] = value
@@ -1305,6 +1337,11 @@ def _rust_build_script_env(ctx, rustc, target, host_triple, out_dir, script_path
     env["RUSTC"] = _rust_execution_tool(rustc)
     env["RUSTDOC"] = _rust_execution_tool(rustc, "rustdoc")
     env["TARGET"] = target or host_triple
+    # Cargo's trim-paths contract, which cc and similar helpers read to remap
+    # native objects the way `_rust_remap_execution_root_args` remaps crates.
+    if "CARGO_TRIM_PATHS_SCOPE" not in env and "CARGO_TRIM_PATHS_REMAP" not in env:
+        env["CARGO_TRIM_PATHS_SCOPE"] = "all"
+        env["CARGO_TRIM_PATHS_REMAP"] = execution_path(".") + "=."
     if "CARGO_ENCODED_RUSTFLAGS" not in env:
         env["CARGO_ENCODED_RUSTFLAGS"] = _rust_encoded_rustflags(ctx)
     return env
@@ -1334,7 +1371,7 @@ def _rust_dep_metadata_exports(deps):
         inputs.append(stdout)
         prefix = "DEP_" + _ascii_env_key(links) + "_"
         snippets.append("""while IFS= read -r line; do
-  case "$line" in
+{root}  case "$line" in
     cargo:rustc-*|cargo::rustc-*|cargo:rerun-if-*|cargo::rerun-if-*|cargo:warning=*|cargo::warning=*|cargo:error=*|cargo::error=*) ;;
     cargo::metadata=*)
       value=${{line#cargo::metadata=}}
@@ -1354,9 +1391,15 @@ def _rust_dep_metadata_exports(deps):
       ;;
   esac
 done < {stdout}
-""".format(metadata = _rust_dep_metadata_key_shell(prefix), stdout = _shell_quote(execution_path(stdout))))
+""".format(metadata = _rust_dep_metadata_key_shell(prefix), stdout = _shell_quote(execution_path(stdout)), root = _rust_build_script_line_root()))
     return ("\n".join(snippets), _unique(inputs))
 
+_RUST_BUILD_SCRIPT_ROOT = "@STRUO_EXECUTION_ROOT@"
+
+# Build scripts print absolute paths, such as `OUT_DIR` in
+# `rustc-link-search`, which would make every consumer's key name the
+# checkout. The stored output spells the execution root as a placeholder, as
+# rules_rust does with `${pwd}`, and each reader puts back the root it runs in.
 def _rust_build_script_output_pipeline(runner, status, stdout):
     runner_exec = _shell_quote(execution_path(runner))
     printf = _shell_quote(host_which("printf"))
@@ -1364,7 +1407,47 @@ def _rust_build_script_output_pipeline(runner, status, stdout):
     status_abs = _shell_quote(status)
     stdout_abs = _shell_quote(execution_path(stdout))
     status_capture = "{ " + runner_exec + " 2>&1; " + printf + " '%s' \"$?\" > " + status_abs + "; }"
-    return status_capture + " | " + tee + " " + stdout_abs
+    if host_os() == "windows":
+        return status_capture + " | " + tee + " " + stdout_abs
+    # The log keeps every line with real paths. The stored copy, which
+    # consumers key on, keeps only the Cargo directives readers use, as
+    # rules_rust keeps only the flags it parses, so a parallel `make` log or
+    # compiler warnings that interleave differently on each run change no key. It names the placeholder only
+    # where the root ends a path component, as action keys do.
+    program = """BEGIN { root = ENVIRON["STRUO_ROOT"]; n = length(root); file = ENVIRON["STRUO_STDOUT"]; printf "" > file }
+{
+  print; fflush()
+  if ($0 !~ /^cargo:/ || $0 ~ /^cargo::?warning=/) next
+  line = $0; out = ""
+  while (n > 0 && (i = index(line, root)) > 0) {
+    next_char = substr(line, i + n, 1)
+    out = out substr(line, 1, i - 1) (next_char == "" || next_char ~ /[\\\\\\/"':;=, \t]/ ? "MARKER" : root)
+    line = substr(line, i + n)
+  }
+  print out line > file
+}""".replace("MARKER", _RUST_BUILD_SCRIPT_ROOT)
+    return (
+        status_capture + " | STRUO_ROOT=" + _shell_quote(execution_path(".")) +
+        " STRUO_STDOUT=" + stdout_abs + " " + _shell_quote(host_which("awk")) + " " + _shell_quote(program)
+    )
+
+# Shell that restores the execution root in `$line`, read from a build
+# script's stored output.
+def _rust_build_script_line_root():
+    marker = _RUST_BUILD_SCRIPT_ROOT
+    return """  case "$line" in
+    *{marker}*)
+      struo_rest=$line
+      line=
+      while :; do
+        case "$struo_rest" in
+          *{marker}*) line="$line${{struo_rest%%{marker}*}}"{root}; struo_rest=${{struo_rest#*{marker}}} ;;
+          *) line="$line$struo_rest"; break ;;
+        esac
+      done
+      ;;
+  esac
+""".format(marker = marker, root = _shell_quote(execution_path(".")))
 
 # The literal directory or file a glob names before its first wildcard.
 def _rust_glob_root(pattern):
@@ -1382,7 +1465,7 @@ def _rust_build_script_depfile(stdout, manifest_dir, depfile):
 struo_deps=
 if [ "$code" = 0 ]; then
   while IFS= read -r line; do
-    case "$line" in
+{root}    case "$line" in
       cargo:rerun-if-changed=*) struo_path=${{line#cargo:rerun-if-changed=}} ;;
       cargo::rerun-if-changed=*) struo_path=${{line#cargo::rerun-if-changed=}} ;;
       cargo:rerun-if-env-changed=*|cargo::rerun-if-env-changed=*) struo_rerun=yes; continue ;;
@@ -1406,14 +1489,19 @@ fi""".format(
         package_dir = _shell_quote(manifest_dir),
         stdout = _shell_quote(execution_path(stdout)),
         depfile = _shell_quote(execution_path(depfile)),
+        root = _rust_build_script_line_root(),
     )
 
 # Input discovery for a Rust action whose command names what it read in
 # `depfile`: the package sources leave the cache key, and the reused result is
 # the one whose recorded reads are unchanged. Struo's own outputs stay keyed.
-def _rust_input_discovery(depfile, record, candidates):
+#
+# A crate built from sources Struo copied has no candidates, but its depfile
+# still says which environment values it read, so a result whose output names
+# this checkout is not restored in another one.
+def _rust_input_discovery(depfile, record, candidates, environment_only = False):
     candidates = [path for path in _unique(candidates) if not path.startswith(".struo/")]
-    if not candidates:
+    if not candidates and not environment_only:
         return None
     return {"depfile": depfile, "record": record, "candidates": candidates}
 
@@ -1463,6 +1551,7 @@ def _rust_build_script(ctx, rustc, identity, target, host_triple, edition, dep_a
     compile_args.append(script_path)
     compile_argv = (
         [_rust_execution_tool(rustc)] +
+        _rust_remap_execution_root_args() +
         _rust_inline_proc_macro_extern_args(deps, _rust_aliases(ctx)) +
         _rust_response_file_args(ctx, compile_args, "build-script-rustc.rsp")
     )
@@ -1475,14 +1564,14 @@ def _rust_build_script(ctx, rustc, identity, target, host_triple, edition, dep_a
     _rust_add_windows_proc_macro_path(build_script_compile_env, deps)
     run_action(
         display_name = "Compile Rust build script · " + ctx["label"]["name"],
-        resources = {"memory_bytes": 2 * 1024 * 1024 * 1024},
+        resources = _rust_action_resources(),
         history = _rust_action_history(ctx, "build-script.compile", target or host_triple),
         presentation = _rust_action_metadata(ctx, host_triple, "build-tool"),
         source_files = _action_source_files([script_path]),
         argv = compile_argv,
         inputs = _unique([script_path] + source_inputs + build_script_inputs + dep_inputs + dependency_build_outputs + dependency_build_inputs + wrapped[1] + _rust_extra_inputs(ctx)),
         outputs = [runner],
-        input_discovery = _rust_input_discovery(runner + ".d", runner + ".struo-inputs", [script_path] + source_inputs + build_script_inputs + _rust_extra_inputs(ctx)),
+        input_discovery = _rust_input_discovery(runner + ".d", runner + ".struo-inputs", [script_path] + source_inputs + build_script_inputs + _rust_extra_inputs(ctx), environment_only = True),
         env = build_script_compile_env,
         toolchain_identity = identity + linker_identity + "\x00build-script",
         identifier = _rust_action_identifier(ctx, "build-script-rustc"),
@@ -1502,7 +1591,7 @@ def _rust_build_script(ctx, rustc, identity, target, host_triple, edition, dep_a
     # plus `build_script_data`, since only those are staged for it.
     run_action(
         display_name = "Run Rust build script · " + ctx["label"]["name"],
-        resources = {"cpu_slots": _rust_build_script_jobs(ctx), "memory_bytes": 2 * 1024 * 1024 * 1024},
+        resources = _rust_action_resources(_rust_build_script_jobs(ctx)),
         history = _rust_action_history(ctx, "build-script.run", target or host_triple),
         presentation = _action_metadata(package = _rust_action_metadata(ctx, "")["package"], context = [_action_context("cargo.build_target", target or host_triple)]),
         source_files = _action_source_files(_unique([runner] + metadata_inputs + source_inputs + build_script_inputs + _rust_extra_inputs(ctx))),
@@ -1529,7 +1618,7 @@ def _rust_build_script(ctx, rustc, identity, target, host_triple, edition, dep_a
 
 def _rustc_unix_read_dependency_link_searches(stdout):
     return """while IFS= read -r line; do
-  case "$line" in
+{root}  case "$line" in
     cargo:rustc-link-search=*|cargo::rustc-link-search=*)
       value=${{line#cargo:rustc-link-search=}}
       value=${{value#cargo::rustc-link-search=}}
@@ -1540,11 +1629,11 @@ def _rustc_unix_read_dependency_link_searches(stdout):
       ;;
   esac
 done < {stdout}
-""".format(stdout = _shell_quote(execution_path(stdout)), out_root = _shell_quote(execution_path(".struo/out")))
+""".format(stdout = _shell_quote(execution_path(stdout)), out_root = _shell_quote(execution_path(".struo/out")), root = _rust_build_script_line_root())
 
 def _rustc_unix_read_own_build_script_args(stdout):
     return """while IFS= read -r line; do
-  case "$line" in
+{root}  case "$line" in
     cargo:rustc-cfg=*|cargo::rustc-cfg=*)
       value=${{line#cargo:rustc-cfg=}}
       value=${{value#cargo::rustc-cfg=}}
@@ -1580,7 +1669,7 @@ def _rustc_unix_read_own_build_script_args(stdout):
       ;;
   esac
 done < {stdout}
-""".format(stdout = _shell_quote(execution_path(stdout)), out_root = _shell_quote(execution_path(".struo/out")))
+""".format(stdout = _shell_quote(execution_path(stdout)), out_root = _shell_quote(execution_path(".struo/out")), root = _rust_build_script_line_root())
 
 # macOS removes every DYLD_* variable when it starts a SIP-protected program
 # such as /bin/sh, so the wrapper sets them again before it runs rustc.
@@ -1883,9 +1972,10 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
     output = declare_output(_rust_declared_output(ctx, _rust_compile_output_name(ctx, crate_type, output_name)))
     aliases = _rust_aliases(ctx)
     deps = _rust_resolved_deps(ctx, include_dev = test)
-    dep_args = _rust_dep_args(deps, aliases)
-    dep_search_args, dep_search_inputs = _rust_search_path_args(deps)
-    dep_inputs = _rust_dep_inputs(deps)
+    compile_deps = _rust_metadata_deps(deps) if crate_type == "rlib" and not test else deps
+    dep_args = _rust_dep_args(compile_deps, aliases)
+    dep_search_args, dep_search_inputs = _rust_search_path_args(compile_deps)
+    dep_inputs = _rust_dep_inputs(compile_deps)
     build_deps = _rust_build_deps(ctx)
     build_dep_args = _rust_dep_args(build_deps, aliases)
     build_dep_search_args, build_dep_search_inputs = _rust_search_path_args(build_deps)
@@ -1908,11 +1998,19 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
         rustc_args.append("--test")
     if _rust_attr(ctx, "coverage", False) or (test and _rust_attr(ctx, "coverage_per_test", False)):
         rustc_args.extend(["-C", "instrument-coverage", "-C", "link-dead-code"])
-        rustc_args.extend(["--remap-path-prefix", workspace_root() + "=."])
     rustc_args.extend(_rust_extra_filename_args(ctx, crate_type))
     rustc_args.extend(_rust_output_args(crate_type, output))
-    if not materialized_sources:
-        rustc_args.append("--emit=link,dep-info=" + output + ".d")
+    metadata = None
+    ready_outputs = []
+    diagnostic_flags = [flag for flag in _rust_user_flags(ctx) if flag.startswith("--error-format") or flag.startswith("--json") or flag.startswith("--color")]
+    if crate_type == "rlib" and not materialized_sources and not test and host_os() != "windows" and not diagnostic_flags:
+        metadata = declare_output(_rust_declared_output(ctx, "metadata/" + _basename(output)[:-5] + ".rmeta"))
+        rustc_args.extend(["--error-format=json", "--json=artifacts"])
+        ready_outputs = [{"path": metadata, "stream": "stderr", "event": {"$message_type": "artifact", "emit": "metadata", "artifact": metadata}, "rendered_field": "rendered"}]
+    if not materialized_sources or host_os() == "windows":
+        rustc_args.append("--emit=link,dep-info=" + output + ".d" + (",metadata=" + metadata if metadata else ""))
+    else:
+        rustc_args.append("--emit=link,dep-info=" + execution_path(output + ".d"))
     rustc_args.extend(_rust_compile_target_args(target, host_triple))
     rustc_args.extend(_rust_proc_macro_codegen_args(crate_type))
     rustc_args.extend(feature_flags)
@@ -1929,6 +2027,7 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
     rustc_args.append(crate_root)
     argv = (
         [_rust_execution_tool(rustc)] +
+        _rust_remap_execution_root_args() +
         _rust_response_file_args(ctx, _rust_inline_proc_macro_extern_args(deps, aliases) + rustc_args, "rustc.rsp")
     )
     dependency_build_outputs = _rust_dep_build_script_outputs(deps)
@@ -1943,14 +2042,15 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
         compile_cwd = _rust_manifest_dir(ctx, crate_manifest_dir)
     run_action(
         display_name = "Compile Rust crate · " + ctx["label"]["name"],
-        resources = {"memory_bytes": 2 * 1024 * 1024 * 1024},
+        resources = _rust_action_resources(),
         history = _rust_action_history(ctx, "test.compile" if test else "crate.compile." + crate_type, target or host_triple),
         presentation = _rust_action_metadata(ctx, target or host_triple, _rust_platform_usage(ctx, target, host_triple, crate_type), crate_type),
         source_files = _action_source_files(srcs),
         argv = argv,
         inputs = _unique(srcs + source_inputs + dep_inputs + dep_search_inputs + build_inputs + dependency_build_outputs + dependency_build_inputs + linker_script_inputs + (_rust_native_dep_link_inputs(deps) if crate_type != "rlib" else []) + _rust_extra_inputs(ctx)),
-        outputs = [output],
-        input_discovery = None if materialized_sources else _rust_input_discovery(output + ".d", output + ".struo-inputs", srcs + source_inputs + _rust_extra_inputs(ctx)),
+        outputs = [output] + ([metadata] if metadata else []),
+        ready_outputs = ready_outputs,
+        input_discovery = _rust_input_discovery(output + ".d", output + ".struo-inputs", [] if materialized_sources else srcs + source_inputs + _rust_extra_inputs(ctx), environment_only = True),
         env = compile_env,
         cwd = compile_cwd,
         # Only consumed bytes matter, not which generator inputs produced them.
@@ -1982,6 +2082,8 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
         "links": _rust_manifest_links(ctx),
         "build_script_stdout": build_stdout,
         "rlib": output if crate_type == "rlib" else None,
+        "rmeta": metadata,
+        "transitive_metadata": _collect_transitive(_rust_metadata_deps(_rust_rlib_deps(deps)), "transitive_rlibs", [metadata or output] if crate_type == "rlib" else []),
         "binary": output if crate_type == "bin" else None,
         "binary_name": _rust_attr(ctx, "_binary_output_name", crate_name) if crate_type == "bin" else "",
         "staticlib": output if crate_type == "staticlib" else None,
@@ -2764,7 +2866,7 @@ def _rust_test_impl(ctx):
     _rust_add_rustc_runtime_env(runner_env, runner_rustc, runner_host_triple)
     run_action(
         display_name = "Compile Rust test runner · " + ctx["label"]["name"],
-        resources = {"memory_bytes": 2 * 1024 * 1024 * 1024},
+        resources = _rust_action_resources(),
         history = _rust_action_history(ctx, "test-runner.compile", runner_host_triple),
         presentation = _action_metadata(platforms = [_action_platform("rust", runner_host_triple, usage = "build-tool")]),
         source_files = _action_source_files([runner_source]),
@@ -2984,7 +3086,6 @@ def _cargo_config_env(ctx):
     if type(entries) != type({}):
         return {}
     package = ctx["label"]["package"]
-    base = _workspace_absolute(package) if package else workspace_root()
     env = {}
     for key, value in entries.items():
         if type(value) == type(""):
@@ -2992,7 +3093,9 @@ def _cargo_config_env(ctx):
         elif type(value) == type({}):
             raw = value.get("value")
             if type(raw) == type(""):
-                env[key] = base + "/" + raw if value.get("relative") else raw
+                if value.get("relative") and not _is_absolute_path(raw):
+                    raw = _rust_execution_absolute((package + "/" if package else "") + raw)
+                env[key] = raw
     return env
 
 # Cargo builds with the `dev` profile, and builds test targets with the `test`
@@ -3178,6 +3281,19 @@ def _cargo_workspace_dependency_names(metadata, id_to_target_name, id_to_host_na
         "build_dep_aliases": build_aliases_by_package,
         "package_env": package_env,
     }
+
+# A package directory inside the workspace, such as a path dependency the
+# workspace excludes, spelled relative to it so the graph stays the same in
+# every checkout. Directories elsewhere, such as Cargo's registry, stay as
+# they are.
+def _cargo_workspace_relative_root(path):
+    root = _cargo_comparison_path(workspace_root())
+    compared = _cargo_comparison_path(path)
+    if root and compared == root:
+        return "."
+    if root and compared.startswith(root + "/"):
+        return compared[len(root) + 1:]
+    return path
 
 # The package-level part of Cargo's compile environment. The manifest directory
 # is kept workspace-relative so the resolved graph stays machine-independent.
@@ -3959,7 +4075,7 @@ def _cargo_metadata_attrs(ctx, package, target, node, source_root, crate_root, a
     if aliases:
         attrs["crate_aliases"] = aliases
     if host_source_root:
-        attrs["_cargo_source_root"] = host_source_root
+        attrs["_cargo_source_root"] = _cargo_workspace_relative_root(host_source_root)
         attrs["_cargo_materialized_source_root"] = source_root
     build_script = _cargo_build_script_target(package)
     if build_script != None:
@@ -4601,6 +4717,23 @@ def _cargo_workspace_resolver(ctx):
     profile = _cargo_profile(ctx)
     test_profile = _cargo_profile(ctx, "test")
     build_script_data = _cargo_workspace_build_script_data(ctx, workspace_packages)
+    package = ctx["label"]["package"]
+    cwd_prefix = "../" * len(package.split("/")) if package else ""
+    cargo_root = metadata.get("workspace_root")
+    relative_root = _cargo_workspace_relative_root(cargo_root) if cargo_root else ""
+    workspace_inputs = [cwd_prefix + path for path in _CARGO_CONFIG_PATHS + ["rust-toolchain", "rust-toolchain.toml"]]
+    resolver_patterns = _rust_attr(ctx, "resolver_inputs", []) or (ctx.get("srcs") or [])
+    if package:
+        for path in _CARGO_CONFIG_PATHS:
+            if any([glob_matches(pattern, path) for pattern in resolver_patterns]):
+                workspace_inputs.append(path)
+    if relative_root and not _is_absolute_path(relative_root):
+        root_prefix = cwd_prefix + (relative_root + "/" if relative_root != "." else "")
+        workspace_inputs.extend([root_prefix + "Cargo.toml", root_prefix + "Cargo.lock"])
+    lockfile = _rust_attr(ctx, "lockfile", "Cargo.lock")
+    lockfile_key = lockfile[2:] if lockfile.startswith("./") else lockfile
+    if lockfile_key != "Cargo.lock" and any([glob_matches(pattern, lockfile_key) for pattern in resolver_patterns]):
+        workspace_inputs.append(lockfile_key)
     roots = []
     test_roots = []
 
@@ -4690,7 +4823,7 @@ def _cargo_workspace_resolver(ctx):
     return {
         "targets": targets,
         "roots": _unique(roots),
-        "attrs": {"_default_test_roots": _unique(test_roots)},
+        "attrs": {"_default_test_roots": _unique(test_roots), "_workspace_test_inputs": _unique(workspace_inputs)},
     }
 
 def _cargo_workspace_impl(ctx):
@@ -4740,7 +4873,7 @@ _RUST_COMMON_ATTRS = [
     attr("build_script_tools", "list<string>", default = "[]", docs = "Host tool names the build script invokes, such as `cmake`. Each name is resolved on PATH during graph loading, a version-manager shim such as one from mise to the binary it would run; the resolved directory joins the build script's search path and the resolved path joins the action identity. Names that resolve to nothing are ignored, so a script that only needs a tool on some platforms still loads.", configurable = False),
     attr("cargo_config_env", "map<string, string>", default = "{}", docs = "Environment variables declared by Cargo configuration, applied to the compiler, the build script, the test process, and `struo run`. They sit below `env`, `rustc_env`, `test_env`, and `run_env`, matching how Cargo lets its own variables win.", configurable = False),
     attr("_binary_output_name", "string", docs = "Resolver-owned executable name before the platform extension.", configurable = False),
-    attr("_cargo_source_root", "string", docs = "Resolver-owned absolute Cargo source directory materialized through a declared host-tree action.", configurable = False),
+    attr("_cargo_source_root", "string", docs = "Resolver-owned Cargo source directory materialized through a declared host-tree action: workspace-relative inside the workspace, absolute elsewhere.", configurable = False),
     attr("_cargo_host_tool", "bool", default = "false", docs = "Resolver-owned host-tool output role used for action presentation and logical history.", configurable = False),
     attr("_cargo_resolver", "string", default = "", docs = "Resolver-owned logical label scopes action history independently of package versions and execution/cache identity.", configurable = False),
     attr("_cargo_materialized_source_root", "string", docs = "Resolver-owned Struo output directory for one materialized Cargo package.", configurable = False),
@@ -4826,6 +4959,7 @@ cargo_workspace = target_kind(
         attr("llvm_cov", "string", docs = "Compiler-matching llvm-cov; defaults to the Rust toolchain llvm-tools component.", configurable = False),
         attr("llvm_profdata", "string", docs = "Compiler-matching llvm-profdata; defaults to the Rust toolchain llvm-tools component.", configurable = False),
         attr("_default_test_roots", "list<string>", default = "[]", docs = "Resolver-owned first-party test target names used by targetless test selection.", configurable = False),
+        attr("_workspace_test_inputs", "list<string>", docs = "Resolver-owned package-relative globs for inputs shared by every first-party test.", configurable = False),
     ],
     resolver = _cargo_workspace_resolver,
     deps = [dep("deps", ["rust_crate", "rust_proc_macro", "rust_binary"], "Default first-party Cargo products emitted by native integration discovery.")],
@@ -4857,6 +4991,7 @@ cargo = native_project(
     manifests = ["Cargo.toml", "Cargo.lock", "**/Cargo.toml", ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"],
     on_match = "stop",
     requires_tools = ["cargo", "rustc"],
+    owned_descendant_dirs = ["tests"],
 )
 
 cargo_dependencies = target_kind(
@@ -4902,6 +5037,7 @@ cargo_dependencies = target_kind(
 )
 
 rust_library = target_kind(
+    accepts_ready_dependencies = True,
     docs = "Rust library compiled with rustc. Rlibs feed Rust deps, staticlibs feed Apple linkers, and Android cdylibs are packaged as native shared libraries.",
     attrs = _RUST_COMMON_ATTRS + [
         attr("crate_type", "string", default = "rlib", docs = "Rust crate type for the library output. Defaults to `rlib`; final artifacts may use `staticlib`, `cdylib`, or `dylib`.", configurable = False),
@@ -5011,6 +5147,7 @@ rust_test = target_kind(
 )
 
 rust_crate = target_kind(
+    accepts_ready_dependencies = True,
     docs = "Resolved third-party Rust crate lowered from Cargo package metadata into a normal Struo Rust library target.",
     attrs = _RUST_COMMON_ATTRS + [
         attr("package_name", "string", required = True, docs = "Original Cargo package name."),

@@ -19,6 +19,75 @@ Describe 'Dockerfile native project'
     The stdout should include 'true'
   End
 
+  discover_lowercase_dockerfiles() {
+    mkdir -p "$WORKSPACE/docker" "$WORKSPACE/both" "$WORKSPACE/named"
+    printf 'FROM scratch\n' > "$WORKSPACE/docker/dockerfile"
+    printf 'FROM scratch\n' > "$WORKSPACE/docker/builder-go.dockerfile"
+    printf 'FROM scratch\n' > "$WORKSPACE/docker/dockerfile.dev"
+    printf 'irrelevant\n' > "$WORKSPACE/docker/dockerfile.dev.dockerignore"
+    printf 'FROM scratch\n' > "$WORKSPACE/both/Dockerfile"
+    if [ ! -e "$WORKSPACE/both/dockerfile" ]; then
+      printf 'FROM alpine\n' > "$WORKSPACE/both/dockerfile"
+    fi
+    printf 'FROM alpine\n' > "$WORKSPACE/named/dev.Dockerfile"
+    printf 'FROM scratch\n' > "$WORKSPACE/named/dockerfile.dev"
+    printf 'FROM scratch\n' > "$WORKSPACE/named/dockerfile.Dockerfile"
+    local targets replay recipe
+    targets=$(struo --format json query targets) || return
+    jq -c '[.[] | select(.kind == "dockerfile_image") | .id] | sort' <<< "$targets" || return
+    struo --format json query graph-repro --output "$SPEC_ROOT/repro" >/dev/null || return
+    for recipe in docker/dockerfile docker/builder-go.dockerfile docker/dockerfile.dev docker/dockerfile.dev.dockerignore; do
+      cmp "$WORKSPACE/$recipe" "$SPEC_ROOT/repro/workspace/$recipe" || return
+    done
+    replay=$("$STRUO_BIN" -C "$SPEC_ROOT/repro/workspace" --format json query targets) || return
+    test "$replay" = "$targets" || return
+    for pair in 'both/image Dockerfile' 'docker/builder-go_image builder-go.dockerfile' 'docker/dev_image dockerfile.dev' 'docker/image dockerfile' 'named/dev_image dev.Dockerfile' 'named/dockerfile_image dockerfile.Dockerfile'; do
+      target=${pair% *}
+      recipe=${pair#* }
+      result=$(struo --format json query target "$target") || return
+      jq -e --arg recipe "$recipe" '.srcs == [$recipe]' <<< "$result" >/dev/null || return
+    done
+  }
+
+  It 'discovers lowercase recipes and prefers Dockerfile when both default names exist'
+    When call discover_lowercase_dockerfiles
+    The status should be success
+    The stdout should equal '["both/image","docker/builder-go_image","docker/dev_image","docker/image","named/dev_image","named/dockerfile_image"]'
+  End
+
+  lint_disposable_context() {
+    mkdir -p "$WORKSPACE/.struo-scratch-abandoned"
+    printf 'not a context input\n' > "$WORKSPACE/.struo-scratch-abandoned/output"
+    printf 'FROM scratch\nCOPY .struo-scratch-abandoned/output /output\n' > "$WORKSPACE/Dockerfile"
+    struo --format json lint image | jq -c '[.findings[].rule_id]'
+  }
+
+  It 'keeps disposable runtime output out of the discovered build context'
+    When call lint_disposable_context
+    The status should be success
+    The stdout should include '"missing_copy_source"'
+  End
+
+  lint_explicit_disposable_context() {
+    mkdir -p "$WORKSPACE/.struo-scratch-abandoned/nested"
+    printf 'not a context input\n' > "$WORKSPACE/.struo-scratch-abandoned/nested/output"
+    printf 'FROM scratch\nCOPY output /output\n' > "$WORKSPACE/Dockerfile"
+    cat > "$WORKSPACE/struo.toml" <<'EOF'
+[[target]]
+name = "image"
+kind = "dockerfile_image"
+[target.attrs]
+context = ".struo-scratch-abandoned/nested"
+EOF
+    struo --format json lint image | jq -c '[.findings[].rule_id]'
+  }
+
+  It 'excludes disposable runtime output from explicitly rooted walks'
+    When call lint_explicit_disposable_context
+    The status should be success
+    The stdout should include '"missing_copy_source"'
+  End
+
   discover_named_dockerfiles() {
     mkdir -p "$WORKSPACE/apps/web" "$WORKSPACE/apps/api"
     printf 'web\n' > "$WORKSPACE/apps/web/index.txt"
@@ -64,6 +133,32 @@ EOF_RECIPE
     The line 2 of stdout should equal '["image","completed",["Dockerfile"],[]]'
     The line 3 of stdout should equal '["web_image","completed",["Dockerfile.web"],[]]'
     The line 4 of stdout should equal '["api_image","completed",["api.Dockerfile"],[3]]'
+  End
+
+  lint_context_with_negation() {
+    mkdir -p "$WORKSPACE/dist/linux/amd64" "$WORKSPACE/site" "$WORKSPACE/site "
+    printf 'binary\n' > "$WORKSPACE/dist/linux/amd64/traefik"
+    printf 'site\n' > "$WORKSPACE/site/index.html"
+    printf 'site with a trailing space\n' > "$WORKSPACE/site /index.html"
+    printf 'dist/\n!dist/**/traefik\nsite/\nsite /\nC:/not-context\n' > "$WORKSPACE/.dockerignore"
+    printf '# syntax=docker/dockerfile:1\nFROM scratch\nCOPY ./dist/linux/amd64/traefik /\nCOPY site/index.html /\nCOPY ["site /index.html", "/index.html"]\n' > "$WORKSPACE/Dockerfile"
+    struo --format json lint image |
+      jq -c '[.findings[] | select(.rule_id == "missing_copy_source") | .location.line]' || return
+    for exception in '!**/index.html' './!site/index.html' '!site /' '!^site/**/index.html'; do
+      printf 'dist/\n!dist/**/traefik\nsite/\n%s\n' "$exception" > "$WORKSPACE/.dockerignore"
+      struo --format json lint image |
+        jq -c '[.findings[] | select(.rule_id == "missing_copy_source") | .location.line]' || return
+    done
+  }
+
+  It 'keeps a generated binary re-included without staging unrelated ignored directories'
+    When call lint_context_with_negation
+    The status should be success
+    The line 1 of stdout should equal '[4]'
+    The line 2 of stdout should equal '[]'
+    The line 3 of stdout should equal '[]'
+    The line 4 of stdout should equal '[]'
+    The line 5 of stdout should equal '[]'
   End
 End
 

@@ -46,6 +46,11 @@ Benchmarks are discovered as skipped units during a normal test run and can be
 selected exactly later. Test execution requires the host operating system and
 architecture.
 
+On Linux and macOS, the runner aliases its scratch directory through a short
+private path so Unix domain sockets fit even in deeply nested workspaces.
+To use a specific path instead, set `TMPDIR` in `test_env` or inherit it with
+`env_inherit`.
+
 With `coverage_per_test = true`, Struo runs each top-level test in a separate
 process and attributes its profile to that invocation's opaque unit ID. It
 does not attribute a shared profile to dynamic subtests. Dynamic subtests,

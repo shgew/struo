@@ -41,6 +41,7 @@ pub(super) fn extract_globals(builder: &mut GlobalsBuilder) {
             .map_err(|_| anyhow!("extract_archive strip_components must not be negative"))?;
         record_action(DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),

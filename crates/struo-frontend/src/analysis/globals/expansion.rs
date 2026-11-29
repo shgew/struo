@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -41,6 +42,10 @@ pub(super) const GLOB_MATCH_OPTIONS: glob::MatchOptions = glob::MatchOptions {
 /// pattern list.
 pub(super) fn pattern_matches(pattern: &glob::Pattern, path: &str) -> bool {
     pattern.matches_with(path, GLOB_MATCH_OPTIONS)
+}
+
+fn is_disposable_scratch(name: &OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b".struo-scratch-")
 }
 
 #[cfg(test)]
@@ -300,11 +305,10 @@ fn collect_glob_matches(
             let Ok(logical) = entry.path().strip_prefix(workspace_root) else {
                 return true;
             };
-            if !include_runtime
-                && logical
-                    .components()
-                    .any(|component| component.as_os_str() == ".struo")
-            {
+            if logical.components().any(|component| {
+                let name = component.as_os_str();
+                (!include_runtime && name == ".struo") || is_disposable_scratch(name)
+            }) {
                 return false;
             }
             if !entry.file_type().is_dir() {
@@ -648,10 +652,17 @@ pub(super) fn walk_package_entries(
         .collect::<Result<Vec<_>>>()?;
     let canonical_workspace = std::fs::canonicalize(workspace_root)
         .with_context(|| format!("canonicalizing workspace `{}`", workspace_root.display()))?;
+    if Path::new(package)
+        .join(&root)
+        .components()
+        .any(|component| is_disposable_scratch(component.as_os_str()))
+    {
+        return Ok(Vec::new());
+    }
     let requested_root = package_dir.join(root);
     let canonical_root = std::fs::canonicalize(&requested_root)
         .with_context(|| format!("canonicalizing walk root `{}`", requested_root.display()))?;
-    canonical_root
+    let relative_root = canonical_root
         .strip_prefix(&canonical_workspace)
         .with_context(|| {
             format!(
@@ -660,6 +671,12 @@ pub(super) fn walk_package_entries(
                 canonical_workspace.display()
             )
         })?;
+    if relative_root
+        .components()
+        .any(|component| is_disposable_scratch(component.as_os_str()))
+    {
+        return Ok(Vec::new());
+    }
     if !canonical_root.is_dir() {
         return Err(anyhow!(
             "walk root `{}` is not a directory",
@@ -671,17 +688,7 @@ pub(super) fn walk_package_entries(
         .follow_links(false)
         .into_iter()
         .filter_entry(|entry| {
-            let relative = entry
-                .path()
-                .strip_prefix(&canonical_root)
-                .unwrap_or(entry.path());
-            relative.as_os_str().is_empty()
-                || (!excluded_names
-                    .iter()
-                    .any(|excluded| entry.file_name() == excluded)
-                    && !exclusions
-                        .iter()
-                        .any(|excluded| relative == excluded || relative.starts_with(excluded)))
+            include_walk_entry(entry, &canonical_root, &exclusions, &excluded_names)
         });
     let mut out = Vec::new();
     let mut empty_directories = EmptyDirectories::default();
@@ -723,6 +730,23 @@ pub(super) fn walk_package_entries(
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+fn include_walk_entry(
+    entry: &walkdir::DirEntry,
+    root: &Path,
+    exclusions: &[PathBuf],
+    excluded_names: &[OsString],
+) -> bool {
+    let relative = entry.path().strip_prefix(root).unwrap_or(entry.path());
+    relative.as_os_str().is_empty()
+        || (!is_disposable_scratch(entry.file_name())
+            && !excluded_names
+                .iter()
+                .any(|excluded| entry.file_name() == excluded)
+            && !exclusions
+                .iter()
+                .any(|excluded| relative == excluded || relative.starts_with(excluded)))
 }
 
 /// Directories seen during a walk, and which of them have an entry inside.

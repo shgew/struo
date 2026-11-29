@@ -16,6 +16,7 @@ pub(super) fn deferred_graph_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] args: Option<Value<'v>>,
         #[starlark(require = named)] read: Option<Value<'v>>,
         #[starlark(require = named)] selectors: Option<Value<'v>>,
+        #[starlark(require = named)] build_deps: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let value = serde_json::json!({
@@ -26,6 +27,7 @@ pub(super) fn deferred_graph_globals(builder: &mut GlobalsBuilder) {
             "args": args.map(starlark::values::Value::to_json_value).transpose()?,
             "read": read.map(starlark::values::Value::to_json_value).transpose()?.unwrap_or_else(|| serde_json::json!({})),
             "selectors": selectors.map(starlark::values::Value::to_json_value).transpose()?.unwrap_or_else(|| serde_json::json!({})),
+            "build_deps": build_deps.map(starlark::values::Value::to_json_value).transpose()?.unwrap_or_else(|| serde_json::json!({})),
         });
         let mut request: crate::deferred_graph::DeferredGraph = serde_json::from_value(value)?;
         request.normalize_selectors()?;

@@ -169,6 +169,31 @@ async fn download(url: &str, lease: &ExecutionPermit) -> crate::Result<()> {
     download_into(workspace.path(), url, SHA256, lease).await
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn local_zip_refuses_symlinked_destination_ancestors_without_creating_directories() {
+    let workspace = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join("input.zip"), b"not needed").unwrap();
+    std::os::unix::fs::symlink(outside.path(), workspace.path().join("alias")).unwrap();
+    let error = super::extract_local_zip(
+        &WorkspacePath::try_from("input.zip").unwrap(),
+        &WorkspacePath::try_from("alias/new/out").unwrap(),
+        workspace.path(),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::FileAction {
+            action: "extract_zip",
+            ..
+        }
+    ));
+    assert!(!outside.path().join("new").exists());
+}
+
 #[tokio::test]
 async fn a_declared_length_over_the_limit_is_refused_before_reading() {
     let url = serve_once("HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\n", b"").await;

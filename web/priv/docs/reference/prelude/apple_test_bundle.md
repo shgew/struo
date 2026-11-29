@@ -64,12 +64,18 @@ completion records into normalized outcomes and durations. This includes Swift
 Testing cases that the host runs alongside XCTest cases. Struo also lists cases
 found in sources so a shard can address them; a case without a completion
 record stays unknown rather than being credited with a pass. When XCTest
-reports a completed `All tests` or `Selected tests` suite, passed or failed, and its total matches the
-observed case records, that native inventory supersedes source declarations,
-excluding platform-conditional cases that were not compiled. Missing or
-inconsistent completion summaries retain unknown cases and fail closed.
+reports a completed `All tests` or `Selected tests` suite, its total (including
+zero) supersedes source declarations if it matches the observed case records.
+For mixed bundles, each framework's total must match its own case records.
+This excludes conditional cases that did not compile. Missing or inconsistent
+summaries, or a skipped suite without per-case records, retain unknown cases.
+Declarations that share a test selector produce one result, even if they appear
+in multiple conditional compilation branches. If a selector matches multiple
+executed overloads, its outcome fails if any overload fails. The observed
+completion supplies a display name only when it is unambiguous.
 A bundle stays with the XCTest host when it holds XCTest cases, which only that host runs, and
 when it runs anywhere other than macOS.
+Linking Swift Testing for a dependency does not change an XCTest bundle's runner.
 
 On macOS, XCTest bundles honor `skipped_tests` and exact case filters through
 the Xcode harness's native selection arguments.
@@ -133,6 +139,7 @@ import inference and should not be authored manually.
 | `swift_flags` | list&lt;string&gt; | no | `[]` | Extra Swift compiler flags |
 | `clang_flags` | list&lt;string&gt; | no | `[]` | Extra Clang compiler flags for C, C++, Objective-C, and Objective-C++ test sources |
 | `per_source_clang_flags` | map&lt;string,string&gt; | no | `{}` | JSON-encoded Clang compiler flag lists keyed by test source path |
+| `per_source_language` | map&lt;string,string&gt; | no | `{}` | Clang language (`c`, `objective-c`, `c++`, or `objective-c++`) keyed by source path, overriding the language the file extension implies. Xcode adapters use this for files whose explicit file type differs from their extension |
 | `defines` | list&lt;string&gt; | no | `[]` | Compatibility conditions passed to both Swift and Clang |
 | `swift_defines` | list&lt;string&gt; | no | `[]` | Swift conditional compilation conditions |
 | `clang_defines` | list&lt;string&gt; | no | `[]` | C-family preprocessor definitions |

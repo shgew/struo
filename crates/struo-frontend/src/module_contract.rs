@@ -203,8 +203,12 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
         ],
         native_project_contract: vec![
             entry(
-                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], marker_exclude = [])",
+                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = \"\")",
                 "Declare how Struo recognizes native project roots and maps each match to one ordinary seed target.",
+            ),
+            entry(
+                "owned_descendant_dirs",
+                "Package-relative directories owned by a native project match. Other native project roots in those directories do not produce independent seeds. Files remain available as inputs. Defaults to an empty list.",
             ),
             entry(
                 "markers",
@@ -213,6 +217,14 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "marker_exclude",
                 "File name patterns, in the same one-`*` grammar, that the first marker never matches, such as `*.bak` copies beside `project.*` files.",
+            ),
+            entry(
+                "primary_json_pointer",
+                "Optional RFC 6901 pointer starting with `/`. The single-segment primary marker must be a regular JSON file at most 1 MiB and contain a non-null value at that pointer.",
+            ),
+            entry(
+                "claimed_by",
+                "Authored target kinds without a resolver that already describe the project. An authored target of one of these kinds whose srcs cover the first marker suppresses the discovered seed.",
             ),
             entry(
                 "target_name",
@@ -239,6 +251,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Package-relative globs for files that describe the project's structure rather than its implementation, such as package manifests and lockfiles. Defaults to the markers. struo query graph-repro copies these files and writes every other project file empty, so a graph loading problem reproduces without source code.",
             ),
             entry(
+                "export_roots",
+                "Literal package-relative directories additionally included in graph-repro, even when an ancestor is excluded by input_exclude. Defaults to an empty list. The same manifests classify copied files, other files become empty placeholders, nested input_exclude directories remain pruned, and symbolic links are not followed. Does not change native discovery or resolver inputs.",
+            ),
+            entry(
                 "explicit target precedence",
                 "An authored target suppresses a discovered seed in the same package. A resolver target also suppresses nested matches covered by its declared sources or resolver inputs.",
             ),
@@ -261,8 +277,12 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Compact resolver return form containing synthetic targets.",
             ),
             entry(
-                "{targets, roots, attrs}",
+                "{targets, fallback_targets, roots, attrs}",
                 "Detailed resolver return form with owner dependency roots and typed owner metadata. Resolver attributes cannot replace values declared by the owner target.",
+            ),
+            entry(
+                "fallback_targets",
+                "Optional leaf target records without dependency edges or resolver kinds. They are not implicit owner roots and fill otherwise unused IDs after ordinary resolution, in resolution order and within the workspace target limit.",
             ),
         ],
         context_fields: vec![
@@ -317,8 +337,8 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Selected execution binding dictionary or None outside analysis or without a binding. Contains provider and optional executor, environment, account, project, and generic properties. Properties are target-kind-owned JSON data and participate in analysis and action identity. Available during deferred action expansion; host_os() and host_arch() still describe the coordinator.",
             ),
             entry(
-                "glob(patterns, exclude = [])",
-                "Expand package source patterns into sorted workspace paths, omitting matches selected by package-relative exclude patterns.",
+                "glob(patterns, exclude = [], *, ignore_files = [], ignore_symlinks = False)",
+                "Expand package source patterns into sorted workspace paths, omitting matches selected by package-relative exclude patterns and, with ignore_files such as [\".gitignore\"], matches those files exclude by Git's rules.",
             ),
             entry(
                 "walk_files(root, excluded_paths = [], excluded_names = [], include_empty_directories = False)",
@@ -437,6 +457,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "content_digest(text, algorithm)",
                 "Hash the exact UTF-8 bytes as lowercase hex using sha1, sha256, sha384, sha512, or blake3; unknown algorithms fail.",
+            ),
+            entry(
+                "yaml_decode(source)",
+                "Decode JSON-compatible YAML data for a resolver without including source text in errors.",
             ),
             entry(
                 "plist_decode(source)",
@@ -823,7 +847,7 @@ mod tests {
         assert!(contract
             .resolver_contract
             .iter()
-            .any(|entry| entry.signature == "{targets, roots, attrs}"));
+            .any(|entry| entry.signature == "{targets, fallback_targets, roots, attrs}"));
         assert!(contract
             .native_project_contract
             .iter()

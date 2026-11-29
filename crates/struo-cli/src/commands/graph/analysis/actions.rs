@@ -35,6 +35,7 @@ mod output_locks;
 mod pending_outputs;
 mod preparation;
 mod provider;
+mod readiness;
 mod recovery;
 mod runner;
 
@@ -79,6 +80,7 @@ struct DeclaredActionRun<'a> {
     output_observer: Option<&'a dyn ActionOutputObserver>,
     producers: &'a Producers,
     worker: Option<&'a WorkerLease<'a>>,
+    pipeline: Option<&'a super::pipeline::Pipeline>,
 }
 
 struct DeclaredActionOutcome {
@@ -298,6 +300,7 @@ struct DeclaredActionContext<'a> {
     producers: &'a Producers,
     worker: Option<&'a WorkerLease<'a>>,
     input_discovery: Option<&'a DeclaredInputDiscovery>,
+    pipeline: Option<&'a super::pipeline::Pipeline>,
 }
 
 impl DeclaredActionContext<'_> {
@@ -337,6 +340,7 @@ struct DeclaredActionFailure<'a> {
     argv: &'a [String],
     arg_files: &'a [DeclaredArgFile],
     result: &'a ActionResult,
+    ready_outputs: &'a [struo_frontend::analysis::DeclaredReadyOutput],
 }
 
 #[derive(Debug, Serialize)]
@@ -905,6 +909,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         output_observer,
         producers,
         worker,
+        pipeline,
     } = run;
     let identifier_for_error = declared
         .identifier
@@ -925,6 +930,17 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         "preparing declared graph action"
     );
     let prepare_started = std::time::Instant::now();
+    if let Some(DeclaredActionOperation::ExtractZip {
+        source,
+        destination,
+    }) = &declared.operation
+    {
+        struo_core::validate_local_zip_paths(
+            workspace,
+            &workspace_path(source, "ZIP input")?,
+            &workspace_path(destination, "ZIP output")?,
+        )?;
+    }
     preparation::restore_generated_directories(
         &Repair {
             workspace,
@@ -1010,6 +1026,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         producers,
         worker,
         input_discovery,
+        pipeline,
     };
 
     let execute_started = std::time::Instant::now();
@@ -1025,6 +1042,14 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
             })
     };
     let execute_ms = i64::try_from(execute_started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    tracing::debug!(
+        target = %target_id,
+        action_index = index,
+        identifier = %identifier_for_error,
+        prepare_ms,
+        execute_ms,
+        "finished declared action phases"
+    );
     outcome.map(|mut o| {
         o.prepare_ms = prepare_ms;
         o.execute_ms = execute_ms;
@@ -1129,6 +1154,7 @@ async fn run_cacheable_declared_action(
                 argv: context.argv,
                 arg_files: context.arg_files,
                 result: &outcome.result,
+                ready_outputs: &declared.ready_outputs,
             })
             .await,
             exit_code,
@@ -1360,11 +1386,21 @@ async fn probe_cached_action(
             context.index, context.target_id, context.identifier
         )
     };
+    // Earlier discovered variants are fetched only once the main key cannot
+    // be reused, so a warm hit costs one lookup.
     let mut keys = vec![action_digest];
-    if context.input_discovery.is_some() {
-        keys.extend(discovered_inputs::variants(context.cache, &action_digest).await);
-    }
-    for key in keys {
+    let mut variants_loaded = context.input_discovery.is_none();
+    let mut next = 0;
+    loop {
+        let Some(&key) = keys.get(next) else {
+            if variants_loaded {
+                break;
+            }
+            variants_loaded = true;
+            keys.extend(discovered_inputs::variants(context.cache, &action_digest).await);
+            continue;
+        };
+        next += 1;
         let result = match reusable_result(context, &key).await {
             Err(error) if error.is_unavailable() => {
                 tracing::warn!(target = %context.target_id, action_index = context.index,
@@ -1484,17 +1520,7 @@ async fn execute_declared_cache_miss(
     };
     let result = struo_cas::request_metadata::with_action(
         label,
-        provider::execute(
-            action,
-            context.workspace,
-            context.cache,
-            if local { context.output_observer } else { None },
-            lease.clone(),
-            &declared.clean_paths,
-            &declared.create_dirs,
-            &declared.arg_files,
-            struo_core::OutputCapture::Store,
-        ),
+        readiness::execute(context, action, declared, lease.clone()),
     )
     .await
     .with_context(|| {
@@ -1510,6 +1536,7 @@ async fn execute_declared_cache_miss(
             context.output_observer,
             context.workspace,
             &lease,
+            &declared.ready_outputs,
         )
         .await?;
     }
@@ -1654,35 +1681,45 @@ async fn run_uncacheable_declared_action(
             .producers
             .ensure_memory_admission(context.resources, action.resource_request())?;
     }
-    let result = recovery::with_action_lock_and_permit(
-        context.workspace,
-        action_digest,
-        declared
-            .outputs
-            .iter()
-            .chain(&declared.clean_paths)
-            .map(String::as_str),
-        action.resource_request(),
-        || resources.acquire(executor, action.resource_request()),
-        |lease| {
-            let context = &context;
-            let action = &action;
-            async move {
-                context.claim_worker().await;
-                preparation::setup(context, action, declared, &lease).await?;
-                uncached::execute_declared(context, action, declared, &lease).await
-            }
-        },
-    )
-    .await
+    let run = || {
+        recovery::with_action_lock_and_permit(
+            context.workspace,
+            action_digest,
+            declared
+                .outputs
+                .iter()
+                .chain(&declared.clean_paths)
+                .map(String::as_str),
+            action.resource_request(),
+            || resources.acquire(executor, action.resource_request()),
+            |lease| {
+                let context = &context;
+                let action = &action;
+                async move {
+                    context.claim_worker().await;
+                    preparation::setup(context, action, declared, &lease).await?;
+                    uncached::execute_declared(context, action, declared, &lease).await
+                }
+            },
+        )
+    };
+    // An action without outputs exists for its side effect, so each
+    // declaration runs it.
+    let result = if declared.outputs.is_empty() {
+        run().await
+    } else {
+        context
+            .producers
+            .run_uncached_once(context.workspace, action_digest, run)
+            .await
+    }
     .with_context(|| {
         format!(
             "executing action {} for {} ({})",
             context.index, context.target_id, context.identifier
         )
     })?;
-    let exit_code = result.exit_code;
-    if exit_code != 0 {
+    if result.exit_code != 0 {
         record_declared_action_evidence(
             &context,
             &action,
@@ -1697,13 +1734,14 @@ async fn run_uncacheable_declared_action(
                 identifier: context.identifier,
                 index: context.index,
                 target: context.target_id,
-                exit_code,
+                exit_code: result.exit_code,
                 argv: context.argv,
                 arg_files: context.arg_files,
                 result: &result,
+                ready_outputs: &declared.ready_outputs,
             })
             .await,
-            exit_code,
+            exit_code: result.exit_code,
             was_cached: false,
         }
         .into());
@@ -1802,13 +1840,28 @@ async fn declared_action_failure_message(failure: DeclaredActionFailure<'_>) -> 
         argv,
         arg_files,
         result,
+        ready_outputs,
     } = failure;
     let mut message =
         format!("{identifier} ({index}) failed for {target} with exit code {exit_code}");
     append_declared_argv(&mut message, argv);
     append_declared_arg_files(&mut message, arg_files);
-    append_captured_output(cache, &mut message, "stdout", result.stdout.as_ref()).await;
-    append_captured_output(cache, &mut message, "stderr", result.stderr.as_ref()).await;
+    append_captured_output(
+        cache,
+        &mut message,
+        "stdout",
+        result.stdout.as_ref(),
+        readiness::rendered_field(ready_outputs, "stdout"),
+    )
+    .await;
+    append_captured_output(
+        cache,
+        &mut message,
+        "stderr",
+        result.stderr.as_ref(),
+        readiness::rendered_field(ready_outputs, "stderr"),
+    )
+    .await;
     message
 }
 
@@ -1868,6 +1921,7 @@ async fn append_captured_output(
     message: &mut String,
     name: &str,
     digest: Option<&Digest>,
+    rendered_field: Option<&str>,
 ) {
     let Some(digest) = digest else {
         return;
@@ -1899,7 +1953,11 @@ async fn append_captured_output(
     message.push_str(&prefix);
     message.push_str(name);
     message.push_str(":\n");
-    message.push_str(&String::from_utf8_lossy(&bytes));
+    if let Some(field) = rendered_field {
+        message.push_str(&String::from_utf8_lossy(&readiness::render(&bytes, field)));
+    } else {
+        message.push_str(&String::from_utf8_lossy(&bytes));
+    }
 }
 
 async fn render_execution_error(error: struo_core::Error, cache: &CacheProvider) -> anyhow::Error {
@@ -1907,8 +1965,8 @@ async fn render_execution_error(error: struo_core::Error, cache: &CacheProvider)
         return error.into();
     };
     let mut message = String::new();
-    append_captured_output(cache, &mut message, "stdout", stdout.as_ref()).await;
-    append_captured_output(cache, &mut message, "stderr", stderr.as_ref()).await;
+    append_captured_output(cache, &mut message, "stdout", stdout.as_ref(), None).await;
+    append_captured_output(cache, &mut message, "stderr", stderr.as_ref(), None).await;
     let error = anyhow::Error::new(error);
     if message.is_empty() {
         error

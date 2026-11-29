@@ -37,6 +37,7 @@ pub use observation::{establish_retained_observation, lookup_retained_observatio
 mod output_locks;
 pub use output_locks::action_output_lock_paths;
 mod outputs;
+pub use outputs::capture_admitted as capture_outputs_admitted;
 pub use outputs::existing_output_matches_digest;
 mod path;
 mod plan;
@@ -80,9 +81,10 @@ pub use events::{
 pub use evidence::{
     EvidenceCacheState, EvidenceRecord, EvidenceStatus, EvidenceStore, EvidenceSubject,
 };
+pub use execute::validate_local_zip_paths;
 pub use execution_path::{
-    command_path, resolve_execution_argv, resolve_execution_env, resolve_execution_value,
-    EXECUTION_ROOT_MARKER,
+    command_path, portable_host_value, resolve_execution_argv, resolve_execution_env,
+    resolve_execution_value, EXECUTION_ROOT_MARKER,
 };
 pub use executor::{ExecutionPermit, Executor, ExecutorResources, RemoteIoLimits, ResourceDomain};
 pub use fingerprint_store::{

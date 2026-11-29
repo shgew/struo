@@ -39,17 +39,28 @@ def _dockerfile_existing_ignore(ctx, dockerfile, context):
 
 def _dockerfile_literal_excludes(source):
     lines = []
-    has_negation = False
+    exception_roots = []
+    literal = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
     for raw in source.split("\n"):
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if not line or raw.startswith("#"):
             continue
         if line.startswith("!"):
-            has_negation = True
+            exception = line[1:].strip()
+            parts = [part for part in exception.split("/") if part and part != "."]
+            if (
+                not parts or
+                ".." in parts or
+                any([c not in literal for c in parts[0].elems()]) or
+                any([c not in literal + "/*?[]" for c in exception.elems()])
+            ):
+                return {"paths": [], "names": []}
+            exception_roots.append(parts[0].lower())
             continue
+        # Moby can turn an ordinary-looking rule such as ./!name into an exception.
+        if "!" in line:
+            return {"paths": [], "names": []}
         lines.append(line)
-    if has_negation:
-        return {"paths": [], "names": []}
     paths = []
     names = []
     for line in lines:
@@ -66,25 +77,19 @@ def _dockerfile_literal_excludes(source):
             normalized.endswith("/..") or
             "/../" in normalized or
             "//" in normalized or
-            "\\" in normalized or
-            "*" in normalized or
-            "?" in normalized or
-            "[" in normalized or
-            "]" in normalized
+            any([c not in literal + "/" for c in normalized.elems()])
         ):
             if (
                 basename and
-                "/" not in basename and
-                "\\" not in basename and
-                "*" not in basename and
-                "?" not in basename and
-                "[" not in basename and
-                "]" not in basename and
+                not exception_roots and
+                all([c in literal for c in basename.elems()]) and
                 basename not in [".", ".."]
             ):
                 names.append(basename)
             continue
-        paths.append(normalized)
+        parts = [part for part in normalized.split("/") if part != "."]
+        if parts and parts[0].lower() not in exception_roots:
+            paths.append(normalized)
     return {
         "paths": _unique(paths),
         "names": _unique(names),
@@ -553,28 +558,35 @@ dockerfile_image = target_kind(
 )
 
 _DOCKERFILE_DISCOVERY_EXCLUDE = _native_project_generated_dirs() + [".git", ".struo", "node_modules", ".build"]
-_DOCKERFILE_MANIFESTS = ["Dockerfile", "**/Dockerfile", "Dockerfile.*", "**/Dockerfile.*", "*.Dockerfile", "**/*.Dockerfile", ".dockerignore", "**/.dockerignore", "*.dockerignore", "**/*.dockerignore"]
+_DOCKERFILE_MANIFESTS = [pattern for marker in ["Dockerfile", "dockerfile", "Dockerfile.*", "dockerfile.*", "*.Dockerfile", "*.dockerfile", ".dockerignore", "*.dockerignore"] for pattern in [marker, "**/" + marker]]
 
-dockerfile = native_project(
-    target_kind = "dockerfile_image",
-    docs = "Recognizes a Dockerfile and exposes an image build without struo.toml.",
-    markers = ["Dockerfile"],
-    target_name = "image",
-    exclude = _DOCKERFILE_DISCOVERY_EXCLUDE,
-    manifests = _DOCKERFILE_MANIFESTS,
-)
+def _default_dockerfile_native_project(marker):
+    return native_project(
+        target_kind = "dockerfile_image",
+        docs = "Recognizes a `" + marker + "` and exposes an image build without struo.toml.",
+        markers = [marker],
+        target_name = "image",
+        exclude = _DOCKERFILE_DISCOVERY_EXCLUDE,
+        manifests = _DOCKERFILE_MANIFESTS,
+    )
 
-def _named_dockerfile_native_project(marker):
+dockerfile = _default_dockerfile_native_project("Dockerfile")
+dockerfile_lowercase = _default_dockerfile_native_project("dockerfile")
+
+def _named_dockerfile_native_project(marker, marker_exclude = []):
     return native_project(
         target_kind = "dockerfile_image",
         docs = "Recognizes each `" + marker.replace("*", "<name>") + "` and exposes it as `<name>_image` without struo.toml, with the Dockerfile's directory as the build context.",
         markers = [marker],
-        marker_exclude = ["*.dockerignore"],
+        marker_exclude = ["*.dockerignore"] + marker_exclude,
         target_name = "*_image",
         exclude = _DOCKERFILE_DISCOVERY_EXCLUDE,
         manifests = _DOCKERFILE_MANIFESTS,
     )
 
 dockerfile_prefixed = _named_dockerfile_native_project("Dockerfile.*")
-
 dockerfile_suffixed = _named_dockerfile_native_project("*.Dockerfile")
+
+# Native discovery resolves shared target names in schema name order.
+dockerfile_variant_prefixed = _named_dockerfile_native_project("dockerfile.*", ["*.Dockerfile", "*.dockerfile"])
+dockerfile_variant_suffixed = _named_dockerfile_native_project("*.dockerfile", ["Dockerfile.*"])

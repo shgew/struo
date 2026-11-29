@@ -25,6 +25,12 @@ Modern Yarn installs with its `node-modules` linker. pnpm public-hoists only
 conventional path expected by checked-in Android projects. Bun uses its
 hoisted linker.
 
+pnpm records install state, including the absolute store path and timestamps,
+in `node_modules/.modules.yaml` and `node_modules/.pnpm-workspace-state*.json`.
+Struo removes both after a successful install so the installed tree is the same
+in every checkout. pnpm then skips syncing injected workspace dependencies after
+scripts in consumers of this install.
+
 The installed dependency tree is the shared input for Metro, Codegen,
 autolinking, and native application targets.
 
@@ -39,13 +45,20 @@ Configuration must not contain authentication tokens or passwords because
 declared inputs may be uploaded to a shared cache. Include binary manager files
 such as an offline package archive in `srcs`, not `resolver_inputs`.
 
+For a checked-in package manager, set `package_manager_executable` to its
+workspace-relative path, for example `./.yarn/releases/yarn.cjs`. Struo stages
+that file automatically and runs it from the private install tree and each
+private `javascript_build` tree. The launcher must be a regular file outside
+`node_modules`, and its path cannot contain `..`. Add any other files the
+launcher loads to `srcs`.
+
 ## Attributes
 
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `package_json` | string | no | `package.json` | JavaScript package manifest; in a monorepo, the root one that declares `workspaces` |
 | `package_manager` | string | no | `auto` | `auto`, `npm`, `pnpm`, `yarn`, or `bun` |
-| `package_manager_executable` | string | no |  | Package manager executable override |
+| `package_manager_executable` | string | no |  | Package manager executable override; explicit workspace-relative paths are staged |
 | `lockfile` | string | no |  | Lockfile path, detected when omitted |
 | `npmrc` | string | no |  | Optional npm configuration without credentials |
 | `package_manager_files` | list&lt;string&gt; | no | `[]` | Additional text configuration without credentials |

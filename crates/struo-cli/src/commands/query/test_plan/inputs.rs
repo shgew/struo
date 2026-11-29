@@ -45,6 +45,7 @@ pub(super) fn target_input_patterns(
                 .map(|provider| {
                     provider_string_list(&provider, "affected_inputs")
                         .into_iter()
+                        .chain(provider_string_list(&provider, "affected_input_patterns"))
                         .filter_map(|pattern| InputPattern::workspace_relative(&pattern))
                         .collect()
                 })
@@ -68,6 +69,7 @@ pub(super) fn target_input_patterns(
                 excluded_trees,
                 build_script_data: package_patterns(&build_script_data),
                 provider_inputs,
+                workspace_test_inputs: package_patterns(&string_list("_workspace_test_inputs")),
                 mention_root: mention_root(&target.label.package, &mentions),
                 mentions: package_patterns(&mentions),
                 mentions_exclude: package_patterns(&mentions_exclude),
@@ -95,18 +97,33 @@ pub(super) struct TargetInputs {
     excluded_trees: Vec<InputPattern>,
     build_script_data: Vec<InputPattern>,
     provider_inputs: Vec<InputPattern>,
+    workspace_test_inputs: Vec<InputPattern>,
     mentions: Vec<InputPattern>,
     mentions_exclude: Vec<InputPattern>,
 }
 
 impl TargetInputs {
+    pub(super) fn workspace_test_matches(&self, path: &str) -> bool {
+        self.workspace_test_inputs
+            .iter()
+            .any(|pattern| pattern.matches(path))
+    }
+
     pub(super) fn matches(&self, path: &str) -> bool {
         (self.reads(path) && !self.excludes(path))
             || self
                 .build_script_data
                 .iter()
-                .chain(&self.provider_inputs)
                 .any(|pattern| pattern.matches(path))
+    }
+
+    /// Whether the target's metadata provider reports `path` among the
+    /// files its runs read. Such a path selects the target in addition to,
+    /// never instead of, the owners `matches` and its fallbacks find.
+    pub(super) fn provider_matches(&self, path: &str) -> bool {
+        self.provider_inputs
+            .iter()
+            .any(|pattern| pattern.matches(path))
     }
 
     /// Whether `path` is one of this target's `srcs` that it does not read:
@@ -153,7 +170,7 @@ impl TargetInputs {
         )
     }
 
-    fn in_srcs(&self, path: &str) -> bool {
+    pub(super) fn in_srcs(&self, path: &str) -> bool {
         self.srcs.iter().any(|pattern| pattern.matches(path))
     }
 
@@ -243,19 +260,23 @@ impl InputPattern {
     fn package_relative(package: &str, pattern: &str) -> Option<Self> {
         // `./**/*` names the package directory itself, but `glob::Pattern`
         // compares it literally, so it would never match `src/lib.rs`.
-        let mut pattern = pattern.trim_start_matches("./");
-        // A leading `../` climbs out of the package, as it does for target
-        // kinds, so a pattern can name a sibling directory's files.
-        let mut base = package
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>();
-        while let Some(rest) = pattern.strip_prefix("../") {
-            base.pop()?;
-            pattern = rest;
+        let pattern = pattern.trim_start_matches("./");
+        if Path::new(pattern).is_absolute() || pattern.starts_with('/') {
+            return None;
         }
-        base.push(pattern);
-        Self::workspace_relative(&base.join("/"))
+        let mut parts = Vec::new();
+        // A pattern may climb out of its package, as globs do, but not out
+        // of the workspace.
+        for part in package.split('/').chain(pattern.split('/')) {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                part => parts.push(part),
+            }
+        }
+        Self::workspace_relative(&parts.join("/"))
     }
 
     fn workspace_relative(pattern: &str) -> Option<Self> {
@@ -316,10 +337,17 @@ fn metadata_provider(
     workspace: &Path,
     target: &GraphTarget,
 ) -> Option<serde_json::Value> {
+    // Test kinds report the files their runs read, such as data and
+    // configuration outside `srcs`, through the provider they emit for test
+    // scheduling.
     if !target
         .capabilities
         .iter()
         .any(|capability| capability.name == "metadata")
+        && !target
+            .providers
+            .iter()
+            .any(|provider| provider == "struo_test_info")
     {
         return None;
     }

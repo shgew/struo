@@ -21,7 +21,7 @@ import (
 )
 
 func TestGolden(t *testing.T) {
-	for _, path := range []string{"testdata/golden.txt", "expected.txt"} {
+	for _, path := range []string{"testdata/golden.txt", "expected.txt", "fixtures/value.txt"} {
 		want, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -35,6 +35,7 @@ func TestGolden(t *testing.T) {
         ),
         ("greeting/testdata/golden.txt", "hello\n"),
         ("greeting/expected.txt", "hello\n"),
+        ("greeting/fixtures/value.txt", "hello\n"),
         (
             "other/other.go",
             "package other\n\nimport _ \"embed\"\n\n//go:embed value.txt\nvar value string\n\nfunc Value() int { return len(value) }\n",
@@ -45,6 +46,7 @@ func TestGolden(t *testing.T) {
             r#"package other
 
 import (
+	"os"
 	"path"
 	"runtime"
 	"testing"
@@ -58,7 +60,8 @@ func fixtures() string {
 }
 
 func TestValue(t *testing.T) {
-	if Value() != 1 || fixtures() == "" {
+	data, err := os.ReadFile("../fixtures/data.txt")
+	if Value() != 1 || fixtures() == "" || err != nil || string(data) != "data\n" {
 		t.Fatal("value")
 	}
 }
@@ -117,7 +120,7 @@ fn affected(root: &Path, path: &str) -> Vec<String> {
 #[test]
 fn go_module_without_struo_toml_tests_in_package_directory_and_selects_by_package() {
     let root = workspace();
-    let output = struo(root.path(), &["test"]);
+    let output = struo(root.path(), &["test", "--sandbox", "copied-inputs"]);
     success(&output);
 
     assert_eq!(affected(root.path(), "README.md"), Vec::<String>::new());
@@ -146,10 +149,25 @@ fn go_module_without_struo_toml_tests_in_package_directory_and_selects_by_packag
         ["go_greeting_test", "go_other_test", "nested/go_nested_test"]
     );
 
+    std::fs::write(root.path().join("greeting/fixtures/value.txt"), "bye\n").unwrap();
+    assert!(!struo(
+        root.path(),
+        &["test", "go_greeting_test", "--sandbox", "copied-inputs"]
+    )
+    .status
+    .success());
+    std::fs::write(root.path().join("greeting/fixtures/value.txt"), "hello\n").unwrap();
+
     // A file the test reads from its package directory is an input of the
     // test run, so a cached pass does not outlive a change to it.
     std::fs::write(root.path().join("greeting/expected.txt"), "bye\n").unwrap();
     assert!(!struo(root.path(), &["test", "go_greeting_test"])
+        .status
+        .success());
+
+    // So is a file the test reaches above its package directory.
+    std::fs::write(root.path().join("fixtures/data.txt"), "changed\n").unwrap();
+    assert!(!struo(root.path(), &["test", "go_other_test"])
         .status
         .success());
 }
@@ -160,13 +178,16 @@ fn go_vendored_module_builds_and_tests() {
     for (path, contents) in [
         (
             "go.mod",
-            "module example.com/app\n\ngo 1.26.0\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ./dep\n",
+            "module example.com/app\n\ngo 1.26.0\n\nrequire (\n\texample.com/a/b_c v0.0.0\n\texample.com/a_b/c v0.0.0\n)\n\nreplace example.com/a/b_c => ./x\n\nreplace example.com/a_b/c => ./y\n",
         ),
-        ("dep/go.mod", "module example.com/dep\n\ngo 1.26.0\n"),
-        ("dep/dep.go", "package dep\n\nfunc Two() int { return 2 }\n"),
+        // Both module paths flatten to the same target name.
+        ("x/go.mod", "module example.com/a/b_c\n\ngo 1.26.0\n"),
+        ("x/x.go", "package b_c\n\nfunc Two() int { return 2 }\n"),
+        ("y/go.mod", "module example.com/a_b/c\n\ngo 1.26.0\n"),
+        ("y/y.go", "package c\n\nfunc Two() int { return 2 }\n"),
         (
             "app.go",
-            "package app\n\nimport \"example.com/dep\"\n\nfunc Four() int { return dep.Two() * 2 }\n",
+            "package app\n\nimport (\n\t\"example.com/a/b_c\"\n\t\"example.com/a_b/c\"\n)\n\nfunc Four() int { return b_c.Two() + c.Two() }\n",
         ),
         (
             "app_test.go",
@@ -199,6 +220,14 @@ fn cgo_workspace(parent: &Path, name: &str) -> std::path::PathBuf {
         ),
         ("include/offset.h", "#define OFFSET 0\n"),
         (
+            "sub/sub.go",
+            "package sub\n\n// #include \"../include/offset.h\"\n// int offset(void) { return OFFSET; }\nimport \"C\"\n\nfunc Offset() int { return int(C.offset()) }\n",
+        ),
+        (
+            "sub/sub_test.go",
+            "package sub\n\nimport \"testing\"\n\nfunc TestOffset(t *testing.T) {\n\tif Offset() != 0 {\n\t\tt.Fatal(\"offset\")\n\t}\n}\n",
+        ),
+        (
             "add_test.go",
             "package cgo\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal(\"add\")\n\t}\n}\n",
         ),
@@ -226,7 +255,110 @@ fn go_cgo_test_binary_is_identical_across_checkout_paths() {
     // A header the cgo flags include from outside the package directory is a
     // compile input, so changing it selects and rebuilds the test.
     let root = parent.path().join("first");
-    assert_eq!(affected(&root, "include/offset.h"), ["go_cgo_test"]);
+    success(&struo(&root, &["build", "go"]));
+    success(&struo(&root, &["test"]));
+    // A header a preamble includes by a relative path above the package is too.
+    assert_eq!(
+        affected(&root, "include/offset.h"),
+        ["go_cgo_test", "go_sub_test"]
+    );
+    success(&struo(&root, &["test", "go_sub_test"]));
     std::fs::write(root.join("include/offset.h"), "#define OFFSET 1\n").unwrap();
     assert!(!struo(&root, &["test", "go_cgo_test"]).status.success());
+    assert!(!struo(&root, &["test", "go_sub_test"]).status.success());
+}
+
+#[test]
+fn go_module_tracks_test_only_packages_without_discovering_their_tests() {
+    let root = tempfile::tempdir().unwrap();
+    for (path, contents) in [
+        ("go.mod", "module example.com/app\n\ngo 1.26.0\n"),
+        ("lib/lib.go", "package lib\n"),
+        ("lib/export_test.go", "package lib\nconst TestValueInput = 17\n"),
+        ("testdata/helper/value.go", "package helper\nconst Value = 42\n"),
+        ("testdata/helper/helper_test.go", "package helper\nimport \"testing\"\nfunc TestNotDiscovered(t *testing.T) { t.Fatal(\"not a test root\") }\n"),
+        ("testdata_helper/lib.go", "package testdata_helper\n"),
+        ("testdata/variant/value.go", "package variant\nimport (\n _ \"embed\"\n \"example.com/app/lib\"\n)\n//go:embed value.txt\nvar Text string\nconst Value = lib.TestValueInput\n"),
+        ("testdata/variant/value.txt", "embedded\n"),
+        ("lib/lib_test.go", "package lib_test\nimport (\n \"testing\"\n \"example.com/app/testdata/helper\"\n \"example.com/app/testdata/variant\"\n)\nfunc TestValue(t *testing.T) {\n if helper.Value != 42 || variant.Value != 17 || variant.Text != \"embedded\\n\" { t.Fatal(\"unexpected value\") }\n}\n"),
+    ] {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    success(&struo(root.path(), &["test", "--sandbox", "copied-inputs"]));
+    success(&struo(
+        root.path(),
+        &["build", "go", "--sandbox", "copied-inputs"],
+    ));
+    for path in ["testdata/helper/value.go", "testdata/variant/value.txt"] {
+        assert_eq!(affected(root.path(), path), ["go_lib_test"]);
+    }
+    let targets = struo(root.path(), &["query", "targets"]);
+    success(&targets);
+    let targets: serde_json::Value = serde_json::from_slice(&targets.stdout).unwrap();
+    let tests = targets
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|target| target["kind"] == "go_test")
+        .map(|target| target["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(tests, ["go_lib_test"]);
+    std::fs::write(
+        root.path().join("testdata/helper/value.go"),
+        "package helper\nconst Value = 19\n",
+    )
+    .unwrap();
+    assert!(!struo(root.path(), &["test", "--sandbox", "copied-inputs"])
+        .status
+        .success());
+}
+
+#[cfg(unix)]
+#[test]
+fn go_module_uses_short_test_scratch_in_deep_workspaces() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("a".repeat(95));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("go.mod"),
+        "module example.com/socket\n\ngo 1.26.0\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("socket_test.go"), "package socket\nimport (\"net\"; \"os\"; \"path/filepath\"; \"testing\")\nfunc TestUnixSocket(t *testing.T) {\n listener, err := net.Listen(\"unix\", filepath.Join(os.TempDir(), \"socket\"))\n if err != nil { t.Fatal(err) }; defer listener.Close()\n}\n").unwrap();
+    let output = struo(&root, &["test", "--sandbox", "copied-inputs"]);
+    success(&output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["runs"][0]["results"]["summary"]["passed"], 1);
+}
+
+#[test]
+fn go_module_tracks_cgo_headers_outside_the_module() {
+    let root = tempfile::tempdir().unwrap();
+    for (path, contents) in [
+        ("struo.toml", "[workspace]\ninclude = ['app/struo.toml']\n"),
+        ("app/struo.toml", "[[target]]\nname = 'go'\nkind = 'go_workspace'\nsrcs = ['go.mod', '**/*.go']\n"),
+        ("app/go.mod", "module example.com/cgo\n\ngo 1.26.0\n"),
+        ("app/add.go", "package cgo\n// #cgo CFLAGS: -I${SRCDIR}/../shared\n// #include \"offset.h\"\n// int value(void) { return OFFSET; }\nimport \"C\"\nfunc Value() int { return int(C.value()) }\n"),
+        ("app/add_test.go", "package cgo\nimport \"testing\"\nfunc TestValue(t *testing.T) { if Value() != 17 { t.Fatal(\"value\") } }\n"),
+        ("shared/offset.h", "#define OFFSET 17\n"),
+    ] {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    success(&struo(root.path(), &["test", "--sandbox", "copied-inputs"]));
+    success(&struo(
+        root.path(),
+        &["build", "app/go", "--sandbox", "copied-inputs"],
+    ));
+    assert_eq!(
+        affected(root.path(), "shared/offset.h"),
+        ["app/go_cgo_test"]
+    );
+    std::fs::write(root.path().join("shared/offset.h"), "#define OFFSET 19\n").unwrap();
+    assert!(!struo(root.path(), &["test", "--sandbox", "copied-inputs"])
+        .status
+        .success());
 }

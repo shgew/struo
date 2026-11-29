@@ -1,0 +1,18 @@
+{
+  "archiveVersion": "1", "objectVersion": "56", "rootObject": "ROOT",
+  "objects": {
+    "ROOT": {"isa": "PBXProject", "buildConfigurationList": "CONFIGS", "mainGroup": "GROUP", "targets": ["APP"]},
+    "CONFIGS": {"isa": "XCConfigurationList", "buildConfigurations": ["DEBUG"], "defaultConfigurationName": "Debug"},
+    "DEBUG": {"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {"SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0", "SWIFT_VERSION": "5.0", "PRODUCT_NAME": "$(TARGET_NAME)", "PRODUCT_BUNDLE_IDENTIFIER": "dev.example.repro", "GENERATE_INFOPLIST_FILE": "YES"}},
+    "GROUP": {"isa": "PBXGroup", "sourceTree": "<group>", "children": ["SOURCE"]},
+    "SOURCE": {"isa": "PBXFileReference", "sourceTree": "<group>", "path": "Sources/App.swift"},
+    "SOURCE_BUILD": {"isa": "PBXBuildFile", "fileRef": "SOURCE"},
+    "SOURCES": {"isa": "PBXSourcesBuildPhase", "files": ["SOURCE_BUILD"]},
+    "BASE": {"isa": "PBXFileReference", "sourceTree": "BUILT_PRODUCTS_DIR", "path": "BaseKit.framework", "explicitFileType": "wrapper.framework"},
+    "MID": {"isa": "PBXFileReference", "sourceTree": "BUILT_PRODUCTS_DIR", "path": "MidKit.framework", "explicitFileType": "wrapper.framework"},
+    "BASE_BUILD": {"isa": "PBXBuildFile", "fileRef": "BASE"},
+    "MID_BUILD": {"isa": "PBXBuildFile", "fileRef": "MID"},
+    "FRAMEWORKS": {"isa": "PBXFrameworksBuildPhase", "files": ["BASE_BUILD", "MID_BUILD"]},
+    "APP": {"isa": "PBXNativeTarget", "name": "ReproApp", "productType": "com.apple.product-type.application", "buildConfigurationList": "CONFIGS", "buildPhases": ["SOURCES", "FRAMEWORKS"], "dependencies": []}
+  }
+}

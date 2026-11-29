@@ -21,6 +21,7 @@ def _archive_download_impl(ctx):
     return {
         "label_id": ctx["label"]["id"],
         "artifact_root": destination,
+        "materialize_before_dependent_analysis": True,
     }
 
 archive_download = target_kind(
@@ -39,5 +40,21 @@ archive_download = target_kind(
             name = "Checksum-pinned archive download",
             use_when = "You need a verified compressed archive as the cached input to another target.",
         ),
+    ],
+)
+
+def _archive_extract_impl(ctx):
+    destination = declare_output("archive")
+    extract_zip(_package_relative(ctx, ctx["attr"]["source"]), destination)
+    return {"label_id": ctx["label"]["id"], "artifact_root": destination, "materialize_before_dependent_analysis": True}
+
+archive_extract = target_kind(
+    docs = "Extracts a local ZIP input into a cacheable directory output.",
+    impl = _archive_extract_impl,
+    attrs = [attr("source", "string", required = True, docs = "Package-relative ZIP archive", configurable = False)],
+    providers = ["artifact"],
+    capabilities = [capability("build", ["default", "artifact"])],
+    examples = [
+        example("archive-extract-minimal", name = "Local ZIP extraction", use_when = "You need the contents of a workspace ZIP as build inputs."),
     ],
 )

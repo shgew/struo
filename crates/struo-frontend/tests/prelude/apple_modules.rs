@@ -58,7 +58,7 @@ fn scan_rejects_incomplete_records() {
 }
 
 #[test]
-fn deferred_compilation_declares_scan_before_planning() {
+fn deferred_compilation_declares_scan_and_module_inputs_before_planning() {
     let (store, result) = evaluate(
         r#"
 def _apple_module_toolchain_identity(swiftc):
@@ -70,7 +70,7 @@ _apple_swift_action(
     [], argv = ["swiftc", "-c", "Main.swift", "-o", "Main.o",
                 "-target", "arm64-apple-ios18.0-macabi",
                 "-target-variant", "arm64-apple-macosx15.0"],
-    inputs = ["Main.swift"], outputs = ["Main.o"], identifier = "main",
+    inputs = ["Main.swift", ".struo/out/Right/Right.swiftmodule"], outputs = ["Main.o"], identifier = "main",
 )
 result = True
 "#,
@@ -81,7 +81,12 @@ result = True
     assert!(scan.stdout.is_none());
     assert_eq!(scan.argv.last(), scan.outputs.first());
     assert_eq!(scan.argv[scan.argv.len() - 2], "-o");
-    assert_eq!(store.actions[1].inputs, scan.outputs);
+    let mut expected = scan.outputs.clone();
+    expected.extend([
+        "Main.swift".to_string(),
+        ".struo/out/Right/Right.swiftmodule".to_string(),
+    ]);
+    assert_eq!(store.actions[1].inputs, expected);
     let Some(DeclaredActionOperation::ExpandActions { args, .. }) = &store.actions[1].operation
     else {
         panic!("missing expansion")
@@ -137,7 +142,7 @@ result = True
 }
 
 #[test]
-fn implicit_compilation_keeps_the_original_action() {
+fn implicit_compilation_maps_debug_paths_to_the_execution_root() {
     let (store, result) = evaluate(
         r#"
 _apple_swift_action({}, {}, {}, [], argv = ["swiftc", "Main.swift"], inputs = ["Main.swift"], outputs = ["Main"])
@@ -146,7 +151,21 @@ result = True
     );
     result.unwrap();
     assert_eq!(store.actions.len(), 1);
-    assert_eq!(store.actions[0].argv, ["swiftc", "Main.swift"]);
+    assert_eq!(
+        store.actions[0].argv,
+        [
+            "swiftc",
+            "Main.swift",
+            "-debug-prefix-map",
+            "{{struo.execution_root}}=.",
+            "-Xfrontend",
+            "-no-clang-module-breadcrumbs",
+            "-file-compilation-dir",
+            ".",
+            "-Xfrontend",
+            "-no-serialize-debugging-options",
+        ]
+    );
 }
 
 #[test]
@@ -167,10 +186,16 @@ result = True
             "-profile-generate",
             "-profile-coverage-mapping",
             "Product/Covered.swift",
-            "-coverage-prefix-map",
+            "-debug-prefix-map",
             "{{struo.execution_root}}=.",
+            "-Xfrontend",
+            "-no-clang-module-breadcrumbs",
             "-file-compilation-dir",
             ".",
+            "-Xfrontend",
+            "-no-serialize-debugging-options",
+            "-coverage-prefix-map",
+            "{{struo.execution_root}}=.",
         ]
     );
 }

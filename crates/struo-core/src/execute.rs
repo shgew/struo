@@ -8,6 +8,7 @@ use std::io::Write as _;
 use struo_cas::{ActionResult, CacheProvider};
 
 mod download;
+use download::extract_local_zip;
 mod extract;
 mod fetch_response;
 mod fs;
@@ -29,6 +30,21 @@ use crate::{
     archive, local, outputs, remote, Action, CopyPathMode, Error, ExecutionPermit, Executor,
     OutputSymlinkMode, PreparePathMode, Result, SandboxMode, WorkspacePath,
 };
+
+/// Validate paths for the local ZIP action before publishing or restoring its output.
+pub fn validate_local_zip_paths(
+    workspace_root: &Path,
+    source: &WorkspacePath,
+    destination: &WorkspacePath,
+) -> Result<()> {
+    download::check_local_zip_paths(workspace_root, source, destination).map_err(|source| {
+        Error::FileAction {
+            action: "extract_zip",
+            path: destination.as_str().to_string(),
+            source,
+        }
+    })
+}
 
 pub(crate) async fn run(
     action: &Action,
@@ -244,7 +260,15 @@ async fn execute_portable_action(
                             reason: "file copy requires exactly one source".to_string(),
                         });
                     }
-                    copy_file(&sources[0], destination, workspace_root, lease).await?;
+                    copy_file(&sources[0], destination, workspace_root, lease, false).await?;
+                }
+                CopyPathMode::ExecutableFile => {
+                    if sources.len() != 1 {
+                        return Err(Error::InvalidCopyPath {
+                            reason: "executable file copy requires exactly one source".to_string(),
+                        });
+                    }
+                    copy_file(&sources[0], destination, workspace_root, lease, true).await?;
                 }
                 CopyPathMode::Tree => {
                     copy_tree(sources, destination, workspace_root, lease).await?;
@@ -254,7 +278,7 @@ async fn execute_portable_action(
                         crate::action::copy_files_destinations(sources, destination, strip_prefix)
                             .map_err(|reason| Error::InvalidCopyPath { reason })?;
                     for (source, target) in sources.iter().zip(&destinations) {
-                        copy_file(source, target, workspace_root, lease).await?;
+                        copy_file(source, target, workspace_root, lease, false).await?;
                     }
                     return capture_file_action_outputs(
                         &destinations,
@@ -514,6 +538,20 @@ async fn execute_portable_action(
             )
             .await
         }
+        Action::ExtractZip {
+            source,
+            destination,
+            ..
+        } => {
+            extract_local_zip(source, destination, workspace_root, lease).await?;
+            capture_file_action_outputs(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await
+        }
         Action::RunCommand { .. } => unreachable!("command actions are dispatched separately"),
     }
 }
@@ -762,6 +800,7 @@ async fn copy_file(
     destination: &WorkspacePath,
     workspace_root: &Path,
     lease: Option<&ExecutionPermit>,
+    executable: bool,
 ) -> Result<()> {
     let absolute_source = source.resolve(workspace_root);
     let absolute_destination = destination.resolve(workspace_root);
@@ -773,10 +812,24 @@ async fn copy_file(
         }
         remove_path_blocking(&absolute_destination)?;
         if metadata.is_dir() {
+            if executable {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "an executable file copy needs a file source",
+                ));
+            }
             std::fs::create_dir_all(&absolute_destination)?;
             copy_directory_contents_blocking(&absolute_source, &absolute_destination)
         } else {
-            std::fs::copy(&absolute_source, &absolute_destination).map(|_| ())
+            std::fs::copy(&absolute_source, &absolute_destination)?;
+            #[cfg(unix)]
+            if executable {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mut permissions = std::fs::metadata(&absolute_destination)?.permissions();
+                permissions.set_mode(permissions.mode() | 0o111);
+                std::fs::set_permissions(&absolute_destination, permissions)?;
+            }
+            Ok(())
         }
     })
     .await

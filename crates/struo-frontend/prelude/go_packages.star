@@ -97,6 +97,8 @@ def _go_package_state(args, resolved):
         "resolution": _json_encode(resolved),
         "result": args["result"],
         "inventory": args["packages"]["inventory"],
+        "runtime_reads": args["packages"]["runtime_reads"],
+        "cgo_includes": args["packages"]["cgo_includes"],
         "cgo": args["packages"]["cgo"],
     }
 
@@ -307,10 +309,12 @@ def _go_package_headers(state, entry, directory):
         return []
     root = native_dir[:-len(directory)].rstrip("/") if directory and directory != "." else native_dir
     out = []
+    for source in entry.get("CgoFiles") or []:
+        out.extend(state["cgo_includes"].get(_go_native_join(directory, source), []))
     for include in _go_native_include_dirs(entry):
         if include != native_dir and include.startswith(root + "/"):
             path = _go_resolution_local("", include[len(root) + 1:]).rstrip("/") + "/"
-            out.extend([file for file in state["inventory"] if file.startswith(path)])
+            out.extend(glob([_go_native_from_package(state["package"], path) + "/**/*"]))
     return _unique(out)
 
 def _go_package_lower(state, records):
@@ -333,7 +337,9 @@ def _go_package_lower(state, records):
         module = record.get("Module") or {}
         path = module.get("Path") or ""
         source = state["sources"].get(path)
-        if source and source["local"] and path != state["module"]:
+        imported = record["ImportPath"].split(" ")[0]
+        hidden_local = path == state["module"] and imported not in state["names"] and (not own_record or record.get("Dir") != own_record[0].get("Dir"))
+        if source and source["local"] and (path != state["module"] or hidden_local):
             suffix = record["ImportPath"].split(" ")[0][len(path):].lstrip("/")
             local_dir = _go_native_join(source["local"], suffix) if suffix else source["local"]
             local.extend([_go_native_join(local_dir, path) for path in _go_native_files(record, _GO_LIST_FILE_FIELDS + ["EmbedFiles"])])
@@ -364,7 +370,17 @@ def _go_package_lower(state, records):
         directory = state["package"] if relative == "." else _go_native_join(state["package"], relative)
         prefix = directory.rstrip("/") + "/" if directory else ""
         testdata = [_go_native_from_package(state["package"], path) for path in state["inventory"] if path.startswith(prefix + "testdata/")]
-        common["data"] = [_go_native_from_package(state["package"], path) for path in state["inventory"] if path.startswith(prefix) and "/" not in path[len(prefix):] and not path.endswith(".go") and not path[len(prefix):].startswith(".")] + testdata
+        inside = "" if relative == "." else relative + "/"
+        excluded = [inside + "**/*.go", inside + "**/.*", inside + "**/.*/**"]
+        package_dirs = [_go_package_relative(state, {"ImportPath": imported}) for imported in state["names"]]
+        for child in package_dirs + list(_go_native_nested_roots(state["package"]).keys()):
+            if child != relative and child.startswith(inside):
+                excluded.append(child + "/**")
+        if relative == ".":
+            excluded.append("vendor/**")
+        common["data"] = [_go_native_from_package(state["package"], path) for path in glob([inside + "**/*"], exclude = excluded)] + testdata
+        for source in _go_native_files(entry, ["TestGoFiles", "XTestGoFiles"]):
+            common["data"].extend([_go_native_from_package(state["package"], path) for path in state["runtime_reads"].get(_go_native_join(directory, source), [])])
         common["_affected_mentions"] = [_go_native_join(relative, "*.go")]
         target["srcs"].extend(testdata)
         if _go_native_files(entry, _GO_LIST_FILE_FIELDS):

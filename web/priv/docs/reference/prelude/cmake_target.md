@@ -9,6 +9,10 @@ make native CMake names, dependency edges, sources, artifacts, include
 directories, definitions, and configuration identity available to ordinary
 Struo graph queries.
 
+CMake native discovery also lists project-defined interface libraries reported
+by the File API. These nodes expose the library name and type without changing
+build inputs or test selection.
+
 The target is resolver-owned. Do not declare it directly in `struo.toml`. It
 does not build independently; use the paired
 [`cmake_project`](/reference/prelude/cmake_project) target.

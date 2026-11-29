@@ -13,6 +13,12 @@ Describe 'nx native project'
     return 1
   }
 
+  # `Skip` is shellspec syntax only at the start of a line; after `||` or `&&`
+  # the shell runs it as a command that does not exist.
+  missing_command() { ! command -v "$1" >/dev/null 2>&1; }
+  not_linux() { [ "$(uname -s)" != Linux ]; }
+  fixture_install_failed() { ! install_fixture; }
+
   copy_fixture() {
     cp -R "$REPO_ROOT/fixtures/$1/." "$WORKSPACE/"
   }
@@ -53,9 +59,9 @@ Describe 'nx native project'
   }
 
   It 'derives Nx tasks with no struo.toml present'
-    nx_toolchain_unavailable && Skip 'node and npm are required'
+    Skip if 'node and npm are required' nx_toolchain_unavailable
     copy_fixture nx_hello
-    install_fixture || Skip 'npm install failed; skipping (offline?)'
+    Skip if 'npm install failed; skipping (offline?)' fixture_install_failed
 
     When call target_ids
     The status should be success
@@ -67,7 +73,7 @@ Describe 'nx native project'
   End
 
   It 'runs package-local executables and restores their declared outputs from cache'
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
+    Skip if 'node is required' missing_command node
     mkdir -p "$WORKSPACE/packages/app/node_modules/.bin" "$WORKSPACE/node_modules/.bin"
     printf '#!/bin/sh\nprintf workspace\n' > "$WORKSPACE/node_modules/.bin/nx-probe"
     printf '#!/bin/sh\nprintf package > result.txt\n' > "$WORKSPACE/packages/app/node_modules/.bin/nx-probe"
@@ -95,8 +101,76 @@ TOML
     The contents of file "$WORKSPACE/packages/app/result.txt" should equal 'package'
   End
 
+  It 'keeps a generated package under node_modules out of action inputs'
+    Skip if 'node is required' missing_command node
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "probe"
+kind = "nx_task"
+[target.attrs]
+project = "app"
+project_root = "packages/app"
+task = "build"
+runnable = true
+commands = ["mkdir -p node_modules/generated && printf generated > node_modules/generated/index.js"]
+outputs = ["node_modules/generated"]
+workspace_outputs = ["node_modules/generated", "packages/app/node_modules/installed"]
+TOML
+    mkdir -p "$WORKSPACE/packages/app/node_modules/installed"
+    printf original > "$WORKSPACE/packages/app/node_modules/installed/index.js"
+
+    fresh_package_key() {
+      log_dir=$(struo_log_dir)
+      struo --format json build probe >/dev/null || return
+      test -f "$WORKSPACE/node_modules/generated/index.js" || return
+      jq -r 'select(.fields.identifier == "probe:nx-run-commands" and .fields.action_digest).fields.action_digest' \
+        "$log_dir"/*.log || return
+      mv "$WORKSPACE/.struo" "$SPEC_ROOT/struo-$1" || return
+      mv "$log_dir" "$SPEC_ROOT/logs-$1"
+    }
+
+    compare_generated_package_keys() {
+      first=$(fresh_package_key first) && test -n "$first" || return
+      second=$(fresh_package_key second) && test "$first" = "$second" || return
+      printf changed > "$WORKSPACE/packages/app/node_modules/installed/index.js"
+      third=$(fresh_package_key third) && test -n "$third" && test "$second" != "$third"
+    }
+    When call compare_generated_package_keys
+    The status should be success
+  End
+
+  It 'tracks installed files not captured by Nx output globs'
+    Skip if 'node is required' missing_command node
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "probe"
+kind = "nx_task"
+[target.attrs]
+project = "app"
+project_root = "packages/app"
+task = "build"
+runnable = true
+commands = ["cat packages/app/node_modules/generated/index.js > result.txt"]
+outputs = ["result.txt", "packages/app/node_modules/generated/**/*.js"]
+TOML
+    mkdir -p "$WORKSPACE/node_modules/nx/src" "$WORKSPACE/packages/app/node_modules/generated"
+    # Nx's native output walker skips node_modules, but captures the explicit result.
+    printf '%s\n' 'exports.expandOutputs = () => ["result.txt"];' > "$WORKSPACE/node_modules/nx/src/native.js"
+    printf first > "$WORKSPACE/packages/app/node_modules/generated/index.js"
+
+    rebuild_from_installed_file() {
+      struo --format json build probe >/dev/null || return
+      printf second > "$WORKSPACE/packages/app/node_modules/generated/index.js"
+      struo --format json build probe >/dev/null || return
+      cat "$WORKSPACE/result.txt"
+    }
+    When call rebuild_from_installed_file
+    The status should be success
+    The stdout should equal second
+  End
+
   It 'caches absent Nx outputs and restores existing output trees without hiding failures'
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
+    Skip if 'node is required' missing_command node
     mkdir -p "$WORKSPACE/packages/app"
     printf absent > "$WORKSPACE/packages/app/mode"
     cat > "$WORKSPACE/packages/app/probe.js" <<'JS'
@@ -139,8 +213,8 @@ TOML
   }
 
   It "keeps the caller's PATH and HOME out of task cache keys and still finds the package manager"
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
-    command -v npm >/dev/null 2>&1 || Skip 'npm is required'
+    Skip if 'node is required' missing_command node
+    Skip if 'npm is required' missing_command npm
     printf '%s\n' '{"name":"probe","private":true,"scripts":{"build":"node build.js"}}' > "$WORKSPACE/package.json"
     printf '%s\n' "require('node:fs').writeFileSync('result.txt', 'built')" > "$WORKSPACE/build.js"
     cat > "$WORKSPACE/struo.toml" <<'TOML'
@@ -170,12 +244,12 @@ hit'
     test "$(cat "$WORKSPACE/result.txt")" = second || return
     rm "$WORKSPACE/generated.txt" "$WORKSPACE/result.txt"
     SEED=second struo --format json build consumer >/dev/null || return
-    test "$(cat "$WORKSPACE/generated.txt")" = second || return
+    test ! -e "$WORKSPACE/generated.txt" || return
     cat "$WORKSPACE/result.txt"
   }
 
   It 'invalidates consumers when generated dependency contents change without source changes'
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
+    Skip if 'node is required' missing_command node
     cat > "$WORKSPACE/struo.toml" <<'TOML'
 [[target]]
 name = "generate"
@@ -211,7 +285,7 @@ TOML
   End
 
   It 'does not skip failing test prerequisites of builds'
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
+    Skip if 'node is required' missing_command node
     cat > "$WORKSPACE/struo.toml" <<'TOML'
 [[target]]
 name = "check"
@@ -242,34 +316,31 @@ TOML
     The path "$WORKSPACE/result.txt" should not be exist
   End
 
-  It 'runs plugin executors with native JSONC workspace configuration'
-    nx_toolchain_unavailable && Skip 'node and npm are required'
-    printf '%s\n' '{"private":true,"devDependencies":{"nx":"^23.0.0","@nx/devkit":"^23.0.0"}}' > "$WORKSPACE/package.json"
-    install_fixture || Skip 'npm install failed; skipping (offline?)'
+  It 'passes native JSONC configuration to plugin executors without a direct Devkit install'
+    Skip if 'node and npm are required' nx_toolchain_unavailable
+    printf '%s\n' '{"private":true,"devDependencies":{"nx":"23.1.0"}}' > "$WORKSPACE/package.json"
+    Skip if 'npm install failed; skipping (offline?)' fixture_install_failed
     printf '%s\n' '{/* native Nx accepts comments */ "parallel":1,}' > "$WORKSPACE/nx.json"
-    cat > "$WORKSPACE/struo.toml" <<'TOML'
-[[target]]
-name = "probe"
-kind = "nx_task"
-[target.attrs]
-project = "app"
-task = "build"
-runnable = true
-executor = "nx:noop"
-executor_graph = '{"nodes":{"app":{"name":"app","type":"app","data":{"root":".","targets":{"build":{"executor":"nx:noop"}}}}},"dependencies":{}}'
-TOML
+    mkdir -p "$WORKSPACE/node_modules/probe-plugin" "$WORKSPACE/app"
+    printf '%s\n' '{"name":"probe-plugin","executors":"./executors.json"}' > "$WORKSPACE/node_modules/probe-plugin/package.json"
+    printf '%s\n' '{"executors":{"probe":{"implementation":"./probe.cjs","schema":"./schema.json"}}}' > "$WORKSPACE/node_modules/probe-plugin/executors.json"
+    printf '%s\n' '{"type":"object","properties":{}}' > "$WORKSPACE/node_modules/probe-plugin/schema.json"
+    printf '%s\n' 'module.exports = async (_, context) => ({ success: context.nxJsonConfiguration.parallel === 1 });' > "$WORKSPACE/node_modules/probe-plugin/probe.cjs"
+    printf '%s\n' '{"name":"app","targets":{"build":{"executor":"probe-plugin:probe"}}}' > "$WORKSPACE/app/project.json"
 
-    When call struo --format json build probe
+    When call struo --format json build app__build
     The status should be success
     The stderr should be blank
     The stdout should include '"status":"completed"'
+    The path "$WORKSPACE/node_modules/@nx/devkit" should not be exist
   End
 
   It 'loads the graph from the binary Nx declares when node_modules/.bin holds shell shims'
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
+    Skip if 'node is required' missing_command node
     nx="$WORKSPACE/node_modules/nx"
-    mkdir -p "$nx/dist/bin" "$nx/dist/src/project-graph" "$nx/dist/src/utils" "$WORKSPACE/node_modules/.bin"
+    mkdir -p "$nx/dist/bin" "$nx/dist/src/project-graph" "$nx/dist/src/utils" "$nx/dist/src/config" "$WORKSPACE/node_modules/.bin"
     printf '%s\n' 'exports.loadRootEnvFiles = () => {};' > "$nx/dist/src/utils/dotenv.js"
+    printf '%s\n' 'exports.readNxJson = () => ({});' > "$nx/dist/src/config/nx-json.js"
     printf '%s\n' '{}' > "$WORKSPACE/nx.json"
     printf '%s\n' '{"name":"nx","version":"23.0.0","bin":{"nx":"./dist/bin/nx.js"}}' > "$nx/package.json"
     printf '%s\n' '' > "$nx/dist/bin/nx.js"
@@ -289,7 +360,8 @@ JS
   End
 
   It 'loads many plugin tasks over a large external package graph within a bounded memory budget'
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
+    Skip if 'ulimit -v is enforced on Linux' not_linux
+    Skip if 'node is required' missing_command node
     node -e '
       const projects = {};
       for (let p = 0; p < 10; p++) {
@@ -311,7 +383,6 @@ kind = "nx_workspace"
 graph_file = "graph.json"
 TOML
 
-    [ "$(uname -s)" = Linux ] || Skip 'ulimit -v is enforced on Linux'
     # Each task encoding the graph again needed about 5 GiB of address space.
     # Two malloc arenas keep the reservation independent of the CPU count.
     bounded_query() { (ulimit -v 2097152 && MALLOC_ARENA_MAX=2 struo --format json query targets) | jq -r '.[].id' | grep -c '__'; }
@@ -323,6 +394,49 @@ TOML
   affected_by() {
     struo --format json query affected-tests --changed-path "$1" | jq -r '.[].id' | sort | tr '\n' ' '
   }
+
+  It 'selects tests for named workspace inputs but not unowned files'
+    mkdir -p "$WORKSPACE/libs/core" "$WORKSPACE/libs/other" "$WORKSPACE/config" "$WORKSPACE/settings"
+    touch "$WORKSPACE/libs/core/index.ts" "$WORKSPACE/libs/other/index.ts" "$WORKSPACE/config/shared.ts" "$WORKSPACE/settings/extra.json" "$WORKSPACE/README.md" "$WORKSPACE/pnpm-lock.yaml" "$WORKSPACE/tsconfig.base.json"
+    printf '%s\n' '{}' > "$WORKSPACE/nx.json"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"namedInputs":{"default":["{projectRoot}/**/*"],"shared":["{workspaceRoot}/config/*.{ts,mts}","{workspaceRoot}/settings/**.json","{workspaceRoot}/nx.json"]},"graph":{"nodes":{
+  "core":{"name":"core","type":"lib","data":{"root":"libs/core","targets":{"test":{"executor":"nx:run-commands","options":{"command":"true"},"inputs":["default","shared"]}}}},
+  "other":{"name":"other","type":"lib","data":{"root":"libs/other","targets":{"test":{"executor":"nx:run-commands","options":{"command":"true"}}}}}
+},"dependencies":{}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+srcs = ["nx.json"]
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    selections() {
+      printf 'shared: '; affected_by config/shared.ts && echo
+      printf 'readme: '; affected_by README.md && echo
+      printf 'source: '; affected_by libs/other/index.ts && echo
+      printf 'manifest: '; affected_by nx.json && echo
+      printf 'lock: '; affected_by pnpm-lock.yaml && echo
+      printf 'snapshot: '; affected_by graph.json && echo
+      printf 'tsconfig: '; affected_by tsconfig.base.json && echo
+      printf 'settings: '; affected_by settings/extra.json && echo
+      printf 'removed package: '; affected_by libs/removed/package.json
+    }
+    When call selections
+    The status should be success
+    The line 1 of stdout should equal 'shared: core__test '
+    The line 2 of stdout should equal 'readme: '
+    The line 3 of stdout should equal 'source: other__test '
+    The line 4 of stdout should equal 'manifest: core__test other__test '
+    The line 5 of stdout should equal 'lock: core__test other__test '
+    The line 6 of stdout should equal 'snapshot: core__test other__test '
+    The line 7 of stdout should equal 'tsconfig: core__test other__test '
+    The line 8 of stdout should equal 'settings: core__test '
+    The line 9 of stdout should equal 'removed package: core__test other__test '
+  End
 
   It 'selects the tests of projects that depend on a changed project, like nx affected'
     mkdir -p "$WORKSPACE/apps/app" "$WORKSPACE/libs/core" "$WORKSPACE/libs/ui" "$WORKSPACE/libs/other"
@@ -360,10 +474,154 @@ TOML
     The line 3 of stdout should equal 'tools__test '
   End
 
+  It 'runs test tasks that are not named test, such as test:lib, when test_targets names them'
+    Skip if 'node is required' missing_command node
+    mkdir -p "$WORKSPACE/libs/core"
+    printf x > "$WORKSPACE/libs/core/index.ts"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph": {"nodes": {"core": {"type": "lib", "data": {"root": "libs/core", "targets": {
+  "build": {"executor": "nx:run-commands", "options": {"command": "true"}},
+  "test:lib": {"executor": "nx:run-commands", "dependsOn": ["build"], "options": {"command": "printf tested > tested.txt", "cwd": "libs/core"}},
+  "test:lib:dev": {"executor": "nx:run-commands", "options": {"command": "sleep 600"}}
+}}}}, "dependencies": {"core": []}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+test_targets = ["test:lib"]
+TOML
+
+    named_tests() {
+      target_ids | grep core__ || return
+      affected_by libs/core/index.ts && echo
+      struo --format json test core__test_lib | jq -r .status || return
+      cat "$WORKSPACE/libs/core/tested.txt"
+    }
+    When call named_tests
+    The status should be success
+    The line 1 of stdout should equal 'nx_task core__build'
+    The line 2 of stdout should equal 'nx_test core__test_lib'
+    The line 3 of stdout should equal 'core__test_lib '
+    The line 4 of stdout should equal 'completed'
+    The line 5 of stdout should equal 'tested'
+  End
+
+  It 'applies every upstream dependsOn entry past a project that lacks one of the targets, like Nx'
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph": {"nodes": {
+  "app": {"type": "app", "data": {"root": "app", "targets": {"build": {"executor": "nx:run-commands", "dependsOn": ["^build", "^compile"], "options": {"command": "true"}}}}},
+  "mid": {"type": "lib", "data": {"root": "mid", "targets": {
+    "build": {"executor": "nx:run-commands", "dependsOn": [{"target": "compile", "dependencies": true}], "options": {"command": "true"}},
+    "lint": {"executor": "nx:run-commands", "dependsOn": [{"target": "build", "projects": ["app"], "dependencies": true}], "options": {"command": "true"}}
+  }}},
+  "base": {"type": "lib", "data": {"root": "base", "targets": {
+    "build": {"executor": "nx:run-commands", "options": {"command": "true"}},
+    "compile": {"executor": "nx:run-commands", "options": {"command": "true"}}
+  }}}
+}, "dependencies": {
+  "app": [{"source": "app", "target": "mid", "type": "static"}],
+  "mid": [{"source": "mid", "target": "base", "type": "static"}],
+  "base": []
+}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+targets = []
+TOML
+
+    edges_of() {
+      struo query "MATCH (a:Target)-[:DEPENDS_ON]->(b:Target) WHERE a.id = \"$1\" RETURN b.id" --format json |
+        jq -r '.rows[][0]' | sort | tr '\n' ' '
+    }
+    both_edges() { edges_of app__build && echo && edges_of mid__build && echo && edges_of mid__lint; }
+    When call both_edges
+    The status should be success
+    The line 1 of stdout should equal 'base__build base__compile mid__build '
+    The line 2 of stdout should equal 'base__compile '
+    The line 3 of stdout should equal 'app__build '
+  End
+
+  It 'runs project-qualified prerequisites without mistaking a local colon target for one'
+    Skip if 'node is required' missing_command node
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph":{"nodes":{
+  "app":{"type":"app","data":{"root":"app","targets":{
+    "build":{"executor":"nx:run-commands","dependsOn":["app:build","tools:\"build:self\"","tools:local","tools:check:prod"],"options":{"command":"test -f built && test -f local"}},
+    "tools:local":{"executor":"nx:run-commands","options":{"command":"touch local"}},
+    "tools:check":{"executor":"nx:run-commands","configurations":{"prod":{}},"options":{"command":"exit 20"}}
+  }}},
+  "tools":{"type":"lib","data":{"root":"tools","targets":{
+    "build:self":{"executor":"nx:run-commands","options":{"command":"touch built"}},
+    "local":{"executor":"nx:run-commands","options":{"command":"exit 19"}},
+    "check:prod":{"executor":"nx:run-commands","options":{"command":"exit 21"}}
+  }}}
+},"dependencies":{}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    When call struo --format json build app__build
+    The status should be success
+    The stdout should include 'app__build'
+    The path "$WORKSPACE/built" should be file
+    The path "$WORKSPACE/local" should be file
+  End
+
   build_cache() { struo --format json build "$1" | jq -r .cache; }
 
+  It 'keeps installed packages out of the Nx graph fingerprint'
+    Skip if 'node is required' missing_command node
+    mkdir -p "$WORKSPACE/app/node_modules/.bin"
+    printf x > "$WORKSPACE/app/index.ts"
+    printf 'node_modules\n' > "$WORKSPACE/.gitignore"
+    printf '#!/bin/sh\nprintf initial > ../output\n' > "$WORKSPACE/app/node_modules/.bin/cli"
+    chmod +x "$WORKSPACE/app/node_modules/.bin/cli"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph":{"nodes":{"app":{"type":"app","data":{"root":"app","targets":{
+  "build":{"executor":"nx:run-commands","options":{"command":"cli","cwd":"app"},"outputs":["{workspaceRoot}/output"]}
+}}}},"dependencies":{}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    graph_sources() {
+      first=$(struo --format json query graph-fingerprint) || return
+      test "$(build_cache app__build)" = miss || return
+      test "$(build_cache app__build)" = hit || return
+      printf '#!/bin/sh\nprintf updated > ../output\n' > "$WORKSPACE/app/node_modules/.bin/cli"
+      test "$(build_cache app__build)" = miss || return
+      test "$(cat "$WORKSPACE/output")" = updated || return
+      second=$(struo --format json query graph-fingerprint) || return
+      test "$first" = "$second" || return
+      printf changed >> "$WORKSPACE/app/index.ts"
+      third=$(struo --format json query graph-fingerprint) || return
+      test "$second" != "$third" || return
+      printf 'only source edit changed the fingerprint\n'
+    }
+    When call graph_sources
+    The status should be success
+    The stdout should equal 'only source edit changed the fingerprint'
+  End
+
   It 'keeps outputs declared with a trailing slash out of other tasks inputs'
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
+    Skip if 'node is required' missing_command node
     mkdir -p "$WORKSPACE/app"
     printf x > "$WORKSPACE/app/index.ts"
     cat > "$WORKSPACE/graph.json" <<'JSON'
@@ -390,8 +648,133 @@ TOML
 hit'
   End
 
+  It 'keeps TypeScript build info that tools write into node_modules out of task inputs'
+    Skip if 'node is required' missing_command node
+    mkdir -p "$WORKSPACE/app" "$WORKSPACE/node_modules/vitest/dist"
+    printf x > "$WORKSPACE/app/index.ts"
+    printf '%s\n' 'module.exports = 1' > "$WORKSPACE/node_modules/vitest/dist/index.js"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph": {"nodes": {"app": {"type": "app", "data": {"root": "app", "targets": {
+  "lint": {"executor": "nx:run-commands", "options": {"command": "true"}}
+}}}}, "dependencies": {}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    typecheck_writes() {
+      build_cache app__lint || return
+      # Vitest's typecheck leaves an incremental build file in its package.
+      printf '{"v":1}' > "$WORKSPACE/node_modules/vitest/dist/tsconfig.tmp.tsbuildinfo"
+      build_cache app__lint || return
+      printf '%s\n' 'module.exports = 2' > "$WORKSPACE/node_modules/vitest/dist/index.js"
+      build_cache app__lint
+    }
+    When call typecheck_writes
+    The status should be success
+    The stdout should equal 'miss
+hit
+miss'
+  End
+
+  It 'keeps install records and tool caches in node_modules out of task inputs, but not package stores'
+    Skip if 'node is required' missing_command node
+    mkdir -p "$WORKSPACE/app" "$WORKSPACE/node_modules/.bin" "$WORKSPACE/node_modules/.pnpm/a@1/node_modules/a"
+    printf x > "$WORKSPACE/app/index.ts"
+    printf old > "$WORKSPACE/node_modules/.bin/tool"
+    printf old > "$WORKSPACE/node_modules/.pnpm/a@1/node_modules/a/index.js"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph": {"nodes": {"app": {"type": "app", "data": {"root": "app", "targets": {
+  "lint": {"executor": "nx:run-commands", "options": {"command": "true"}}
+}}}}, "dependencies": {}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    install_state() {
+      build_cache app__lint || return
+      # pnpm records the checkout path and install time; Vitest keeps a cache.
+      printf 'virtualStoreDir: %s\n' "$WORKSPACE" > "$WORKSPACE/node_modules/.modules.yaml"
+      mkdir -p "$WORKSPACE/node_modules/.vitest-cache" "$WORKSPACE/app/node_modules/.cache"
+      printf 1 > "$WORKSPACE/node_modules/.vitest-cache/results"
+      printf 1 > "$WORKSPACE/app/node_modules/.cache/eslint"
+      build_cache app__lint || return
+      printf new > "$WORKSPACE/node_modules/.bin/tool"
+      build_cache app__lint || return
+      printf new > "$WORKSPACE/node_modules/.pnpm/a@1/node_modules/a/index.js"
+      build_cache app__lint || return
+      # Bun keeps package files in .bun; prisma generate writes .prisma.
+      mkdir -p "$WORKSPACE/node_modules/.bun/b@1/node_modules/b" "$WORKSPACE/node_modules/.prisma/client"
+      printf new > "$WORKSPACE/node_modules/.bun/b@1/node_modules/b/index.js"
+      build_cache app__lint || return
+      printf new > "$WORKSPACE/node_modules/.prisma/client/index.js"
+      build_cache app__lint
+    }
+    When call install_state
+    The status should be success
+    The stdout should equal 'miss
+hit
+miss
+miss
+miss
+miss'
+  End
+
+  It 'keeps gitignored and nxignored files out of task inputs, as Nx does'
+    Skip if 'node is required' missing_command node
+    mkdir -p "$WORKSPACE/app/fixtures" "$WORKSPACE/app/notes"
+    printf x > "$WORKSPACE/app/index.ts"
+    printf '%s\n' 'fixtures/out/*' '!fixtures/out/keep.json' > "$WORKSPACE/app/.gitignore"
+    printf '%s\n' 'notes/' > "$WORKSPACE/app/.nxignore"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph": {"nodes": {"app": {"type": "app", "data": {"root": "app", "targets": {
+  "lint": {"executor": "nx:run-commands", "options": {"command": "true"}}
+}}}}, "dependencies": {}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    ignored_writes() {
+      build_cache app__lint || return
+      # A test byproduct and a note the ignore files exclude.
+      mkdir -p "$WORKSPACE/app/fixtures/out"
+      printf generated > "$WORKSPACE/app/fixtures/out/en.json"
+      printf note > "$WORKSPACE/app/notes/todo.md"
+      build_cache app__lint || return
+      # A file the ignore rules re-include, then a source file.
+      printf kept > "$WORKSPACE/app/fixtures/out/keep.json"
+      build_cache app__lint || return
+      printf y > "$WORKSPACE/app/index.ts"
+      build_cache app__lint || return
+      # Editing an ignore file changes what the task reads.
+      printf '%s\n' 'fixtures/other' > "$WORKSPACE/app/.gitignore"
+      build_cache app__lint
+    }
+    When call ignored_writes
+    The status should be success
+    The stdout should equal 'miss
+hit
+miss
+miss
+miss'
+  End
+
   It 'accepts plugin executors that return their result instead of yielding it, like ng-packagr'
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
+    Skip if 'node is required' missing_command node
     mkdir -p "$WORKSPACE/node_modules/@nx/devkit"
     printf '%s\n' '{"name":"@nx/devkit","main":"index.js"}' > "$WORKSPACE/node_modules/@nx/devkit/package.json"
     cat > "$WORKSPACE/node_modules/@nx/devkit/index.js" <<'JS'
@@ -423,7 +806,7 @@ TOML
   End
 
   It 'lets plugin executors fork Node.js workers in an ES module workspace'
-    command -v node >/dev/null 2>&1 || Skip 'node is required'
+    Skip if 'node is required' missing_command node
     mkdir -p "$WORKSPACE/node_modules/@nx/devkit"
     printf '%s\n' '{"type":"module"}' > "$WORKSPACE/package.json"
     printf '%s\n' '{"name":"@nx/devkit","main":"index.js"}' > "$WORKSPACE/node_modules/@nx/devkit/package.json"
@@ -468,11 +851,11 @@ TOML
   }
 
   It 'retains external package dependencies for Nx 17 compiler actions and cache restoration'
-    nx_toolchain_unavailable && Skip 'node and npm are required'
+    Skip if 'node and npm are required' nx_toolchain_unavailable
     cat > "$WORKSPACE/package.json" <<'JSON'
 {"name":"nx17-probe","private":true,"dependencies":{"tslib":"2.4.1"},"devDependencies":{"nx":"17.1.3","@nx/js":"17.1.3","typescript":"5.2.2"}}
 JSON
-    install_fixture || Skip 'npm install failed; skipping (offline?)'
+    Skip if 'npm install failed; skipping (offline?)' fixture_install_failed
     printf '%s\n' '{"plugins":["./dotenv-plugin.cjs"]}' > "$WORKSPACE/nx.json"
     printf '%s\n' 'STRUO_NX_GRAPH_BASE=loaded' 'STRUO_NX_GRAPH_VALUE=${STRUO_NX_GRAPH_BASE}-local' > "$WORKSPACE/.local.env"
     printf '%s\n' 'STRUO_NX_GRAPH_VALUE=wrong' > "$WORKSPACE/.env.local"

@@ -22,6 +22,35 @@ fn changed(paths: &[&str]) -> BTreeSet<String> {
 }
 
 #[test]
+fn resolution_key_distinguishes_active_and_deferred_seeds() {
+    let workspace = tempfile::TempDir::new().unwrap();
+    let target = struo_frontend::Target {
+        package: String::new(),
+        kind: "script".to_string(),
+        name: "build".to_string(),
+        deps: Vec::new(),
+        dependency_edges: BTreeMap::new(),
+        srcs: Vec::new(),
+        visibility: Vec::new(),
+        attrs: BTreeMap::new(),
+        typed_attrs: BTreeMap::new(),
+        resolver_input_exclude: Vec::new(),
+    };
+    let seeds = [target];
+    let key = |active: &[struo_frontend::Target], deferred: &[struo_frontend::Target]| {
+        super::key(
+            "module",
+            workspace.path(),
+            struo_cas::Digest::of_bytes(b"configuration"),
+            "executable",
+            &[active, deferred],
+        )
+        .unwrap()
+    };
+    assert_ne!(key(&seeds, &[]), key(&[], &seeds));
+}
+
+#[test]
 fn a_stored_graph_round_trips_and_is_invalidated_by_manifest_changes() {
     let workspace = tempfile::TempDir::new().unwrap();
     let cache = super::ResolutionCache {

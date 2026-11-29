@@ -1,6 +1,51 @@
 use super::*;
 
 #[test]
+fn host_lock_returns_callback_value_and_releases_on_failure() {
+    let workspace = TempDir::new().unwrap();
+    let store = AnalysisStore::new(workspace.path().to_path_buf(), String::new(), String::new());
+    assert!(with_active_store(store, || {
+        eval_prelude_source_to_repr("result = host_with_lock('discovery', lambda: 0)".into())
+    })
+    .1
+    .unwrap_err()
+    .contains("only available to graph resolvers"));
+    let eval = |source: &str| {
+        let mut store =
+            AnalysisStore::new(workspace.path().to_path_buf(), String::new(), String::new());
+        store.resolving_graph = true;
+        with_active_store(store, || eval_prelude_source_to_repr(source.into())).1
+    };
+    assert!(
+        eval("result = host_with_lock('discovery', lambda: fail('native failure'))")
+            .unwrap_err()
+            .contains("native failure")
+    );
+    assert!(
+        eval("result = host_with_lock('first', lambda: host_with_lock('second', lambda: 0))")
+            .unwrap_err()
+            .contains("cannot be nested")
+    );
+    assert_eq!(
+        eval("result = repr(host_with_lock('discovery', lambda: [1, 2]))").unwrap(),
+        "[1, 2]"
+    );
+}
+
+#[test]
+fn yaml_decode_reads_structured_values_without_echoing_invalid_input() {
+    let source = r#"result = repr(yaml_decode("choice: ['item # literal', false] # comment"))"#;
+    assert_eq!(
+        eval_prelude_source_to_repr(source.into()).unwrap(),
+        r#"{"choice": ["item # literal", False]}"#,
+    );
+    let source = "source = 'do-not-echo: ['\nresult = repr(yaml_decode(source))";
+    let error = eval_prelude_source_to_repr(source.into()).unwrap_err();
+    assert!(error.contains("could not decode YAML"), "{error}");
+    assert!(!error.contains("do-not-echo"), "{error}");
+}
+
+#[test]
 fn bazel_test_query_selects_roots_without_removing_build_targets() {
     let source = format!(
         r#"{}
@@ -9,6 +54,8 @@ def host_which_optional(name):
 def host_command(argv, cwd = None, env = None):
     if argv[1] == "--version":
         return "bazel 9"
+    if "manual" in argv[2]:
+        return ""
     if argv[2] == "selected":
         return "cc_test rule //:unit\ncc_test rule //:outside_graph"
     return "cc_library rule //:library\ncc_test rule //:unit\ncc_test rule //:benchmark"
@@ -19,7 +66,7 @@ result = repr([graph["roots"], graph["attrs"]["_default_test_roots"], [target["n
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["bz_library"], ["bz_unit"], ["bz_library", "bz_unit", "bz_benchmark"]]"#
+        r#"[["bz_library", "bz_unit", "bz_benchmark"], ["bz_unit"], ["bz_library", "bz_unit", "bz_benchmark"]]"#
     );
 }
 
@@ -40,6 +87,8 @@ def host_command(argv, cwd = None, env = None):
         fail("missing declared environment")
     if argv[0] != "/tools/bazelisk" or cwd != "/workspace/project":
         fail("wrong tool or workspace")
+    if argv[1] == "query" and "manual" in argv[2]:
+        return ""
     return "bazel 9" if argv[1] == "--version" else "cc_library rule //lib:core\ncc_test rule //lib:core_test"
 ctx = {{"label": {{"id": "project/bazel", "package": "project"}}, "attr": {{"env": {{"SDK_ROOT": "", "CUSTOM": "declared"}}}}}}
 graph = _bazel_workspace_resolver(ctx)
@@ -49,7 +98,7 @@ result = repr([graph["roots"], graph["attrs"]["_default_test_roots"], [target["a
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["bz_lib_core"], ["bz_lib_core_test"], [{"SDK_ROOT": "", "CUSTOM": "declared"}, {"SDK_ROOT": "", "CUSTOM": "declared"}]]"#
+        r#"[["bz_lib_core", "bz_lib_core_test"], ["bz_lib_core_test"], [{"SDK_ROOT": "", "CUSTOM": "declared"}, {"SDK_ROOT": "", "CUSTOM": "declared"}]]"#
     );
 }
 
@@ -187,7 +236,7 @@ def host_command(argv, env = None):
 def _swift_package_metadata(argv, absolute, env = {}, check = True):
     return host_command(argv, env = env)
 def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None):
-    return {"specs": [{"kind": "apple_library", "attrs": {}, "deps": ["./Declared"]}, {"kind": "archive_download", "attrs": {}}], "products": {}, "modules": {}}
+    return {"specs": [{"name": "Library", "kind": "apple_library", "attrs": {}, "deps": ["./Declared"]}, {"name": "Download", "kind": "archive_download", "attrs": {}}], "products": {}, "modules": {}}
 graph = _swift_package_workspace_resolver({
     "attrs": {"explicit_modules": True, "dependency_check": "error"},
     "files": {"Package.swift": "manifest"}, "label": {"id": "root", "name": "root", "package": ""},
@@ -198,6 +247,33 @@ result = repr([[spec["attrs"], spec.get("deps")] for spec in graph["targets"]])
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"[[{"explicit_modules": True, "dependency_check": "error"}, ["./Declared"]], [{}, None]]"#
+    );
+}
+
+#[test]
+fn native_package_roots_skip_plugins_and_unsupported_implicit_executables() {
+    let source = package_source(
+        r#"
+def _resolve_swiftc(platform, variant, developer):
+    return {"swiftc_path": "/swiftc", "env": {}}
+def _swiftpm_absolute_package_path(ctx, path):
+    return "/workspace"
+def _swift_package_metadata(argv, absolute, env = {}, check = True):
+    return '{"name":"Root","products":[{"name":"Plugin","type":{"plugin":null}},{"name":"Library","type":{"library":["automatic"]}}],"targets":[{"name":"SwiftTool","type":"executable"},{"name":"CTool","type":"executable"}]}'
+def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None):
+    return {"specs": [
+        {"name": "SwiftPackage_Root_SwiftTool", "kind": "apple_application", "srcs": ["main.swift"], "attrs": {}},
+        {"name": "SwiftPackage_Root_CTool", "kind": "apple_application", "srcs": ["main.c"], "attrs": {}},
+    ], "products": {"Root\x1fPlugin": "Plugin", "Root\x1fLibrary": "Library"}}
+graph = _swift_package_workspace_resolver({
+    "attrs": {}, "files": {"Package.swift": "manifest"}, "label": {"id": "root", "name": "root", "package": ""},
+})
+result = repr(graph["roots"])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["SwiftPackage_Root_SwiftTool", "Library"]"#
     );
 }
 
@@ -502,6 +578,439 @@ result = repr([settings["Tests"]["skipped_tests"], settings["OtherTests"]["skipp
 }
 
 #[test]
+fn scheme_test_configurations_apply_only_when_every_scheme_agrees() {
+    let source = package_source(
+        r#"
+def _xcode_scheme_paths(ctx):
+    return ["app.xcscheme", "rtl.xcscheme", "other.xcscheme", "launch.xcscheme"]
+def _xcode_abs(path):
+    return path
+def host_file_exists(path):
+    return path == "Plans/App.xctestplan"
+def host_file_read(path):
+    if path == "Plans/App.xctestplan":
+        return '{"testTargets": [{"target": {"name": "PlanTests"}}]}'
+    if path == "app.xcscheme":
+        return '<TestAction buildConfiguration = "Test" shouldUseLaunchSchemeArgsEnv = "YES"><TestPlans><TestPlanReference reference = "container:Plans/App.xctestplan" default = "YES"></TestPlanReference></TestPlans><Testables><TestableReference skipped = "NO"><BuildableReference BlueprintName = "AppTests"></BuildableReference></TestableReference></Testables></TestAction><LaunchAction buildConfiguration = "Debug"></LaunchAction>'
+    if path == "rtl.xcscheme":
+        return '<TestAction buildConfiguration = "Test"><Testables><TestableReference><BuildableReference BlueprintName = "AppTests"></BuildableReference></TestableReference><TestableReference><BuildableReference BlueprintName = "SharedTests"></BuildableReference></TestableReference></Testables></TestAction>'
+    if path == "other.xcscheme":
+        return '<TestAction buildConfiguration = "Debug"><Testables><TestableReference><BuildableReference BlueprintName = "SharedTests"></BuildableReference></TestableReference></Testables></TestAction>'
+    return '<LaunchAction buildConfiguration = "Release"><BuildableReference BlueprintName = "LaunchOnly"></BuildableReference></LaunchAction>'
+configurations = _xcode_scheme_test_configurations({})
+result = repr(sorted(configurations.items()))
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[("AppTests", "Test"), ("PlanTests", "Test")]"#
+    );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the native fixture covers map selection and action lowering together"
+)]
+fn xcode_reuses_extern_module_maps_only_for_the_consumers_dependencies() {
+    for flag_setting in ["OTHER_CFLAGS", "OTHER_SWIFT_FLAGS", "NONE", "COMMENTED"] {
+        let workspace = TempDir::new().unwrap();
+        std::fs::create_dir_all(workspace.path().join("app/Headers")).unwrap();
+        std::fs::write(
+            workspace.path().join("LOW.c"),
+            "int low_value(void) { return 41; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.path().join("app/Headers/Low.h"),
+            "int low_value(void);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.path().join("MID.swift"),
+            "import third_party_Low\n",
+        )
+        .unwrap();
+        let mut objects = native_target(
+            "LOW",
+            "third-party-Low",
+            "com.apple.product-type.library.static",
+            &[],
+            &[],
+        );
+        objects.extend(native_target(
+            "MID",
+            "Mid",
+            "com.apple.product-type.library.static",
+            &["LOW"],
+            &[],
+        ));
+        objects.extend(native_target(
+            "OTHER",
+            "Unrelated",
+            "com.apple.product-type.library.static",
+            &[],
+            &[],
+        ));
+        objects["OTHER_DEBUG"]["buildSettings"]["PRODUCT_NAME"] = "third_party_Low".into();
+        objects["OTHER_DEBUG"]["buildSettings"]["SDKROOT"] = "iphonesimulator".into();
+        objects.insert("LOW_HEADER".into(), serde_json::json!({"isa": "PBXFileReference", "sourceTree": "<group>", "path": "app/Headers/Low.h"}));
+        objects.insert("LOW_HEADER_BUILD".into(), serde_json::json!({"isa": "PBXBuildFile", "fileRef": "LOW_HEADER", "settings": {"ATTRIBUTES": ["Public"]}}));
+        objects.insert(
+            "LOW_HEADERS".into(),
+            serde_json::json!({"isa": "PBXHeadersBuildPhase", "files": ["LOW_HEADER_BUILD"]}),
+        );
+        objects["LOW"]["buildPhases"] = serde_json::json!(["LOW_SOURCES", "LOW_HEADERS"]);
+        for id in ["LOW", "MID", "OTHER"] {
+            objects[&format!("{id}_FILE")]["path"] = format!("{id}.c").into();
+        }
+        objects["MID_FILE"]["path"] = "MID.swift".into();
+        if flag_setting != "NONE" {
+            let flag = r#"-fmodule-map-file="$(PROJECT_DIR)/ModuleMaps/Mid-deps.modulemap""#;
+            let setting = if flag_setting == "COMMENTED" {
+                "OTHER_CFLAGS"
+            } else {
+                flag_setting
+            };
+            objects["MID_DEBUG"]["buildSettings"][setting] = if flag_setting == "OTHER_SWIFT_FLAGS"
+            {
+                serde_json::json!(["$(inherited)", "-Xcc", flag])
+            } else {
+                serde_json::json!(["$(inherited)", flag])
+            };
+        }
+        objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["LOW", "MID", "OTHER"]}));
+        objects.insert("PROJECT_CONFIGS".into(), serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG"]}));
+        objects.insert("PROJECT_DEBUG".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {"SDKROOT": "macosx"}}));
+        let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+        let source = format!(
+            r#"{}
+def workspace_root():
+    return "/repo"
+def host_which(name):
+    return "/tools/" + name
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return {pbxproj:?} if argv[0] == "plutil" else "/sdk"
+def host_file_exists(path):
+    return path.endswith(".c") or path.endswith(".swift") or path.endswith(".h") or path.endswith(".modulemap")
+def host_file_read(path):
+    if path.endswith("MID.swift"):
+        return "import Unrelated\n"
+    if path.endswith("/Mid-deps.modulemap"):
+        declaration = 'extern /* gap */ module\nthird_party_Low "Low Maps/Low.modulemap"\n'
+        return '/* extern module third_party_Low "obsolete.modulemap" */\n// extern module third_party_Low "obsolete.modulemap"\n' if {commented} else declaration
+    if path.endswith("/Low Maps/Low.modulemap"):
+        return 'module third_party_Low {{\nheader "../../Headers/Low.h"\nexport *\n}}\n'
+    fail("unexpected read: " + path)
+ctx = {{"label": {{"package": "app", "name": "xcode", "id": "app/xcode"}}, "attr": {{"project": "Repro.xcodeproj"}}}}
+specs = _xcode_workspace_resolver(ctx)["targets"]
+selected = {{spec["name"]: [spec["attrs"].get("modulemap"), spec["attrs"].get("modulemap_headers")] for spec in specs}}
+selected["consumer_deps"] = [spec["deps"] for spec in specs if spec["name"] == "Mid"][0]
+low = [spec for spec in specs if spec["name"] == "third-party-Low"][0]
+low["attrs"]["xcode_developer_dir"] = "/opt/Xcode/Developer"
+provider = _apple_library_impl({{"label": {{"package": "app", "name": low["name"], "id": "app/" + low["name"]}}, "attr": low["attrs"], "srcs": low["srcs"], "deps": [], "build_dir": ".struo/out/app", "capability": "build"}})
+selected["compiled_map"] = provider["modulemap"]
+mid = [spec for spec in specs if spec["name"] == "Mid"][0]
+mid["attrs"]["xcode_developer_dir"] = "/opt/Xcode/Developer"
+_apple_library_impl({{"label": {{"package": "app", "name": "Mid", "id": "app/Mid"}}, "attr": mid["attrs"], "srcs": mid["srcs"], "deps": [provider], "build_dir": ".struo/out/app/Mid", "capability": "build"}})
+result = _json_encode(selected)
+"#,
+            xcode_prelude_source(),
+            commented = if flag_setting == "COMMENTED" {
+                "True"
+            } else {
+                "False"
+            },
+        );
+        let (store, result) = with_active_store(store_for(workspace.path(), "app"), || {
+            eval_prelude_source_to_repr(source)
+        });
+        let result = result.unwrap();
+        let result: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(
+            result["consumer_deps"],
+            serde_json::json!(["./third-party-Low"])
+        );
+        assert_eq!(
+            result["third-party-Low"],
+            if ["NONE", "COMMENTED"].contains(&flag_setting) {
+                serde_json::json!([null, null])
+            } else {
+                serde_json::json!(["app/ModuleMaps/Low Maps/Low.modulemap", ["Headers/Low.h"]])
+            },
+            "{flag_setting}: {result}"
+        );
+        assert!(
+            result["Unrelated"] == serde_json::json!([null, null]),
+            "unrelated same-name module: {result}"
+        );
+        assert!(
+            result["Mid"] == serde_json::json!([null, null]),
+            "consumer must retain its own module: {result}"
+        );
+        let expected_map = if ["NONE", "COMMENTED"].contains(&flag_setting) {
+            ".struo/out/app/module.modulemap"
+        } else {
+            "app/ModuleMaps/Low Maps/Low.modulemap"
+        };
+        assert_eq!(result["compiled_map"], expected_map);
+        let compiler = store
+            .actions
+            .iter()
+            .find(|action| action.argv.iter().any(|arg| arg == "-c"))
+            .expect("Clang action");
+        assert!(compiler.inputs.contains(&"app/Headers/Low.h".to_string()));
+        assert!(compiler.inputs.contains(&expected_map.to_string()));
+        assert!(compiler
+            .argv
+            .contains(&format!("-fmodule-map-file={expected_map}")));
+        assert!(!compiler
+            .inputs
+            .iter()
+            .any(|path| path.starts_with("app/app/")));
+        let swift = action_by_identifier(&store, "swift_module_compile_Mid");
+        assert!(swift.inputs.contains(&expected_map.to_string()));
+        assert!(swift
+            .argv
+            .windows(2)
+            .any(|args| args == ["-Xcc", &format!("-fmodule-map-file={expected_map}")]));
+        if !["NONE", "COMMENTED"].contains(&flag_setting) {
+            assert!(!swift
+                .argv
+                .iter()
+                .any(|arg| arg == "-fmodule-map-file=.struo/out/app/module.modulemap"));
+        }
+    }
+}
+
+fn native_target(
+    id: &str,
+    name: &str,
+    product: &str,
+    deps: &[&str],
+    test_settings: &[(&str, &str)],
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut entries = serde_json::Map::new();
+    let configs = format!("{id}_CONFIGS");
+    let mut debug = serde_json::json!({"PRODUCT_NAME": name, "PRODUCT_BUNDLE_IDENTIFIER": format!("dev.example.{name}"), "GENERATE_INFOPLIST_FILE": "YES", "DEFINES_MODULE": "YES"});
+    if name == "ReaderTests" {
+        debug["TEST_HOST"] = "$(BUILT_PRODUCTS_DIR)/Reader.app/Contents/MacOS/Reader".into();
+    }
+    let mut test = debug.clone();
+    for (key, value) in test_settings {
+        test[*key] = (*value).into();
+    }
+    entries.insert(
+        format!("{id}_DEBUG"),
+        serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": debug}),
+    );
+    entries.insert(
+        format!("{id}_TEST"),
+        serde_json::json!({"isa": "XCBuildConfiguration", "name": "Test", "buildSettings": test}),
+    );
+    entries.insert(configs.clone(), serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": [format!("{id}_DEBUG"), format!("{id}_TEST")], "defaultConfigurationName": "Debug"}));
+    entries.insert(format!("{id}_FILE"), serde_json::json!({"isa": "PBXFileReference", "sourceTree": "<group>", "path": format!("{name}.swift")}));
+    entries.insert(
+        format!("{id}_BUILD_FILE"),
+        serde_json::json!({"isa": "PBXBuildFile", "fileRef": format!("{id}_FILE")}),
+    );
+    entries.insert(
+        format!("{id}_SOURCES"),
+        serde_json::json!({"isa": "PBXSourcesBuildPhase", "files": [format!("{id}_BUILD_FILE")]}),
+    );
+    let mut dependencies = Vec::new();
+    for dep in deps {
+        entries.insert(
+            format!("{id}_DEP_{dep}"),
+            serde_json::json!({"isa": "PBXTargetDependency", "target": dep}),
+        );
+        dependencies.push(format!("{id}_DEP_{dep}"));
+    }
+    entries.insert(id.to_string(), serde_json::json!({"isa": "PBXNativeTarget", "name": name, "productType": product, "buildConfigurationList": configs, "buildPhases": [format!("{id}_SOURCES")], "dependencies": dependencies}));
+    entries
+}
+
+#[test]
+fn xcode_preserves_quoted_swift_flags_across_setting_layers() {
+    let mut objects = native_target(
+        "APP",
+        "ReproApp",
+        "com.apple.product-type.application",
+        &[],
+        &[],
+    );
+    let macro_flag =
+        r#"-enable-experimental-feature "AvailabilityMacro=ReproOS 1.0: macOS 14.0, iOS 17.0""#;
+    objects["APP_DEBUG"]["buildSettings"]["OTHER_SWIFT_FLAGS"] =
+        serde_json::json!(["$(inherited)", macro_flag]);
+    objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["APP"]}));
+    objects.insert(
+        "PROJECT_CONFIGS".into(),
+        serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG"]}),
+    );
+    objects.insert("PROJECT_DEBUG".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {
+        "SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0", "OTHER_SWIFT_FLAGS": r#"-D PROJECT -I "Vendor/My Modules""#,
+    }}));
+    let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+    let source = package_source(&format!(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return {pbxproj:?}
+def host_file_exists(path):
+    return path.endswith("/ReproApp.swift")
+ctx = {{"label": {{"package": "app", "name": "xcode", "id": "app/xcode"}}, "attr": {{"project": "Repro.xcodeproj"}}}}
+app = [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "ReproApp"][0]
+flags = app["attrs"]["swift_flags"]
+result = repr(flags[:flags.index("-enable-bare-slash-regex")])
+"#,
+    ));
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["-D", "PROJECT", "-I", "Vendor/My Modules", "-enable-experimental-feature", "AvailabilityMacro=ReproOS 1.0: macOS 14.0, iOS 17.0"]"#
+    );
+}
+
+#[test]
+fn prelude_xcode_lowers_list_valued_swift_conditions_after_inheritance() {
+    let mut objects = native_target(
+        "APP",
+        "ReproApp",
+        "com.apple.product-type.application",
+        &[],
+        &[],
+    );
+    objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["APP"], "mainGroup": "GROUP"}));
+    objects.insert("GROUP".into(), serde_json::json!({"isa": "PBXGroup", "sourceTree": "<group>", "children": ["APP_FILE", "XCCONFIG"]}));
+    objects.insert("XCCONFIG".into(), serde_json::json!({"isa": "PBXFileReference", "sourceTree": "<group>", "path": "Project.xcconfig"}));
+    objects.insert("PROJECT_CONFIGS".into(), serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG", "PROJECT_RELEASE"], "defaultConfigurationName": "Debug"}));
+    for (id, name) in [("PROJECT_DEBUG", "Debug"), ("PROJECT_RELEASE", "Release")] {
+        objects.insert(id.into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": name, "baseConfigurationReference": "XCCONFIG", "buildSettings": {"SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0"}}));
+    }
+    objects.get_mut("APP_TEST").unwrap()["name"] = "Release".into();
+    let source = package_source(&format!(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return _json_encode({{"rootObject": "ROOT", "objects": objects}})
+def host_file_exists(path):
+    return path in ["/repo/app/Project.xcconfig", "/repo/app/ReproApp.swift"]
+def host_file_read(path):
+    if path.endswith(".xcconfig"):
+        return "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]=DEBUG\n"
+    return ""
+objects = json_decode({objects:?})
+def conditions(configuration, value):
+    config = "APP_DEBUG" if configuration == "Debug" else "APP_TEST"
+    objects[config]["buildSettings"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = value
+    ctx = {{"label": {{"package": "app", "name": "xcode", "id": "app/xcode"}}, "attr": {{"project": "Repro.xcodeproj", "configuration": configuration}}}}
+    return _xcode_workspace_resolver(ctx)["targets"][0]["attrs"]["swift_defines"]
+result = repr([
+    conditions("Debug", ["$(inherited) FEATURE_X", "DEBUG"]),
+    conditions("Debug", ['"QUOTED CONDITION" $(inherited) FEATURE_X']),
+    conditions("Debug", ["OVERRIDE_ONLY"]),
+    conditions("Release", ["$(inherited) FEATURE_X"]),
+])
+"#,
+        objects = serde_json::Value::Object(objects).to_string(),
+    ));
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["DEBUG", "FEATURE_X"], ["QUOTED CONDITION", "DEBUG", "FEATURE_X"], ["OVERRIDE_ONLY"], ["FEATURE_X"]]"#
+    );
+}
+
+fn test_configuration_project(explicit_configuration: Option<&str>) -> String {
+    let mut objects = serde_json::Map::new();
+    objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["APP", "UTIL", "STORE", "OTHER", "TESTS", "OTHER_TESTS"], "mainGroup": "GROUP"}));
+    objects.insert("GROUP".into(), serde_json::json!({"isa": "PBXGroup", "sourceTree": "<group>", "children": ["APP_FILE", "UTIL_FILE", "STORE_FILE", "OTHER_FILE", "TESTS_FILE", "OTHER_TESTS_FILE"]}));
+    objects.insert("PROJECT_CONFIGS".into(), serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG", "PROJECT_TEST"], "defaultConfigurationName": "Debug"}));
+    objects.insert("PROJECT_DEBUG".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {"SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0"}}));
+    objects.insert("PROJECT_TEST".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Test", "buildSettings": {"SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0"}}));
+    let framework = "com.apple.product-type.framework";
+    // The test reaches its host only through TEST_HOST, the host reaches Util
+    // only through an import, and only Store's settings differ under Test.
+    // OtherTests has no sources under Test, so it keeps the project
+    // configuration without holding ReaderTests back.
+    objects.extend(native_target(
+        "APP",
+        "Reader",
+        "com.apple.product-type.application",
+        &["STORE"],
+        &[],
+    ));
+    objects.extend(native_target("UTIL", "Util", framework, &["STORE"], &[]));
+    objects.extend(native_target(
+        "STORE",
+        "Store",
+        framework,
+        &[],
+        &[("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "TEST")],
+    ));
+    objects.extend(native_target("OTHER", "Other", framework, &[], &[]));
+    objects.extend(native_target(
+        "TESTS",
+        "ReaderTests",
+        "com.apple.product-type.bundle.unit-test",
+        &[],
+        &[],
+    ));
+    objects.extend(native_target(
+        "OTHER_TESTS",
+        "OtherTests",
+        "com.apple.product-type.bundle.unit-test",
+        &["OTHER"],
+        &[("EXCLUDED_SOURCE_FILE_NAMES", "OtherTests.swift")],
+    ));
+    let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+    let attrs = match explicit_configuration {
+        Some(configuration) => {
+            format!(r#"{{"project": "Reader.xcodeproj", "configuration": "{configuration}"}}"#)
+        }
+        None => r#"{"project": "Reader.xcodeproj"}"#.to_string(),
+    };
+    let source = package_source(&format!(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return {pbxproj:?}
+def _xcode_scheme_paths(ctx):
+    return ["Reader.xcscheme"]
+SOURCES = {{"/repo/Reader.swift": "import Util\n", "/repo/ReaderTests.swift": "import XCTest\n@testable import Reader\n"}}
+def host_file_exists(path):
+    return path in SOURCES or path.endswith(".swift")
+def host_file_read(path):
+    if path == "Reader.xcscheme":
+        return '<TestAction buildConfiguration = "Test"><Testables><TestableReference><BuildableReference BlueprintName = "ReaderTests"></BuildableReference></TestableReference><TestableReference><BuildableReference BlueprintName = "OtherTests"></BuildableReference></TestableReference></Testables></TestAction>'
+    return SOURCES.get(path, "")
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {attrs}}}
+resolved = _xcode_workspace_resolver(ctx)
+result = repr([resolved["roots"], resolved["attrs"]["_default_test_roots"], [[spec["name"], sorted(spec["deps"]), spec["attrs"].get("module_name")] for spec in resolved["targets"]]])
+"#
+    ));
+    eval_prelude_source_to_repr(source).unwrap()
+}
+
+#[test]
+fn tests_build_with_their_scheme_test_configuration() {
+    assert_eq!(
+        test_configuration_project(None),
+        r#"[["Reader"], ["ReaderTests", "OtherTests"], [["Reader_Test", ["./Store_Test", "./Util_Test"], None], ["Store_Test", [], "Store"], ["Util_Test", ["./Store_Test"], "Util"], ["Reader", ["./Store", "./Util"], None], ["Util", ["./Store"], None], ["Store", [], None], ["Other", [], None], ["ReaderTests", ["./Reader_Test"], None], ["OtherTests", ["./Other"], None]]]"#
+    );
+}
+
+#[test]
+fn an_explicit_configuration_applies_to_tests() {
+    assert_eq!(
+        test_configuration_project(Some("Debug")),
+        r#"[["Reader"], ["ReaderTests", "OtherTests"], [["Reader", ["./Store", "./Util"], None], ["Util", ["./Store"], None], ["Store", [], None], ["Other", [], None], ["ReaderTests", ["./Reader"], None], ["OtherTests", ["./Other"], None]]]"#
+    );
+}
+
+#[test]
 fn generated_only_package_targets_keep_their_build_tool_dependency() {
     let source = package_source(
         r#"
@@ -538,6 +1047,7 @@ fn xcode_paths_outside_the_project_package_resolve_against_the_project_directory
                 "PRODUCT_NAME": "$(TARGET_NAME)",
                 "PRODUCT_BUNDLE_IDENTIFIER": "dev.example.repro",
                 "INFOPLIST_FILE": "../shared/Info.plist",
+                "SWIFT_OBJC_BRIDGING_HEADER": "Sources/Bridge.h",
             }},
             "APP": {"isa": "PBXNativeTarget", "name": "ReproApp", "productType": "com.apple.product-type.application", "buildConfigurationList": "CONFIGS", "buildPhases": ["SOURCES"], "dependencies": []},
         },
@@ -548,7 +1058,7 @@ fn xcode_paths_outside_the_project_package_resolve_against_the_project_directory
 def workspace_root():
     return "/repo"
 def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
-    return {pbxproj:?}
+    return {pbxproj:?}.replace("Sources/Bridge.h", bridge[0])
 def host_file_exists(path):
     return path == "/repo/shared/Info.plist"
 def host_file_read(path):
@@ -556,16 +1066,92 @@ def host_file_read(path):
         fail("read unexpected host file " + path)
     return "<plist><dict/></plist>"
 ctx = {{"label": {{"package": "app", "name": "xcode", "id": "app/xcode"}}, "attr": {{"project": "Repro.xcodeproj"}}}}
-app = [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "ReproApp"][0]
 target = {{"label": {{"package": "app", "name": "ReproApp", "id": "app/ReproApp"}}}}
-result = repr([app["srcs"], _package_relative(target, app["attrs"]["info_plist"])])
+bridge = ["Sources/Bridge.h"]
+def resolve():
+    return [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "ReproApp"][0]
+app = resolve()
+def header(path):
+    bridge[0] = path
+    return _package_relative(target, resolve()["attrs"]["bridging_header"])
+bridging_headers = [header(path) for path in ["Sources/Bridge.h", "$(PROJECT_DIR)/Sources/Bridge.h", "$(DERIVED_FILE_DIR)/Bridge.h"]]
+result = repr([app["srcs"], _package_relative(target, app["attrs"]["info_plist"]), bridging_headers])
 "#,
         xcode_prelude_source()
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["Sources/App.swift", "../shared/Shared.swift"], "shared/Info.plist"]"#
+        r#"[["Sources/App.swift", "../shared/Shared.swift"], "shared/Info.plist", ["app/Sources/Bridge.h", "app/Sources/Bridge.h", ".struo/out/app/ReproApp/Bridge.h"]]"#
     );
+}
+
+#[test]
+fn xcode_remote_package_header_search_paths_follow_srcroot() {
+    let project_dir = "app/Tuist/.build/tuist-derived/Projects/CLib";
+    let checkout_dir = "app/Tuist/.build/checkouts/CLib";
+    for (srcroot, header_root) in [
+        (None, project_dir),
+        (Some("../../../checkouts/CLib"), checkout_dir),
+        (Some("$(PROJECT_DIR)/../../../checkouts/CLib"), checkout_dir),
+        (Some("/repo/app/Tuist/.build/checkouts/CLib"), checkout_dir),
+    ] {
+        let mut pbxproj = serde_json::json!({
+            "rootObject": "ROOT",
+            "objects": {
+                "ROOT": {"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["LIB"], "mainGroup": "GROUP"},
+                "GROUP": {"isa": "PBXGroup", "sourceTree": "<group>", "children": ["FILE"]},
+                "FILE": {"isa": "PBXFileReference", "sourceTree": "<group>", "path": "../../../checkouts/CLib/Sources/CLib/clib.c"},
+                "BUILD_FILE": {"isa": "PBXBuildFile", "fileRef": "FILE"},
+                "SOURCES": {"isa": "PBXSourcesBuildPhase", "files": ["BUILD_FILE"]},
+                "PROJECT_CONFIGS": {"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG"], "defaultConfigurationName": "Debug"},
+                "PROJECT_DEBUG": {"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {"SDKROOT": "iphonesimulator"}},
+                "TARGET_CONFIGS": {"isa": "XCConfigurationList", "buildConfigurations": ["TARGET_DEBUG"], "defaultConfigurationName": "Debug"},
+                "TARGET_DEBUG": {"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {
+                    "HEADER_SEARCH_PATHS": ["$(inherited)", "$(SRCROOT)/Sources/CLib/include", "$(PROJECT_DIR)/OtherHeaders", "LocalHeaders"],
+                }},
+                "LIB": {"isa": "PBXNativeTarget", "name": "CLib", "productType": "com.apple.product-type.library.static", "buildConfigurationList": "TARGET_CONFIGS", "buildPhases": ["SOURCES"], "dependencies": []},
+            },
+        });
+        if let Some(srcroot) = srcroot {
+            pbxproj["objects"]["PROJECT_DEBUG"]["buildSettings"]["SRCROOT"] = srcroot.into();
+        }
+        let pbxproj = pbxproj.to_string();
+        let source = format!(
+            r#"{}
+def workspace_root():
+    return "/repo"
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return {pbxproj:?} if argv[0] == "plutil" else "/sdk"
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "{project_dir}/CLib.xcodeproj"}}}}
+lib = [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "CLib"][0]
+result = _json_encode([lib["srcs"], lib["attrs"]["clang_flags"], lib["attrs"]["private_header_dirs"]])
+"#,
+            xcode_prelude_source()
+        );
+        let result = eval_prelude_source_to_repr(source).unwrap();
+        let result: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(
+            result,
+            serde_json::json!([
+                [format!("{checkout_dir}/Sources/CLib/clib.c")],
+                [
+                    "-I",
+                    &format!("{header_root}/Sources/CLib/include"),
+                    "-I",
+                    &format!("{project_dir}/OtherHeaders"),
+                    "-I",
+                    &format!("{project_dir}/LocalHeaders")
+                ],
+                [
+                    format!("{checkout_dir}/Sources/CLib"),
+                    format!("{header_root}/Sources/CLib/include"),
+                    format!("{project_dir}/OtherHeaders"),
+                    format!("{project_dir}/LocalHeaders")
+                ],
+            ]),
+            "SRCROOT = {srcroot:?}"
+        );
+    }
 }
 
 #[test]

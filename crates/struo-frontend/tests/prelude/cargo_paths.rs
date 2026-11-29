@@ -1,5 +1,13 @@
 use super::*;
 
+#[test]
+fn glob_matches_checks_missing_paths_without_crossing_separators() {
+    let result = eval_prelude_source_to_repr(
+        r#"result = repr([glob_matches("./.config/*.toml", ".config/missing.toml"), glob_matches(".config/*.toml", ".config/nested/missing.toml")])"#.to_owned(),
+    );
+    assert_eq!(result.unwrap(), "[True, False]");
+}
+
 fn workspace_library(workspace: &str, owner: &str, package_root: &str) -> Result<String, String> {
     let source = format!(
         r#"{}

@@ -3,6 +3,11 @@
 Expand a frozen native JavaScript lockfile into content-pinned package fetches
 and one `node_modules` layout per workspace member.
 
+This graph-owned kind replaces the earlier whole-install JavaScript target.
+It never dispatches to `npm ci`, `pnpm install`, Yarn install or Bun install.
+The separate [`react_native_dependencies`](/reference/prelude/react_native_dependencies)
+kind retains native installation for React Native and Hermes.
+
 ```toml
 [[target]]
 name = "dependencies"
@@ -19,6 +24,19 @@ Building this target fetches and assembles all workspace members. To start a
 build without waiting for unrelated members, depend on the generated member
 layout instead. The root layout is `node_modules`; use `struo query targets`
 to find other members.
+
+[`javascript_build`](/reference/prelude/javascript_build) consumes the generated
+member layout, not this aggregate dependency target. The portable
+`javascript-locked-package` starter demonstrates the root `node_modules` target.
+
+Native-installer attributes `allow_network`, `install_args`, `package_manager`,
+`package_manager_executable`, `package_manager_files`, `package_json`, `npmrc`
+and `node` are unsupported on this owner. Supplying one produces an actionable
+`javascript.native_install_attribute` diagnostic rather than ignoring it or
+falling back to an installer. Use the root `package.json`, `lockfile`, and the
+supported native configuration files. Select Node on the build or layout target.
+Lifecycle/native builds, local `file:` and Git dependencies remain unsupported
+on this graph path.
 
 The experimental deferred-graph integration also supports pnpm, npm, Bun, Yarn Classic and Berry
 registry resolution without a preexisting lock:

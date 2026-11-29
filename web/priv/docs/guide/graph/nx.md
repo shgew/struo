@@ -35,8 +35,9 @@ struo query targets --kind nx_task
 These commands do not write a `struo.toml`. Struo emits one target per project
 and task pair, such as `my_app__build`: `nx_test` for tasks named `test` and
 `nx_task` for the rest. Dependencies follow Nx's `dependsOn`, including the
-upstream `^` form and the object form. Root dotenv files load the same way the
-installed Nx version loads them.
+upstream `^` form, explicit `project:target` references, and the object form.
+An exact target name in the current project takes precedence over a project
+prefix. Root dotenv files load the same way the installed Nx version loads them.
 
 ### Build a task
 
@@ -65,16 +66,23 @@ struo query affected-tests --changed-path libs/core/src/index.ts
 ```
 
 Like `nx affected`, a change to a project selects its own tests and the tests
-of every project that depends on it, directly or through other projects. A
-project rooted at the workspace root does not pass its changes on to the
-projects that depend on it, because it would otherwise claim every file.
+of every project that depends on it, directly or through other projects.
+Workspace-relative file patterns in a project's task inputs, including named
+inputs, also select that project's tests and its dependents. A file no project
+owns or names does not select Nx tests in a live graph. Lockfiles, workspace
+definitions, and root TypeScript configs still select all suites. Patterns
+Struo cannot match precisely select conservatively. A project rooted at the workspace root
+does not pass its ordinary source changes on to the projects that depend on
+it, because it would otherwise claim every file.
 
 ## Choose which tasks to include
 
 By default Struo emits the `build`, `test`, and `lint` tasks of every project,
 plus every task they depend on. A build that depends on `compile` keeps that
 prerequisite even though `compile` is not in the list. Upstream `^`
-dependencies skip projects that do not define the task.
+dependencies, and the equivalent `{"target": "build", "dependencies": true}`,
+pass through projects that do not define the task, as Nx does: every upstream
+entry of the task applies again from that project's dependencies.
 
 To change the selection, declare an [`nx_workspace`](/reference/prelude/nx_workspace)
 target and set `targets`. An empty list includes every task:
@@ -88,6 +96,22 @@ srcs = ["nx.json", "package.json"]
 [target.attrs]
 resolver_inputs = ["nx.json", "package.json", "**/project.json", "**/package.json"]
 targets = []
+```
+
+Tasks named `test` are test suites that `struo test` and
+`struo query affected-tests` select. When a workspace names its suites
+differently, such as `test:lib` or `test:unit`, list them in `test_targets`.
+The list replaces the default, so include `test` if some projects still use it:
+
+```toml
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+srcs = ["nx.json", "package.json"]
+
+[target.attrs]
+resolver_inputs = ["nx.json", "package.json", "**/project.json", "**/package.json"]
+test_targets = ["test", "test:lib"]
 ```
 
 Set `graph_file` to a checked-in Nx project-graph JSON snapshot to load the
@@ -107,7 +131,8 @@ task runner. How it runs depends on the task's executor:
 - `nx:run-script` runs the package-manager command Nx resolved in
   `metadata.runCommand`, from the project directory.
 - Other executors, including plugins, run through the installed Nx
-  `runExecutor` API with the task's default configuration.
+  `runExecutor` API with the task's default configuration. A direct workspace
+  dependency on `@nx/devkit` is not required.
 
 Nx `outputs` are treated as possible outputs. Struo caches the paths that exist
 after a run and restores them to the same place; a missing match, such as a
@@ -116,7 +141,26 @@ coverage directory when coverage is off, is not an error.
 ## Inputs and environment
 
 Struo hashes the workspace sources and installed dependencies, excluding
-declared outputs and runtime caches such as `node_modules/.vite`. This is more
+declared outputs (including exact output paths under `node_modules`), install
+records and tool caches inside `node_modules`, and files that `.nxignore` or
+`.gitignore` exclude, as Nx's file map does. A test that writes
+gitignored fixtures into the source tree therefore stays cached. Installed
+dependencies at the workspace root, the task's project and command working
+directory, and their ancestors are tracked separately, even when ignored.
+Other ignored files are neither hashed nor sent to remote workers, so a task that reads one, such
+as `.env.local`, does not rerun when it changes; add it to the task's Nx
+`inputs` if it should. Unlike Nx, Struo reads only the ignore files inside the
+workspace, not `.git/info/exclude`, your global excludes file, or a
+`.gitignore` above the workspace root, so every checkout gets the same cache
+keys.
+
+Inside `node_modules`, install records and tool caches are not inputs: pnpm's
+`.modules.yaml` and `.pnpm-workspace-state` files, which hold the checkout
+path, npm's `.package-lock.json`, Yarn's `.yarn-state.yml`, and caches such as
+`.vite`, `.vitest`, and `.cache`. TypeScript `.tsbuildinfo` files there are not
+inputs either. Nx identifies installed packages by their lockfile version and
+does not hash these files. Package stores such as `.pnpm`, `.bun`, and `.deno`,
+and generated code such as `.prisma`, stay inputs. This is more
 conservative than Nx's named inputs, so a change can rerun more tasks than Nx
 would.
 

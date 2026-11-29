@@ -1,0 +1,19 @@
+{
+  "name": "react-native-library-minimal",
+  "version": "1.0.0",
+  "private": true,
+  "main": "lib/module/index.js",
+  "packageManager": "npm@11.16.0",
+  "scripts": {
+    "prepack": "bob build"
+  },
+  "devDependencies": {
+    "react-native": "0.76.9",
+    "react-native-builder-bob": "0.42.1"
+  },
+  "react-native-builder-bob": {
+    "source": "src",
+    "output": "lib",
+    "targets": ["module"]
+  }
+}

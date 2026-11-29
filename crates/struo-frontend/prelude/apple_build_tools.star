@@ -2,6 +2,10 @@ def _xcode_swift_package_configuration(configuration):
     name = configuration.lower()
     return "debug" if "debug" in name or "development" in name else "release"
 
+def _swiftpm_identity_spelling(location):
+    identity = _basename(location)
+    return identity[:-4] if _ends_with(identity, ".git") else identity
+
 def _apple_build_tool_commands(manifest):
     commands = []
     command = None
@@ -98,6 +102,7 @@ def _apple_build_tools_impl(ctx):
     if _apple_execution_toolchain():
         fail(ctx["label"]["id"] + ": SwiftPM build-tool plugins are not yet supported with the Linux execution toolchain; provide generated sources instead")
     attrs = ctx["attr"]
+    package_path = workspace_root() if attrs["package_path"] == "." else _apple_host_path(attrs["package_path"])
     platform = attrs.get("platform") or "macos"
     sdk_variant = attrs.get("sdk_variant") or "simulator"
     build_role = attrs.get("build_role") or "destination"
@@ -105,47 +110,69 @@ def _apple_build_tools_impl(ctx):
     swift = _parent_dir(swiftc["swiftc_path"]) + "/swift"
     scratch = declare_output("planning")
     roots = declare_output("Packages.xcworkspace/contents.xcworkspacedata")
-    package_identity = _basename(attrs["package_path"]).lower()
+    package_identity = _basename(package_path).lower()
     if package_identity.endswith(".git"):
         package_identity = package_identity[:-4]
     plugin_outputs = scratch + "/plugins/outputs"
     output_root = plugin_outputs + "/" + package_identity + "/" + attrs["target_name"] + "/" + build_role
     configuration = _xcode_swift_package_configuration(attrs.get("configuration") or "Debug")
     manifest = scratch + "/" + configuration + ".yaml"
-    write_path(roots, '<Workspace version="1.0"><FileRef location="absolute:' + _xml_escape(attrs["package_path"]) + '"/></Workspace>')
+    write_path(roots, '<Workspace version="1.0"><FileRef location="absolute:' + _xml_escape(package_path) + '"/></Workspace>')
     pins = []
     mirrors = []
+    mirror_checkouts = {}
+    case_variants = {}
     for identity, encoded in (attrs.get("dependencies") or {}).items():
         dependency = json_decode(encoded)
+        path = _apple_host_path(dependency["path"])
         pin = dependency["pin"]
         state = {key: value for key, value in pin["state"].items() if value}
         if pin["kind"] == "registry":
             pins.append({"identity": identity, "kind": "registry", "location": "", "state": state})
             scope, separator, name = identity.partition(".")
-            source = _apple_build_tool_local_path(dependency["path"])
+            source = _apple_build_tool_local_path(path)
             destination = scratch + "/registry/downloads/" + scope + "/" + name + "/" + state["version"]
             copy_path(source, destination, kind = "tree", inputs = [source])
         else:
-            path = dependency["path"]
             checkout_identity = _basename(path).lower()
             if checkout_identity.endswith(".git"):
                 checkout_identity = checkout_identity[:-4]
             if checkout_identity != identity:
                 fail("Build-tool dependency checkout must retain its package identity: " + identity + " at " + path)
-            pins.append({"identity": identity, "kind": "localSourceControl", "location": path, "state": state})
-            mirrors.extend([{"original": location, "mirror": path} for location in dependency["locations"]])
+            names = {location: _swiftpm_identity_spelling(location.rstrip("/")) for location in dependency["locations"]}
+            root = ""
+            revision = state.get("revision")
+            if revision and any([name.lower() == identity and name != _swiftpm_identity_spelling(path) for name in names.values()]):
+                key = content_sha256(_json_encode([path, revision]))
+                root = workspace_root() + "/.struo/swift-package-mirrors/" + key + "/"
+                mirror_checkouts[root + identity] = {"url": path, "revision": revision, "path": root + identity}
+            for location, name in names.items():
+                mirror = root + (name if name.lower() == identity else identity) if root else path
+                if root and mirror != root + identity:
+                    case_variants[mirror] = {"url": path, "revision": revision, "path": mirror}
+                mirrors.append({"original": location, "mirror": mirror})
+            pins.append({"identity": identity, "kind": "localSourceControl", "location": root + identity if root else path, "state": state})
+    if mirror_checkouts:
+        cache_root = host_env("XDG_CACHE_HOME") or host_env("HOME") + "/.cache"
+        cache_root += "/struo/repositories"
+        # SwiftPM collapses case variants of one location, but not different parents.
+        # Validate the canonical spelling before the variants. On a case-insensitive disk
+        # all variants then validate the same checkout without modifying it.
+        host_git_checkouts(mirror_checkouts.values(), cache_root = cache_root)
+        if case_variants:
+            host_git_checkouts(case_variants.values(), cache_root = cache_root)
     resolved = declare_output("Packages.xcworkspace/xcshareddata/swiftpm/Package.resolved")
     mirror_config = declare_output("Packages.xcworkspace/xcshareddata/swiftpm/configuration/mirrors.json")
     write_path(resolved, _json_encode({"version": 2, "pins": pins}))
     write_path(mirror_config, _json_encode({"version": 1, "object": mirrors}))
     inputs = [roots, resolved, mirror_config]
-    registry_config = attrs["package_path"] + "/.swiftpm/configuration/registries.json"
+    registry_config = package_path + "/.swiftpm/configuration/registries.json"
     if host_file_exists(registry_config):
         output = declare_output("Packages.xcworkspace/xcshareddata/swiftpm/configuration/registries.json")
         write_path(output, host_file_read(registry_config))
         inputs.append(output)
     argv = [
-        swift, "build", "--package-path", attrs["package_path"],
+        swift, "build", "--package-path", package_path,
         "--scratch-path", workspace_root() + "/" + scratch,
         "--multiroot-data-file", workspace_root() + "/" + _parent_dir(roots),
         "--build-system", "native", "-c", configuration,
@@ -167,7 +194,7 @@ def _apple_build_tools_impl(ctx):
         outputs = [manifest],
         clean_paths = [plugin_outputs],
         create_dirs = [scratch],
-        cwd = _apple_build_tool_local_path(attrs["package_path"]),
+        cwd = _apple_build_tool_local_path(package_path),
         env = env,
         cacheable = False,
         inherit_parent_env = True,
@@ -179,7 +206,7 @@ def _apple_build_tools_impl(ctx):
         implementation = "apple_build_tool_plan",
         inputs = [manifest],
         outputs = [],
-        args = {"manifest": manifest, "output_root": output_root, "package_path": attrs["package_path"], "target_name": attrs["target_name"]},
+        args = {"manifest": manifest, "output_root": output_root, "package_path": package_path, "target_name": attrs["target_name"]},
     )
     return {
         "label_id": ctx["label"]["id"],

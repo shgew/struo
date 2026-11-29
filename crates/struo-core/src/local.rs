@@ -289,6 +289,7 @@ async fn spawn_and_capture(
         "spawning local command"
     );
 
+    let started = std::time::Instant::now();
     let mut group =
         spawn(&mut command, network, stdout, stderr).map_err(|source| Error::Spawn {
             program: program.clone(),
@@ -296,7 +297,9 @@ async fn spawn_and_capture(
         })?;
     let stdout_pipe = group.take_stdout();
     let stderr_pipe = group.take_stderr();
-    let pipes = capture::capture_pipes(capture, cache, stdout_pipe, stderr_pipe, redirect);
+    // A remote upload can outlast the pipe drain deadline even after EOF.
+    let local_cache = cache.local_tier();
+    let pipes = capture::capture_pipes(capture, &local_cache, stdout_pipe, stderr_pipe, redirect);
     let (status, (mut stdout, mut stderr)) =
         Box::pin(supervise::supervise(group, program, timeout_ms, pipes)).await?;
     if read_only_workspace {
@@ -321,8 +324,11 @@ async fn spawn_and_capture(
     debug!(
         program = %program,
         exit_code,
+        duration_ms = started.elapsed().as_millis(),
         "local command finished"
     );
+    let digests: Vec<_> = [stdout, stderr].into_iter().flatten().collect();
+    cache.publish_blobs(&digests).await?;
     Ok(ActionResult {
         exit_code,
         stdout,

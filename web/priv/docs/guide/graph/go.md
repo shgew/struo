@@ -43,6 +43,10 @@ Native `go.work` workspaces share version selection across all `use` modules
 and honor workspace replacements. Both `go mod vendor` and `go work vendor`
 trees build offline without requiring `go.sum` authentication for vendor files.
 
+Manifest parsing and source-hint inspection do not decode unrelated release
+binaries as text. Package probes currently stage the local module inventory,
+including unrelated generated files, so those files can invalidate discovery.
+
 Declare targets by hand, as below, when a module needs settings that discovery
 does not infer, such as cross-compilation or exported C libraries.
 

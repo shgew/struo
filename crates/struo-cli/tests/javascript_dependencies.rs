@@ -102,7 +102,7 @@ fn workspace_bins_are_executable_after_sources_are_staged() {
         "name": "root", "workspaces": ["packages/*"],
         "dependencies": {"b": "*"}, "scripts": {"build": "bee"}
     });
-    let member = serde_json::json!({"name": "b", "version": "1.0.0", "bin": {"bee": "cli.js"}});
+    let member = serde_json::json!({"name": "b", "version": "1.0.0", "bin": {"bee": "cli.js"}, "scripts": {"consume": "node -e \"require('fs').writeFileSync('product', require('fs').readFileSync('../../dist/result'))\""}});
     let lock = serde_json::json!({"lockfileVersion": 3, "packages": {
         "": manifest, "packages/b": member,
         "node_modules/b": {"resolved": "packages/b", "link": true}
@@ -118,11 +118,11 @@ fn workspace_bins_are_executable_after_sources_are_staged() {
     std::fs::write(&bin, "#!/usr/bin/env node\nrequire('fs').mkdirSync('dist', {recursive: true}); require('fs').writeFileSync('dist/result', 'workspace-bin');\n").unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o644)).unwrap();
-    std::fs::write(root.path().join("struo.toml"), "[[target]]\nname = 'dependencies'\nkind = 'javascript_dependencies'\n\n[[target]]\nname = 'build'\nkind = 'javascript_build'\ndeps = ['node_modules']\nsrcs = ['package.json', 'packages/**/*.json', 'packages/**/*.js']\n[target.attrs]\nscript = 'build'\noutputs = ['dist']\n").unwrap();
+    std::fs::write(root.path().join("struo.toml"), "[[target]]\nname = 'dependencies'\nkind = 'javascript_dependencies'\n\n[[target]]\nname = 'build'\nkind = 'javascript_build'\ndeps = ['node_modules']\nsrcs = ['package.json', 'packages/**/*.json', 'packages/**/*.js']\n[target.attrs]\nscript = 'build'\noutputs = ['dist']\nexport_products = true\n\n[[target]]\nname = 'consumer'\nkind = 'javascript_build'\ndeps = ['packages+b.node_modules', 'build']\nsrcs = ['package.json', 'packages/**/*.json', 'packages/**/*.js']\n[target.attrs]\nscript = 'consume'\npackage_dir = 'packages/b'\noutputs = ['packages/b/product']\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_struo"))
         .arg("-C")
         .arg(root.path())
-        .args(["build", "build"])
+        .args(["build", "consumer"])
         .env("XDG_CACHE_HOME", home.path().join("cache"))
         .env("XDG_CONFIG_HOME", home.path().join("config"))
         .env("XDG_DATA_HOME", home.path().join("data"))
@@ -139,6 +139,14 @@ fn workspace_bins_are_executable_after_sources_are_staged() {
     );
     assert_eq!(
         std::fs::read_to_string(root.path().join(".struo/out/build/project/dist/result")).unwrap(),
+        "workspace-bin"
+    );
+    assert_eq!(
+        std::fs::read_to_string(
+            root.path()
+                .join(".struo/out/consumer/project/packages/b/product")
+        )
+        .unwrap(),
         "workspace-bin"
     );
     assert_eq!(

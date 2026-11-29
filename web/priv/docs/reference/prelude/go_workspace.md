@@ -62,7 +62,8 @@ Fetches honor effective Go proxy,
 private-module, checksum-database and VCS settings, including values saved by
 `go env -w`, and the host's HTTP proxy settings.
 
-On a fresh clone, metadata actions can access the network. All relevant
+On a fresh clone, metadata actions can access the network, including for
+requirements that no package imports. All relevant
 requirements must settle before compilation because a late requirement can
 upgrade an earlier choice. After that convergence, a package can compile
 while an unrelated package's sources are still downloading. Builds do not

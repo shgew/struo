@@ -66,6 +66,7 @@ Generated Vite caches under `node_modules/.vite` are not source inputs.
 | `project` | string | yes |  | Nx project name as it appears in the project graph |
 | `task` | string | yes |  | Nx target name for the project, such as `build`, `test`, or `lint` |
 | `project_root` | string | no |  | Workspace-relative directory that holds the project's sources |
+| `srcs_exclude` | list&lt;string&gt; | no | `[]` | Excludes installed packages from declared sources and graph fingerprints. Execution still tracks installed dependencies separately. |
 | `outputs` | list&lt;string&gt; | no | `[]` | Workspace-relative Nx output paths or patterns with `{projectRoot}`, `{workspaceRoot}`, and `{projectName}` expanded. Only existing matches are cached; absent outputs are valid |
 | `executor` | string | no |  | Nx executor id, kept for provenance so cache keys segregate between executors |
 | `executor_graph` | string | no |  | Resolver-owned canonical graph used by plugin executor actions |
@@ -80,6 +81,7 @@ Generated Vite caches under `node_modules/.vite` are not source inputs.
 | `config` | list&lt;string&gt; | no | `["nx.json", "package.json", "pnpm-lock.yaml", "yarn.lock", "package-lock.json"]` | Workspace-level configuration inputs |
 | `env` | map&lt;string, string&gt; | no | `{}` | User-supplied environment variables applied after `command_env` |
 | `env_inherit` | list&lt;string&gt; | no | `[]` | Host environment variables inherited by name |
+| `_affected_srcs` | list&lt;string&gt; | no | `srcs` | Resolver-owned project sources and workspace file patterns named by Nx task inputs for affected test selection |
 
 ## Providers
 

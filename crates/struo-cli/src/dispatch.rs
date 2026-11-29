@@ -158,6 +158,9 @@ async fn run_command(
                 resolved.loading.merge(&invocation.loading)?;
             }
             resolved.native_targets = native.map(|invocation| invocation.targets.clone());
+            resolved.native_deferred_targets = native
+                .map(|invocation| invocation.deferred_targets.clone())
+                .unwrap_or_default();
             Ok(resolved)
         };
     if command_runs_actions(&command) {
@@ -538,7 +541,9 @@ async fn dispatch_build(
     // `Err`; a `?` here fails the fan-out fast. If that contract ever weakens
     // to "may return Ok(ExitCode::from(nonzero))", the loop needs to inspect
     // the exit code and short-circuit on the first non-success value.
-    for target in &targets {
+    // Publishing still covers every requested target, including those the
+    // resolver roots build.
+    for target in &without_targets_built_by_selected_resolvers(workspace, targets.clone()) {
         Box::pin(commands::graph::build(
             workspace,
             &cache,
@@ -1401,6 +1406,43 @@ fn resolve_build_targets(
     resolve_capability_targets(workspace, target, all, "build")
 }
 
+/// Building a resolver root builds every target it materialized, so building
+/// those targets again on their own only repeats their uncached actions.
+fn without_targets_built_by_selected_resolvers(
+    workspace: &Path,
+    targets: Vec<String>,
+) -> Vec<String> {
+    if targets.len() < 2 {
+        return targets;
+    }
+    let (Ok(graph), Ok(schemas)) = (
+        struo_frontend::load_graph_workspace(workspace),
+        struo_frontend::target_kind_schemas_for_workspace(workspace),
+    ) else {
+        return targets;
+    };
+    let resolver_kinds = schemas
+        .into_iter()
+        .filter(struo_frontend::TargetKindSchema::has_resolver)
+        .map(|schema| schema.kind)
+        .collect::<std::collections::BTreeSet<_>>();
+    let selected = targets
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    let built = graph
+        .iter()
+        .filter(|target| {
+            resolver_kinds.contains(&target.kind) && selected.contains(target.label.id.as_str())
+        })
+        .flat_map(|root| root.dependency_ids().cloned())
+        .collect::<std::collections::BTreeSet<_>>();
+    targets
+        .into_iter()
+        .filter(|target| !built.contains(target))
+        .collect()
+}
+
 fn resolve_lint_targets(
     workspace: &Path,
     target: Option<String>,
@@ -1499,6 +1541,10 @@ fn select_workspace_owned(workspace: &Path, capability: &str) -> Result<Workspac
         })
         .map(|schema| schema.kind.clone())
         .collect::<std::collections::BTreeSet<_>>();
+    let eligible = |target: &struo_frontend::GraphTarget| {
+        capability != "build"
+            || target.attrs.get("_default_build") != Some(&struo_frontend::AttrValue::Bool(false))
+    };
     let graph_result = struo_frontend::load_graph_workspace(workspace);
     if let Ok(graph) = graph_result.as_ref() {
         let has_capability = |target: &struo_frontend::GraphTarget| {
@@ -1520,6 +1566,7 @@ fn select_workspace_owned(workspace: &Path, capability: &str) -> Result<Workspac
         let mut selected = graph
             .iter()
             .filter(|target| has_capability(target))
+            .filter(|target| eligible(target))
             .filter(|target| reaches_any_root(target, &by_id, &root_seed))
             .map(|target| target.label.id.clone())
             .collect::<Vec<_>>();
@@ -1535,6 +1582,7 @@ fn select_workspace_owned(workspace: &Path, capability: &str) -> Result<Workspac
     let mut resolver_candidates = match graph_result.as_ref() {
         Ok(graph) => graph
             .iter()
+            .filter(|target| eligible(target))
             .filter(|target| capable_resolver_kinds.contains(&target.kind))
             .map(|target| target.label.id.clone())
             .collect::<Vec<_>>(),

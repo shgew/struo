@@ -23,6 +23,7 @@ mod definitions;
 mod graph_tools;
 mod materialization;
 mod output_state;
+mod pipeline;
 mod resolution_cache;
 mod scheduler;
 mod source_digest_cache;
@@ -340,7 +341,10 @@ impl BuildSession {
                 workspace,
                 resolved.digest,
                 identity,
-                &workspace_targets,
+                &[
+                    workspace_targets.as_slice(),
+                    resolved.native_deferred_targets.as_slice(),
+                ],
             )
         });
         let reused = resolution_key
@@ -357,7 +361,11 @@ impl BuildSession {
                 )
             } else {
                 let (graph, record) = analyzer
-                    .load_graph_workspace_from_targets_recorded(workspace, workspace_targets)
+                    .load_graph_workspace_from_seeds_recorded(
+                        workspace,
+                        workspace_targets,
+                        resolved.native_deferred_targets.clone(),
+                    )
                     .context("loading graph")?;
                 let loading = record
                     .loading
@@ -807,7 +815,12 @@ impl BuildSession {
         &self,
         target: &GraphTarget,
     ) -> Result<Option<BuildOutcome>> {
-        let target = self.resolve_definition(target).await?;
+        let target =
+            if target.deferred.is_some() && self.analyzer.target_kind_has_impl(&target.kind) {
+                Arc::new(target.clone())
+            } else {
+                self.resolve_definition(target).await?
+            };
         if !self.analyzer.target_kind_has_impl(&target.kind) {
             anyhow::ensure!(
                 self.producers.execution().is_none(),
@@ -897,6 +910,7 @@ impl BuildSession {
                         self.event_bus.as_ref(),
                         &workers,
                         &self.producers,
+                        None,
                     )
                     .await
                     .with_context(|| format!("executing {capability} for {}", target.label.id))?;
@@ -1197,6 +1211,7 @@ impl BuildSession {
             resolved_targets: self.resolved_targets.clone(),
             completed_expansions: self.completed_expansions.clone(),
             replay: self.replay.clone(),
+            pipeline: None,
         }
     }
 
@@ -1272,6 +1287,20 @@ async fn intermediate_outputs_cached(
 /// replaces part of an earlier one. The rest touch disjoint paths and restore
 /// concurrently, bounded by how many actions may run at once.
 async fn materialize_cached_outputs(outcome: &BuildOutcome, repair: Repair<'_>) -> Result<()> {
+    if outcome.cache_keys.is_empty() {
+        // Actionless workspace roots select their dependency outputs.
+        let results = outcome
+            .available_inputs
+            .iter()
+            .map(|(path, input)| ActionResult {
+                exit_code: 0,
+                stdout: None,
+                stderr: None,
+                outputs: BTreeMap::from([(path.clone(), input.blob_digest)]),
+            })
+            .collect::<Vec<_>>();
+        return materialization::restore_recovering(&results, repair).await;
+    }
     materialization::restore_recovering(&outcome.cached_results, repair).await
 }
 
@@ -1312,6 +1341,7 @@ struct BuildContext {
     pub completed_expansions:
         Arc<Mutex<HashMap<String, struo_frontend::deferred_graph::DeferredExpansion>>>,
     pub replay: Option<Arc<deferred_replay::ReplayState>>,
+    pub pipeline: Option<Arc<pipeline::Pipeline>>,
 }
 
 impl BuildContext {
@@ -1425,12 +1455,14 @@ async fn build_one(
         resolved_targets: _,
         completed_expansions: _,
         replay,
+        pipeline,
     } = context;
     let DependencyInputs {
         providers,
         providers_by_role,
         action_digests,
         available_inputs,
+        early_dependencies,
     } = inputs;
 
     ensure_graph_target_valid(&target)?;
@@ -1460,6 +1492,7 @@ async fn build_one(
     if let Some(key) = analysis_key
         .as_deref()
         .map(|key| target_outcomes::key(key, &action_digests, &available_inputs))
+        .filter(|_| !early_dependencies)
     {
         let reused = match target_outcomes.reuse_with_inputs(
             &target,
@@ -1566,6 +1599,7 @@ async fn build_one(
                 Some(
                     struo_frontend::analysis::DeclaredActionOperation::ExpandActions { .. }
                         | struo_frontend::analysis::DeclaredActionOperation::ExtractArchive { .. }
+                        | struo_frontend::analysis::DeclaredActionOperation::ExtractZip { .. }
                 )
             )
     });
@@ -1606,6 +1640,7 @@ async fn build_one(
         event_bus.as_ref(),
         &workers,
         &producers,
+        pipeline.as_deref(),
     )
     .await?;
     target_outcomes.note_used(&outcome);
@@ -1630,7 +1665,7 @@ async fn build_one(
         .as_deref()
         .map(|key| target_outcomes::key(key, &action_digests, &available_inputs))
     {
-        if !requires_action_replay && discovered_complete {
+        if !requires_action_replay && discovered_complete && !early_dependencies {
             target_outcomes.record_with_inputs(
                 &target,
                 key,

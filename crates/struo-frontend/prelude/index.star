@@ -99,7 +99,7 @@ PRELUDE_TARGET_KINDS = {
     "javascript_dependencies.star": ["javascript_dependencies", "javascript_package", "javascript_node_modules"],
     "javascript_registry.star": ["javascript_runtime_metadata", "javascript_registry_metadata", "javascript_lockfile"],
     "javascript_berry.star": ["javascript_berry_package"],
-    "archive.star": ["archive_download"],
+    "archive.star": ["archive_download", "archive_extract"],
     "artifact.star": ["artifact"],
     "lint.star": [
         "ruff_lint",
@@ -165,6 +165,7 @@ PRELUDE_TARGET_KINDS = {
         "cmake_test",
         "cmake_workspace",
         "cmake_target",
+        "cmake_native_workspace",
     ],
     "zig.star": [
         "zig_dependencies",
@@ -221,6 +222,7 @@ PRELUDE_TARGET_KINDS = {
         "turbo_test",
     ],
     "react_native.star": [
+        "react_native_workspace",
         "react_native_dependencies",
         "react_native_module",
         "react_native_bundle",

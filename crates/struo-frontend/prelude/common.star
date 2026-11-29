@@ -77,7 +77,7 @@ def source_reference(system, symbol, url, use_when, content_digest = None):
         "content_digest": content_digest,
     }
 
-def native_project(target_kind, markers, name = None, target_name = None, docs = "", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = "descend", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = []):
+def native_project(target_kind, markers, name = None, target_name = None, docs = "", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = "descend", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = ""):
     return {
         "_struo_native_project": True,
         "target_kind": target_kind,
@@ -86,15 +86,20 @@ def native_project(target_kind, markers, name = None, target_name = None, docs =
         "docs": docs,
         "markers": markers,
         "marker_exclude": marker_exclude,
+        "primary_json_pointer": primary_json_pointer,
         "inputs": inputs,
         "exclude": exclude,
         "input_exclude": input_exclude,
         "manifests": manifests,
+        "export_roots": export_roots,
         "on_match": on_match,
         "max_depth": max_depth,
         "requires_tools": requires_tools,
         "owns_descendants": owns_descendants,
+        "owned_descendant_dirs": owned_descendant_dirs,
         "workspace_markers": workspace_markers,
+        "enclosing_on_demand": enclosing_on_demand,
+        "claimed_by": claimed_by,
     }
 
 # Version managers that put a shim named after each tool on PATH, a symbolic
@@ -121,7 +126,9 @@ def _version_manager_tool(name, path):
 def _native_project_generated_dirs():
     return ["_build", "deps", "target", "third_party", "vendor"]
 
-def target_kind(kind = None, docs = "", attrs = [], deps = [], providers = [], capabilities = [], examples = [], impl = None, resolver = None, tools = [], source_references = []):
+def target_kind(kind = None, docs = "", attrs = [], deps = [], providers = [], capabilities = [], examples = [], impl = None, resolver = None, tools = [], source_references = [], accepts_ready_dependencies = False):
+    if type(accepts_ready_dependencies) != "bool":
+        fail("accepts_ready_dependencies must be a bool")
     return {
         "_struo_target_kind": True,
         "kind": kind,
@@ -135,9 +142,10 @@ def target_kind(kind = None, docs = "", attrs = [], deps = [], providers = [], c
         "source_references": source_references,
         "impl": impl,
         "resolver": resolver,
+        "accepts_ready_dependencies": accepts_ready_dependencies,
     }
 
-def rule(kind = None, docs = "", attrs = [], deps = [], providers = [], capabilities = [], examples = [], impl = None, resolver = None, tools = [], source_references = []):
+def rule(kind = None, docs = "", attrs = [], deps = [], providers = [], capabilities = [], examples = [], impl = None, resolver = None, tools = [], source_references = [], accepts_ready_dependencies = False):
     return target_kind(
         kind = kind,
         docs = docs,
@@ -150,6 +158,7 @@ def rule(kind = None, docs = "", attrs = [], deps = [], providers = [], capabili
         resolver = resolver,
         tools = tools,
         source_references = source_references,
+        accepts_ready_dependencies = accepts_ready_dependencies,
     )
 
 def _resolver_snapshot_inputs(files, excluded_paths = []):
@@ -177,13 +186,13 @@ def _filter_by_extensions(paths, extensions):
                 break
     return out
 
-def _file_globs(patterns, exclude = []):
+def _file_globs(patterns, exclude = [], ignore_symlinks = False):
     expanded = []
     for pattern in patterns:
         expanded.append(pattern)
         if _ends_with(pattern, "/**"):
             expanded.append(pattern + "/*")
-    return glob(expanded, exclude = exclude)
+    return glob(expanded, exclude = exclude, ignore_symlinks = ignore_symlinks) if ignore_symlinks else glob(expanded, exclude = exclude)
 
 def _javascript_stable_inputs(paths):
     out = []
@@ -280,6 +289,66 @@ def _parent_dir(path):
     if idx < 0:
         return ""
     return path[:idx]
+
+# Kotlin Multiplatform source sets compiled as kotlinc fragments, the way the
+# Kotlin Gradle plugin compiles one platform target. `source_sets` maps a name
+# such as `commonMain` to source patterns and `depends_on` mirrors `dependsOn`
+# between them. Files in `platform_files` outside every source set form the
+# `platform` fragment, which refines every declared source set. Returns the
+# sources to compile and the kotlinc flags. Each file gets its own
+# -Xfragment-sources flag, which kotlinc merges, so a large module never
+# exceeds the per-argument length limit.
+def _kotlin_source_set_fragments(label_id, source_sets, depends_on, platform_files, platform, extensions):
+    if not source_sets and not depends_on:
+        return (platform_files, [])
+    names = sorted(source_sets.keys())
+    for name in names:
+        if name == platform or ":" in name or "," in name or not name:
+            fail(label_id + ": source set name `" + name + "` is reserved or contains `:` or `,`; rename it, for example `commonMain`")
+    for name, parents in depends_on.items():
+        for candidate in [name] + parents:
+            if candidate not in source_sets:
+                fail(label_id + ": source_set_depends_on names `" + candidate + "`, which is not a key of source_sets; declared source sets: " + ", ".join(names))
+    for name in names:
+        reached = {}
+        pending = list(depends_on.get(name) or [])
+        for _ in range(len(names) * len(names) + 1):
+            if not pending:
+                break
+            parent = pending.pop()
+            if parent == name:
+                fail(label_id + ": source_set_depends_on has a cycle through `" + name + "`; a source set cannot depend on itself")
+            if parent not in reached:
+                reached[parent] = True
+                pending.extend(depends_on.get(parent) or [])
+    owner = {}
+    fragments = []
+    for name in names:
+        files = _filter_by_extensions(glob(source_sets[name]), extensions)
+        for path in files:
+            if path in owner:
+                fail(label_id + ": `" + path + "` matches source sets `" + owner[path] + "` and `" + name + "`; each file belongs to one source set")
+            owner[path] = name
+        fragments.append((name, files))
+    fragments.append((platform, [path for path in platform_files if path not in owner]))
+    refines = []
+    for name in names:
+        for parent in sorted(depends_on.get(name) or []):
+            refines.append(name + ":" + parent)
+        refines.append(platform + ":" + name)
+    sources = []
+    args = [
+        "-Xmulti-platform",
+        "-Xfragments=" + ",".join([name for name, _ in fragments]),
+        "-Xfragment-refines=" + ",".join(refines),
+    ]
+    for name, files in fragments:
+        sources.extend(files)
+        for path in files:
+            if "," in path:
+                fail(label_id + ": Kotlin source set file `" + path + "` contains `,`, which kotlinc cannot pass in -Xfragment-sources; rename the file")
+            args.append("-Xfragment-sources=" + name + ":" + path)
+    return (sources, args)
 
 def _unique(values):
     seen = {}

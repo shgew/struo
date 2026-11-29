@@ -163,7 +163,7 @@ pub fn key(
     workspace: &Path,
     configuration: Digest,
     executable_identity: &str,
-    seeds: &[struo_frontend::Target],
+    seeds: &[&[struo_frontend::Target]],
 ) -> Option<String> {
     let workspace = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     let mut bytes = Vec::new();

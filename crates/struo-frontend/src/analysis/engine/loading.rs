@@ -73,6 +73,7 @@ mod tests {
                         after: Vec::new(),
                         implementation: "expand_fixture".into(),
                         promises: BTreeMap::new(),
+                        build_deps: BTreeMap::new(),
                         selectors: BTreeMap::new(),
                         args: JsonValue::Null,
                         read: BTreeMap::new(),

@@ -14,6 +14,12 @@ impl BuildScheduler<'_> {
     pub(super) async fn run_deferred(self) -> Result<HashMap<String, BuildOutcome>> {
         let mut targets = self.targets.clone();
         let mut reachable = self.reachable.clone();
+        extend_reachable(
+            &targets,
+            &mut reachable,
+            &self.context.analyzer,
+            !self.resolve_only,
+        )?;
         let mut state = BuildState::new(&targets, &reachable, &reachable)?;
         for (id, outcome) in &self.completed {
             state.record_completion(id, outcome.clone())?;
@@ -54,7 +60,10 @@ impl BuildScheduler<'_> {
                         expanded.len() + expanding.len() <= 1024,
                         "deferred graph exceeds its budget of 1024 total expansion requests (completed and in flight), not recursion depth"
                     );
-                    anyhow::ensure!(!expanded.contains_key(&key), "deferred expansion `{key}` repeated without fulfilling its promises; use a new key for a convergence round");
+                    anyhow::ensure!(
+                        !expanded.contains_key(&key),
+                        "deferred expansion `{key}` repeated without fulfilling its promises; use a new key for a convergence round"
+                    );
                     validate_keys(&targets)?;
                     let outputs = expansion
                         .request
@@ -204,7 +213,12 @@ impl BuildScheduler<'_> {
                         candidate.insert(id, emitted);
                     }
                     let mut next_reachable = reachable.clone();
-                    extend_reachable(&candidate, &mut next_reachable, &self.context.analyzer)?;
+                    extend_reachable(
+                        &candidate,
+                        &mut next_reachable,
+                        &self.context.analyzer,
+                        !self.resolve_only,
+                    )?;
                     let graph = candidate
                         .values()
                         .map(|target| target.as_ref().clone())
@@ -275,6 +289,7 @@ fn extend_reachable(
     targets: &HashMap<String, Arc<GraphTarget>>,
     reachable: &mut HashSet<String>,
     analyzer: &struo_frontend::analysis::AnalysisEngine,
+    include_build_deps: bool,
 ) -> Result<()> {
     let mut pending = reachable.iter().cloned().collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
@@ -282,7 +297,14 @@ fn extend_reachable(
             .get(&id)
             .with_context(|| format!("unresolved promised target `{id}`"))?;
         super::super::ensure_graph_target_valid(target)?;
-        for dependency in target.dependency_ids() {
+        let build_deps = target
+            .deferred
+            .as_deref()
+            .filter(|_| include_build_deps)
+            .and_then(|expansion| expansion.request.build_deps.get(&target.label.name))
+            .into_iter()
+            .flatten();
+        for dependency in target.dependency_ids().chain(build_deps) {
             let target = targets.get(dependency).with_context(|| {
                 format!("unresolved promised target `{dependency}` required by `{id}`")
             })?;

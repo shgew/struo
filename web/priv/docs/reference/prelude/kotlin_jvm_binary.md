@@ -4,8 +4,8 @@ Runnable Kotlin target for the Java virtual machine.
 
 ## Description
 
-Compiles Kotlin sources into a Java archive and runs a required main class
-through the host Java runtime. It uses the same dependency roles and compiler
+Compiles Kotlin, Java, or mixed sources into a Java archive and runs the main
+class through the host Java runtime. It uses the same dependency roles and compiler
 attributes as [`kotlin_jvm_library`](/reference/prelude/kotlin_jvm_library).
 
 ## Binary Attributes

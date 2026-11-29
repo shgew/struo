@@ -42,6 +42,7 @@ impl TriggerBatch {
                     native_targets: None,
                     loading: Default::default(),
                     resolution_observations: None,
+                    native_deferred_targets: Vec::new(),
                     execution: None,
                     discovery: Default::default(),
                 };

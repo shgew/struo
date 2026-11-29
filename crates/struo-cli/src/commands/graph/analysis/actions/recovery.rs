@@ -171,6 +171,12 @@ struct ProducersInner {
     discovery_admission: OnceLock<crate::commands::test_schedule::DiscoveryAdmission>,
     execution: OnceLock<struo_core::RemoteExecution>,
     remote_concurrency: OnceLock<usize>,
+    /// Uncached producers that succeeded in this invocation, by action
+    /// digest. Targets that declare the same action share one execution, as
+    /// a native build graph shares one action between the targets that need
+    /// it, instead of rewriting outputs another target may be reading. A
+    /// declaration waits while the same action runs for another target.
+    uncached: Mutex<HashMap<Digest, Arc<tokio::sync::Mutex<Option<ActionResult>>>>>,
 }
 
 impl Default for Producers {
@@ -222,6 +228,7 @@ impl Producers {
                 discovery_admission: OnceLock::new(),
                 execution: OnceLock::new(),
                 remote_concurrency: OnceLock::new(),
+                uncached: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -275,6 +282,46 @@ impl Producers {
                 workers: workers.clone(),
             });
         }
+    }
+
+    /// Run an uncached action once per invocation, or return the result of
+    /// the identical action that already succeeded while every output it
+    /// recorded is still on disk unchanged. A failed run is not remembered,
+    /// so it fails every target that declares it.
+    pub(super) async fn run_uncached_once<F, Fut>(
+        &self,
+        workspace: &Path,
+        digest: Digest,
+        run: F,
+    ) -> Result<ActionResult>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<ActionResult>>,
+    {
+        let cell = Arc::clone(lock(&self.inner.uncached).entry(digest).or_default());
+        let mut slot = cell.lock().await;
+        if let Some(result) = slot.take() {
+            let outputs = result
+                .outputs
+                .iter()
+                .map(|(path, digest)| (workspace.join(path), *digest))
+                .collect::<Vec<_>>();
+            let unchanged = tokio::task::spawn_blocking(move || {
+                outputs
+                    .iter()
+                    .all(|(path, digest)| struo_core::existing_output_matches_digest(path, *digest))
+            })
+            .await?;
+            if unchanged {
+                *slot = Some(result.clone());
+                return Ok(result);
+            }
+        }
+        let result = run().await?;
+        if result.exit_code == 0 {
+            *slot = Some(result.clone());
+        }
+        Ok(result)
     }
 
     pub(in crate::commands::graph::analysis) fn record(&self, producer: Producer) {
@@ -379,6 +426,17 @@ impl Producers {
         lock(&self.inner.by_output)
             .get(&(path.to_string(), digest))
             .cloned()
+    }
+
+    fn validate_zip_outputs(&self, workspace: &Path, result: &ActionResult) -> Result<()> {
+        for (path, digest) in &result.outputs {
+            if let Some(producer) = self.producer_of(path, *digest) {
+                if let Some((source, destination)) = producer.action.zip_paths.as_deref() {
+                    struo_core::validate_local_zip_paths(workspace, source, destination)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn spend_repair(&self) -> bool {
@@ -517,6 +575,8 @@ impl Repair<'_> {
                 || resources.acquire_materialization(),
                 |lease| async move {
                     let _lease = lease;
+                    self.producers
+                        .validate_zip_outputs(self.workspace, result)?;
                     Ok(result.outputs.iter().all(|(path, digest)| {
                         !self.producers.has_fingerprint(path, *digest)
                             && cache.output_matches(self.workspace, path, *digest)
@@ -535,6 +595,8 @@ impl Repair<'_> {
             &ResourceRequest::default(),
             || resources.acquire_materialization(),
             |lease| async move {
+                self.producers
+                    .validate_zip_outputs(self.workspace, result)?;
                 let fingerprints = self
                     .producers
                     .verify_fingerprints(self.workspace, result, &lease)
@@ -762,7 +824,8 @@ impl Repair<'_> {
                         }
                     }
                     let outputs = producer.outputs.keys().cloned().collect::<Vec<_>>();
-                    super::preparation::output_parents(self.workspace, &outputs, &lease).await?;
+                    super::preparation::output_parents(self.workspace, action, &outputs, &lease)
+                        .await?;
                     let result = super::provider::execute(
                         action,
                         self.workspace,

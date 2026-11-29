@@ -90,6 +90,17 @@ target:
 struo test ClientTests
 ```
 
+Like `xcodebuild test -scheme`, a test bundle builds with the configuration of
+its schemes' Test action, such as a `Test` configuration that defines `TEST`.
+The bundle and everything it reaches whose settings differ under that
+configuration are built as separate targets named with the configuration as a
+suffix, such as `App_Test`, so `struo build` still builds the project
+configuration. Targets with script phases count as differing, since scripts
+receive `CONFIGURATION`. A bundle builds with the project configuration when
+the schemes that test it name different configurations, when it reaches a
+target in another project, or when it or a target it reaches has no sources
+in the Test action configuration.
+
 `struo test` with no target runs the first-party test bundles of the discovered
 project. `struo test --all` includes tests from the complete resolved graph.
 See [Testing and Scheduling](/guide/graph/testing) for selection and reporting.
@@ -201,7 +212,9 @@ configuration = "Release"
 sdk_variant = "device"
 ```
 
-- `configuration` picks the Xcode build configuration. It defaults to `Debug`.
+- `configuration` picks the Xcode build configuration. It defaults to `Debug`,
+  with test bundles built with their schemes' Test action configuration. When
+  set, it applies to test bundles too, as `xcodebuild -configuration` does.
 - `sdk_variant` selects `simulator` or `device` for targets on platforms other
   than macOS.
 - `xcode_developer_dir` pins a `DEVELOPER_DIR` and includes it in the derived
@@ -234,7 +247,12 @@ Use this list to explain a target that resolves differently than expected:
   packages, built as Apple library targets. A project with both macOS and
   iPhone targets gets separate package targets for each destination. Local
   products referenced without a package reference are discovered from the
-  repository's package manifests.
+  repository's package manifests. Remote packages are pinned by the project's
+  or workspace's `Package.resolved`. When the project commits no
+  `Package.resolved`, Struo resolves the project's package requirements with
+  `xcodebuild -resolvePackageDependencies`, which writes `Package.resolved` the
+  way opening the project in Xcode does. A committed `Package.resolved` is never
+  rewritten; a remote package it does not pin is reported as a warning.
 
 ## Script build phases
 
@@ -269,6 +287,22 @@ be cached. A script with incomplete declarations, external inputs,
 target reports a cache bypass, although individual compile actions can still
 hit the cache. Files that a product script creates or deletes are reflected in
 the final bundle.
+
+## Debug information
+
+Compiled objects and debug maps record source and object paths relative to the
+workspace root, and Swift modules leave out the compiler's search paths, the way
+rules_swift and apple_support configure them. Builds from different checkouts
+therefore produce identical outputs and share cache entries. A debugger
+attached to a Struo-built product resolves those paths from the workspace root.
+Because Swift modules leave out search paths, give LLDB the framework and
+module directories of the product when evaluating expressions, with
+`target.swift-framework-search-paths` and `target.swift-module-search-paths`.
+To debug from elsewhere, map the root in LLDB:
+
+```text
+settings set target.source-map . /path/to/workspace
+```
 
 ## Limitations
 

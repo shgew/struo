@@ -5,6 +5,8 @@ use starlark::eval::Evaluator;
 use starlark::starlark_module;
 use starlark::values::Value;
 
+use super::expansion::pattern_matches;
+use super::ignore_files::IGNORE_FILE_TAG;
 use super::observation::{observed_paths, observed_paths_anchored};
 use crate::analysis::store::analysis_active;
 use crate::analysis::values::unpack_string_list;
@@ -39,20 +41,24 @@ pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
         Ok(eval.heap().alloc(components))
     }
 
+    /// Match a path against a glob without consulting the filesystem.
     fn glob_matches(pattern: &str, path: &str) -> anyhow::Result<bool> {
-        Ok(super::expansion::pattern_matches(
-            &glob::Pattern::new(pattern)?,
-            path,
-        ))
+        let pattern = glob::Pattern::new(pattern.strip_prefix("./").unwrap_or(pattern))?;
+        Ok(pattern_matches(&pattern, path))
     }
 
     /// Expand a list of glob patterns against the active target's
     /// package directory. Returns sorted, deduplicated, workspace-
-    /// relative file paths. Schema parsing returns an empty list.
+    /// relative file paths. `ignore_files` names ignore files, such as
+    /// `.gitignore`, whose rules remove matches the way Git applies them;
+    /// only files inside the workspace count. Schema parsing returns an
+    /// empty list.
     fn glob<'v>(
         patterns: Value<'v>,
         exclude: Option<Value<'v>>,
         #[starlark(require = named)] symlinks: Option<&str>,
+        #[starlark(require = named)] ignore_files: Option<Value<'v>>,
+        #[starlark(require = named)] ignore_symlinks: Option<bool>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let kind = match symlinks {
@@ -62,6 +68,10 @@ pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
                 anyhow::bail!("glob symlinks must be \"reject\" when specified, got `{value}`")
             }
         };
+        anyhow::ensure!(
+            symlinks.is_none() || !ignore_symlinks.unwrap_or(false),
+            "glob cannot both reject and ignore symbolic links"
+        );
         let heap = eval.heap();
         if !analysis_active() {
             return Ok(heap.alloc(Vec::<String>::new()));
@@ -71,7 +81,43 @@ pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
             .map(|value| unpack_string_list(value, "exclude"))
             .transpose()?
             .unwrap_or_default();
-        let resolved = observed_paths(kind, &patterns, &excludes)?;
+        let ignore_files = ignore_files
+            .map(|value| unpack_string_list(value, "ignore_files"))
+            .transpose()?
+            .unwrap_or_default();
+        anyhow::ensure!(
+            symlinks.is_none() || ignore_files.is_empty(),
+            "glob symlinks = \"reject\" cannot be combined with ignore_files"
+        );
+        if ignore_files.is_empty() {
+            let kind = if ignore_symlinks.unwrap_or(false) {
+                "glob_regular_files"
+            } else {
+                kind
+            };
+            let resolved = observed_paths(kind, &patterns, &excludes)?;
+            return Ok(heap.alloc(resolved.as_ref().clone()));
+        }
+        if let Some(name) = ignore_files
+            .iter()
+            .find(|name| name.is_empty() || name.contains(['/', '\\']))
+        {
+            anyhow::bail!("ignore_files entries are file names, not paths: `{name}`");
+        }
+        // The ignore-file names travel with the patterns, so every record of
+        // this expansion, including target outcome reuse, knows to look for
+        // edits to them.
+        let tagged = ignore_files
+            .iter()
+            .map(|name| format!("{IGNORE_FILE_TAG}{name}"))
+            .chain(patterns)
+            .collect::<Vec<_>>();
+        let kind = if ignore_symlinks.unwrap_or(false) {
+            "glob_regular_files_ignoring"
+        } else {
+            "glob_ignoring"
+        };
+        let resolved = observed_paths(kind, &tagged, &excludes)?;
         Ok(heap.alloc(resolved.as_ref().clone()))
     }
 

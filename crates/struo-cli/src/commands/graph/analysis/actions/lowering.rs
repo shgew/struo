@@ -45,6 +45,82 @@ pub(super) fn declared_to_action(
     .action)
 }
 
+/// The spelling the shell uses for the workspace when it reached it through a
+/// symlink, such as `/tmp/ws` for `/private/tmp/ws` on macOS, taken from `PWD`
+/// when that names the current directory inside the workspace.
+fn shell_workspace_spelling(workspace: &Path) -> Option<String> {
+    let cwd = env::current_dir().ok()?;
+    let relative = cwd.strip_prefix(workspace).ok()?;
+    let mut logical = std::path::PathBuf::from(env::var_os("PWD")?);
+    if logical.canonicalize().ok()? != cwd {
+        return None;
+    }
+    for _ in relative.components() {
+        logical.pop();
+    }
+    if logical.canonicalize().ok()? != workspace || logical == workspace {
+        return None;
+    }
+    Some(struo_core::command_path(&logical))
+}
+
+/// Replace `path` where it appears as a whole path in `value`: at the start
+/// or after a list separator, and followed by its end, `/`, or a separator.
+fn replace_whole_path(value: &str, path: &str, replacement: &str) -> String {
+    let mut replaced = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(index) = rest.find(path) {
+        let after = &rest[index + path.len()..];
+        let starts = index == 0 || rest[..index].ends_with([':', '=', ' ']);
+        let ends = after.is_empty() || after.starts_with(['/', ':', ' ']);
+        replaced.push_str(&rest[..index]);
+        replaced.push_str(if starts && ends { replacement } else { path });
+        rest = after;
+    }
+    replaced.push_str(rest);
+    replaced
+}
+
+/// A cacheable action that inherits the parent environment, with that
+/// environment resolved into its declared `env`; `None` for any other action.
+fn with_inherited_env(
+    workspace: &Path,
+    declared: &DeclaredAction,
+    sandbox_override: SandboxMode,
+) -> Result<Option<DeclaredAction>> {
+    if !(declared.cacheable && declared.inherit_parent_env) {
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        effective_sandbox(declared.sandbox.as_deref(), sandbox_override)? == SandboxMode::Off,
+        "inherit_parent_env requires sandbox = \"off\""
+    );
+    let mut effective = declared.clone();
+    // The action key hashes the environment as declared, so an inherited
+    // value that names the checkout, such as `PWD`, is spelled through the
+    // execution root, which resolves to the checkout at launch.
+    let roots = std::iter::once(struo_core::command_path(workspace))
+        .chain(shell_workspace_spelling(workspace))
+        .collect::<Vec<_>>();
+    effective.env = env::vars_os()
+        .map(|(key, value)| {
+            let value = value
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("inherited environment values must be UTF-8"))?;
+            let value = roots.iter().fold(value, |value, root| {
+                replace_whole_path(&value, root, struo_core::EXECUTION_ROOT_MARKER)
+            });
+            Ok((
+                key.into_string()
+                    .map_err(|_| anyhow::anyhow!("inherited environment names must be UTF-8"))?,
+                value,
+            ))
+        })
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    effective.env.extend(declared.env.clone());
+    Ok(Some(effective))
+}
+
 pub(super) fn prepare_declared_action_with_inputs(
     workspace: &Path,
     declared: &DeclaredAction,
@@ -74,27 +150,8 @@ pub(super) fn prepare_declared_action_with_inputs(
             "read-only-workspace requires an uncached local command without setup, inherited environment, or intermediate outputs"
         );
     }
-    let inherited;
-    let declared = if declared.cacheable && declared.inherit_parent_env {
-        let mut effective = declared.clone();
-        effective.env = env::vars_os()
-            .map(|(key, value)| {
-                Ok((
-                    key.into_string().map_err(|_| {
-                        anyhow::anyhow!("inherited environment names must be UTF-8")
-                    })?,
-                    value.into_string().map_err(|_| {
-                        anyhow::anyhow!("inherited environment values must be UTF-8")
-                    })?,
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>>>()?;
-        effective.env.extend(declared.env.clone());
-        inherited = effective;
-        &inherited
-    } else {
-        declared
-    };
+    let inherited = with_inherited_env(workspace, declared, sandbox_override)?;
+    let declared = inherited.as_ref().unwrap_or(declared);
     let env_keys = declared.env.keys().cloned().collect::<Vec<_>>();
     tracing::trace!(
         identifier = ?declared.identifier,
@@ -136,8 +193,16 @@ pub(super) fn prepare_declared_action_with_inputs(
         .map(Box::new);
     let action = match &declared.operation {
         None => Action::RunCommand {
-            argv: declared.argv.to_vec(),
-            env: declared.env.clone(),
+            argv: declared
+                .argv
+                .iter()
+                .map(|value| struo_core::portable_host_value(value))
+                .collect(),
+            env: declared
+                .env
+                .iter()
+                .map(|(key, value)| (key.clone(), struo_core::portable_host_value(value)))
+                .collect(),
             cwd: declared
                 .cwd
                 .as_deref()
@@ -248,6 +313,7 @@ pub(super) fn operation_to_action(
             destination: workspace_path(&destination, "copy_path destination")?,
             mode: match mode {
                 DeclaredCopyPathMode::File => CopyPathMode::File,
+                DeclaredCopyPathMode::ExecutableFile => CopyPathMode::ExecutableFile,
                 DeclaredCopyPathMode::Tree => CopyPathMode::Tree,
                 DeclaredCopyPathMode::Files { strip_prefix } => CopyPathMode::Files {
                     strip_prefix: workspace_path(&strip_prefix, "copy_path strip_prefix")?,
@@ -418,6 +484,14 @@ pub(super) fn operation_to_action(
             strip_components,
             destination: workspace_path(&destination, "download destination")?,
             authorization_env,
+            input_digest: Some(input_digest),
+        },
+        DeclaredActionOperation::ExtractZip {
+            source,
+            destination,
+        } => Action::ExtractZip {
+            source: workspace_path(&source, "extract_zip source")?,
+            destination: workspace_path(&destination, "extract_zip destination")?,
             input_digest: Some(input_digest),
         },
     })
@@ -744,10 +818,14 @@ pub(super) fn push_declared_action_metadata(
     declared: &DeclaredAction,
     workspace: &Path,
 ) -> Result<()> {
-    let identities = serde_json::to_vec(&(&declared.toolchain_identity, &declared.identifier))
+    let toolchain_identity = declared
+        .toolchain_identity
+        .as_deref()
+        .map(|identity| canonical_action_value(identity, workspace));
+    let identities = serde_json::to_vec(&(&toolchain_identity, &declared.identifier))
         .context("serializing declared action identities")?;
     builder.push_bytes(&identities);
-    if let Some(identity) = &declared.toolchain_identity {
+    if let Some(identity) = &toolchain_identity {
         builder.record_bytes("toolchain", "identity", identity.as_bytes());
     }
     if let Some(identifier) = &declared.identifier {
@@ -778,13 +856,23 @@ pub(super) fn push_declared_action_metadata(
         if let DeclaredActionOperation::GitAcquire { cache_only, .. } = &mut keyed {
             *cache_only = false;
         }
+        if let DeclaredActionOperation::MaterializeHostFile { source, .. }
+        | DeclaredActionOperation::MaterializeHostTree { source, .. } = &mut keyed
+        {
+            source.clear();
+        }
         let encoded =
             serde_json::to_vec(&keyed).context("serializing declared action operation")?;
         builder.push_bytes_component("command", "operation", &encoded);
     }
-    let encoded_argv =
-        serde_json::to_string(&declared.argv).context("serializing declared action arguments")?;
-    let canonical_argv = canonical_action_value(&encoded_argv, workspace);
+    let canonical_argv = serde_json::to_string(
+        &declared
+            .argv
+            .iter()
+            .map(|value| canonical_action_value(value, workspace))
+            .collect::<Vec<_>>(),
+    )
+    .context("serializing declared action arguments")?;
     builder.push_bytes(canonical_argv.as_bytes());
     if !declared.argv.is_empty() {
         builder.record_bytes("command", "arguments", canonical_argv.as_bytes());
@@ -846,12 +934,47 @@ pub(super) fn push_declared_action_metadata(
     Ok(())
 }
 
+/// Spell workspace, data, and cache paths with markers for fingerprints
+/// and for spotting values that name the checkout. Only whole workspace
+/// paths match: with workspace `/app`, `/apps/tool` stays as it is.
 pub(super) fn canonical_action_value(value: &str, workspace: &Path) -> String {
     let workspace = workspace.to_string_lossy();
+    let workspace = workspace.trim_end_matches(['/', '\\']);
     if workspace.is_empty() {
-        return value.to_owned();
+        return struo_core::portable_host_value(value);
     }
-    value.replace(workspace.as_ref(), "{{struo.execution_root}}")
+    let mut canonical = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(index) = rest.find(workspace) {
+        let end = index + workspace.len();
+        let whole = rest[end..].chars().next().is_none_or(|next| {
+            next.is_whitespace() || matches!(next, '/' | '\\' | '"' | '\'' | ':' | ';' | '=' | ',')
+        });
+        canonical.push_str(&rest[..index]);
+        canonical.push_str(if whole {
+            "{{struo.execution_root}}"
+        } else {
+            workspace
+        });
+        rest = &rest[end..];
+    }
+    canonical.push_str(rest);
+    struo_core::portable_host_value(&canonical)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replace_whole_path;
+
+    #[test]
+    fn replaces_only_whole_paths() {
+        assert_eq!(replace_whole_path("/tmp/ws", "/tmp/ws", "R"), "R");
+        assert_eq!(
+            replace_whole_path("/tmp/ws/sub:/tmp/ws-old/bin:/data/tmp/ws/x", "/tmp/ws", "R"),
+            "R/sub:/tmp/ws-old/bin:/data/tmp/ws/x"
+        );
+        assert_eq!(replace_whole_path("-I /tmp/ws/a", "/tmp/ws", "R"), "-I R/a");
+    }
 }
 
 #[cfg(test)]

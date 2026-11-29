@@ -12,6 +12,7 @@ _JS_REPAIRS = {
 _JS_DEP_FIELDS = ["dependencies", "devDependencies", "optionalDependencies"]
 _JS_PACKAGE_DEP_FIELDS = ["dependencies", "optionalDependencies", "peerDependencies"]
 _JS_FOREVER = 100000000
+_JS_NATIVE_INSTALL_ATTRS = {"allow_network": "bool", "install_args": "list<string>", "package_manager": "string", "package_manager_executable": "string", "package_manager_files": "list<string>", "package_json": "string", "npmrc": "string", "node": "string"}
 
 def _js_join(*parts):
     return "/".join([part for part in parts if part and part != "."])
@@ -960,6 +961,9 @@ def _js_package_target(model, key):
 def _javascript_dependencies_resolver(ctx):
     files = dict(ctx.get("files") or {})
     attrs = ctx.get("attrs") or {}
+    native_attrs = sorted([name for name in _JS_NATIVE_INSTALL_ATTRS if name in attrs])
+    if native_attrs:
+        _diagnostic_fail("javascript.native_install_attribute", native_attrs[0], "Graph-owned javascript_dependencies does not execute a native installer; unsupported native-install attributes: " + ", ".join(native_attrs) + ".", ["Remove these attributes and use the root package.json, native lockfile and supported registry/workspace configuration", "Use the separate react_native_dependencies kind only for a React Native installation that needs native lifecycle behavior"])
     ctx = dict(ctx, _source_reads = {}, _source_directories = {})
     for path in ["package.json", "pnpm-workspace.yaml", ".pnpmfile.cjs", ".pnpmfile.mjs", ".yarnrc", ".yarnrc.yml", ".npmrc", "bunfig.toml"] + [name for name, _ in _JS_LOCKFILES]:
         if path not in files and host_file_exists(_js_owner_path(ctx, path)):
@@ -1055,6 +1059,7 @@ def _js_dependency_targets(ctx, model, lockfile, only_member = None):
             "attrs": {
                 "member": member,
                 "package_manager": model["manager"],
+                "_installation": ctx["label"]["id"],
                 "_plan": plan,
                 "_affected_srcs": [lockfile, ".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml", "bunfig.toml"] + [_js_join(path, "package.json") for path in members],
                 "_workspace_bins": sorted(_unique([_js_join(path, file) for path in members for file in _js_bin_entries(_js_read_manifest(ctx, path) or {}).values()])),
@@ -1156,6 +1161,7 @@ def _javascript_node_modules_impl(ctx):
         "node_modules": _js_join(root, _js_join(_configured_attr(ctx, "member", ""), "node_modules")),
         "javascript_tools": {"name": executable_name, "executable": executable, "identity": "struo.javascript.manager\x00" + executable_name + "\x00" + executable},
         "javascript_workspace_bins": _configured_attr(ctx, "_workspace_bins", []),
+        "installation": _configured_attr(ctx, "_installation", "") or ctx["label"]["id"],
         "javascript_dependency_set": True,
     }
 
@@ -1245,11 +1251,12 @@ javascript_dependencies = target_kind(
         attr("resolver_inputs", "list<string>", default = "[\"package.json\", \"pnpm-lock.yaml\", \"pnpm-workspace.yaml\", \".pnpmfile.cjs\", \".pnpmfile.mjs\", \"package-lock.json\", \"bun.lock\", \"yarn.lock\", \".yarnrc\", \".yarnrc.yml\", \".npmrc\", \"bunfig.toml\"]", docs = "Root manifest, lockfile, and package manager configuration read by the resolver. Workspace member manifests are read from the members the lockfile and workspace patterns name.", configurable = False),
         attr("_package_manager", "string", default = "\"\"", docs = "Resolver-owned package manager.", configurable = False),
         attr("_lockfile", "string", default = "\"\"", docs = "Resolver-owned lockfile path.", configurable = False),
-    ],
+    ] + [attr(name, value_type, docs = "Unsupported native-installer attribute. Remove it from javascript_dependencies; the graph reads the root manifest, native lockfile and supported configuration directly. No native-install fallback is used.", configurable = False) for name, value_type in _JS_NATIVE_INSTALL_ATTRS.items()],
     deps = [dep("deps", ["javascript_dependency_set", "javascript_resolution"], "Per-member node_modules targets and proposed lock emitted by the resolver.")],
     capabilities = [capability("build", ["default"])],
     tools = [_JS_DEPS_NODE_TOOL],
     examples = [
+        example("javascript-locked-package", name = "Locked JavaScript package", use_when = "Build a CLI or library from a package script using its graph-generated dependency layout."),
         example("javascript-dependencies-pnpm", name = "pnpm workspace dependencies", use_when = "Fetch a pnpm, npm, Yarn, or Bun workspace's locked packages as graph targets."),
         example("javascript-resolution-pnpm", name = "pnpm graph resolution", use_when = "Select pnpm registry dependencies through graph metadata actions and emit a proposed native lock."),
         example("javascript-resolution-yarn", name = "Yarn Classic graph resolution", use_when = "Resolve Yarn Classic registry dependencies and propose a native v1 lock without a global acquisition barrier."),
@@ -1284,6 +1291,7 @@ javascript_node_modules = target_kind(
         attr("package_manager", "string", default = "\"npm\"", docs = "Package manager whose layout and `run` command the member uses.", configurable = False),
         attr("node", "string", default = "\"node\"", docs = "Node.js executable that runs the linker.", configurable = False),
         attr("_plan", "list<string>", default = "[]", docs = "Resolver-owned layout plan.", configurable = False),
+        attr("_installation", "string", default = "\"\"", docs = "Resolver-owned dependency graph identity shared by compatible member layouts for build-product staging.", configurable = False),
         attr("_affected_srcs", "list<string>", default = "[]", docs = "Resolver-owned native manifest and configuration paths used for conservative affected-test selection, separate from fetch action inputs.", configurable = False),
         attr("_workspace_bins", "list<string>", default = "[]", docs = "Resolver-owned workspace bin files made executable after source staging.", configurable = False),
     ],

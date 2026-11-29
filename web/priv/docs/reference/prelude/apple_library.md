@@ -19,6 +19,9 @@ Linux builds use Swift and xtool's Darwin SDK without `xcrun`. See
 [Build iOS Applications on Linux](/guide/graph/apple/linux) for installation,
 architecture defaults, and resource and compiler-plugin limitations.
 
+Apple libraries carry their Swift Testing and XCTest requirements to dependent
+libraries so the Swift compiler can load the imported modules.
+
 ## Attributes
 
 `explicit_modules` is a boolean, defaulting to `false`, that enables
@@ -53,6 +56,7 @@ import inference and should not be authored manually.
 | `swift_flags` | list&lt;string&gt; | no | `[]` | Extra Swift compiler flags |
 | `clang_flags` | list&lt;string&gt; | no | `[]` | Extra Clang compiler flags |
 | `per_source_clang_flags` | map&lt;string, string&gt; | no | `{}` | Clang flag lists encoded as [JavaScript Object Notation (JSON)](https://www.json.org/json-en.html) and keyed by source path. Xcode adapters use this to retain per-file compiler settings |
+| `per_source_language` | map&lt;string, string&gt; | no | `{}` | Clang language (`c`, `objective-c`, `c++`, or `objective-c++`) keyed by source path, overriding the language the file extension implies. Xcode adapters use this for files whose explicit file type differs from their extension |
 | `defines` | list&lt;string&gt; | no | `[]` | Compatibility conditions passed to both Swift and Clang |
 | `swift_defines` | list&lt;string&gt; | no | `[]` | Swift conditional compilation conditions |
 | `clang_defines` | list&lt;string&gt; | no | `[]` | C-family preprocessor definitions |
@@ -151,6 +155,8 @@ while the changed archive still participates in later link actions.
 | --- | --- | --- |
 | `label_id` | string | Canonical target id |
 | `swiftmodule_dir` | string | Directory holding the `.swiftmodule`, added to `-I` by consumers |
+| `swift_testing` | bool | This library or a dependency requires Swift Testing |
+| `xctest_support` | bool | This library or a dependency requires XCTest |
 | `archive` | string | Final static archive path |
 | `objc_header` | string | Generated `-Swift.h` ObjC interop header |
 | `modulemap` | string | Path to the emitted `module.modulemap`, or empty |

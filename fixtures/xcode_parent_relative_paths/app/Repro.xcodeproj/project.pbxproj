@@ -20,7 +20,7 @@
   SHARED_SOURCE = {isa = PBXBuildFile; fileRef = SHARED; };
   SOURCES = {isa = PBXSourcesBuildPhase; files = (MAIN_SOURCE, SHARED_SOURCE, ROOT_SOURCE); };
   CONFIGS = {isa = XCConfigurationList; buildConfigurations = (DEBUG); defaultConfigurationName = Debug; };
-  DEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; PRODUCT_NAME = ReproApp; PRODUCT_BUNDLE_IDENTIFIER = dev.example.repro; INFOPLIST_FILE = ../shared/Info.plist; }; };
+  DEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; PRODUCT_NAME = ReproApp; PRODUCT_BUNDLE_IDENTIFIER = dev.example.repro; INFOPLIST_FILE = ../shared/Info.plist; SWIFT_OBJC_BRIDGING_HEADER = Headers/Bridge.h; }; };
   APP = {isa = PBXNativeTarget; name = ReproApp; productType = "com.apple.product-type.application"; buildConfigurationList = CONFIGS; buildPhases = (SOURCES, RESOURCES); dependencies = (); };
  };
  rootObject = ROOT;

@@ -113,6 +113,63 @@ fn convert_json<'v, E>(
 /// shape, so real graphs are unaffected.
 const MAX_JSON_DEPTH: usize = 256;
 
+pub(super) fn resolver_output_to_json(value: Value<'_>, remaining: &mut usize) -> JsonValue {
+    fn charge(value: Value<'_>, remaining: &mut usize, depth: usize) -> Option<()> {
+        if depth == MAX_JSON_DEPTH {
+            return None;
+        }
+        *remaining = remaining.checked_sub(128)?;
+        if let Some(string) = value.unpack_str() {
+            *remaining = remaining.checked_sub(string.len())?;
+        } else if let Some(list) = ListRef::from_value(value) {
+            for item in list.iter() {
+                charge(item, remaining, depth + 1)?;
+            }
+        } else if let Some(dict) = DictRef::from_value(value) {
+            for (key, item) in dict.iter() {
+                charge(key, remaining, depth + 1)?;
+                charge(item, remaining, depth + 1)?;
+            }
+        } else if !value.is_none() && value.unpack_i32().is_none() && value.unpack_bool().is_none()
+        {
+            return None;
+        }
+        Some(())
+    }
+
+    let Some(dict) = DictRef::from_value(value) else {
+        return value_to_json(value);
+    };
+    let Some(fallbacks) = dict.get_str("fallback_targets") else {
+        return value_to_json(value);
+    };
+    let Some(fallbacks) = ListRef::from_value(fallbacks) else {
+        return serde_json::json!({"fallback_targets": null});
+    };
+    let mut records = Vec::new();
+    for fallback in fallbacks.iter() {
+        let mut next = *remaining;
+        if charge(fallback, &mut next, 2).is_none() {
+            tracing::debug!(
+                omitted = fallbacks.len() - records.len(),
+                "resolver fallback output truncated at conversion budget or unsupported data"
+            );
+            break;
+        }
+        *remaining = next;
+        records.push(value_to_json_at(fallback, 2));
+    }
+    let mut output = dict
+        .iter()
+        .filter_map(|(key, child)| {
+            let key = key.unpack_str()?;
+            (key != "fallback_targets").then(|| (key.to_string(), value_to_json_at(child, 1)))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    output.insert("fallback_targets".to_string(), JsonValue::Array(records));
+    JsonValue::Object(output)
+}
+
 pub(super) fn value_to_json(value: Value<'_>) -> JsonValue {
     value_to_json_at(value, 0)
 }

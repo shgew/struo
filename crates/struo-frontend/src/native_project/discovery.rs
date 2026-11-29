@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Component, Path};
 
 use walkdir::WalkDir;
@@ -74,23 +75,31 @@ fn detect_native_projects_with_limit(
     // Bazel and a Cargo workspace at its root) load both seeds.
     let owning_packages = matches
         .iter()
-        .filter(|matched| {
-            schemas
+        .filter_map(|matched| {
+            let schema = schemas
                 .iter()
-                .any(|schema| schema.name == matched.native_project && schema.owns_descendants)
+                .find(|schema| schema.name == matched.native_project)?;
+            (schema.owns_descendants || !schema.owned_descendant_dirs.is_empty())
+                .then(|| (matched.package.clone(), schema))
         })
-        .map(|matched| matched.package.clone())
         .collect::<Vec<_>>();
     matches.retain(|matched| {
-        !owning_packages.iter().any(|owner_pkg| {
+        !owning_packages.iter().any(|(owner_pkg, schema)| {
             if owner_pkg == &matched.package {
                 return false;
             }
-            owner_pkg.is_empty()
-                || matched
-                    .package
-                    .strip_prefix(owner_pkg.as_str())
-                    .is_some_and(|suffix| suffix.starts_with('/'))
+            let relative = if owner_pkg.is_empty() {
+                Path::new(&matched.package)
+            } else if let Ok(relative) = Path::new(&matched.package).strip_prefix(owner_pkg) {
+                relative
+            } else {
+                return false;
+            };
+            schema.owns_descendants
+                || schema
+                    .owned_descendant_dirs
+                    .iter()
+                    .any(|dir| relative.starts_with(dir))
         })
     });
     matches.sort_unstable_by(|left, right| {
@@ -258,25 +267,27 @@ fn retain_marker_matches(
     let manifest_path = package_child(package_name, crate::TOML_BUILD_FILE_NAME);
     for index in schema_indices {
         let schema = &schemas[*index];
+        if marker_depth > schema.max_depth
+            || package_has_excluded_component(root, package, &schema.exclude)
+        {
+            continue;
+        }
         let primary_markers = primary_markers
             .iter()
             .filter(|marker| {
                 let name = marker.rsplit('/').next().unwrap_or(marker);
-                !schema
-                    .marker_exclude
-                    .iter()
-                    .any(|pattern| segment_capture(pattern, name).is_some())
+                boundary
+                    .includes_native_project(&manifest_path, &package_child(package_name, marker))
+                    && !schema
+                        .marker_exclude
+                        .iter()
+                        .any(|pattern| segment_capture(pattern, name).is_some())
+                    && (schema.primary_json_pointer.is_empty()
+                        || json_marker_matches(&package.join(marker), &schema.primary_json_pointer))
             })
             .cloned()
             .collect::<Vec<_>>();
-        let Some(first_marker) = primary_markers.first() else {
-            continue;
-        };
-        let marker_path = package_child(package_name, first_marker);
-        if marker_depth > schema.max_depth
-            || package_has_excluded_component(root, package, &schema.exclude)
-            || !boundary.includes_native_project(&manifest_path, &marker_path)
-        {
+        if primary_markers.is_empty() {
             continue;
         }
         // Every secondary marker must also be present. Resolving them here keeps
@@ -307,6 +318,26 @@ fn package_child(package: &str, child: &str) -> String {
     } else {
         format!("{package}/{child}")
     }
+}
+
+fn json_marker_matches(path: &Path, pointer: &str) -> bool {
+    const MAX_MARKER_BYTES: u64 = 1024 * 1024;
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() > MAX_MARKER_BYTES {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_MARKER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_ok()
+        && bytes.len() as u64 <= MAX_MARKER_BYTES
+        && serde_json::from_slice::<serde_json::Value>(&bytes)
+            .is_ok_and(|value| value.pointer(pointer).is_some_and(|entry| !entry.is_null()))
 }
 
 /// Expand one marker against a package directory and return every package-
@@ -385,16 +416,21 @@ mod tests {
             docs: String::new(),
             markers: vec![marker.to_string()],
             marker_exclude: Vec::new(),
+            primary_json_pointer: String::new(),
             target_name: name.to_string(),
             target_kind: format!("{name}_workspace"),
             inputs: Vec::new(),
             exclude: exclude.iter().map(|value| (*value).to_string()).collect(),
             input_exclude: Vec::new(),
+            export_roots: Vec::new(),
             on_match: "descend".to_string(),
             max_depth: 16,
             requires_tools: Vec::new(),
             owns_descendants: false,
+            owned_descendant_dirs: Vec::new(),
             workspace_markers: Vec::new(),
+            enclosing_on_demand: false,
+            claimed_by: Vec::new(),
             manifests: Vec::new(),
         }
     }
@@ -404,6 +440,29 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn json_marker_pointer_only_matches_present_non_null_values_in_bounded_json() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("marker.json");
+        for (text, expected) in [
+            (r#"{"a/b":{"~key":false}}"#, true),
+            (r#"{"a/b":{"~key":null}}"#, false),
+            (r#"{"a/b":{}}"#, false),
+            (r#"{"a/b":{"~key":false}} trailing"#, false),
+        ] {
+            write(&path, text);
+            assert_eq!(json_marker_matches(&path, "/a~1b/~0key"), expected);
+        }
+        write(&path, r#"{"a/b":{"~key":false}}"#);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .set_len(1024 * 1024 + 1)
+            .unwrap();
+        assert!(!json_marker_matches(&path, "/a~1b/~0key"));
     }
 
     #[test]

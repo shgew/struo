@@ -63,6 +63,7 @@ pub(super) fn git_globals(builder: &mut GlobalsBuilder) {
         );
         record_action(DeclaredAction {
             input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),

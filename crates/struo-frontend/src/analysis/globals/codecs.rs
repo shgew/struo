@@ -214,6 +214,12 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
         };
         Ok(json_to_value(eval.heap(), &value))
     }
+
+    fn yaml_decode<'v>(src: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
+        let value: JsonValue = serde_saphyr::from_str(src)
+            .map_err(|_| anyhow::anyhow!("could not decode YAML as JSON-compatible data"))?;
+        Ok(json_to_value(eval.heap(), &value))
+    }
 }
 
 fn yaml_to_json(src: &str) -> anyhow::Result<JsonValue> {

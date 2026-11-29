@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{GraphTarget, TargetLabel};
 
+mod build_deps;
 mod selectors;
 pub use selectors::selector_anchor;
 
@@ -14,6 +15,8 @@ pub struct DeferredGraph {
     pub after: Vec<String>,
     pub implementation: String,
     pub promises: BTreeMap<String, String>,
+    #[serde(default)]
+    pub build_deps: BTreeMap<String, Vec<String>>,
     #[serde(default, deserialize_with = "selectors::deserialize")]
     pub selectors: BTreeMap<String, String>,
     #[serde(default)]
@@ -56,6 +59,9 @@ pub(crate) fn lower(
         }
         request
             .normalize_selectors()
+            .map_err(|error| invalid(error.to_string()))?;
+        request
+            .normalize_build_deps(&owner.package)
             .map_err(|error| invalid(error.to_string()))?;
         for reference in &mut request.after {
             *reference = crate::normalize_manifest_target(&owner.package, reference)
@@ -129,6 +135,7 @@ pub fn validate_promises(
             "deferred graph `{}` did not fulfill promised target `{id}` with kind `{kind}`",
             expansion.id(),
         );
+        build_deps::validate_retained(expansion, name, fulfilled.unwrap())?;
     }
     Ok(())
 }

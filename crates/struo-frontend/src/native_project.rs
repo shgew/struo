@@ -25,6 +25,8 @@ pub(crate) struct NativeProjectSchema {
     /// marker never matches, such as companion files that share its prefix.
     #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) marker_exclude: Vec<String>,
+    #[serde(default)]
+    pub(crate) primary_json_pointer: String,
     /// Seed target name. A `*` stands for the text the primary marker's
     /// wildcard matched, so each matching file seeds its own target.
     pub(crate) target_name: String,
@@ -49,13 +51,25 @@ pub(crate) struct NativeProjectSchema {
     /// Defaults to the markers.
     #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) manifests: Vec<String>,
+    #[serde(default)]
+    pub(crate) export_roots: Vec<String>,
     pub(crate) on_match: String,
     pub(crate) max_depth: usize,
     #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) requires_tools: Vec<String>,
     pub(crate) owns_descendants: bool,
+    #[serde(default, deserialize_with = "crate::loading::bounded_strings")]
+    pub(crate) owned_descendant_dirs: Vec<String>,
     #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) workspace_markers: Vec<String>,
+    /// Lets a command run inside a nested project load the enclosing projects
+    /// of the same kind on demand, for ecosystems whose nested projects build
+    /// against targets their enclosing project owns.
+    pub(crate) enclosing_on_demand: bool,
+    /// Authored target kinds that already describe the project: one whose
+    /// sources cover the primary marker suppresses the discovered seed.
+    #[serde(default)]
+    pub(crate) claimed_by: Vec<String>,
 }
 
 impl NativeProjectSchema {
@@ -291,12 +305,23 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
     }
     let max_depth = positive_usize(required_i32(dict, "max_depth")?, &name, "max_depth")?;
     let requires_tools = string_list(dict, "requires_tools")?;
+    let owned_descendant_dirs = owned_descendant_dirs(&name, dict)?;
     let workspace_markers = string_list(dict, "workspace_markers")?;
     for marker in &workspace_markers {
         validate_relative_literal(&name, "workspace marker", marker)?;
     }
     for marker in &markers {
         validate_marker(&name, marker)?;
+    }
+    let primary_json_pointer = optional_string(dict, "primary_json_pointer")?.unwrap_or_default();
+    if !primary_json_pointer.is_empty()
+        && (!primary_json_pointer.starts_with('/') || markers[0].contains('/'))
+    {
+        return Err(native_project_error(
+            &name,
+            "primary_json_pointer must start with `/` and requires a single-segment primary marker"
+                .to_string(),
+        ));
     }
     let marker_exclude = string_list(dict, "marker_exclude")?;
     for pattern in &marker_exclude {
@@ -342,10 +367,12 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         validate_source_pattern(&name, input)?;
     }
     Ok(NativeProjectSchema {
+        export_roots: export_roots(&name, dict)?,
         name,
         docs: required_string(dict, "docs")?,
         markers,
         marker_exclude,
+        primary_json_pointer,
         target_name,
         target_kind,
         inputs,
@@ -356,8 +383,36 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         max_depth,
         requires_tools,
         owns_descendants: required_bool(dict, "owns_descendants")?,
+        owned_descendant_dirs,
         workspace_markers,
+        enclosing_on_demand: required_bool(dict, "enclosing_on_demand")?,
+        claimed_by: string_list(dict, "claimed_by")?,
     })
+}
+
+fn export_roots(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {
+    let roots = string_list(dict, "export_roots")?;
+    for root in &roots {
+        validate_relative_literal(name, "export root", root)?;
+        if root.contains('*') || root.contains('?') || root.contains('[') {
+            return Err(native_project_error(
+                name,
+                "native project export roots must be literal directories",
+            ));
+        }
+    }
+    Ok(roots)
+}
+
+fn owned_descendant_dirs(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {
+    if dict.get_str("owned_descendant_dirs").is_none() {
+        return Ok(Vec::new());
+    }
+    let dirs = string_list(dict, "owned_descendant_dirs")?;
+    for dir in &dirs {
+        validate_relative_literal(name, "owned descendant directory", dir)?;
+    }
+    Ok(dirs)
 }
 
 fn validate_relative_literal(native_project: &str, field: &str, value: &str) -> Result<()> {

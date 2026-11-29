@@ -112,6 +112,10 @@ pub enum DeclaredActionOperation {
         destination: String,
         authorization_env: Option<String>,
     },
+    ExtractZip {
+        source: String,
+        destination: String,
+    },
 }
 
 impl DeclaredActionOperation {
@@ -170,6 +174,7 @@ pub enum DeclaredArchiveFormat {
 #[serde(rename_all = "snake_case")]
 pub enum DeclaredCopyPathMode {
     File,
+    ExecutableFile,
     Tree,
     Files { strip_prefix: String },
 }
@@ -260,6 +265,18 @@ pub struct DeclaredAction {
     pub source_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_discovery: Option<DeclaredInputDiscovery>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ready_outputs: Vec<DeclaredReadyOutput>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredReadyOutput {
+    pub path: String,
+    pub stream: String,
+    pub event: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_field: Option<String>,
 }
 
 /// Inputs a command reports reading, so the cache can leave the ones it did
@@ -527,6 +544,7 @@ pub struct AnalysisStore {
     pub workspace_root: PathBuf,
     pub package: String,
     pub build_dir: String,
+    pub resolving_graph: bool,
     pub execution: Option<struo_core::RemoteExecution>,
     pub declared_outputs: Vec<String>,
     pub actions: Vec<DeclaredAction>,
@@ -556,6 +574,7 @@ impl AnalysisStore {
             workspace_root,
             package,
             build_dir,
+            resolving_graph: false,
             execution: None,
             declared_outputs: Vec::new(),
             actions: Vec::new(),

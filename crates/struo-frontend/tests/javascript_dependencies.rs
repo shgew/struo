@@ -73,6 +73,75 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 }
 
 #[test]
+fn later_react_native_loading_cannot_replace_graph_dependency_resolution() {
+    let schemas = struo_frontend::built_in_target_kind_schemas_result().unwrap();
+    let owners = schemas
+        .iter()
+        .filter(|schema| schema.kind == "javascript_dependencies")
+        .collect::<Vec<_>>();
+    assert_eq!(owners.len(), 1);
+    for name in ["resolution", "metadata_generation", "berry_yarn"] {
+        assert!(owners[0].attrs.iter().any(|attr| attr.name == name));
+    }
+    assert!(owners[0]
+        .attrs
+        .iter()
+        .any(|attr| attr.name == "install_args" && attr.docs.contains("Unsupported")));
+    assert!(schemas.iter().any(|schema| {
+        schema.kind == "react_native_dependencies"
+            && schema
+                .attrs
+                .iter()
+                .any(|attr| attr.name == "modules_snapshot")
+    }));
+    let workspace = workspace("pnpm");
+    let graph = load(&workspace);
+    assert!(graph
+        .iter()
+        .any(|target| target.kind == "javascript_package"));
+    assert!(graph.iter().any(|target| target.label.id == "node_modules"));
+    assert!(graph
+        .iter()
+        .any(|target| target.label.id == "packages+a.node_modules"));
+}
+
+#[test]
+fn native_installer_attributes_are_rejected_before_graph_selection() {
+    for attribute in [
+        "allow_network = true",
+        "install_args = ['--ignore-scripts']",
+        "package_manager_files = ['custom.npmrc']",
+        "package_manager_executable = 'vendored.cjs'",
+        "package_json = 'custom.json'",
+        "npmrc = 'custom.npmrc'",
+    ] {
+        let workspace = workspace("pnpm");
+        fs::write(
+            workspace.path().join("struo.toml"),
+            format!("[[target]]\nname = 'deps'\nkind = 'javascript_dependencies'\n[target.attrs]\n{attribute}\n"),
+        )
+        .unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        let target = graph
+            .iter()
+            .find(|target| target.label.id == "deps")
+            .unwrap();
+        let diagnostic = target
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "javascript.native_install_attribute")
+            .unwrap_or_else(|| panic!("{:?}", target.diagnostics));
+        assert!(diagnostic
+            .repairs
+            .iter()
+            .any(|repair| repair.contains("Remove")));
+        assert!(!graph
+            .iter()
+            .any(|target| target.kind == "javascript_package"));
+    }
+}
+
+#[test]
 fn deferred_registry_requests_never_serialize_npmrc_credentials() {
     let workspace = workspace("pnpm");
     fs::write(workspace.path().join("struo.toml"), "[[target]]\nname = 'deps'\nkind = 'javascript_dependencies'\n[target.attrs]\nresolution = 'update'\nmetadata_generation = 'audit-refresh'\n").unwrap();

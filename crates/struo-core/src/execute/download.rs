@@ -9,7 +9,7 @@ mod zip_preflight;
 mod tests;
 
 use std::io::Write as _;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use futures::StreamExt;
@@ -442,6 +442,134 @@ fn set_mode(path: &Path, mode: u32) -> Result<()> {
     Ok(())
 }
 
+pub(super) async fn extract_local_zip(
+    source: &WorkspacePath,
+    destination: &WorkspacePath,
+    workspace_root: &Path,
+    lease: Option<&ExecutionPermit>,
+) -> Result<()> {
+    let action = "extract_zip";
+    let root = workspace_root.to_path_buf();
+    let source_path = source.clone();
+    let destination_path = destination.clone();
+    let (archive, output, parent, size) = file_step(lease, action, source.as_str(), move || {
+        let root = root.canonicalize()?;
+        check_local_zip_paths(&root, &source_path, &destination_path)?;
+        let archive = source_path.resolve(&root);
+        let output = destination_path.resolve(&root);
+        let parent = output
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(invalid_zip_paths)?;
+        let archive = std::fs::File::open(archive)?;
+        let metadata = archive.metadata()?;
+        if !metadata.is_file() {
+            return Err(invalid_zip_paths());
+        }
+        let size = metadata.len();
+        Ok((archive, output, parent, size))
+    })
+    .await?;
+    let limits = lease.map_or_else(RemoteIoLimits::default, ExecutionPermit::io_limits);
+    check_download_size(size, limits)?;
+    let expansion = expansion_bound(Some(size), limits);
+    let staging = match lease {
+        Some(lease) => Some(lease.acquire_staging(expansion).await?),
+        None => None,
+    };
+    let root = workspace_root.to_path_buf();
+    let source = source.clone();
+    let destination_path = destination.clone();
+    spawn_admitted(lease, move || {
+        let _staging = staging;
+        let validate = || super::validate_local_zip_paths(&root, &source, &destination_path);
+        validate()?;
+        publish_zip(&output, &parent, action, |staged| {
+            unpack_zip_archive(archive, staged, 0, limits, expansion)?;
+            validate()
+        })
+    })
+    .await
+    .map_err(|source| Error::FileAction {
+        action,
+        path: destination.as_str().to_string(),
+        source: std::io::Error::other(source.to_string()),
+    })?
+}
+
+fn invalid_zip_paths() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "extract_zip requires disjoint workspace paths without symbolic links",
+    )
+}
+
+pub(crate) fn check_local_zip_paths(
+    root: &Path,
+    source: &WorkspacePath,
+    destination: &WorkspacePath,
+) -> std::io::Result<()> {
+    let source = source.resolve(root);
+    let destination = destination.resolve(root);
+    if source.starts_with(&destination) || destination.starts_with(&source) {
+        return Err(invalid_zip_paths());
+    }
+    let validate = |path: &Path| {
+        let ancestors: Vec<PathBuf> = path
+            .ancestors()
+            .take_while(|part| *part != root)
+            .map(Path::to_path_buf)
+            .collect();
+        for ancestor in ancestors.iter().rev() {
+            match ancestor.symlink_metadata() {
+                Ok(metadata) if !metadata.file_type().is_symlink() => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error),
+                Ok(_) => return Err(invalid_zip_paths()),
+            }
+        }
+        Ok(())
+    };
+    validate(&source)?;
+    let source_exists = match source.symlink_metadata() {
+        Ok(metadata) if metadata.is_file() => true,
+        Ok(_) => return Err(invalid_zip_paths()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
+    validate(&destination)?;
+    match destination.canonicalize() {
+        Ok(existing) if source_exists && source.canonicalize()?.starts_with(&existing) => {
+            Err(invalid_zip_paths())
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn publish_zip(
+    destination: &Path,
+    parent: &Path,
+    action: &'static str,
+    unpack: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let io_error = |source| Error::FileAction {
+        action,
+        path: destination.display().to_string(),
+        source,
+    };
+    std::fs::create_dir_all(parent).map_err(io_error)?;
+    let staging = tempfile::Builder::new()
+        .prefix(".struo-extract-")
+        .tempdir_in(parent)
+        .map_err(io_error)?;
+    let staged_output = staging.path().join("output");
+    unpack(&staged_output)?;
+    remove_path_blocking(destination).map_err(io_error)?;
+    std::fs::rename(staged_output, destination).map_err(io_error)
+}
+
 /// A downloaded archive and the staging reserved for it and its extracted
 /// copy. Every blocking write and the extraction own a clone, so the file is
 /// deleted and the reservation released only after the last task touching
@@ -535,9 +663,23 @@ pub(super) fn extract_zip_archive(
     limits: RemoteIoLimits,
     expansion: u64,
 ) -> Result<()> {
-    std::fs::create_dir_all(destination).map_err(|source| file_error(destination, source))?;
     let archive_file =
         std::fs::File::open(archive_path).map_err(|source| file_error(archive_path, source))?;
+    unpack_zip_archive(archive_file, destination, strip_components, limits, expansion)
+}
+
+fn unpack_zip_archive(
+    archive_file: std::fs::File,
+    destination: &Path,
+    strip_components: u32,
+    limits: RemoteIoLimits,
+    expansion: u64,
+) -> Result<()> {
+    std::fs::create_dir_all(destination).map_err(|source| Error::FileAction {
+        action: "extract_zip",
+        path: destination.display().to_string(),
+        source,
+    })?;
     let mut archive = zip_preflight::open(archive_file, limits)?;
     if archive.len() > limits.max_archive_entries {
         return Err(Error::ExecutorResourceLimit {

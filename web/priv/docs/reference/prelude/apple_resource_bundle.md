@@ -52,7 +52,8 @@ of bundle paths and files that downstream applications embed and sign.
 | Output | Location |
 | --- | --- |
 | Resource bundle | `.struo/out/<target>/<bundle_name>.bundle` |
-| Property list | `.struo/out/<target>/<bundle_name>.bundle/Info.plist` |
+| Property list | `Contents/Info.plist` inside macOS bundles; `Info.plist` inside other bundles |
+| Resources | `Contents/Resources` inside macOS bundles; the bundle root on other platforms |
 
 ## Example
 

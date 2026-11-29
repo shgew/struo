@@ -149,6 +149,216 @@ fn succeeds(output: std::process::Output) {
     );
 }
 
+const BUILD_DEMAND: &str = r#"
+def _seed(ctx):
+    return {
+        "roots": ["./selected"],
+        "targets": [
+            {"name": "meta-a", "kind": "metadata", "attrs": {"gate": False}},
+            {"name": "meta-b", "kind": "metadata", "attrs": {"gate": True}},
+            {"name": "meta-unused", "kind": "metadata", "attrs": {"gate": False}},
+        ],
+        "deferred": [
+            defer_graph(key = "selected-def", after = ["./meta-a", "./meta-b"], implementation = "define_selected", promises = {"selected": "product", "other": "product"}, build_deps = {"selected": ["./a", "./b"], "other": ["./unused"]}),
+            defer_graph(key = "a-def", after = ["./meta-a"], implementation = "define_leaf", promises = {"a": "product"}, args = "a"),
+            defer_graph(key = "b-def", after = ["./meta-b"], implementation = "define_leaf", promises = {"b": "product"}, args = "b"),
+            defer_graph(key = "unused-def", after = ["./meta-unused"], implementation = "define_leaf", promises = {"unused": "product"}, args = "unused"),
+        ],
+    }
+
+def define_selected(ctx):
+    return {"targets": [{"name": "selected", "kind": "product", "deps": ["./a", "./b"], "attrs": {"value": "selected"}}, {"name": "other", "kind": "product", "deps": ["./unused"], "attrs": {"value": "other"}}]}
+
+def define_leaf(ctx):
+    return {"targets": [{"name": ctx["args"], "kind": "product", "attrs": {"value": ctx["args"]}}]}
+
+def _metadata(ctx):
+    if ctx["attr"]["gate"]:
+        run_action(argv = ["/bin/sh", "-c", "i=0; until test -f a-compiled; do i=$((i+1)); test $i -lt 100 || exit 17; sleep 0.01; done; printf ready"], stdout = declare_output("metadata"), cacheable = False)
+    else:
+        write_path(declare_output("metadata"), "ready")
+    return {}
+
+def _product(ctx):
+    value = ctx["attr"].get("value", "app")
+    run_action(argv = ["/bin/sh", "-c", "touch \"$1-compiled\"", "sh", value], cacheable = False)
+    write_path(declare_output("result"), value + ":" + ",".join([dep["value"] for dep in ctx["deps"]]))
+    return {"value": value}
+
+metadata = target_kind(attrs = [attr("gate", "bool", required = True)], capabilities = [capability("build", ["default"])], impl = _metadata)
+product = target_kind(attrs = [attr("value", "string", required = True)], deps = [dep("deps", ["product"])], providers = ["product"], capabilities = [capability("build", ["default"])], impl = _product)
+project = target_kind(deps = [dep("deps", ["product"])], capabilities = [capability("build", ["default"])], resolver = _seed, impl = _product)
+"#;
+
+#[test]
+fn build_demand_runs_selected_children_before_the_consumer_definition_is_ready() {
+    for requested in ["app", "selected"] {
+        let workspace = Workspace::new(BUILD_DEMAND);
+        succeeds(workspace.invoke(&["--cpu-limit", "4", "build", requested]));
+        assert_eq!(workspace.text(".struo/out/selected/result"), "selected:a,b");
+        assert!(!workspace.root.path().join("unused-compiled").exists());
+        assert!(!workspace
+            .root
+            .path()
+            .join(".struo/out/meta-unused")
+            .exists());
+    }
+}
+
+#[test]
+fn build_demand_children_do_not_become_definition_prerequisites() {
+    let module = BUILD_DEMAND
+        .replace("\"gate\": True", "\"gate\": False")
+        .replace("return {\"targets\": [{\"name\": \"selected\"", "return {\"targets\": [{\"name\": \"ready\", \"kind\": \"marker\"}, {\"name\": \"selected\"")
+        .replace("\"deps\": [\"./a\", \"./b\"]", "\"deps\": [\"./a\", \"./b\"], \"dependencies\": {\"definition\": [\"./ready\"]}")
+        .replace("deps = [dep(\"deps\", [\"product\"])]", "deps = [dep(\"deps\", [\"product\"]), dep(\"definition\", [\"marker\"])]")
+        .replace("    value = ctx[\"attr\"].get(\"value\", \"app\")", r#"    value = ctx["attr"].get("value", "app")
+    if value == "a":
+        run_action(argv = ["/bin/sh", "-c", "i=0; until test -f definition-ready; do i=$((i+1)); test $i -lt 100 || exit 23; sleep 0.01; done"], cacheable = False)"#)
+        + r#"
+def _marker(ctx):
+    run_action(argv = ["/bin/sh", "-c", "touch definition-ready"], cacheable = False)
+    return {}
+marker = target_kind(providers = ["marker"], capabilities = [capability("build", ["default"])], impl = _marker)
+"#;
+    let workspace = Workspace::new(&module);
+    succeeds(workspace.invoke(&["--cpu-limit", "4", "build", "selected"]));
+    assert_eq!(workspace.text(".struo/out/selected/result"), "selected:a,b");
+    assert!(workspace.root.path().join("definition-ready").exists());
+}
+
+#[test]
+fn build_demand_normalizes_local_promise_names_and_nested_references() {
+    let module = BUILD_DEMAND.replace(
+        "\"selected\": [\"./a\", \"./b\"]",
+        "\"./selected\": [\"./b\", \"./a\", \"./a\"]",
+    );
+    let workspace = Workspace::new(&module);
+    std::fs::write(
+        workspace.root.path().join("struo.toml"),
+        "[modules]\npaths = [\"modules/*.star\"]\n",
+    )
+    .unwrap();
+    std::fs::create_dir(workspace.root.path().join("nested")).unwrap();
+    std::fs::write(
+        workspace.root.path().join("nested/struo.toml"),
+        "[[target]]\nname = \"app\"\nkind = \"project\"\n",
+    )
+    .unwrap();
+    succeeds(workspace.invoke(&["--cpu-limit", "4", "build", "nested/selected"]));
+    assert_eq!(
+        workspace.text(".struo/out/nested/selected/result"),
+        "selected:a,b"
+    );
+    assert!(!workspace.root.path().join("unused-compiled").exists());
+}
+
+#[test]
+fn build_demand_rejects_invalid_commitments_before_running_actions() {
+    for (mapping, expected) in [
+        ("\"missing\": [\"./a\"]", "is not a typed promise"),
+        (
+            "\"selected\": [], \"./selected\": []",
+            "duplicate normalized build_deps",
+        ),
+        ("\"selected\": [\"./selected\"]", "cannot depend on itself"),
+        (
+            "\"selected\": [\"../outside\"]",
+            "must not escape the project root",
+        ),
+    ] {
+        let module = BUILD_DEMAND.replace("\"selected\": [\"./a\", \"./b\"]", mapping);
+        let workspace = Workspace::new(&module);
+        let output = workspace.invoke(&["build", "selected"]);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!workspace.root.path().join("a-compiled").exists());
+        assert!(!workspace.root.path().join(".struo/out/meta-a").exists());
+    }
+}
+
+#[test]
+fn fulfilled_promises_cannot_drop_committed_build_dependencies() {
+    let module = BUILD_DEMAND
+        .replace("\"gate\": True", "\"gate\": False")
+        .replace("\"deps\": [\"./a\", \"./b\"]", "\"deps\": [\"./b\"]");
+    let workspace = Workspace::new(&module);
+    let output = workspace.invoke(&["build", "selected"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("dropped committed build dependency `a`"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn build_demand_commitments_survive_continuations_and_memo_reuse() {
+    for retained in [true, false] {
+        let continuation = format!(
+            r#"def define_selected(ctx):
+    if ctx["args"] != True:
+        return {{"deferred": [defer_graph(key = "finish-selected", after = [], implementation = "define_selected", promises = {{"selected": "product", "other": "product"}}, args = True, build_deps = {{"selected": {dependencies}, "other": ["./unused"]}})]}}
+"#,
+            dependencies = if retained {
+                "[\"./b\", \"./a\"]"
+            } else {
+                "[\"./b\"]"
+            },
+        );
+        let workspace =
+            Workspace::new(&BUILD_DEMAND.replace("def define_selected(ctx):\n", &continuation));
+        for _ in 0..2 {
+            let output = workspace.invoke(&["--cpu-limit", "4", "build", "selected"]);
+            if retained {
+                succeeds(output);
+                assert_eq!(workspace.text(".struo/out/selected/result"), "selected:a,b");
+                assert!(!workspace.root.path().join("unused-compiled").exists());
+            } else {
+                assert!(!output.status.success());
+                assert!(
+                    String::from_utf8_lossy(&output.stderr)
+                        .contains("dropped committed build dependency `a`"),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn definition_only_discovery_does_not_execute_committed_build_dependencies() {
+    let module = r#"
+def _seed(ctx):
+    return {"attrs": {"_default_test_roots": ["catalog"]}, "targets": [{"name": "compile", "kind": "product"}, {"name": "metadata", "kind": "metadata"}, {"name": "unit", "kind": "suite"}], "deferred": [defer_graph(key = "catalog", after = ["./metadata"], implementation = "discover", promises = {"catalog": "catalog"}, build_deps = {"catalog": ["./compile"]})]}
+
+def discover(ctx):
+    return {"targets": [{"name": "catalog", "kind": "catalog", "deps": ["./compile"], "attrs": {"_default_test_roots": ["unit"]}}]}
+
+def _metadata(ctx):
+    run_action(argv = ["/bin/sh", "-c", "sleep 0.1; printf ready"], stdout = declare_output("metadata"), cacheable = False)
+    return {}
+
+def _compile(ctx):
+    run_action(argv = ["/bin/sh", "-c", "touch compiled; exit 19"], cacheable = False)
+    return {}
+
+product = target_kind(providers = ["product"], capabilities = [capability("build", ["default"])], impl = _compile)
+metadata = target_kind(capabilities = [capability("build", ["default"])], impl = _metadata)
+suite = target_kind(capabilities = [capability("test", ["default"])])
+catalog = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)], deps = [dep("deps", ["product"])])
+project = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)], resolver = _seed)
+"#;
+    let workspace = Workspace::new(module);
+    succeeds(workspace.invoke(&["test"]));
+    assert!(!workspace.root.path().join("compiled").exists());
+}
+
 #[test]
 fn git_cache_only_reuses_online_graph_acquisition_without_its_origin() {
     let origin = tempfile::tempdir().unwrap();

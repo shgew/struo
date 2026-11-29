@@ -92,6 +92,7 @@ pub(super) async fn execute_declared(
         context.output_observer,
         context.workspace,
         lease,
+        &declared.ready_outputs,
     )
     .await?;
     Ok(result)
@@ -219,6 +220,7 @@ pub(super) async fn run_uncached_action_admitted(
         | Action::MergeTestCoverage { .. }
         | Action::WriteArchive { .. }
         | Action::ExtractArchive { .. }
+        | Action::ExtractZip { .. }
         | Action::GitAcquire { .. }
         | Action::FetchResponse { .. }
         | Action::Download { .. } => run_core_admitted(action, workspace, cache, lease).await,

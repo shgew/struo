@@ -36,33 +36,52 @@ def _swift_package_workspace_resolver(ctx):
             if attrs.get("dependency_check"):
                 spec["attrs"]["dependency_check"] = attrs["dependency_check"]
     roots = []
-    test_roots = []
+    test_roots = {}
     test_tools = []
+    emitted = {spec["name"]: spec for spec in graph["specs"]}
+    for target in info.get("targets") or []:
+        if target.get("type") == "test":
+            target_id = _xcode_swift_package_target_id(package["identity"], target["name"])
+            if emitted.get(target_id, {}).get("kind") == "apple_test_bundle":
+                test_roots[target_id] = True
+    product_names = {product.get("name"): True for product in info.get("products") or []}
+    if test_roots:
+        product_names[info["name"] + "PackageTests"] = True
     for target in info.get("targets") or []:
         if target.get("type") == "executable":
-            target_id = graph["modules"].get(target.get("name") or "")
-            if target_id:
-                test_tools.append("./" + target_id)
+            name = target["name"]
+            target_id = _xcode_swift_package_target_id(package["identity"], name)
+            spec = emitted.get(target_id, {})
+            if spec.get("kind") != "apple_application" or not _filter_swift_sources(spec["srcs"]):
+                continue
+            test_tools.append("./" + target_id)
+            if name not in product_names:
+                roots.append(target_id)
     for product in info.get("products") or []:
+        if "plugin" in (product.get("type") or {}):
+            continue
         target_ids = graph["products"].get(package["identity"] + "\x1f" + (product.get("name") or ""))
         if target_ids and type(target_ids) != "list":
             target_ids = [target_ids]
-        for target_id in target_ids or []:
-            if target_id not in roots:
-                roots.append(target_id)
-    for target in info.get("targets") or []:
-        if target.get("type") != "test":
-            continue
-        target_id = graph["modules"].get(target.get("name") or "")
-        if target_id:
-            test_roots.append(target_id)
+        roots.extend(target_ids or [])
     for spec in graph["specs"]:
         if spec.get("name") in test_roots and test_tools:
             spec["dependencies"] = {"test_tools": test_tools}
     if attrs.get("coverage_per_test"):
         _apple_coverage_native_specs(graph["specs"])
     package_name = info.get("name") or ctx["label"]["name"]
-    return {"targets": graph["specs"], "roots": roots, "attrs": {"package_name": package_name, "_display_name": package_name, "_default_test_roots": test_roots}}
+    owner_srcs = []
+    for local in local_packages:
+        directory = _xcode_abs(local["path"]) or workspace_root()
+        for name in host_read_dir(directory):
+            if not name.startswith("Package@swift-") or not name.endswith(".swift"):
+                continue
+            version = name[len("Package@swift-"):-len(".swift")].split(".")
+            if len(version) <= 3 and all([part.isdigit() for part in version]):
+                path = _xcode_join(directory, name)
+                if host_file_exists(path):
+                    owner_srcs.append(_xcode_target_input_path(ctx, path))
+    return {"targets": graph["specs"], "roots": _unique(roots), "owner_srcs": owner_srcs, "attrs": {"package_name": package_name, "_display_name": package_name, "_default_test_roots": test_roots.keys()}}
 
 # The remote packages Swift Package Manager always pins for a root manifest:
 # those its targets use through a product without a trait condition. It may pin

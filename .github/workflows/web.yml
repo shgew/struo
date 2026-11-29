@@ -183,7 +183,7 @@ jobs:
           platforms: linux/amd64
           tags: struo-web:ci
           cache-from: type=gha,scope=web-ci
-          cache-to: type=gha,scope=web-ci,mode=max
+          cache-to: type=gha,scope=web-ci,mode=max,ignore-error=true
 
   helm:
     name: helm

@@ -295,6 +295,13 @@ impl AnalysisEngine {
         self.target_kind_callbacks.has_impl(kind)
     }
 
+    pub fn target_kind_accepts_ready_dependencies(&self, kind: &str) -> bool {
+        self.target_kind_callbacks
+            .by_kind
+            .get(kind)
+            .is_some_and(|flags| flags.accepts_ready_dependencies)
+    }
+
     #[must_use]
     pub fn target_kind_has_resolver(&self, kind: &str) -> bool {
         self.target_kind_schemas
@@ -334,11 +341,24 @@ impl AnalysisEngine {
         root: &Path,
         targets: Vec<Target>,
     ) -> Result<(Vec<GraphTarget>, crate::ResolutionRecord)> {
+        self.load_graph_workspace_from_seeds_recorded(root, targets, Vec::new())
+    }
+
+    /// Load the graph from `targets`, adding a `deferred` seed only once a
+    /// loaded target depends on a target in its package other than the seed
+    /// itself. A deferred seed's default test roots stay out of the graph.
+    pub fn load_graph_workspace_from_seeds_recorded(
+        &self,
+        root: &Path,
+        targets: Vec<Target>,
+        deferred: Vec<Target>,
+    ) -> Result<(Vec<GraphTarget>, crate::ResolutionRecord)> {
         super::with_analysis_resources_blocking(Arc::clone(&self.host_cache.resources), || {
             crate::graph::load_graph_workspace_with_context(
                 root,
                 &self.target_kind_schemas,
                 targets,
+                deferred,
                 &self.options,
                 &self.configuration,
                 self.graph_loading_inputs(true)?,
@@ -632,6 +652,7 @@ struct TargetKindCallbacks {
 struct TargetKindCallbackFlags {
     export_name: String,
     has_impl: bool,
+    accepts_ready_dependencies: bool,
 }
 
 impl TargetKindCallbacks {
@@ -752,6 +773,10 @@ fn compile_target_kind_callbacks(
                     TargetKindCallbackFlags {
                         export_name: export.name.to_string(),
                         has_impl: impl_value.is_some_and(|value| !value.is_none()),
+                        accepts_ready_dependencies: dict
+                            .get_str("accepts_ready_dependencies")
+                            .and_then(Value::unpack_bool)
+                            .unwrap_or(false),
                     },
                 )
                 .is_some()
@@ -831,6 +856,7 @@ fn resolve_targets_in_starlark<T>(
         eval.eval_module(ast, &globals)
             .map_err(|error| anyhow!("prelude eval failed: {error:?}"))?;
         let target_kinds = crate::modules::exported_target_kind_values(&module);
+        let mut fallback_budget = 64 * 1024 * 1024;
         let mut resolve = |target: &GraphTarget,
                            files: &BTreeMap<String, String>|
          -> Result<Option<JsonValue>> {
@@ -845,6 +871,7 @@ fn resolve_targets_in_starlark<T>(
                 build_dir,
                 host_cache.clone(),
             );
+            store.resolving_graph = true;
             store.execution.clone_from(&options.execution);
             let (store, result) = with_active_store(store, || -> Result<Option<JsonValue>> {
                 let ctx = build_resolver_ctx(
@@ -858,7 +885,10 @@ fn resolve_targets_in_starlark<T>(
                 let graph_data = eval
                     .eval_function(resolver, &[ctx], &[])
                     .map_err(|error| analysis_failure(target, "resolver", &error.to_string()))?;
-                Ok(Some(value_to_json(graph_data)))
+                Ok(Some(super::values::resolver_output_to_json(
+                    graph_data,
+                    &mut fallback_budget,
+                )))
             });
             let value = result?;
             if !store.actions.is_empty() || !store.declared_outputs.is_empty() {
