@@ -1,0 +1,71 @@
+{
+  "scans": [
+    {
+      "caller": "seeds",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 87.183444
+    },
+    {
+      "caller": "crates/struo-frontend/src/workspace.rs:132:13",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 84.9725
+    },
+    {
+      "caller": "crates/struo-frontend/src/analysis/engine/loading.rs:22:25",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 85.927052
+    },
+    {
+      "caller": "crates/struo-frontend/src/graph.rs:404:17",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 85.814141
+    },
+    {
+      "caller": "crates/struo-frontend/src/resolution.rs:143:17",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 85.73931
+    },
+    {
+      "caller": "crates/struo-cli/src/commands/graph/analysis.rs:457:17",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 86.465153
+    },
+    {
+      "caller": "seeds",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 87.735601
+    },
+    {
+      "caller": "crates/struo-frontend/src/workspace.rs:132:13",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 86.221917
+    },
+    {
+      "caller": "crates/struo-frontend/src/analysis/engine/loading.rs:22:25",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 86.900662
+    },
+    {
+      "caller": "crates/struo-frontend/src/graph.rs:404:17",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 87.107892
+    },
+    {
+      "caller": "crates/struo-frontend/src/resolution.rs:143:17",
+      "schemas": 23,
+      "entries": 10003,
+      "median_ms": 86.754648
+    }
+  ],
+  "median_sum_ms": 952.9246380000001
+}
