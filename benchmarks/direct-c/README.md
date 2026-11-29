@@ -432,3 +432,85 @@ previous wait path.
 [candidate patch](results/2026-11-29-linux-host-command-wait/candidate.patch.gz),
 [raw benchmark logs](results/2026-11-29-linux-host-command-wait/raw.tar.gz), and
 [phase and fallback diagnostics](results/2026-11-29-linux-host-command-wait/diagnostics.tar.gz).
+
+## Release baseline after the Linux wait change landed
+
+The current release baseline, `d03b6cc53e5a4b1c0cf15f90bd2d5839017446fa`,
+was paired with the earlier unpublished Linux wait candidate and Ninja 1.13.2.
+This compares revisions, not a single patch. All 180 timed builds passed
+the executable, checksum and action-count checks.
+
+| Scenario | Earlier candidate | Current release | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 4.33 / 6.83 | 5.22 / 6.33 | 1.11 / 1.85 |
+| C++ comment edit | 276.24 / 343.31 | 273.90 / 307.52 | 253.63 / 291.57 |
+| C semantic edit | 72.31 / 92.62 | 70.59 / 88.04 | 34.51 / 42.17 |
+
+Values are milliseconds, median / exploratory nearest-rank p95, with 20
+samples per cell. The current release won 6 no-op, 11 comment-edit and 12
+semantic-edit pairs out of 20 in each lane. Its semantic-edit median remains
+36.08 ms behind Ninja.
+
+In three separate expanded-log semantic edits, the median time from receipt
+validation to the first action-cache result was 21.11 ms. Median intervals
+were 11.64 ms to the schema-cache hit, 5.16 ms from that hit to target build
+entry, 0.11 ms to analysis start, 2.42 ms to reuse the stored analysis, and
+1.71 ms from there to the first action-cache result. The derived-graph cache
+logged reuse on all three C++ comment edits but none of the C semantic edits;
+one separate semantic-edit file trace showed the cache record being written
+but not opened for reading. The trace does not say why the reuse gate declined.
+The pre-action time is not all cache decoding or Starlark evaluation.
+
+[Provenance](results/2026-11-29-d03b6cc5-release/meta.json),
+[samples](results/2026-11-29-d03b6cc5-release/samples.json),
+[summary](results/2026-11-29-d03b6cc5-release/summary.json),
+[raw benchmark logs](results/2026-11-29-d03b6cc5-release/raw.tar.gz), and
+[phase logs](results/2026-11-29-d03b6cc5-release/phase-logs.tar.gz).
+
+## Release baseline and rejected watcher fast path
+
+The same 20-pair experiment compared `d03b6cc5` with release `a6e7b95c`
+and the pinned Ninja 1.13.2. Both Struo revisions used deterministic archives.
+All 180 timed builds passed the action-count, checksum and executable checks.
+These are revision comparisons, not timings of a watcher patch.
+
+| Scenario | `d03b6cc5` | `a6e7b95c` | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 3.61 / 3.88 | 3.68 / 3.99 | 0.87 / 1.12 |
+| C++ comment edit | 225.46 / 229.95 | 225.72 / 229.18 | 205.31 / 209.53 |
+| C semantic edit | 58.35 / 61.10 | 58.01 / 59.00 | 27.10 / 27.98 |
+
+Values are milliseconds, median / exploratory nearest-rank p95, with 20
+samples per cell. The later release won 9, 10 and 12 of 20 pairs against the
+earlier one. Ninja was faster in all three lanes. Both Struo binaries were
+built with `mise exec -- cargo build --locked --release -j 5 -p struo-cli`.
+
+In three separate expanded-log C semantic builds on `a6e7b95c`, the median
+receipt-validation-to-first-action-cache-result interval was 22.48 ms.
+The median was 11.75 ms to the schema hit and 5.27 ms from the schema hit
+to the target build entry. All three C++ comment edits reused the derived
+graph, and none of the three C semantic edits did.
+
+Separate socket tracing on `d03b6cc5` showed the semantic edit's first
+barrier reported `source_changes: null` and `output_changes: []` from the
+same tracker instance. It did not read the resolution record. The nested
+C++ edit reported the changed source path and did read the record. Six
+untimed same-inode, same-size rewrites with explicitly different mtimes
+reproduced the asymmetry: three edits to the root file lost the source
+window and three to the nested file named their path. The tracker's root
+entry fingerprint includes mtime and length, so an ordinary root file
+edit can force a watch rebuild and invalidate the source window.
+
+The proposed Linux shortcut would retain the watcher and journal the root
+pathname on an in-place edit. Review rejected it before implementation:
+the changed pathname can have another input as a hardlink alias, and
+endpoint identity and a fence do not establish continuous watch coverage
+across replacement. Resolution reuse also needs to check coverage against
+the record's own position, not just the digest cache's position. The safe
+fallback is unchanged. The reviewed shortcut has no performance result.
+
+[Provenance](results/2026-11-29-a6e7b95c-release/meta.json),
+[samples](results/2026-11-29-a6e7b95c-release/samples.json),
+[summary](results/2026-11-29-a6e7b95c-release/summary.json),
+[raw benchmark logs](results/2026-11-29-a6e7b95c-release/raw.tar.gz), and
+[untimed diagnostics](results/2026-11-29-a6e7b95c-release/diagnostics.tar.gz).
