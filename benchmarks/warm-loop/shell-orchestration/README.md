@@ -51,3 +51,19 @@ The script edit median improves 5.2%, and the unchanged median improves 7.4%.
 The native shell still has a substantially lower fixed cost. The unchanged
 ShellSpec control's edit samples moved from 684.69 / 724.37 ms to 689.97 /
 743.15 ms even without a ShellSpec change; these observations are retained.
+
+## Scoped ShellSpec analysis
+
+`shellspec-scope` compares `a4e3a1a3` with the standalone ShellSpec prelude
+change. This round does not change the annotated-script execution path.
+
+| Scenario | Before | Scoped module | Native |
+| --- | ---: | ---: | ---: |
+| ShellSpec unchanged | 534.17 / 588.10 | 478.03 / 532.52 | 130.99 / 133.37 |
+| ShellSpec changed | 708.27 / 761.35 | 651.83 / 698.49 | 132.90 / 135.42 |
+| Annotated script unchanged | 10.90 / 12.50 | 11.58 / 13.61 | 0.83 / 0.92 |
+| Annotated script changed | 12.69 / 13.78 | 12.79 / 17.97 | 0.72 / 0.86 |
+
+ShellSpec medians fell by about 56 ms in both cases but remain above the
+native control. Annotated-script controls were slower in this round, most
+visibly in the edited tail. All paired samples and separate traces are retained.
