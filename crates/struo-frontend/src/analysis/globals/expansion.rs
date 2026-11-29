@@ -197,13 +197,35 @@ fn expand_globs_with_policy(
 
 fn suppress_symlink_descendants(workspace_root: &Path, out: &mut Vec<String>) {
     let symlink_roots = out
-        .iter()
-        .filter(|path| {
-            std::fs::symlink_metadata(workspace_root.join(path))
+        .windows(2)
+        .enumerate()
+        .filter_map(|(index, pair)| {
+            let root = &pair[0];
+            let next = pair[1].strip_prefix(root)?;
+            let following = &out[index + 1..];
+            // Prefix siblings such as `link-extra` sort before `link/file`.
+            let first_descendant = if next.starts_with('/') {
+                0
+            } else {
+                following.partition_point(|path| {
+                    path.strip_prefix(root).is_some_and(|suffix| suffix < "/")
+                })
+            };
+            if following.get(first_descendant).is_some_and(|path| {
+                path.strip_prefix(root)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+            }) && std::fs::symlink_metadata(workspace_root.join(root))
                 .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                Some(root.clone())
+            } else {
+                None
+            }
         })
-        .cloned()
         .collect::<Vec<_>>();
+    if symlink_roots.is_empty() {
+        return;
+    }
     out.retain(|candidate| {
         !symlink_roots.iter().any(|root| {
             candidate

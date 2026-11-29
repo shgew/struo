@@ -1,0 +1,5 @@
+# Skip metadata reads for matches without descendants
+
+The matched optimized binaries use `d9fadb99fd04a68c234c87d8a3975cc7a93839f6` with and without the archived candidate patch. In 20 pairs per scenario, median paired savings were 12.9 ms for Jest edits, 12.3 ms for unchanged Jest, 15.8 ms for Vitest edits, and 15.0 ms for unchanged Vitest. The candidate lost 8 of 80 pairs against baseline and 80 of 80 against native. The exploratory p95 is retained and is not a tail guarantee.
+
+The separate 15-pair traced Jest control measured 13.3 ms saved across four fresh dependency expansions, with identical portable discovery fingerprints and a shared warmed action-cache hit. Neither experiment bypasses live host probes or dependency checks. The archive also retains a five-round checksum-verified published Struo 2.37.0 versus native smoke comparison, source and binary pins, raw phase and command logs, and test output. The paired results describe the pinned candidate, not the later rebased shipping head.

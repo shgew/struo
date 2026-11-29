@@ -11,6 +11,22 @@ fn strict(root: &Path, patterns: &[&str], excludes: &[&str]) -> Result<Vec<Strin
 }
 
 #[test]
+fn suppressing_link_descendants_preserves_sorted_prefix_siblings() {
+    let workspace = TempDir::new().unwrap();
+    let root = workspace.path();
+    std::fs::create_dir_all(root.join(".struo/real")).unwrap();
+    std::fs::write(root.join(".struo/real/file.txt"), "linked").unwrap();
+    std::fs::write(root.join(".struo/link-extra.txt"), "sibling").unwrap();
+    symlink("real", root.join(".struo/link")).unwrap();
+    let patterns = strings(&[".struo/link", ".struo/link-extra.txt", ".struo/link/*.txt"]);
+    let expand = || expand_globs_with_excludes(root, "", &patterns, &[]).unwrap();
+    assert_eq!(expand(), [".struo/link", ".struo/link-extra.txt"]);
+    std::fs::remove_file(root.join(".struo/link")).unwrap();
+    std::fs::rename(root.join(".struo/real"), root.join(".struo/link")).unwrap();
+    assert_eq!(expand(), [".struo/link-extra.txt", ".struo/link/file.txt"]);
+}
+
+#[test]
 fn nested_package_globs_distinguish_ancestor_matches_and_excluded_link_trees() {
     let workspace = TempDir::new().unwrap();
     let root = workspace.path();
