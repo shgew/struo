@@ -266,7 +266,7 @@ fn tasks_run_from_declared_inputs_alone_and_snapshot_matching_outputs() {
     fs::write(root.join("README.md"), "not an input").unwrap();
     fs::write(
         root.join("packages/lib/build.js"),
-        "const fs = require('node:fs');\nfs.mkdirSync('dist/maps', { recursive: true });\nfs.writeFileSync('dist/value.txt', fs.readFileSync('src/value.txt'));\nfs.writeFileSync('dist/maps/value.map', 'map');\nfs.writeFileSync('build.log', 'log');\n",
+        "const fs = require('node:fs');\nfs.mkdirSync('dist/maps', { recursive: true });\nfs.writeFileSync('dist/value.txt', fs.readFileSync('src/value.txt'));\nfs.writeFileSync('dist/info.json', '{}');\nfs.writeFileSync('dist/maps/value.txt', 'map');\nfs.writeFileSync('build.log', 'log');\n",
     )
     .unwrap();
     fs::write(
@@ -275,9 +275,10 @@ fn tasks_run_from_declared_inputs_alone_and_snapshot_matching_outputs() {
     )
     .unwrap();
     let mut lib = task("lib#build", "packages/lib", "node build.js", &[]);
-    lib["resolvedTaskDefinition"]["outputs"] = json!(["dist/**", "!dist/maps/**"]);
+    lib["resolvedTaskDefinition"]["outputs"] =
+        json!(["dist/**/*.txt", "dist/**/*.json", "!dist/maps/**"]);
     let mut app = task("app#build", "apps/app", "node build.js", &["lib#build"]);
-    app["resolvedTaskDefinition"]["outputs"] = json!(["out/**"]);
+    app["resolvedTaskDefinition"]["outputs"] = json!(["out/**", "out/**/*", "out/*.txt"]);
     write_seed(
         &workspace,
         &json!({
@@ -353,7 +354,10 @@ fn tasks_run_from_declared_inputs_alone_and_snapshot_matching_outputs() {
     .unwrap();
     assert_eq!(
         manifest,
-        json!([{"path": "packages/lib/dist/value.txt", "kind": "file"}])
+        json!([
+            {"path": "packages/lib/dist/info.json", "kind": "file"},
+            {"path": "packages/lib/dist/value.txt", "kind": "file"}
+        ])
     );
 
     // The coordinator receives only the declared snapshot back from the worker.

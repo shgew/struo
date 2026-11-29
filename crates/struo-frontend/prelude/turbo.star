@@ -471,43 +471,47 @@ function staticBase(pattern) {
   return parts.join('/');
 }
 
-function walk(relative, files) {
+function walk(relative, visit, trees) {
+  const normalized = relative.replace(/^\\.\\//, '');
+  if (trees.has(normalized)) return;
   let stat;
   try { stat = fs.lstatSync(relative); } catch { return; }
   if (stat.isDirectory()) {
-    for (const entry of fs.readdirSync(relative).sort()) {
-      if (!['node_modules', '.git', '.struo'].includes(entry)) walk(relative + '/' + entry, files);
+    for (const entry of fs.readdirSync(relative)) {
+      if (!['node_modules', '.git', '.struo'].includes(entry)) walk(relative + '/' + entry, visit, trees);
     }
   } else {
-    files.push(relative);
+    visit(normalized);
   }
 }
 
 function snapshotOutputs() {
   const include = spec.outputs.filter(p => !p.startsWith('!'));
   const exclude = spec.outputs.filter(p => p.startsWith('!')).map(p => globToRegExp(p.slice(1)));
-  const entries = [];
-  const covered = [];
+  const trees = new Set();
   for (const pattern of include) {
     const base = staticBase(pattern);
     const whole = /^(.*)\\/\\*\\*(\\/\\*)?$/.exec(pattern);
     if (whole && whole[1] === base && base
         && !spec.outputs.some(p => p.startsWith('!') && p.slice(1).startsWith(base + '/'))
         && fs.existsSync(base) && fs.lstatSync(base).isDirectory()) {
-      entries.push({ path: base, kind: 'tree' });
-      covered.push(base + '/');
+      trees.add(base);
     }
   }
-  const files = new Set();
+  const entries = [...trees].map(base => ({ path: base, kind: 'tree' }));
+  const matchers = new Map();
   for (const pattern of include) {
     const matcher = globToRegExp(pattern);
-    const found = [];
-    walk(staticBase(pattern) || '.', found);
-    for (const file of found) {
-      const normalized = file.replace(/^\\.\\//, '');
-      if (covered.some(prefix => normalized.startsWith(prefix))) continue;
-      if (matcher.test(normalized) && !exclude.some(regexp => regexp.test(normalized))) files.add(normalized);
-    }
+    const base = staticBase(pattern) || '.';
+    if (trees.has(base) || entries.some(entry => base.startsWith(entry.path + '/'))) continue;
+    if (!matchers.has(base)) matchers.set(base, []);
+    matchers.get(base).push(matcher);
+  }
+  const files = new Set();
+  for (const [base, patterns] of matchers) {
+    walk(base, file => {
+      if (patterns.some(regexp => regexp.test(file)) && !exclude.some(regexp => regexp.test(file))) files.add(file);
+    }, trees);
   }
   for (const file of [...files].sort()) entries.push({ path: file, kind: 'file' });
   fs.mkdirSync(path.join(spec.snapshot, 'files'), { recursive: true });
