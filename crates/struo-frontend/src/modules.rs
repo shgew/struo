@@ -697,7 +697,8 @@ demo_kind = target_kind(docs = "Demo")
         let temp = tempfile::tempdir().unwrap();
         let required = BTreeSet::from(["unmapped_test_kind".into()]);
         let source =
-            resolver_module_source(temp.path(), &required, &mut Default::default()).unwrap();
+            resolver_module_source(temp.path(), &required, &mut crate::LoadingInputs::default())
+                .unwrap();
         assert_eq!(source, built_in_module_source());
     }
 
@@ -985,9 +986,11 @@ demo_kind = target_kind(docs = "Demo")
         )
         .unwrap();
 
-        let err =
-            combined_module_source_for_workspace_recorded(tmp.path(), &mut Default::default())
-                .unwrap_err();
+        let err = combined_module_source_for_workspace_recorded(
+            tmp.path(),
+            &mut crate::LoadingInputs::default(),
+        )
+        .unwrap_err();
 
         assert!(err.to_string().contains("modules/bad.star"));
     }
