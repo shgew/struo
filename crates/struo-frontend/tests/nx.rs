@@ -64,6 +64,7 @@ targets = ["build"]
             "app": {"type": "app", "data": {"root": "apps/app", "targets": {
                 "build": {
                     "dependsOn": ["compile", "^build", "absent", "^absent"],
+                    "outputs": ["dist/common"],
                     "executor": "nx:run-commands",
                     "options": {
                         "commands": [{"command": "setup", "forwardAllArgs": false}, "compile"],
@@ -74,11 +75,11 @@ targets = ["build"]
                     {"target": "generate", "projects": ["lib"]},
                     {"target": "generate", "projects": "dependencies"}
                 ]},
-                "deploy": {}
+                "deploy": {"outputs": ["dist/archive", "dist/common"]}
             }}},
             "bridge": {"type": "lib", "data": {"root": "libs/bridge", "targets": {}}},
             "lib": {"type": "lib", "data": {"root": "libs/lib", "targets": {
-                "build": {"dependsOn": ["generate"]},
+                "build": {"dependsOn": ["generate"], "outputs": ["dist/lib", "dist/common"]},
                 "generate": {"executor": "nx:run-script", "metadata": {"runCommand": "npm run generate"}},
                 "release": {}
             }}}
@@ -111,6 +112,14 @@ targets = ["build"]
         .find(|target| target.label.id == "app__build")
         .unwrap();
     assert!(app_build.deps.contains(&"lib__build".to_owned()));
+    for target in targets.iter().filter(|target| target.label.id != "nx") {
+        assert_eq!(
+            serde_json::to_value(&target.attrs["workspace_outputs"]).unwrap(),
+            json!(["dist/archive", "dist/common", "dist/lib"]),
+            "{}",
+            target.label.id,
+        );
+    }
     assert_eq!(
         serde_json::to_value(&app_build.attrs["commands"]).unwrap(),
         json!(["setup", "compile --mode=production --workers=1"])
