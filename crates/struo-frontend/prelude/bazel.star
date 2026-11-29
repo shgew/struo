@@ -214,10 +214,15 @@ def _bazel_path_of_pf(pf_by_id, pf_id):
     return "/".join(segments)
 
 def _bazel_path_of_artifact(pf_by_id, art_by_id, art_id):
-    art = art_by_id.get(art_id)
-    if art == None:
+    fragment_or_path = art_by_id.get(art_id)
+    if fragment_or_path == None:
         return ""
-    return _bazel_path_of_pf(pf_by_id, art.get("pathFragmentId") or 0)
+    if type(fragment_or_path) == "tuple":
+        return fragment_or_path[0]
+    path = _bazel_path_of_pf(pf_by_id, fragment_or_path)
+    # JSON cannot supply a tuple; tag resolved paths without a second index.
+    art_by_id[art_id] = (path,)
+    return path
 
 def _bazel_expand_depset(depset_by_id, ds_id, seen, out):
     if seen.get(ds_id):
@@ -238,7 +243,7 @@ def _bazel_parse_aquery(text):
         pf_by_id[pf.get("id")] = pf
     art_by_id = {}
     for art in doc.get("artifacts") or []:
-        art_by_id[art.get("id")] = art
+        art_by_id[art.get("id")] = art.get("pathFragmentId") or 0
     depset_by_id = {}
     for ds in doc.get("depSetOfFiles") or []:
         depset_by_id[ds.get("id")] = ds
