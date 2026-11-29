@@ -270,3 +270,45 @@ could suppress crash reporting in a custom driver or `-toolexec` wrapper.
 The product patch was removed. See [metadata](telemetry-sidecar-trial/meta.json),
 [summary](telemetry-sidecar-trial/summary.json), [samples](telemetry-sidecar-trial/samples.jsonl),
 and [raw evidence](telemetry-sidecar-trial/evidence.tar.gz).
+
+## Published baseline with selective prelude loading
+
+Before: `e54b6bfe959a1167157bc88d9ef8ddcc71843e7d`. After:
+`1acf1903a3bf8775c3a5dcf4903a24586e94e6af`, which includes the embedded export
+index (`b1172ab5`) and selective loading of built-in resolver modules
+(`75b72043`). These are whole-revision measurements, not an attribution to
+either commit. Both are optimized release builds with the flags above, without
+the telemetry trial or the separate local host-tree patch. The run used
+`--deferred before --deferred after --native --runs 20 --trace`.
+
+| Scenario | Before median / p95 | Updated median / p95 | Native Go median / p95 | Updated wins vs before / Go |
+| --- | ---: | ---: | ---: | ---: |
+| Build no-op | 20.8 / 24.5 ms | 21.3 / 22.8 ms | 35.4 / 37.8 ms | 8 / 20 |
+| Warm executable edit | 748.6 / 800.5 ms | 520.7 / 608.1 ms | 263.0 / 318.2 ms | 20 / 0 |
+| Settled discovery | 351.3 / 381.5 ms | 173.0 / 187.6 ms | 23.2 / 25.0 ms | 20 / n/a |
+| Read-only query after an edit | 309.8 / 315.0 ms | 133.4 / 137.6 ms | 21.6 / 23.5 ms | 20 / n/a |
+
+Each wins count is out of 20 matched runs. In discovery, native Go reports
+the package graph; Struo returns a settled target graph or, after an edit,
+reports `deferred_graph_incomplete`. Native discovery timings are reference
+points, not same-operation comparisons. A Struo no-op uses its build receipt;
+native Go starts the driver and probes tool versions. Both Struo binaries
+still launch three package lists and one build during a warm edit, and
+neither launches Go during the traced settled query.
+
+Separate, untimed filesystem traces on the updated binary used
+`strace --seccomp-bpf -f -ttt -T` with `execve`, `execveat`, `exit_group`,
+`newfstatat`, `statx`, `openat`, and `getdents64`. The settled query matched the
+seed graph and showed 38,308 trace lines naming paths under the Go SDK root,
+all on Struo's main thread (29,552 in `src`, 8,332 in `test`). The verified warm
+edit showed 19,173 such lines on Struo's main thread. These are line counts, not
+untraced time attribution. No SDK identity checks were relaxed. Batching the
+build-only lists remains a candidate only if it preserves each target's
+package closure and doesn't impose whole-workspace dependency work or
+unrelated package errors on a narrow build.
+
+See [metadata](selective-prelude-baseline/meta.json),
+[summary](selective-prelude-baseline/summary.json),
+[all paired samples](selective-prelude-baseline/samples.jsonl), and the
+[raw evidence](selective-prelude-baseline/evidence.tar.gz), including
+the filesystem traces and verified executable output.
