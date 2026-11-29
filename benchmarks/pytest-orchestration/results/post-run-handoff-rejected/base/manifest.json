@@ -1,0 +1,21 @@
+{
+  "schema": "struo.test_manifest.v1",
+  "id": "a393b455eaee07fabc0324f5fa4b9595334fed2ebfb3a9adee6874f0ae71d5e2",
+  "target": "tests",
+  "runner": "pytest",
+  "source": "normalized_results",
+  "listing_supported": true,
+  "case_filtering": "runner_args",
+  "sharding": {
+    "supported": true,
+    "granularity": "file"
+  },
+  "units": [
+    {
+      "id": "tests::tests/test_probe.py::test_mutate",
+      "name": "test_mutate",
+      "suite": "tests/test_probe.py",
+      "file": "tests/test_probe.py"
+    }
+  ]
+}

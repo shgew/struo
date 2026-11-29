@@ -1,0 +1,22 @@
+{
+  "schema": "struo.test_manifest.v1",
+  "id": "6cfdd5947269edf49092d76c0956441d2868392db1d80d103c7b889c3559c961",
+  "target": "tests",
+  "runner": "pytest",
+  "source": "normalized_results",
+  "listing_supported": true,
+  "case_filtering": "runner_args",
+  "discovery_fingerprint": "cdb1a0892496498b94a3e05fe12ecc5df8f2becbda548806d93dd977940bb52b",
+  "sharding": {
+    "supported": true,
+    "granularity": "file"
+  },
+  "units": [
+    {
+      "id": "tests::tests/test_probe.py::test_mutate",
+      "name": "test_mutate",
+      "suite": "tests/test_probe.py",
+      "file": "tests/test_probe.py"
+    }
+  ]
+}

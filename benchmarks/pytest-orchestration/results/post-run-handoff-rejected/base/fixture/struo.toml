@@ -1,0 +1,7 @@
+[[target]]
+name = "tests"
+kind = "pytest_test"
+srcs = ["tests/*.py"]
+[target.attrs]
+python = "/home/user/workspace/repo/.amp/in/python/handoff-wrapper-control/base/wrapper"
+args = ["-q"]
