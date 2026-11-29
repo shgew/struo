@@ -106,7 +106,7 @@ def _go_package_probe(name, state, pattern, modules, tests = False):
     return {
         "name": name,
         "kind": "go_package_probe",
-        "srcs": [_go_native_from_package(state["package"], path) for path in state["inventory"]],
+        "srcs": [_go_native_from_package(state["package"], path) for path in state["inventory"] if path != state["vendor"]],
         "deps": ["./" + module for module in modules],
         "attrs": {"state": _json_encode(state), "pattern": pattern, "tests": tests, "go": state["go"], "cgo": state["cgo"], "_go_toolchain": state["toolchain"], "_affected_srcs": [_go_native_from_package(state["package"], path) for path in _unique(state["graph_files"] + state["sum_files"] + ([state["work"]] if state["work"] else []))]},
     }

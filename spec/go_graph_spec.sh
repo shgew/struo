@@ -119,6 +119,61 @@ EOF_GO
     return 0
   }
 
+  build_native_go_with_linked_vendor() {
+    export GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off CGO_ENABLED=0
+    printf 'module example.test/linked\n\ngo 1.24.0\n\nrequire example.test/message v1.0.0\n' > "$WORKSPACE/go.mod"
+    printf 'package main\nimport ("fmt"; "example.test/message")\nfunc main() { fmt.Println(message.Text) }\n' > "$WORKSPACE/main.go"
+    mkdir -p "$WORKSPACE/.vendor-store/example.test/message" || return
+    printf '# example.test/message v1.0.0\n## explicit\nexample.test/message\n' > "$WORKSPACE/.vendor-store/modules.txt"
+    printf 'package message\nvar Text = "vendored"\n' > "$WORKSPACE/.vendor-store/example.test/message/message.go"
+    ln -s .vendor-store "$WORKSPACE/vendor" || return
+    (cd "$WORKSPACE" && go build -mod=vendor -o "$SPEC_ROOT/native" .) || return
+    local binary="$WORKSPACE/.struo/out/go_linked/go_linked"
+    local source="$WORKSPACE/vendor/example.test/message"
+    struo --format json build --sandbox inputs go_linked > "$SPEC_ROOT/build.json" || return
+    jq -e '.cache == "miss"' "$SPEC_ROOT/build.json" >/dev/null || return
+    "$SPEC_ROOT/native" > "$SPEC_ROOT/native.out" || return
+    "$binary" > "$SPEC_ROOT/struo.out" || return
+    cmp "$SPEC_ROOT/native.out" "$SPEC_ROOT/struo.out" || return
+    cat "$SPEC_ROOT/struo.out"
+
+    struo --format json build --sandbox inputs go_linked > "$SPEC_ROOT/build.json" || return
+    jq -e '.cache == "hit"' "$SPEC_ROOT/build.json" >/dev/null || return
+    rm "$binary" || return
+    struo --format json build --sandbox inputs go_linked > "$SPEC_ROOT/build.json" || return
+    jq -e '.cache == "hit"' "$SPEC_ROOT/build.json" >/dev/null || return
+    "$binary" || return
+
+    printf 'package message\nvar Text = "edited"\n' > "$source/message.go"
+    struo --quiet build --sandbox inputs go_linked > /dev/null || return
+    "$binary" || return
+    printf 'package message\nfunc init() { Text = "added" }\n' > "$source/addition.go"
+    struo --quiet build --sandbox inputs go_linked > /dev/null || return
+    "$binary" || return
+    rm "$source/addition.go" || return
+    struo --quiet build --sandbox inputs go_linked > /dev/null || return
+    "$binary" || return
+
+    cp -R "$WORKSPACE/.vendor-store" "$WORKSPACE/.second-vendor" || return
+    printf 'package message\nvar Text = "retargeted"\n' > "$WORKSPACE/.second-vendor/example.test/message/message.go"
+    rm "$WORKSPACE/vendor" && ln -s .second-vendor "$WORKSPACE/vendor" || return
+    struo --quiet build --sandbox inputs go_linked > /dev/null || return
+    "$binary"
+  }
+
+  It 'builds native Go with a symlinked vendor directory'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    Skip if 'symbolic links require Unix' not_unix
+    When call build_native_go_with_linked_vendor
+    The status should be success
+    The line 1 of stdout should equal 'vendored'
+    The line 2 of stdout should equal 'vendored'
+    The line 3 of stdout should equal 'edited'
+    The line 4 of stdout should equal 'added'
+    The line 5 of stdout should equal 'edited'
+    The line 6 of stdout should equal 'retargeted'
+  End
+
   copy_go_example() {
     cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/go-comprehensive/." "$WORKSPACE/"
   }
