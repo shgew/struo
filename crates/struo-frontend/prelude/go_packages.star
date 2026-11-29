@@ -274,8 +274,11 @@ def _go_package_round(state, records, initial = False):
         for path, source in state["sources"].items():
             if (imported == path or imported.startswith(path + "/")) and source["version"]:
                 needed[path] = True
-    added = sorted([path for path in needed if path not in state["modules"]])
-    if not initial and not added:
+    next_state = dict(state)
+    next_state["modules"] = sorted(needed.keys())
+    # A vendored probe already sees all vendor files. Newly discovered module
+    # edges change the consumer graph but do not add inputs to another probe.
+    if not initial and (state["vendor"] or len(needed) == len(state["modules"])):
         errors = _go_native_load_errors(records)
         if errors:
             _diagnostic_fail("go_package_load_failed", None, "Offline fixed-selection Go package loading failed: " + "; ".join(errors[:10]), "Fix the native module files or package sources, then retry.")
@@ -283,9 +286,7 @@ def _go_package_round(state, records, initial = False):
             module = entry.get("Module") or {}
             if module.get("Path") in state["selected"] and (module.get("Version") or "") != state["selected"][module["Path"]]:
                 fail("Go package evaluation disagrees with settled selection for " + module["Path"])
-        return {"targets": _go_package_lower(state, records)}
-    next_state = dict(state)
-    next_state["modules"] = sorted(needed.keys())
+        return {"targets": _go_package_lower(next_state, records)}
     next_state["round"] += 1
     name = _go_package_internal_name(state, "imports-" + str(next_state["round"]))
     module_names = [_go_package_module_name(state, path) for path in next_state["modules"]]

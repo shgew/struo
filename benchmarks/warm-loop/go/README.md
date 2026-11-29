@@ -216,3 +216,30 @@ See [metadata](graph-owned-resolver-baseline/meta.json),
 [summary](graph-owned-resolver-baseline/summary.json),
 [samples](graph-owned-resolver-baseline/samples.jsonl), and
 [raw evidence](graph-owned-resolver-baseline/evidence.tar.gz).
+
+## Vendored dependency probe convergence
+
+Twenty paired optimized-release runs on `d3bfe6dcffc47579b4c4a92bcd7d1021345f8ef6`
+before and after only the vendored Go probe change. Run the harness with
+`--deferred before --deferred after --compare-public-graph --native --runs 20 --trace`.
+The seed graphs agree except for internal package probe records; repeated queries
+still check the complete graph against their own seed. Each build runs the
+executable and checks its exact output. Go 1.27.3, same pinned vendor overlay.
+
+| Scenario | Before median / p95 | After median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Build no-op | 61.4 / 63.4 ms | 61.6 / 63.6 ms | 30.7 / 35.3 ms |
+| Warm executable edit | 725.0 / 742.9 ms | 678.6 / 696.3 ms | 218.5 / 226.5 ms |
+| Settled discovery | 381.3 / 385.4 ms | 382.4 / 385.7 ms | 22.9 / 24.5 ms |
+| Read-only query after an edit | 346.3 / 350.0 ms | 345.2 / 348.9 ms | 22.8 / 24.0 ms |
+
+Warm edits launch three package lists rather than five, with a 6.4% lower
+median. The no-op and settled discovery medians were slightly slower. Both
+Struo variants return `deferred_graph_incomplete` after an edit, so the last
+row does not compare successful discovery. The change does not reach native
+parity and does not alter readonly module acquisition.
+
+See [metadata](vendored-probe-convergence/meta.json),
+[summary](vendored-probe-convergence/summary.json),
+[samples](vendored-probe-convergence/samples.jsonl), and
+[raw evidence](vendored-probe-convergence/evidence.tar.gz).

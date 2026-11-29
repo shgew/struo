@@ -167,6 +167,10 @@ def main():
     parser.add_argument("--before", required=True, type=Path)
     parser.add_argument("--after", type=Path)
     parser.add_argument(
+        "--compare-public-graph", action="store_true",
+        help="allow internal package probe records to differ between Struo seed graphs",
+    )
+    parser.add_argument(
         "--deferred", choices=["before", "after"], action="append", default=[],
         help="settle this binary's seeds; time the read-only stale-graph diagnostic after edits",
     )
@@ -333,7 +337,12 @@ def main():
             )
     if args.after and (("before" in args.deferred) == ("after" in args.deferred)):
         for scenario in ("build", "discovery"):
-            if workspaces["before", scenario][4] != workspaces["after", scenario][4]:
+            before = workspaces["before", scenario][4]
+            after = workspaces["after", scenario][4]
+            if args.compare_public_graph and before is not None and after is not None:
+                before = [record for record in before if record["kind"] != "go_package_probe"]
+                after = [record for record in after if record["kind"] != "go_package_probe"]
+            if before != after:
                 raise RuntimeError(
                     f"before and after disagree on the initial {scenario} graph"
                 )

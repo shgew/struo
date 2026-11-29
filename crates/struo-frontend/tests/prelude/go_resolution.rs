@@ -21,6 +21,36 @@ def replace(path, version, new, new_version = ""):
 }
 
 #[test]
+fn go_vendored_package_closure_keeps_transitive_module_edges_without_reprobing() {
+    let source = format!(
+        "{}\n{}",
+        go_prelude_source(),
+        r#"
+def _go_native_load_errors(records):
+    return []
+def _go_package_lower(state, records):
+    return state["modules"]
+state = {
+    "vendor": "vendor", "modules": ["example.com/direct"], "round": 1,
+    "sources": {"example.com/direct": {"version": "v1.0.0"}, "example.com/indirect": {"version": "v1.1.0"}},
+    "selected": {"example.com/direct": "v1.0.0", "example.com/indirect": "v1.1.0"},
+    "module_names": {"example.com/direct": "direct", "example.com/indirect": "indirect"},
+    "result": "root-ready", "name": "root", "package": "", "relative": ".", "test": False,
+    "entry": {"Name": "main"}, "inventory": [], "go": "", "cgo": False,
+    "toolchain": {}, "graph_files": [], "sum_files": [], "work": "",
+}
+records = [{"Imports": ["example.com/indirect/sub"], "Module": {"Path": "example.com/direct", "Version": "v1.0.0"}}]
+result = _json_encode(_go_package_round(state, records))
+"#
+    );
+    let text = eval_prelude_source_to_repr(source).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        serde_json::json!({"targets": ["example.com/direct", "example.com/indirect"]})
+    );
+}
+
+#[test]
 fn go_resolution_keeps_superseded_requirements_and_prunes_unloaded_nodes() {
     let result = resolve(
         r#"
