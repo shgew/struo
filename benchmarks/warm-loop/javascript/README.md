@@ -186,6 +186,39 @@ large synthetic win: 50.9 / 53.4 to 36.4 / 39.2 ms, no losses in 20 pairs.
 It also confirmed no clear real-runner gain: Jest 250.3 vs native 199.3 ms,
 Vitest 264.0 vs native 242.2 ms. The small synthetic case lost 15/20 pairs.
 
+## Inventory-only normalization
+
+Inventory now collects exact case IDs without allocating normalized execution
+records. It still rejects duplicates, malformed reports, failed collection,
+and empty reports. To rerun the adapter measurement:
+
+```sh
+mise exec -- node benchmarks/warm-loop/javascript/inventory.mjs \
+  <baseline-source-revision> <inventory-source-revision> 20 > samples.jsonl
+```
+
+The pinned runners load, but do not execute, 4,000 real test declarations
+using the same no-match name filter. Direct native runs produce JSON, not a
+Struo inventory. The harness verifies the native case names and skipped
+statuses, plus exact sorted inventory contents and matching inventory bytes.
+The 50,000-case synthetic report isolates the generated adapter invocation
+from native collection, not from Node startup or file I/O.
+
+| Scenario | Before median / p95 | After median / p95 | Native median / p95 | Paired median delta | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Synthetic, 50,000 cases | 77.5 / 79.9 | 69.3 / 71.6 | | −7.7 | 0/20 |
+| Jest, 4,000 cases | 320.2 / 324.3 | 313.6 / 332.0 | 260.8 / 264.5 | −1.3 | 9/20 |
+| Vitest, 4,000 cases | 264.4 / 271.5 | 263.5 / 271.0 | 240.0 / 245.1 | −1.8 | 6/20 |
+
+Times are milliseconds and p95 is exploratory. These measurements show a
+synthetic adapter win, not a clear native-runner or whole-command win. The
+[raw pairs](results/inventory.jsonl.gz) include all losses and the extracted
+adapter checksums. The candidate was recorded from a local snapshot; it has
+the same adapter bytes as the inventory change. For the separate whole-CLI
+control from release `e84417df1e048c61c70fbbe1fa73551ab85c71fe`, see the
+[summary](results/pre-compiled-release/summary.json) and
+[raw output](results/pre-compiled-release/commands.jsonl.gz).
+
 ## Upstream contracts
 
 - [Jest schedules tests even with a warm cache](https://github.com/jestjs/jest/blob/202dd8a14777c270607c2416bd5034c3c0abc984/packages/jest-core/src/runJest.ts#L429-L440).
