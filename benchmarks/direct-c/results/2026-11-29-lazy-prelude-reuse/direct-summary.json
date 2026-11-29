@@ -1,0 +1,44 @@
+{
+  "no-op": {
+    "before": {
+      "median": 0.003267534,
+      "p95_nearest_rank": 0.003605709
+    },
+    "after": {
+      "median": 0.0033837775,
+      "p95_nearest_rank": 0.00357963
+    },
+    "ninja": {
+      "median": 0.0007982385,
+      "p95_nearest_rank": 0.000980159
+    }
+  },
+  "cpp-comment": {
+    "before": {
+      "median": 0.21093526,
+      "p95_nearest_rank": 0.214068852
+    },
+    "after": {
+      "median": 0.21159020899999997,
+      "p95_nearest_rank": 0.215261581
+    },
+    "ninja": {
+      "median": 0.1985774075,
+      "p95_nearest_rank": 0.201452038
+    }
+  },
+  "c-semantic": {
+    "before": {
+      "median": 0.0487314975,
+      "p95_nearest_rank": 0.050348944
+    },
+    "after": {
+      "median": 0.048579562,
+      "p95_nearest_rank": 0.050228798
+    },
+    "ninja": {
+      "median": 0.0257784055,
+      "p95_nearest_rank": 0.027107886
+    }
+  }
+}

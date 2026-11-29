@@ -340,6 +340,10 @@ impl AnalysisEngine {
             target_kinds,
             &mut loading,
         )?;
+        if let Some((source, compiled)) = cached_scoped_prelude(&SCOPED_METADATA_PRELUDES, &source)
+        {
+            return Self::from_compiled_workspace(root, options, loading, source, compiled);
+        }
         let mut engine = Self::from_source_with_path(
             crate::modules::COMBINED_MODULE_PATH,
             source,
@@ -857,13 +861,26 @@ pub fn target_kind_has_impl(kind: &str) -> Result<bool> {
     Ok(AnalysisEngine::new()?.target_kind_has_impl(kind))
 }
 
+type ScopedMetadataPreludes = BTreeMap<Arc<str>, Option<Arc<CompiledPrelude>>>;
+static SCOPED_METADATA_PRELUDES: OnceLock<Mutex<ScopedMetadataPreludes>> = OnceLock::new();
+
+fn cached_scoped_prelude(
+    cache: &OnceLock<Mutex<ScopedMetadataPreludes>>,
+    source: &str,
+) -> Option<(Arc<str>, Arc<CompiledPrelude>)> {
+    let preludes = cache.get()?.try_lock().ok()?;
+    let (source, compiled) = preludes.get_key_value(source)?;
+    Some((Arc::clone(source), Arc::clone(compiled.as_ref()?)))
+}
+
 fn scoped_metadata_prelude(
     source: &str,
     source_budget: usize,
 ) -> Option<(Arc<str>, Arc<CompiledPrelude>)> {
-    type Cache = BTreeMap<Arc<str>, Option<Arc<CompiledPrelude>>>;
-    static PRELUDES: Mutex<Cache> = Mutex::new(BTreeMap::new());
-    let mut preludes = PRELUDES.lock().ok()?;
+    let mut preludes = SCOPED_METADATA_PRELUDES
+        .get_or_init(Mutex::default)
+        .lock()
+        .ok()?;
     if let Some((source, compiled)) = preludes.get_key_value(source) {
         return Some((Arc::clone(source), Arc::clone(compiled.as_ref()?)));
     }
@@ -1358,6 +1375,30 @@ fn configuration_value<'v>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_prelude_lookup_requires_an_exact_successful_entry_and_never_waits() {
+        let cache = OnceLock::<Mutex<ScopedMetadataPreludes>>::new();
+        let fixture = "def _impl(ctx):\n    return {}\nexample_kind = target_kind(impl = _impl)\n";
+        let source = &format!("{}\n{fixture}", crate::modules::common_module_source());
+        assert!(cached_scoped_prelude(&cache, source).is_none());
+        assert!(cache.get().is_none());
+
+        let compiled = compile_prelude(crate::modules::COMBINED_MODULE_PATH, source, true).unwrap();
+        let entries = cache.get_or_init(Mutex::default);
+        {
+            let mut entries = entries.lock().unwrap();
+            entries.insert(source.as_str().into(), Some(Arc::new(compiled)));
+            entries.insert("invalid source".into(), None);
+            assert!(cached_scoped_prelude(&cache, source).is_none());
+        }
+
+        let (matched, compiled) = cached_scoped_prelude(&cache, source).unwrap();
+        assert_eq!(&*matched, source.as_str());
+        assert!(compiled.target_kind_callbacks.has_impl("example_kind"));
+        assert!(cached_scoped_prelude(&cache, source.trim_end()).is_none());
+        assert!(cached_scoped_prelude(&cache, "invalid source").is_none());
+    }
 
     #[test]
     fn scoped_metadata_preserves_full_workspace_identity() {
