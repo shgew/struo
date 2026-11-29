@@ -151,6 +151,30 @@ observations and six passing controls. The exact harness for both runs is
 `revert-trial-harness.py.gz`; their metadata records its checksum. Later
 harness revisions improve diagnostics if a control fails.
 
+## Combined resolver: blocked before timing
+
+On Tuist macOS 26.6.2 arm64 with Xcode 26.6 and Swift 6.3.3, a release
+binary built from [`667fb3c5`](https://github.com/tuist/struo/commit/667fb3c5a03e3dbc88f11ef3194fa9ccc215561d)
+failed its first seed: SwiftPM rejected `/dev/null` as its explicit netrc
+file during confined `dump-package`. A local trial supplied an empty regular
+netrc as a declared input and attempted to lower local-only packages directly
+after selection. It passed the netrc check, but SwiftPM's manifest compiler
+then tried to write its module cache under the isolated HOME, which the
+read-only action denied. The trial never reached local lowering.
+
+Neither run reached timed commands or native SwiftPM, so there is no paired
+result, median, or p95 for this resolver. Both attempts used `--native
+--rounds 20 --skip-discovery`; cold read-only discovery is not a substitute
+for evaluating the deferred manifest actions. `confined-manifest/` records
+both failed seed rows, normalized traces, and binary and harness hashes.
+
+The trial was not landed. Its empty-file producer also failed review: on a
+cache miss a pre-existing linked output could redirect the write to another
+file. A follow-up needs to provision the empty netrc and compiler cache
+inside private action storage without weakening network denial, workspace
+write protection, or fresh manifest evaluation. Validate that on the real
+toolchain before resuming the no-op and semantic edit comparison.
+
 ## Reproduce
 
 On the same Xcode version, build each Struo revision from source and copy each
