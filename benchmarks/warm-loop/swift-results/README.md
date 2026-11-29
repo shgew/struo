@@ -224,6 +224,25 @@ from the confined configuration probes seen when building `Main`. The
 archive retains the unsuccessful direct selection attempt as well as the
 working alias, and includes the direct-only fixture declaration.
 
+### Baseline after selective resolver loading
+
+The [paired archive](apple-selective-resolver-1acf1903.tar.gz) pins release
+Struo `1acf1903a3bf8775c3a5dcf4903a24586e94e6af`, which includes the
+embedded built-in export index and selective built-in resolver loading.
+The run used the unchanged fixture on Xcode 26.6 (17F113) and Apple Swift
+6.3.3. All 80 timed builds in 20 paired rounds passed the output checks.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo with the declared SwiftPM workspace | 5.290 / 5.590 s | 4.382 / 4.524 s |
+| Native SwiftPM | 0.619 / 0.643 s | 0.295 / 0.311 s |
+
+The median interval from session start to target analysis was 2.728 s on
+edits and 2.682 s on no-ops. No no-op launched a declared build command.
+On edits the median summed duration of declared Swift driver commands was
+748 ms, including scans. The earlier release baseline ran on a different
+sandbox, so these numbers do not isolate the effect of the startup patches.
+
 ### Rejected serialized dependency scanner shortcut
 
 Swift's [driver](https://github.com/swiftlang/swift-driver/blob/7d6b844f0c2497a997770a11536598b187066be9/Sources/SwiftDriver/ExplicitModuleBuilds/ModuleDependencyScanning.swift#L148-L161)
