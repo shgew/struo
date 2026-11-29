@@ -103,68 +103,24 @@ def _cargo_graph_index_path(name):
     return name[:2] + "/" + name[2:4] + "/" + name
 
 def _cargo_graph_requests(args):
-    budget = [4000000]
-    packages = _cargo_selection_packages(args["packages"], budget)
-    if packages == None:
-        fail("Cargo registry discovery exhausted its work budget")
-    local = [package for package in args["packages"] if package["source"].startswith("path+")]
-    bound = _cargo_lock_bind_paths(args["locked"], local, budget)
-    locks = _cargo_retained_locks([], bound, budget, local_packages = local) if bound != None else None
-    if locks == None:
-        fail("Cargo registry discovery exhausted its work budget")
-    indexed = {}
-    pending = []
-    for package in packages:
-        indexed.setdefault((package["name"], package["source"]), []).append(package)
-        if package.get("workspace_member", False):
-            pending.append((None, {"name": package["name"], "source": package["source"], "req": "=" + package["version"], "features": sorted(package.get("features") or {})}))
-    locked = {_cargo_solver_identity(package): True for package in bound}
-    visited = {}
+    available = {}
+    for key in args["seen"]:
+        source, name = json_decode(key)
+        available[(None if source.startswith("git+") else name, source)] = True
+    answer = _cargo_graph_solve(args, args["packages"], metadata_available = available)
+    if answer["status"] == "resolved":
+        return {}
+    request = answer["request"]
+    source = request["source"]
+    if source.startswith("git+"):
+        key = _json_encode([source, "git"])
+        return {key: dict(request, git = True, key = key)}
     requests = {}
-    for _ in range(4000000):
-        if not pending:
-            return requests
-        parent, request = pending.pop()
-        request = _cargo_solver_request(request, activate_features = True)
-        _cargo_manifest_spend(budget, len(request["name"]) + len(request["source"]) + len(request.get("req", "*")) + 1)
-        source = request["source"]
-        if not source.startswith("path+"):
-            if source.startswith("git+"):
-                key = _json_encode([source, "git"])
-                if key not in args["seen"]:
-                    requests[key] = {"source": source, "name": request["name"], "git": True, "key": key}
-            for name in ([] if source.startswith("git+") else ["", request["name"]]):
-                key = _json_encode([source, name])
-                if key not in args["seen"]:
-                    requests[key] = {"source": source, "name": name}
-        comparators = request["comparators"]
-        retained = _cargo_retained_dependency(request, parent, locks, budget)
-        if budget[0] < 0:
-            fail("Cargo registry discovery exhausted its work budget")
-        for package in indexed.get((request["name"], source), []):
-            _cargo_manifest_spend(budget, len(package["version"]) + len(comparators) + len(package.get("dependencies") or []))
-            identity = _cargo_solver_identity(package)
-            if (retained != None and identity != retained) or (package.get("yanked", False) and identity not in locked) or not _cargo_version_matches(comparators, _cargo_version_parse(package["version"])):
-                continue
-            incoming = request.get("features") or []
-            defaults = request.get("default_features", True)
-            closure = _cargo_feature_closure(package, incoming, default_features = defaults, budget = budget)
-            if closure["status"] == "limit":
-                fail("Cargo registry discovery exhausted its work budget")
-            if closure["status"] != "resolved":
-                continue
-            previous = visited.get(identity)
-            requested = sorted(_unique(incoming + (previous["requested"] if previous != None else [])))
-            defaults = defaults or (previous["defaults"] if previous != None else False)
-            state = {"requested": requested, "defaults": defaults}
-            if previous == state:
-                continue
-            visited[identity] = state
-            closure = _cargo_feature_closure(package, requested, default_features = defaults, budget = budget)
-            if closure["status"] != "resolved":
-                fail("Cargo registry discovery exhausted its work budget")
-            pending.extend([(identity, dependency) for dependency in closure["dependencies"]])
-    fail("Cargo registry discovery exhausted its work budget")
+    for name in ["", request["name"]]:
+        key = _json_encode([source, name])
+        if key not in args["seen"]:
+            requests[key] = {"source": source, "name": name}
+    return requests
 
 def _cargo_graph_round(args):
     original = args["ctx"]
@@ -209,9 +165,9 @@ def cargo_graph_metadata(ctx):
             args["registries"][request["source"]] = json_decode(text)
     return _cargo_graph_round(args)
 
-def _cargo_graph_solve(args, packages):
-    answer = _cargo_resolve_manifest_graph(packages, args["roots"], locked = args["locked"], resolver = args["resolver"], host = args["host"], target = args["target"], dev_units = True, incompatible_rust_versions = args["rust_policy"], rustc_version = args["rustc_version"], max_work = 4000000)
-    if answer["status"] != "resolved":
+def _cargo_graph_solve(args, packages, metadata_available = None):
+    answer = _cargo_resolve_manifest_graph(packages, args["roots"], locked = args["locked"], resolver = args["resolver"], host = args["host"], target = args["target"], dev_units = True, incompatible_rust_versions = args["rust_policy"], rustc_version = args["rustc_version"], max_work = 4000000, metadata_available = metadata_available)
+    if answer["status"] not in ["resolved", "needs_metadata"]:
         fail(answer["diagnostic"]["message"])
     return answer
 
@@ -391,7 +347,7 @@ def _cargo_graph_resolver(ctx, publish = False):
     ids = {_cargo_solver_identity(package): _json_encode(list(_cargo_solver_identity(package))) for package in packages}
     prepared = _cargo_selection_packages(packages, [1000000])
     nodes = [{"id": ids[_cargo_solver_identity(package)], "deps": [], "features": _cargo_feature_closure(package, roots[index]["features"], default_features = roots[index]["default_features"])["features"]} for index, package in enumerate([package for package in prepared if package.get("workspace_member", False)])]
-    metadata = {"packages": [dict(package, id = ids[_cargo_solver_identity(package)], source = None) for package in packages], "workspace_members": [ids[_cargo_solver_identity(package)] for package in packages if package["workspace_member"]], "resolve": {"nodes": nodes}}
+    metadata = {"packages": [dict(package, id = ids[_cargo_solver_identity(package)], source = None) for package in packages], "_struo_workspace_inputs": local["manifest_inputs"], "workspace_members": [ids[_cargo_solver_identity(package)] for package in packages if package["workspace_member"]], "resolve": {"nodes": nodes}}
     seed = {"targets": [{"name": ctx["label"]["name"] + "_proposal", "kind": "cargo_lock_output", "attrs": {}}], "roots": ["./" + ctx["label"]["name"] + "_proposal"], "attrs": {}} if publish else _cargo_workspace_emit(ctx, {"metadata": metadata, "specs": [], "split_host": False})
     probe = host_which("rustc")
     sysroot = host_cached_command([probe, "--print", "sysroot"], inputs = []).strip()

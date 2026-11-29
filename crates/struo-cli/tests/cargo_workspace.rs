@@ -261,6 +261,72 @@ fn write_files(root: &std::path::Path, files: &[(&str, &str)]) {
 }
 
 #[test]
+fn cargo_local_independent_workspace_inheritance_invalidates_builds_and_tests() {
+    for package in ["", "app/"] {
+        let root = tempfile::tempdir().unwrap();
+        let dep_path = if package.is_empty() { "dep" } else { "../dep" };
+        let target = format!("{package}cargo_app_bin_app");
+        let dependency = "[package]\nname='dep'\nversion.workspace=true\nedition.workspace=true\n[dependencies]\nhelper.workspace=true\n[workspace]\n[workspace.package]\nversion='2.0.0'\nedition='2021'\n[workspace.dependencies]\nhelper={path='helper',version='3'}\n";
+        write_files(root.path(), &[
+            (&format!("{package}Cargo.toml"), &format!("[package]\nname='app'\nversion='1.0.0'\nedition='2018'\n[dependencies]\ndep={{path='{dep_path}',version='2'}}\n[workspace]\nexclude=['{dep_path}']\n[workspace.package]\nversion='9.0.0'\nedition='2018'\n")),
+            (&format!("{package}src/main.rs"), "fn main() { println!(\"{}:{}\", dep::version(), dep::value()); }"),
+            ("dep/Cargo.toml", dependency),
+            ("dep/src/lib.rs", "pub fn version() -> &'static str { env!(\"CARGO_PKG_VERSION\") } pub fn value() -> u8 { helper::value() }"),
+            ("dep/helper/Cargo.toml", "[package]\nname='helper'\nversion='3.0.0'\nedition='2021'\n"),
+            ("dep/helper/src/lib.rs", "pub fn value() -> u8 { 42 }"),
+        ]);
+        if !package.is_empty() {
+            write_files(
+                root.path(),
+                &[
+                    ("struo.toml", ""),
+                    (
+                        "app/struo.toml",
+                        "[[target]]\nname='cargo'\nkind='cargo_workspace'\nsrcs=['Cargo.toml']\n",
+                    ),
+                ],
+            );
+        }
+        for version in ["2.0.0", "2.1.0"] {
+            write_files(
+                root.path(),
+                &[("dep/Cargo.toml", &dependency.replace("2.0.0", version))],
+            );
+            success(&struo(root.path(), "never", &["build", &target]));
+            let output = Command::new(root.path().join(format!(".struo/out/{target}/app")))
+                .output()
+                .unwrap();
+            success(&output);
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                format!("{version}:42")
+            );
+            assert!(!root.path().join("Cargo.lock").exists());
+        }
+        let affected = struo(
+            root.path(),
+            "never",
+            &[
+                "query",
+                "affected-tests",
+                "--changed-path",
+                "dep/Cargo.toml",
+            ],
+        );
+        success(&affected);
+        let tests: serde_json::Value = serde_json::from_slice(&affected.stdout).unwrap();
+        assert!(
+            tests
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|test| test["id"] == format!("{target}_unit_tests")),
+            "{package}: {tests}"
+        );
+    }
+}
+
+#[test]
 fn cargo_local_custom_library_names_compile_and_replay() {
     let root = tempfile::tempdir().unwrap();
     write_files(root.path(), &[

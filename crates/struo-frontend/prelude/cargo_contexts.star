@@ -152,7 +152,7 @@ def _cargo_host_variants(units, budget):
             break
     return variants
 
-def _cargo_resolve_manifest_graph(packages, roots, locked = [], resolver = "2", host = {}, target = {}, dev_units = False, max_work = 100000, incompatible_rust_versions = None, rustc_version = None):
+def _cargo_resolve_manifest_graph(packages, roots, locked = [], resolver = "2", host = {}, target = {}, dev_units = False, max_work = 100000, incompatible_rust_versions = None, rustc_version = None, metadata_available = None):
     if resolver not in ["1", "2", "3"]:
         fail("unsupported Cargo resolver `" + resolver + "`")
     policy = incompatible_rust_versions if incompatible_rust_versions != None else ("fallback" if resolver == "3" else "allow")
@@ -174,7 +174,7 @@ def _cargo_resolve_manifest_graph(packages, roots, locked = [], resolver = "2", 
             rust_versions = [rustc_version]
         elif any([p.get("rust_version") != None for p in prepared]):
             return _cargo_solver_failure("missing_rust_version", {}, "Cargo Rust-version fallback requires an observed compiler version when no workspace member declares rust-version")
-    selection = _cargo_resolve_versions(selection_roots, prepared, locked = locked, local_packages = [p for p in packages if p["source"].startswith("path+")], activate_features = True, budget = budget, rust_versions = rust_versions)
+    selection = _cargo_resolve_versions(selection_roots, prepared, locked = locked, local_packages = [p for p in packages if p["source"].startswith("path+")], activate_features = True, budget = budget, rust_versions = rust_versions, metadata_available = metadata_available)
     if selection["status"] != "resolved":
         return selection
     units = _cargo_compile_contexts(prepared, selection, roots, resolver, host, target, dev_units, budget)

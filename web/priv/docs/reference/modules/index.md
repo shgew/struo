@@ -1276,8 +1276,17 @@ acquisition instead; `checksum` is then an empty string. Git submodules are
 acquired recursively at their recorded gitlink commits, not their latest branches.
 Generated Rust targets retain their acquisition
 producer through the `source_deps` dependency role. Registry metadata discovery
-follows compatible version requirements and feature requests, including
-workspace-wide lock selection, before acquiring the selected archives.
+follows the solver's current candidate branch, including workspace-wide lock
+selection and feature requests, before acquiring the selected archives. It
+requests alternative candidates' dependency metadata only when backtracking
+needs them; unselected historical candidates do not require their registries
+to be available.
+
+Local path packages inherit fields and dependency definitions from their own
+Cargo workspace, including an explicit `package.workspace` or a parent
+workspace. Selecting a workspace member's manifest still discovers its owning
+workspace. Workspace-owner manifests and their discovery observations remain
+part of graph invalidation.
 
 This path supports configured sparse registries, sparse source replacements,
 and commit-pinned Git registry indexes. Experimental Git package acquisition
@@ -1303,7 +1312,10 @@ including vendored sources and validated host/target selection. The snapshot
 must be included in `resolver_inputs` (or `srcs` when `resolver_inputs` is empty)
 and bind the declared manifests and lock.
 Without a snapshot, `cargo_dependencies` supports local path-only selection;
-external dependencies fail closed instead of invoking native Cargo. Likewise,
+`build_script_sources` selectors use the resolved local package identities even
+when Cargo.lock is absent. Versioned `vendor_dir` layouts remain available
+without modifying the original path packages or creating a lockfile.
+External dependencies fail closed instead of invoking native Cargo. Likewise,
 `cargo_workspace` with `vendor_dir` requires a bound snapshot for external
 dependencies, including manifests using patch/replace. Use `cargo_workspace`
 without `vendor_dir` for supported graph-owned registry/Git selection and
@@ -2186,7 +2198,8 @@ remaining beside the active package after a declaration changes.
 Destination overlap and the reserved package root are checked case-insensitively.
 Destination components admit only ASCII letters, digits, `._-`, with no trailing
 dots or Windows device basenames; source filenames retain Unicode support.
-Consumer and provider selectors must uniquely match Cargo.lock; an active
+Consumer and provider selectors must uniquely match Cargo.lock for snapshot
+imports, or the resolved package identities for local path-only selection; an active
 consumer's provider must also be present in selected metadata. Mappings for
 consumers absent from both selected host and target metadata are inactive. The lock inventory is
 passed internally without changing metadata snapshot provenance requirements.

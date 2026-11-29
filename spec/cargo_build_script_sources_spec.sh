@@ -70,6 +70,12 @@ TOML
       cp -R "$SPEC_ROOT/packages/backend" "$WORKSPACE/vendor/backend-0.1.0"
       cp -R "$SPEC_ROOT/packages/graphics" "$WORKSPACE/vendor/graphics-0.2.2"
       source_root="$WORKSPACE/vendor"
+      mkdir -p "$SPEC_ROOT/tools"
+      printf '#!/bin/sh\nprintf invoked >> "%s"\nexit 87\n' "$SPEC_ROOT/cargo-invocations.log" > "$SPEC_ROOT/tools/cargo"
+      chmod +x "$SPEC_ROOT/tools/cargo"
+      PATH="$SPEC_ROOT/tools:$PATH"
+      CARGO="$SPEC_ROOT/tools/cargo"
+      export PATH CARGO
       cat > "$WORKSPACE/struo.toml" <<'TOML'
 [[target]]
 name = "deps"
@@ -124,7 +130,9 @@ TOML
       test ! -e "$WORKSPACE/vendor/graphics" || return
       test "$(cat "$SPEC_ROOT/packages/graphics/src/scene.rs")" = one || return
       test "$(cat "$SPEC_ROOT/packages/backend/src/renderer.txt")" = own || return
+      test ! -e "$SPEC_ROOT/cargo-invocations.log" || return
     fi
+    test ! -e "$WORKSPACE/Cargo.lock" || return
     test "$(cat "$SPEC_ROOT/packages/backend/src/shaders.metal")" = shader
   }
 

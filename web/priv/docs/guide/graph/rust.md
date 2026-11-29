@@ -253,8 +253,9 @@ The outer key selects an external package with a build script, as `name` or
 `name@version`. Each entry maps a destination relative to that package's
 `CARGO_MANIFEST_DIR` to a file in a resolved Cargo package:
 
-- Selectors must match exactly one package in the locked graph. Ambiguous
-  versions or origins are rejected, and unknown consumer selectors fail. A
+- Selectors must match exactly one resolved package. Snapshot imports use
+  Cargo.lock; local path-only selection can resolve these identities without
+  creating a lockfile. Ambiguous versions or origins are rejected, and unknown consumer selectors fail. A
   mapping for a consumer that is inactive on the current platform is skipped.
 - The consumer must be an external package. The source package can be a
   workspace member.

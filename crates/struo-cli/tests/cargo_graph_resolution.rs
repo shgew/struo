@@ -220,6 +220,16 @@ fn registered_cargo_registry_ignores_unselectable_historical_dependencies() {
 }
 
 #[test]
+fn registered_cargo_registry_ignores_unselected_compatible_historical_sources() {
+    registry_scenario("historical_available");
+}
+
+#[test]
+fn registered_cargo_registry_discovers_metadata_when_backtracking() {
+    registry_scenario("backtrack");
+}
+
+#[test]
 fn registered_cargo_registry_ignores_feature_incompatible_candidates() {
     registry_scenario("feature");
 }
@@ -385,7 +395,8 @@ fn cargo_lockfile_accepts_lexical_path_components_but_rejects_symlinks() {
 #[allow(clippy::too_many_lines)]
 fn registry_scenario(mode: &str) {
     let root = tempfile::tempdir().unwrap();
-    let unused_registry = (mode == "locked").then(|| Registry::new(BTreeMap::new()));
+    let unused_registry = (mode == "locked" || mode == "historical_available")
+        .then(|| Registry::new(BTreeMap::new()));
     let manifest = if mode == "host_features" || mode == "member_host_features" {
         "[package]\nname='fast'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nrenamed={package='leaf',version='1',default-features=false,optional=true}\n[features]\nanswer=[]\nhost-api=['dep:renamed','renamed/answer']\n"
     } else {
@@ -409,7 +420,7 @@ fn registry_scenario(mode: &str) {
     } else {
         serde_json::json!({"answer":["renamed/answer"]})
     };
-    let entry = serde_json::json!({"name":"fast", "vers":"1.0.0", "deps":[{"name":"renamed","package":"leaf","req":"1","features":[],"default_features":false,"optional":mode == "host_features" || mode == "member_host_features","target":null,"kind":"normal","registry":null}], "cksum":checksum, "features":features, "yanked":false});
+    let entry = serde_json::json!({"name":"fast", "vers":"1.0.0", "deps":[{"name":"renamed","package":"leaf","req":if mode == "backtrack" { "2" } else { "1" },"features":[],"default_features":false,"optional":mode == "host_features" || mode == "member_host_features","target":null,"kind":"normal","registry":null}], "cksum":checksum, "features":features, "yanked":false});
     let rejected_dependencies = if mode == "feature" {
         serde_json::json!([{"name":"unneeded","req":"1","features":[],"default_features":true,"optional":false}])
     } else if let Some(registry) = &unused_registry {
@@ -424,7 +435,32 @@ fn registry_scenario(mode: &str) {
     };
     let rejected = serde_json::json!({"name":"fast", "vers":"1.1.0", "deps":rejected_dependencies, "cksum":"f".repeat(64), "features":rejected_features, "yanked":false});
     let leaf_entry = serde_json::json!({"name":"leaf", "vers":"1.0.0", "deps":[], "cksum":leaf_checksum, "features":{"answer":[]}, "yanked":false});
-    let historical = if mode == "historical" {
+    let historical_archive = (mode == "historical_available" || mode == "backtrack").then(|| {
+        package_archive(
+            "fast",
+            &manifest
+                .replace("version='1.0.0'", "version='0.1.0'")
+                .replace("package='leaf'", "package='legacy'"),
+            source,
+        )
+    });
+    let historical = if mode == "historical_available" || mode == "backtrack" {
+        let dependencies = if mode == "historical_available" {
+            serde_json::json!([{"name":"unneeded","req":"1","registry":format!("sparse+{}/absent/", unused_registry.as_ref().unwrap().url),"features":[],"default_features":true,"optional":false}])
+        } else {
+            serde_json::json!([{"name":"renamed","package":"legacy","req":"1","features":["answer"],"default_features":false,"optional":false}])
+        };
+        let (_, hash) = historical_archive.as_ref().unwrap();
+        let features = if mode == "historical_available" {
+            serde_json::json!({"answer":[]})
+        } else {
+            serde_json::json!({"answer":["renamed/answer"]})
+        };
+        format!(
+            "{}\n",
+            serde_json::json!({"name":"fast","vers":"0.1.0","deps":dependencies,"cksum":hash,"features":features})
+        )
+    } else if mode == "historical" {
         format!(
             "{}\n",
             serde_json::json!({"name":"fast","vers":"0.1.0","deps":[{"name":"missing","req":"1","features":[],"default_features":true,"optional":false}],"cksum":"a".repeat(64),"features":{"answer":[]}})
@@ -444,6 +480,17 @@ fn registry_scenario(mode: &str) {
         ("/crates/fast/1.0.0/download".into(), bytes),
         ("/crates/leaf/1.0.0/download".into(), leaf),
     ]);
+    if mode == "backtrack" {
+        let (archive, _) = historical_archive.unwrap();
+        files.insert("/crates/fast/0.1.0/download".into(), archive);
+        let (archive, hash) = package_archive(
+            "legacy",
+            "[package]\nname='legacy'\nversion='1.0.0'\nedition='2021'\n[features]\nanswer=[]\n",
+            "pub fn value() -> u32 { 42 }\n",
+        );
+        files.insert("/index/le/ga/legacy".into(), format!("{}\n", serde_json::json!({"name":"legacy","vers":"1.0.0","deps":[],"cksum":hash,"features":{"answer":[]}})).into_bytes());
+        files.insert("/crates/legacy/1.0.0/download".into(), archive);
+    }
     if mode == "overlap"
         || mode == "unused"
         || mode == "inactive"
@@ -500,6 +547,9 @@ fn registry_scenario(mode: &str) {
         "src/main.rs",
         "fn main() { println!(\"{}\", fast::value()); }\n",
     );
+    if mode == "historical_available" || mode == "backtrack" {
+        write_file(root.path(), "Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nfast={version='>=0.1, <2',features=['answer']}\n");
+    }
     if mode == "demand" {
         write_file(root.path(), "Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nfast={version='1',features=['answer']}\nslow='1'\n");
     }
@@ -707,6 +757,8 @@ fn registry_scenario(mode: &str) {
             .env("PATH", &path)
             .env("CARGO", tools.path().join("cargo"))
             .env("CARGO_HOME", home.path())
+            .env("XDG_CACHE_HOME", home.path().join("cache"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
             .env("STRUO_CACHE_PROVIDER", "local")
             .env("STRUO_CHANGE_TRACKER", "0")
             .output()
@@ -958,6 +1010,18 @@ fn registry_scenario(mode: &str) {
             .any(|path| path == "/index/un/ne/unneeded" || path == "/index/mi/ss/missing"),
         "queried dependencies of an unselectable candidate"
     );
+    if mode == "historical_available" {
+        assert!(
+            unused_registry
+                .as_ref()
+                .unwrap()
+                .requests
+                .lock()
+                .unwrap()
+                .is_empty(),
+            "contacted an unselected historical source"
+        );
+    }
     if mode == "locked" {
         assert_eq!(
             std::fs::read_to_string(root.path().join("Cargo.lock")).unwrap(),

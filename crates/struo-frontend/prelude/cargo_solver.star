@@ -119,7 +119,7 @@ def _cargo_solver_result(state, budget):
 def _cargo_solver_failure(status, request, message):
     return {"status": status, "diagnostic": {"code": "cargo.resolve." + status, "target": request.get("name", ""), "attribute": "dependencies", "message": message, "repairs": []}}
 
-def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max_work = 100000, activate_features = False, local_packages = None, dev_deps = True, budget = None, rust_versions = []):
+def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max_work = 100000, activate_features = False, local_packages = None, dev_deps = True, budget = None, rust_versions = [], metadata_available = None):
     budget = [max_work] if budget == None else budget
     if not _cargo_solver_spend(budget, len(packages) + len(roots) + len(locked) + len(rust_versions)):
         return _cargo_solver_failure("limit", {}, "Cargo version selection exhausted max_work=" + str(max_work))
@@ -204,6 +204,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
             continue
         request = state["pending"].pop()
         last_request = request[2]
+        if metadata_available != None and not last_request["source"].startswith("path+") and (last_request["name"], last_request["source"]) not in metadata_available and (None, last_request["source"]) not in metadata_available:
+            return {"status": "needs_metadata", "request": {"name": last_request["name"], "source": last_request["source"]}}
         candidates = _cargo_solver_candidates(last_request, request[0], indexed, state, locks, budget)
         if candidates == None:
             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))

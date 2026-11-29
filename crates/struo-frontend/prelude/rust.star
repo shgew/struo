@@ -3078,7 +3078,7 @@ def _cargo_resolved_metadata(ctx, default_vendor_dir = "third_party/rust/vendor"
     resolver_ctx = {
         "label": ctx["label"],
         "attrs": resolver_attrs,
-        "locked_packages": lock.get("package") or [],
+        "locked_packages": metadata["packages"] if local != None else lock.get("package") or [],
     }
     resolution = _cargo_metadata_resolution(resolver_ctx, metadata, host_metadata, materialize_sources)
     return {
@@ -4773,6 +4773,7 @@ def _cargo_workspace_emit(ctx, resolved):
     cargo_root = metadata.get("workspace_root")
     relative_root = _cargo_workspace_relative_root(cargo_root) if cargo_root else ""
     workspace_inputs = [cwd_prefix + path for path in _CARGO_CONFIG_PATHS + ["rust-toolchain", "rust-toolchain.toml"]]
+    workspace_inputs.extend(metadata.get("_struo_workspace_inputs") or [])
     resolver_patterns = _rust_attr(ctx, "resolver_inputs", []) or (ctx.get("srcs") or [])
     if package:
         for path in _CARGO_CONFIG_PATHS:

@@ -37,11 +37,37 @@ def _cargo_local_member_pattern(root, member):
             parts.append(part)
     return "/".join(parts)
 
+def _cargo_local_workspace(ctx, path, document, documents):
+    if "workspace" in document:
+        return path, document
+    explicit = (document.get("package") or {}).get("workspace")
+    if explicit != None:
+        owner = host_path_canonicalize(_cargo_manifest_path(path, explicit))
+        workspace = _cargo_local_document(ctx, owner + "/Cargo.toml", documents)
+        if "workspace" not in workspace:
+            fail("Cargo package.workspace does not name a workspace: `" + owner + "`")
+        return owner, workspace
+    parent = path
+    for _ in range(len(path.split("/")) + 1):
+        parent = _parent_dir(parent)
+        if not parent:
+            break
+        manifest = parent + "/Cargo.toml"
+        if host_file_exists(manifest):
+            workspace = _cargo_local_document(ctx, manifest, documents)
+            if "workspace" in workspace:
+                excluded = (workspace["workspace"] or {}).get("exclude", [])
+                if any([_cargo_path_within(path, _cargo_comparison_path(_cargo_manifest_path(parent, entry))) for entry in excluded if not any([character in entry for character in ["*", "?", "["]])]):
+                    return path, document
+                return parent, workspace
+    return path, document
+
 def _cargo_local_packages(ctx, manifest, external = False):
     manifest = host_path_canonicalize(_workspace_absolute(manifest))
     root = _parent_dir(manifest)
     documents = {}
     document = _cargo_local_document(ctx, manifest, documents)
+    root, document = _cargo_local_workspace(ctx, root, document, documents)
     if document.get("patch") or document.get("replace"):
         return None
     workspace = document.get("workspace") or {}
@@ -75,7 +101,14 @@ def _cargo_local_packages(ctx, manifest, external = False):
                 defaults = [_parent_dir(host_path_canonicalize(_workspace_absolute(path))) for path in glob(default_patterns)]
                 if any([path not in members for path in defaults]):
                     fail("Cargo default-members must name workspace members")
-            return {"packages": packages, "root": root, "document": document, "default_members": defaults, "documents": documents}
+            package = ctx["label"]["package"]
+            prefix = "../" * len(package.split("/")) if package else ""
+            inputs = []
+            for path in sorted(documents):
+                relative = _cargo_workspace_relative_root(path)
+                if not _is_absolute_path(relative):
+                    inputs.append(prefix + relative)
+            return {"packages": packages, "root": root, "document": document, "default_members": defaults, "documents": documents, "manifest_inputs": inputs}
         path = pending.pop()
         if path in seen:
             continue
@@ -84,7 +117,8 @@ def _cargo_local_packages(ctx, manifest, external = False):
         if doc.get("patch") or doc.get("replace"):
             return None
         registries = {name: value["index"] for name, value in (_cargo_config_document(ctx).get("registries") or {}).items() if value.get("index")}
-        package = _cargo_manifest_package(doc, path, workspace = document, workspace_root = root, registries = registries)
+        package_root, package_workspace = _cargo_local_workspace(ctx, path, doc, documents)
+        package = _cargo_manifest_package(doc, path, workspace = package_workspace, workspace_root = package_root, registries = registries)
         targets = _cargo_manifest_targets(package, doc, _cargo_local_layout_files(path))
         dependencies = []
         for dependency in package["dependencies"]:
@@ -189,6 +223,7 @@ def _cargo_local_metadata(ctx, manifest, rustc, host_triple):
     members = [ids[_cargo_solver_identity(package)] for package in packages if package["workspace_member"]]
     metadata = {
         "packages": [dict(package, id = ids[_cargo_solver_identity(package)], source = None, _graph_share_host = not force_split and _cargo_solver_identity(package) not in variants, _graph_member_host = (force_split or _cargo_solver_identity(package) in variants) and (_cargo_solver_identity(package), "host") in units and not package.get("proc_macro", False)) for package in packages],
+        "_struo_workspace_inputs": local["manifest_inputs"],
         "workspace_root": local["root"],
         "workspace_members": members,
         "workspace_default_members": ["path+" + path for path in local["default_members"]],

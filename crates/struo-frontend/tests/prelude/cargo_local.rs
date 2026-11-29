@@ -3,6 +3,117 @@ use serde_json::json;
 
 #[test]
 #[allow(clippy::too_many_lines)]
+fn cargo_local_independent_workspace_inheritance_matches_native() {
+    for (ownership, manifest) in [
+        ("own", "Cargo.toml"),
+        ("ancestor", "app/Cargo.toml"),
+        ("explicit", "app/Cargo.toml"),
+    ] {
+        let root = TempDir::new().unwrap();
+        let owner = if ownership == "own" {
+            "dep"
+        } else {
+            "dependency-workspace"
+        };
+        let dependency = if ownership == "explicit" {
+            "dep"
+        } else if ownership == "ancestor" {
+            "dependency-workspace/dep"
+        } else {
+            "dep"
+        };
+        let workspace = if ownership == "explicit" {
+            "workspace='../dependency-workspace'\n"
+        } else {
+            ""
+        };
+        let inherited = "[workspace.package]\nversion='2.0.0'\nedition='2021'\n";
+        let mut files = vec![
+            ("Cargo.toml".to_owned(), "[workspace]\nmembers=['app']\nexclude=['dep','dependency-workspace']\nresolver='2'\n[workspace.package]\nversion='9.0.0'\nedition='2018'\n".to_owned()),
+            ("app/Cargo.toml".to_owned(), format!("[package]\nname='app'\nversion.workspace=true\nedition.workspace=true\n[dependencies]\ndep={{path='../{dependency}',version='2'}}\n")),
+            ("app/src/lib.rs".to_owned(), "pub fn value() -> u8 { dep::value() }".to_owned()),
+            (format!("{dependency}/Cargo.toml"), format!("[package]\nname='dep'\nversion.workspace=true\nedition.workspace=true\n{workspace}")),
+            (format!("{dependency}/src/lib.rs"), "pub fn value() -> u8 { 42 }".to_owned()),
+            ("struo.toml".to_owned(), format!("[[target]]\nname='cargo'\nkind='cargo_workspace'\nsrcs=['**/Cargo.toml','Cargo.lock']\n[target.attrs]\nmanifest='{manifest}'\n")),
+        ];
+        if ownership == "own" {
+            files[3].1.push_str("[workspace]\n");
+            files[3].1.push_str(inherited);
+        } else {
+            let members = if ownership == "explicit" {
+                "../dep"
+            } else {
+                "dep"
+            };
+            files.push((
+                format!("{owner}/Cargo.toml"),
+                format!("[workspace]\nmembers=['{members}']\n{inherited}"),
+            ));
+        }
+        for (path, text) in files {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let native = Command::new("cargo")
+            .args([
+                "metadata",
+                "--offline",
+                "--format-version",
+                "1",
+                "--manifest-path",
+                manifest,
+            ])
+            .current_dir(root.path())
+            .env("CARGO_HOME", root.path().join("home"))
+            .output()
+            .unwrap();
+        assert!(
+            native.status.success(),
+            "{ownership}: {}",
+            String::from_utf8_lossy(&native.stderr)
+        );
+        let native: serde_json::Value = serde_json::from_slice(&native.stdout).unwrap();
+        let graph = struo_frontend::load_graph_workspace(root.path())
+            .unwrap_or_else(|error| panic!("{ownership}: {error:#}"));
+        assert!(
+            graph.iter().all(|target| target.diagnostics.is_empty()),
+            "{ownership}: {graph:#?}"
+        );
+        for package in native["packages"].as_array().unwrap() {
+            let name =
+                struo_frontend::AttrValue::String(package["name"].as_str().unwrap().to_owned());
+            let target = graph
+                .iter()
+                .find(|target| {
+                    target.attrs.get("package_name") == Some(&name)
+                        || target.attrs.get("cargo_package") == Some(&name)
+                })
+                .unwrap_or_else(|| panic!("{ownership}: missing {}: {graph:#?}", package["name"]));
+            assert_eq!(
+                target.attrs.get("edition"),
+                Some(&struo_frontend::AttrValue::String(
+                    package["edition"].as_str().unwrap().to_owned()
+                )),
+                "{ownership}: edition"
+            );
+            let Some(struo_frontend::AttrValue::Map(environment)) = target.attrs.get("rustc_env")
+            else {
+                panic!("missing package environment: {target:#?}")
+            };
+            assert_eq!(
+                environment.get("CARGO_PKG_VERSION"),
+                Some(&struo_frontend::AttrValue::String(
+                    package["version"].as_str().unwrap().to_owned()
+                )),
+                "{ownership}: version"
+            );
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
 fn cargo_local_discovery_matches_native_members_defaults_and_layout() {
     let root = TempDir::new().unwrap();
     let manifest = "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\nautolib=false\n[[bin]]\nname='renamed'\npath='./src/main.rs'\n[workspace]\nmembers=['./extra/../extra']\nexclude=['excluded/../excluded']\ndefault-members=['extra/../extra']\n[dependencies]\nleaf={path='leaf'}\nalias={package='excluded',path='excluded'}\n";
