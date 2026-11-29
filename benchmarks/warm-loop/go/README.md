@@ -498,3 +498,34 @@ The p95s are exploratory. Native discovery lists packages, not a Struo
 graph. The no-op was effectively unchanged; the benefit is modest and warm
 edits remain about twice as slow as native. See the
 [summary](relative-path-scan/summary.json) and [raw evidence](relative-path-scan/evidence.tar.gz).
+
+### Linked-vendor correction: paired normal-directory control
+
+On pinned `hey` `af177063` and Go 1.27.3, 20 rotated rounds compared the
+pre-correction `efa20811` with the Go-only probe-source change shipped in
+`b055f6aa` and native Go. Both optimized Struo binaries in this run also
+contained the same local, unshipped host-tree overlay (diff SHA-256
+`d07d9192d7295f92209669dd07ac83e5d366e7d429db13e061fd50a03382b44c`);
+these are not timings of clean published binaries. The timed fixture uses a
+real vendor directory. The linked-directory correctness check is separate.
+
+| Scenario | Before median / p95 | After median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Warm no-op build | 11.6 / 12.0 ms | 10.4 / 10.7 ms | 32.6 / 34.0 ms |
+| Warm edit build | 423.8 / 432.6 ms | 423.6 / 431.7 ms | 217.4 / 222.9 ms |
+| Settled discovery | 161.9 / 172.7 ms | 158.6 / 165.9 ms | 25.8 / 28.2 ms |
+| Discovery after edit | 121.6 / 124.2 ms | 120.6 / 124.8 ms | 25.0 / 26.2 ms |
+
+The p95s are exploratory. Real vendor does not contribute the directory alias
+to either binary's inventory, so the timing differences are not credited to
+the fix. Warm edits still cost about twice native. Settled discovery returns
+a Struo graph rather than a native package list, and after an edit the
+deferred graph is intentionally incomplete until build actions run. The
+untimed traces still show three `go list` invocations for a warm edit and no
+Go driver invocation for a settled query.
+
+See the [summary](linked-vendor/summary.json), [raw samples and traces](linked-vendor/evidence.tar.gz),
+and the [discarded partial run](linked-vendor/adapter-timing-enospc.tar.gz),
+which exhausted temporary storage and was rerun from scratch. The preceding
+clean `e94dabd3` control is retained in [summary](rebaseline-e94dabd3/summary.json)
+and [raw evidence](rebaseline-e94dabd3/evidence.tar.gz).
