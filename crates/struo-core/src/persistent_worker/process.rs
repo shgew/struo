@@ -12,7 +12,7 @@ use tokio::{
 };
 
 use super::{Connection, Input, Request, Response};
-use crate::{local::process_group::BlockingChild, ResourcePermit};
+use crate::{local::process_group::BlockingChild, ResourcePermit, ResourcePool};
 
 /// An admitted, invocation-local process for the uncached synthetic pilot.
 /// The adapter must not spawn children, retain request writers, or access a
@@ -25,21 +25,41 @@ pub struct Process {
 struct Owned {
     child: BlockingChild,
     stage: Option<TempDir>,
-    _permit: ResourcePermit,
+    permit: ResourcePermit,
 }
 
 impl Process {
+    pub(super) fn has_resident_permit(&self, pool: &std::sync::Arc<ResourcePool>) -> bool {
+        let permit = &self
+            .owned
+            .as_ref()
+            .expect("live worker owns a process")
+            .permit;
+        let request = permit.request();
+        permit.belongs_to(pool)
+            && request.memory_bytes != 0
+            && request.cpu_slots == 0
+            && request.slots.is_empty()
+    }
+
     /// Spawn a trusted pilot adapter with admission already reserved. The
     /// reservation remains charged between requests and during retirement.
     /// Call from a live Tokio runtime configured with I/O and time enabled.
     ///
     /// # Errors
-    /// Returns an error outside a Tokio runtime or if process creation fails.
+    /// Returns an error outside a Tokio runtime, for a shared reservation, or
+    /// if process creation fails.
     ///
     /// # Panics
     /// Panics if called from a Tokio runtime without an I/O driver.
     pub fn spawn(command: &mut Command, permit: ResourcePermit) -> io::Result<Self> {
         Handle::try_current().map_err(io::Error::other)?;
+        if !permit.is_exclusive() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "worker reservation must be exclusive",
+            ));
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -53,7 +73,7 @@ impl Process {
             owned: Some(Owned {
                 child,
                 stage: None,
-                _permit: permit,
+                permit,
             }),
         })
     }
@@ -144,10 +164,12 @@ impl Owned {
         let Self {
             child,
             stage,
-            _permit,
+            permit,
         } = self;
         drop(child);
-        stage.map_or(Ok(()), TempDir::close)
+        let result = stage.map_or(Ok(()), TempDir::close);
+        drop(permit);
+        result
     }
 }
 

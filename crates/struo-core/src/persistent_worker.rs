@@ -11,7 +11,11 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 #[cfg(target_os = "linux")]
+mod idle;
+#[cfg(target_os = "linux")]
 mod process;
+#[cfg(target_os = "linux")]
+pub use idle::IdleWorkers;
 #[cfg(target_os = "linux")]
 pub use process::Process;
 

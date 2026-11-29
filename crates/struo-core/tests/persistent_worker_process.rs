@@ -2,8 +2,123 @@
 
 use std::{io::ErrorKind, process::Command, sync::Arc, time::Duration};
 
-use struo_core::{persistent_worker::Process, ResourceLimits, ResourcePool, ResourceRequest};
+use struo_cas::Digest;
+use struo_core::{
+    persistent_worker::{IdleWorkers, Process},
+    ResourceLimits, ResourcePool, ResourceRequest,
+};
 use tokio::time::Instant;
+
+#[tokio::test]
+async fn worker_requires_an_exclusive_reservation() {
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+    let permit = pool.try_reserve_memory(2048).unwrap();
+    let result = Process::spawn(Command::new("sleep").arg("600"), permit.clone());
+    assert!(matches!(result, Err(error) if error.kind() == ErrorKind::InvalidInput));
+    let worker = Process::spawn(Command::new("sleep").arg("600"), permit).unwrap();
+    worker.retire().unwrap();
+}
+
+#[tokio::test]
+async fn busy_worker_is_not_parked_if_memory_pressure_is_already_waiting() {
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+    let key = Digest::from_bytes([1; 32]);
+    let worker = resident_worker(&pool);
+    workers.park(key, worker);
+    let worker = workers.take(key).unwrap();
+    let mut action = Box::pin(pool.acquire_required(ResourceRequest::new(1, 4096)));
+    assert!(futures::poll!(&mut action).is_pending());
+
+    workers.park(key, worker);
+
+    assert!(workers.take(key).is_none());
+    tokio::time::timeout(Duration::from_secs(2), action)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn parked_worker_leaves_cpu_available_and_is_evicted_for_memory() {
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+    let key = Digest::from_bytes([2; 32]);
+    workers.park(key, resident_worker(&pool));
+    assert!(workers.take(Digest::from_bytes([3; 32])).is_none());
+    let mut small = Box::pin(pool.acquire_required(ResourceRequest::new(1, 1024)));
+    let std::task::Poll::Ready(Ok(small)) = futures::poll!(&mut small) else {
+        panic!("idle worker blocked CPU-only contention");
+    };
+    assert!(!pool.has_queued_memory_pressure());
+    drop(small);
+
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        pool.acquire_required(ResourceRequest::new(1, 4096)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(workers.take(key).is_none());
+}
+
+#[tokio::test]
+async fn shutdown_racing_memory_pressure_reaps_the_parked_child() {
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let process = Process::spawn(
+        Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf '%s' \"$$\" > \"$1/pid\"; exec sleep 600",
+                "worker",
+            ])
+            .arg(saved.path()),
+        pool.try_reserve_memory(2048).unwrap(),
+    )
+    .unwrap();
+    let pid = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(pid) = std::fs::read_to_string(saved.path().join("pid")) {
+                if pid.parse::<u32>().is_ok() {
+                    break pid;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    workers.park(Digest::from_bytes([4; 32]), process);
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let shutdown = std::thread::spawn({
+        let barrier = Arc::clone(&barrier);
+        move || {
+            barrier.wait();
+            drop(workers);
+        }
+    });
+    barrier.wait();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        pool.acquire_required(ResourceRequest::new(1, 4096)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    shutdown.join().unwrap();
+    assert!(!std::path::Path::new("/proc").join(pid).exists());
+}
+
+fn resident_worker(pool: &Arc<ResourcePool>) -> Process {
+    Process::spawn(
+        Command::new("sleep").arg("600"),
+        pool.try_reserve_memory(2048).unwrap(),
+    )
+    .unwrap()
+}
 
 #[tokio::test]
 async fn one_process_serves_two_private_stages() {

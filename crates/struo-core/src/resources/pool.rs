@@ -229,6 +229,11 @@ impl ResourcePermit {
         &self.reservation.request
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn is_exclusive(&self) -> bool {
+        Arc::strong_count(&self.reservation) == 1
+    }
+
     pub(crate) fn with_lifetime_owner(mut self, owner: impl Send + Sync + 'static) -> Self {
         self.owners.push(Arc::new(owner));
         self
