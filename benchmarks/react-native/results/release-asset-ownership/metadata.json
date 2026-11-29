@@ -1,0 +1,20 @@
+{
+  "fixture": "1ebb59e1a8509fe82a8d579e8994cb0722eec5d3:crates/struo-frontend/prelude/examples/react-native-application-minimal",
+  "rounds": 20,
+  "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpu_count": 16,
+  "node": "v26.10.0",
+  "npm": "11.19.1",
+  "binaries": {
+    "before": {
+      "path": "/workspace/amp/repo/.amp/in/rn/release-main-5452b869-binary",
+      "sha256": "110598f47c97106c50b55d238b2ea373ad5fc410b96a33e6112a930dd5869e70"
+    },
+    "after": {
+      "path": "/workspace/amp/repo/.amp/in/rn/release-assets-5452b869-binary",
+      "sha256": "0c36cd3da299075462069c1070acbce4c6266a6e3d9e793dedb7f72d3a589e60"
+    }
+  },
+  "include_native": true,
+  "after_managed_metro": false
+}

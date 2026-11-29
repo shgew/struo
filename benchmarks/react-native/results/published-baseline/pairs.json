@@ -1,0 +1,1422 @@
+[
+  {
+    "round": 1,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 7.87703059,
+        "exit_code": 0,
+        "session": "01a22682-92c7-71a5-b5a0-a0f1458fc885",
+        "bundle_sha256": "f90d7df423d2b4b47a19124e39e363ff5d7bf069bbf4bf4510480e6369c1b5cf",
+        "map_sha256": "d523f6127d042715b2a5f3f4c0c267683f46c057ad9845bc94d98b4b4baf5590",
+        "normalized_map_sha256": "127ce961f361496bc072c192b45f3aaa74d470a788be2022df7be84422b0529f",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.747102419,
+        "exit_code": 0,
+        "session": "01a22682-b1a4-7799-bf6e-9656599e95f3",
+        "bundle_sha256": "f90d7df423d2b4b47a19124e39e363ff5d7bf069bbf4bf4510480e6369c1b5cf",
+        "map_sha256": "d523f6127d042715b2a5f3f4c0c267683f46c057ad9845bc94d98b4b4baf5590",
+        "normalized_map_sha256": "127ce961f361496bc072c192b45f3aaa74d470a788be2022df7be84422b0529f",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.773458471,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.861508602,
+          1.653445963,
+          0.258487946
+        ],
+        "bundle_sha256": "f90d7df423d2b4b47a19124e39e363ff5d7bf069bbf4bf4510480e6369c1b5cf",
+        "map_sha256": "34fbb116392d4de8bf10f2c091353ac3b1c2bfd816a34acb01fc27a283535520",
+        "normalized_map_sha256": "127ce961f361496bc072c192b45f3aaa74d470a788be2022df7be84422b0529f",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.590076957,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.699148625,
+          1.627206931,
+          0.26370593
+        ],
+        "bundle_sha256": "f90d7df423d2b4b47a19124e39e363ff5d7bf069bbf4bf4510480e6369c1b5cf",
+        "map_sha256": "34fbb116392d4de8bf10f2c091353ac3b1c2bfd816a34acb01fc27a283535520",
+        "normalized_map_sha256": "127ce961f361496bc072c192b45f3aaa74d470a788be2022df7be84422b0529f",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 2,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.766556643,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.859499447,
+          1.644835415,
+          0.262206162
+        ],
+        "bundle_sha256": "ded34914d17ef575e32c6ecb71a47d23e84f072ff909ddd60ac100dd216196c4",
+        "map_sha256": "59873eba8c78969663b251ef4f29e47b7c00c689cb0782dc471a9600c783db05",
+        "normalized_map_sha256": "ea00318c5ebb3afe3ff0086fb78b70a2e4eb7dda5e82f82831e7f90cb4c035c4",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.460225992,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.686045145,
+          1.520155537,
+          0.25400896
+        ],
+        "bundle_sha256": "ded34914d17ef575e32c6ecb71a47d23e84f072ff909ddd60ac100dd216196c4",
+        "map_sha256": "59873eba8c78969663b251ef4f29e47b7c00c689cb0782dc471a9600c783db05",
+        "normalized_map_sha256": "ea00318c5ebb3afe3ff0086fb78b70a2e4eb7dda5e82f82831e7f90cb4c035c4",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 8.037636491,
+        "exit_code": 0,
+        "session": "01a22682-e23a-7075-8249-991047061f40",
+        "bundle_sha256": "ded34914d17ef575e32c6ecb71a47d23e84f072ff909ddd60ac100dd216196c4",
+        "map_sha256": "a219279107e66def5b947ce669a2f5ce283e52746c94f551fac36237d9c8c7d3",
+        "normalized_map_sha256": "ea00318c5ebb3afe3ff0086fb78b70a2e4eb7dda5e82f82831e7f90cb4c035c4",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.733128923,
+        "exit_code": 0,
+        "session": "01a22683-01b5-756e-9df7-a6df1138671a",
+        "bundle_sha256": "ded34914d17ef575e32c6ecb71a47d23e84f072ff909ddd60ac100dd216196c4",
+        "map_sha256": "a219279107e66def5b947ce669a2f5ce283e52746c94f551fac36237d9c8c7d3",
+        "normalized_map_sha256": "ea00318c5ebb3afe3ff0086fb78b70a2e4eb7dda5e82f82831e7f90cb4c035c4",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 3,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 7.977024434,
+        "exit_code": 0,
+        "session": "01a22683-0890-72c6-8012-5fe8fb828159",
+        "bundle_sha256": "d3bedaa4f39266d08591845037f8f47a90536e75f80e3928c27701e66841ed6d",
+        "map_sha256": "abd79961d7992579b937011b14684b1414a932a80ed84ead296b5d3722bcea51",
+        "normalized_map_sha256": "d3eab3c8d10e6ac9bd9f19c7cf55e3b1e5447f91f7d19138db78db0a25cf4c5b",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.655222962,
+        "exit_code": 0,
+        "session": "01a22683-27cd-7105-83c2-4e21c56b9cf4",
+        "bundle_sha256": "d3bedaa4f39266d08591845037f8f47a90536e75f80e3928c27701e66841ed6d",
+        "map_sha256": "abd79961d7992579b937011b14684b1414a932a80ed84ead296b5d3722bcea51",
+        "normalized_map_sha256": "d3eab3c8d10e6ac9bd9f19c7cf55e3b1e5447f91f7d19138db78db0a25cf4c5b",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.577613187,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.804995016,
+          1.525856889,
+          0.246744621
+        ],
+        "bundle_sha256": "d3bedaa4f39266d08591845037f8f47a90536e75f80e3928c27701e66841ed6d",
+        "map_sha256": "16dbac6f08e080dea1fb31199892242a529b25c740aa441e74d0befb6078d62d",
+        "normalized_map_sha256": "d3eab3c8d10e6ac9bd9f19c7cf55e3b1e5447f91f7d19138db78db0a25cf4c5b",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.430712619,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.690369751,
+          1.488319178,
+          0.252006478
+        ],
+        "bundle_sha256": "d3bedaa4f39266d08591845037f8f47a90536e75f80e3928c27701e66841ed6d",
+        "map_sha256": "16dbac6f08e080dea1fb31199892242a529b25c740aa441e74d0befb6078d62d",
+        "normalized_map_sha256": "d3eab3c8d10e6ac9bd9f19c7cf55e3b1e5447f91f7d19138db78db0a25cf4c5b",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 4,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.46102265,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.823466112,
+          1.383179325,
+          0.254361984
+        ],
+        "bundle_sha256": "d3bfe1dc3a298f969c999307ba37bdd9e5238bc3a24e903f531cad6ab3bc09c2",
+        "map_sha256": "d3319e2509918e495a26a1d3b3b0f58f9b77737cebb6ed7671c64156c471aaa2",
+        "normalized_map_sha256": "c9b4fdaf0b3f3b4387dff7c43b87ad1cb604e711060f8e1cf3a0c7926c15fd83",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.441398727,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.67621262,
+          1.514642568,
+          0.250526216
+        ],
+        "bundle_sha256": "d3bfe1dc3a298f969c999307ba37bdd9e5238bc3a24e903f531cad6ab3bc09c2",
+        "map_sha256": "d3319e2509918e495a26a1d3b3b0f58f9b77737cebb6ed7671c64156c471aaa2",
+        "normalized_map_sha256": "c9b4fdaf0b3f3b4387dff7c43b87ad1cb604e711060f8e1cf3a0c7926c15fd83",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 7.883061783,
+        "exit_code": 0,
+        "session": "01a22683-555e-70c7-a904-19e95fb856d2",
+        "bundle_sha256": "d3bfe1dc3a298f969c999307ba37bdd9e5238bc3a24e903f531cad6ab3bc09c2",
+        "map_sha256": "9e1f168e2b2bd557f46fd02cea4d7bdf47e374947034bed68b04ef3c3e4a1799",
+        "normalized_map_sha256": "c9b4fdaf0b3f3b4387dff7c43b87ad1cb604e711060f8e1cf3a0c7926c15fd83",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.629906514,
+        "exit_code": 0,
+        "session": "01a22683-743f-72d3-9fd7-a8745a4ed17d",
+        "bundle_sha256": "d3bfe1dc3a298f969c999307ba37bdd9e5238bc3a24e903f531cad6ab3bc09c2",
+        "map_sha256": "9e1f168e2b2bd557f46fd02cea4d7bdf47e374947034bed68b04ef3c3e4a1799",
+        "normalized_map_sha256": "c9b4fdaf0b3f3b4387dff7c43b87ad1cb604e711060f8e1cf3a0c7926c15fd83",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 5,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 7.678852944,
+        "exit_code": 0,
+        "session": "01a22683-7ab1-706e-8722-abbf0cad72b2",
+        "bundle_sha256": "7eb28d1589d624df6ffecfdbb09649b38b0cddd6674c60d8a34ad1ea1d4e3c56",
+        "map_sha256": "ddf59d12bf080f64a9363fc161c657e89a3f2f38e1352d412342e53ce4b9a3c6",
+        "normalized_map_sha256": "29289b8ac15723575c7b66ef4fc68bb8a51d77016d9d8b412fac3d0d295c24c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.698598402,
+        "exit_code": 0,
+        "session": "01a22683-98c7-71b8-9ed9-e045d8312d1d",
+        "bundle_sha256": "7eb28d1589d624df6ffecfdbb09649b38b0cddd6674c60d8a34ad1ea1d4e3c56",
+        "map_sha256": "ddf59d12bf080f64a9363fc161c657e89a3f2f38e1352d412342e53ce4b9a3c6",
+        "normalized_map_sha256": "29289b8ac15723575c7b66ef4fc68bb8a51d77016d9d8b412fac3d0d295c24c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.702095343,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.854670784,
+          1.610708812,
+          0.236699617
+        ],
+        "bundle_sha256": "7eb28d1589d624df6ffecfdbb09649b38b0cddd6674c60d8a34ad1ea1d4e3c56",
+        "map_sha256": "3aebc20ea8ebe35715530d8b6f862bee8c211fbaa8cbac540d5f66b1290ac065",
+        "normalized_map_sha256": "29289b8ac15723575c7b66ef4fc68bb8a51d77016d9d8b412fac3d0d295c24c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.543055835,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.660220932,
+          1.639290876,
+          0.243528318
+        ],
+        "bundle_sha256": "7eb28d1589d624df6ffecfdbb09649b38b0cddd6674c60d8a34ad1ea1d4e3c56",
+        "map_sha256": "3aebc20ea8ebe35715530d8b6f862bee8c211fbaa8cbac540d5f66b1290ac065",
+        "normalized_map_sha256": "29289b8ac15723575c7b66ef4fc68bb8a51d77016d9d8b412fac3d0d295c24c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 6,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.644054617,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.854825264,
+          1.534707178,
+          0.254506836
+        ],
+        "bundle_sha256": "f21ef702ea457ecabd16d9ce7600c8f74858bce2dbdd6c748ad7376031000603",
+        "map_sha256": "ce3416c88d91ae617a570956f5225ebf6e2b0e039cf071197f67700d42da5a43",
+        "normalized_map_sha256": "d070c1634f571c3aaddcd6d16beb5c931a7a5f5f974d059e1e999217de8116c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.231802196,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.680185746,
+          1.305418326,
+          0.246183046
+        ],
+        "bundle_sha256": "f21ef702ea457ecabd16d9ce7600c8f74858bce2dbdd6c748ad7376031000603",
+        "map_sha256": "ce3416c88d91ae617a570956f5225ebf6e2b0e039cf071197f67700d42da5a43",
+        "normalized_map_sha256": "d070c1634f571c3aaddcd6d16beb5c931a7a5f5f974d059e1e999217de8116c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 7.913228825,
+        "exit_code": 0,
+        "session": "01a22683-c754-73ed-b53d-c440eafddf26",
+        "bundle_sha256": "f21ef702ea457ecabd16d9ce7600c8f74858bce2dbdd6c748ad7376031000603",
+        "map_sha256": "082e59971dcecbd093a051f03bbc2ab7cc220a3736cbf0fb2d92f2ba01a03271",
+        "normalized_map_sha256": "d070c1634f571c3aaddcd6d16beb5c931a7a5f5f974d059e1e999217de8116c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.726694193,
+        "exit_code": 0,
+        "session": "01a22683-e654-7450-b77a-fb3b896f5606",
+        "bundle_sha256": "f21ef702ea457ecabd16d9ce7600c8f74858bce2dbdd6c748ad7376031000603",
+        "map_sha256": "082e59971dcecbd093a051f03bbc2ab7cc220a3736cbf0fb2d92f2ba01a03271",
+        "normalized_map_sha256": "d070c1634f571c3aaddcd6d16beb5c931a7a5f5f974d059e1e999217de8116c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 7,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 7.991632872,
+        "exit_code": 0,
+        "session": "01a22683-ed28-74c9-8c61-2a55d5bb3953",
+        "bundle_sha256": "8331c08d64a2cd238710cd4a4b4b5df2ec26152824c96152d74d47b0f047ff8f",
+        "map_sha256": "178e2b45ad51f574c676b1f1aaf4432703d49dfa4071e366619b49d3729c5228",
+        "normalized_map_sha256": "29bc30037974b335c312d12eb75e7a33e9a58aaf356559f6a6e5b6c0e4c65c0c",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.624051422,
+        "exit_code": 0,
+        "session": "01a22684-0c76-74d5-942e-f6a53283bc66",
+        "bundle_sha256": "8331c08d64a2cd238710cd4a4b4b5df2ec26152824c96152d74d47b0f047ff8f",
+        "map_sha256": "178e2b45ad51f574c676b1f1aaf4432703d49dfa4071e366619b49d3729c5228",
+        "normalized_map_sha256": "29bc30037974b335c312d12eb75e7a33e9a58aaf356559f6a6e5b6c0e4c65c0c",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.773126698,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.849765477,
+          1.670276527,
+          0.253068373
+        ],
+        "bundle_sha256": "8331c08d64a2cd238710cd4a4b4b5df2ec26152824c96152d74d47b0f047ff8f",
+        "map_sha256": "23fb6f51946bfcfcac4fb108126e59871cdff30e8f8540bf0ce80a762c38b1ea",
+        "normalized_map_sha256": "29bc30037974b335c312d12eb75e7a33e9a58aaf356559f6a6e5b6c0e4c65c0c",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.497814019,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.695372029,
+          1.567744585,
+          0.234681936
+        ],
+        "bundle_sha256": "8331c08d64a2cd238710cd4a4b4b5df2ec26152824c96152d74d47b0f047ff8f",
+        "map_sha256": "23fb6f51946bfcfcac4fb108126e59871cdff30e8f8540bf0ce80a762c38b1ea",
+        "normalized_map_sha256": "29bc30037974b335c312d12eb75e7a33e9a58aaf356559f6a6e5b6c0e4c65c0c",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 8,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.633038508,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.794078825,
+          1.586788247,
+          0.252155327
+        ],
+        "bundle_sha256": "13c1fc69f874802ab8e5a618be0a9bf17f746026dcaa9fb37dfc028116c6cc11",
+        "map_sha256": "78f5deb944a185f560ff234ac2bb063b4cbaaba169be639f378c2e09f0da54d5",
+        "normalized_map_sha256": "7730645143bbe8116162d209ed103b829762d43d0d4266dc31d3eee5da169394",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.50165163,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.713013047,
+          1.539586587,
+          0.249035866
+        ],
+        "bundle_sha256": "13c1fc69f874802ab8e5a618be0a9bf17f746026dcaa9fb37dfc028116c6cc11",
+        "map_sha256": "78f5deb944a185f560ff234ac2bb063b4cbaaba169be639f378c2e09f0da54d5",
+        "normalized_map_sha256": "7730645143bbe8116162d209ed103b829762d43d0d4266dc31d3eee5da169394",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 7.729891884,
+        "exit_code": 0,
+        "session": "01a22684-3bda-717f-9e82-3e11f352f770",
+        "bundle_sha256": "13c1fc69f874802ab8e5a618be0a9bf17f746026dcaa9fb37dfc028116c6cc11",
+        "map_sha256": "fa0aec8fc96483b9759a54b14b94dbe6bf8d6f2d7d3481a3df656fa1f620015b",
+        "normalized_map_sha256": "7730645143bbe8116162d209ed103b829762d43d0d4266dc31d3eee5da169394",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.694196321,
+        "exit_code": 0,
+        "session": "01a22684-5a20-76bb-8969-0e8e21f05027",
+        "bundle_sha256": "13c1fc69f874802ab8e5a618be0a9bf17f746026dcaa9fb37dfc028116c6cc11",
+        "map_sha256": "fa0aec8fc96483b9759a54b14b94dbe6bf8d6f2d7d3481a3df656fa1f620015b",
+        "normalized_map_sha256": "7730645143bbe8116162d209ed103b829762d43d0d4266dc31d3eee5da169394",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 9,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 7.752595393,
+        "exit_code": 0,
+        "session": "01a22684-60d4-7359-920e-c284b26badf6",
+        "bundle_sha256": "09fe363f5acbfe25d972dbb70114fc21425b7424cbd577dc515b43a1c9d00246",
+        "map_sha256": "97cde0aa0cabead8599deeeb9b20baac16388f740e2dcf6d13f4b41825a58940",
+        "normalized_map_sha256": "d5c7ac2574fe5db9f159b52050873c99313112a7d4b6772a2b0b024b93eaa580",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.720145087,
+        "exit_code": 0,
+        "session": "01a22684-7f32-7683-ad6b-bf5e74179311",
+        "bundle_sha256": "09fe363f5acbfe25d972dbb70114fc21425b7424cbd577dc515b43a1c9d00246",
+        "map_sha256": "97cde0aa0cabead8599deeeb9b20baac16388f740e2dcf6d13f4b41825a58940",
+        "normalized_map_sha256": "d5c7ac2574fe5db9f159b52050873c99313112a7d4b6772a2b0b024b93eaa580",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.461296534,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.827968882,
+          1.375051383,
+          0.258258455
+        ],
+        "bundle_sha256": "09fe363f5acbfe25d972dbb70114fc21425b7424cbd577dc515b43a1c9d00246",
+        "map_sha256": "51da08a0b5e32813c1ec44404eb8474d61eb13fa87162328e71ffb2eeb34377c",
+        "normalized_map_sha256": "d5c7ac2574fe5db9f159b52050873c99313112a7d4b6772a2b0b024b93eaa580",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.630738397,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.679073817,
+          1.68327496,
+          0.268371266
+        ],
+        "bundle_sha256": "09fe363f5acbfe25d972dbb70114fc21425b7424cbd577dc515b43a1c9d00246",
+        "map_sha256": "51da08a0b5e32813c1ec44404eb8474d61eb13fa87162328e71ffb2eeb34377c",
+        "normalized_map_sha256": "d5c7ac2574fe5db9f159b52050873c99313112a7d4b6772a2b0b024b93eaa580",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 10,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.710909735,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.874474054,
+          1.601144781,
+          0.235273848
+        ],
+        "bundle_sha256": "caf49beffa864cc316a1bda2658aedf5d3c5ef1a1c2e065d2c9e4f7709853e1a",
+        "map_sha256": "79e3bdea22697b580ca48fd0640001826a38c1a1e7b3c46250bc1edb3d1b3b8d",
+        "normalized_map_sha256": "b9716bb9166936c3c688cbc004a035245a1a0bb5aa4e142a8586966cb6df4f69",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.640455635,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.668931319,
+          1.716338465,
+          0.255168359
+        ],
+        "bundle_sha256": "caf49beffa864cc316a1bda2658aedf5d3c5ef1a1c2e065d2c9e4f7709853e1a",
+        "map_sha256": "79e3bdea22697b580ca48fd0640001826a38c1a1e7b3c46250bc1edb3d1b3b8d",
+        "normalized_map_sha256": "b9716bb9166936c3c688cbc004a035245a1a0bb5aa4e142a8586966cb6df4f69",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 8.146898408,
+        "exit_code": 0,
+        "session": "01a22684-af1c-74ff-b66f-8de17efbdb2b",
+        "bundle_sha256": "caf49beffa864cc316a1bda2658aedf5d3c5ef1a1c2e065d2c9e4f7709853e1a",
+        "map_sha256": "c65479ba69b4c20cdeaf2bbe3c4a8c47fc4bc3b9feb329adf8c99c6f8165a2d8",
+        "normalized_map_sha256": "b9716bb9166936c3c688cbc004a035245a1a0bb5aa4e142a8586966cb6df4f69",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.788016875,
+        "exit_code": 0,
+        "session": "01a22684-cf06-7363-9dc1-1e21d2b7f907",
+        "bundle_sha256": "caf49beffa864cc316a1bda2658aedf5d3c5ef1a1c2e065d2c9e4f7709853e1a",
+        "map_sha256": "c65479ba69b4c20cdeaf2bbe3c4a8c47fc4bc3b9feb329adf8c99c6f8165a2d8",
+        "normalized_map_sha256": "b9716bb9166936c3c688cbc004a035245a1a0bb5aa4e142a8586966cb6df4f69",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 11,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 8.291716665,
+        "exit_code": 0,
+        "session": "01a22684-d616-7198-8065-33f8aead428a",
+        "bundle_sha256": "999a29b4c5fd99b92431e6e9dca56a0ca5fe17cac013da8df6aa8207418c5bea",
+        "map_sha256": "c7ff808123e604bd8edc66aa6b7cd7a528c7245cca4849d61477d40795d55598",
+        "normalized_map_sha256": "5a6f7d96f7c301a94a6bef9114c1153f78c53e32b1f524adb36d164bde9b49b5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.792730712,
+        "exit_code": 0,
+        "session": "01a22684-f690-7054-9a35-8a30081e3f9f",
+        "bundle_sha256": "999a29b4c5fd99b92431e6e9dca56a0ca5fe17cac013da8df6aa8207418c5bea",
+        "map_sha256": "c7ff808123e604bd8edc66aa6b7cd7a528c7245cca4849d61477d40795d55598",
+        "normalized_map_sha256": "5a6f7d96f7c301a94a6bef9114c1153f78c53e32b1f524adb36d164bde9b49b5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.972684507,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.865212552,
+          1.850425568,
+          0.257002695
+        ],
+        "bundle_sha256": "999a29b4c5fd99b92431e6e9dca56a0ca5fe17cac013da8df6aa8207418c5bea",
+        "map_sha256": "0362d7dd537ac3c51c91f2a98a1826570541c67d987b3b8b7ad72af59ae9e82b",
+        "normalized_map_sha256": "5a6f7d96f7c301a94a6bef9114c1153f78c53e32b1f524adb36d164bde9b49b5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.725794343,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.680274703,
+          1.782277391,
+          0.263225838
+        ],
+        "bundle_sha256": "999a29b4c5fd99b92431e6e9dca56a0ca5fe17cac013da8df6aa8207418c5bea",
+        "map_sha256": "0362d7dd537ac3c51c91f2a98a1826570541c67d987b3b8b7ad72af59ae9e82b",
+        "normalized_map_sha256": "5a6f7d96f7c301a94a6bef9114c1153f78c53e32b1f524adb36d164bde9b49b5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 12,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.950600482,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.929756967,
+          1.770734763,
+          0.250090448
+        ],
+        "bundle_sha256": "adfb39daffd3371d69ef6ec6136a12697e750c2c8b31158a6b683b1634b0fa3f",
+        "map_sha256": "e98afc5f2cf530c0515b6920a98f82db10a0d8578896af23a7c47f81e47e5ecd",
+        "normalized_map_sha256": "c796bbcd33081dba9c326c308881313dbffa6813c7e7e3f6685ff69298dbde9c",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.529985738,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.728912701,
+          1.511541252,
+          0.289515254
+        ],
+        "bundle_sha256": "adfb39daffd3371d69ef6ec6136a12697e750c2c8b31158a6b683b1634b0fa3f",
+        "map_sha256": "e98afc5f2cf530c0515b6920a98f82db10a0d8578896af23a7c47f81e47e5ecd",
+        "normalized_map_sha256": "c796bbcd33081dba9c326c308881313dbffa6813c7e7e3f6685ff69298dbde9c",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 9.000168551,
+        "exit_code": 0,
+        "session": "01a22685-29ab-77f3-9520-d05d3a5e5569",
+        "bundle_sha256": "adfb39daffd3371d69ef6ec6136a12697e750c2c8b31158a6b683b1634b0fa3f",
+        "map_sha256": "b0e152b0b67bffac76afc6dc08e6f5f0564a9d3d0c965434c731600ed6d506d2",
+        "normalized_map_sha256": "c796bbcd33081dba9c326c308881313dbffa6813c7e7e3f6685ff69298dbde9c",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.946400199,
+        "exit_code": 0,
+        "session": "01a22685-4ced-73e7-a551-5a7ae8f3de0d",
+        "bundle_sha256": "adfb39daffd3371d69ef6ec6136a12697e750c2c8b31158a6b683b1634b0fa3f",
+        "map_sha256": "b0e152b0b67bffac76afc6dc08e6f5f0564a9d3d0c965434c731600ed6d506d2",
+        "normalized_map_sha256": "c796bbcd33081dba9c326c308881313dbffa6813c7e7e3f6685ff69298dbde9c",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 13,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 7.787965982,
+        "exit_code": 0,
+        "session": "01a22685-54a0-75ad-a582-556e693f3001",
+        "bundle_sha256": "30d110fe891f8d448aaee9d94697fe7156c3613ad6cebd3ae285689c46f4e6b8",
+        "map_sha256": "89231484906e9a3bb3f605f8c38cb737d1fc1e683a2ecd1ab3b6e39b77ab7e74",
+        "normalized_map_sha256": "9c05a0eb3a3b5acd5d7716c2f97e6634c0612fe4e7a8fde09af63961a2a84392",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.641052967,
+        "exit_code": 0,
+        "session": "01a22685-7320-73b1-a89c-794f573b1fa8",
+        "bundle_sha256": "30d110fe891f8d448aaee9d94697fe7156c3613ad6cebd3ae285689c46f4e6b8",
+        "map_sha256": "89231484906e9a3bb3f605f8c38cb737d1fc1e683a2ecd1ab3b6e39b77ab7e74",
+        "normalized_map_sha256": "9c05a0eb3a3b5acd5d7716c2f97e6634c0612fe4e7a8fde09af63961a2a84392",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.345731203,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.77288885,
+          1.331451211,
+          0.241371865
+        ],
+        "bundle_sha256": "30d110fe891f8d448aaee9d94697fe7156c3613ad6cebd3ae285689c46f4e6b8",
+        "map_sha256": "4a8681670d346af322be34c9aeb58c116ffd72d216f8dbcd34ac36ce776a2a18",
+        "normalized_map_sha256": "9c05a0eb3a3b5acd5d7716c2f97e6634c0612fe4e7a8fde09af63961a2a84392",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.17245196,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.649234018,
+          1.282393154,
+          0.240808437
+        ],
+        "bundle_sha256": "30d110fe891f8d448aaee9d94697fe7156c3613ad6cebd3ae285689c46f4e6b8",
+        "map_sha256": "4a8681670d346af322be34c9aeb58c116ffd72d216f8dbcd34ac36ce776a2a18",
+        "normalized_map_sha256": "9c05a0eb3a3b5acd5d7716c2f97e6634c0612fe4e7a8fde09af63961a2a84392",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 14,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.386032357,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.7833522,
+          1.372064632,
+          0.230599625
+        ],
+        "bundle_sha256": "1d90c8125ad93263032cc0262ec031cbfd6315af37c57a6e7b0286fac2bca702",
+        "map_sha256": "1f5b5f73207fccb8baf94ef18f17af554f6bdedb41f9e95aad472f62dee89d8c",
+        "normalized_map_sha256": "37f0c4a3736e90668dfdb00fd0e3fa7a0c975605906d3cd96dc03c6dd7cd99c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.239945287,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.665889012,
+          1.332636317,
+          0.241404246
+        ],
+        "bundle_sha256": "1d90c8125ad93263032cc0262ec031cbfd6315af37c57a6e7b0286fac2bca702",
+        "map_sha256": "1f5b5f73207fccb8baf94ef18f17af554f6bdedb41f9e95aad472f62dee89d8c",
+        "normalized_map_sha256": "37f0c4a3736e90668dfdb00fd0e3fa7a0c975605906d3cd96dc03c6dd7cd99c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 7.37883753,
+        "exit_code": 0,
+        "session": "01a22685-9da1-7462-acdd-79be814e59cd",
+        "bundle_sha256": "1d90c8125ad93263032cc0262ec031cbfd6315af37c57a6e7b0286fac2bca702",
+        "map_sha256": "ec78038b1058fc3283a3f935a2f18abf60ac067255fc8cec36b30950e9a8dd83",
+        "normalized_map_sha256": "37f0c4a3736e90668dfdb00fd0e3fa7a0c975605906d3cd96dc03c6dd7cd99c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.612688582,
+        "exit_code": 0,
+        "session": "01a22685-ba89-7373-83b0-246cad936504",
+        "bundle_sha256": "1d90c8125ad93263032cc0262ec031cbfd6315af37c57a6e7b0286fac2bca702",
+        "map_sha256": "ec78038b1058fc3283a3f935a2f18abf60ac067255fc8cec36b30950e9a8dd83",
+        "normalized_map_sha256": "37f0c4a3736e90668dfdb00fd0e3fa7a0c975605906d3cd96dc03c6dd7cd99c5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 15,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 7.276787052,
+        "exit_code": 0,
+        "session": "01a22685-c0eb-749f-bab6-6fa984c4d64f",
+        "bundle_sha256": "9999178fe140206040c1d3d148b867e0e7d6eda44c21b6cf7ea5b31d3846a6a3",
+        "map_sha256": "d08233bb26521e47d271d5afbef13b353b52c95f5ead8c9caa0a64a768487ee2",
+        "normalized_map_sha256": "b29d6389dfe1a60744123b2baab16d89fe237bc8c560ed17415aa52cae056611",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.592553379,
+        "exit_code": 0,
+        "session": "01a22685-dd6c-70f0-af7d-f4a38ac7a6aa",
+        "bundle_sha256": "9999178fe140206040c1d3d148b867e0e7d6eda44c21b6cf7ea5b31d3846a6a3",
+        "map_sha256": "d08233bb26521e47d271d5afbef13b353b52c95f5ead8c9caa0a64a768487ee2",
+        "normalized_map_sha256": "b29d6389dfe1a60744123b2baab16d89fe237bc8c560ed17415aa52cae056611",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.311467723,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.780932393,
+          1.287440467,
+          0.243073103
+        ],
+        "bundle_sha256": "9999178fe140206040c1d3d148b867e0e7d6eda44c21b6cf7ea5b31d3846a6a3",
+        "map_sha256": "54a8106da163187ad64b8c7a02090aa45967c2e2403cc232aee4b4c96dff445b",
+        "normalized_map_sha256": "b29d6389dfe1a60744123b2baab16d89fe237bc8c560ed17415aa52cae056611",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.129672489,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.633573573,
+          1.270669936,
+          0.225412449
+        ],
+        "bundle_sha256": "9999178fe140206040c1d3d148b867e0e7d6eda44c21b6cf7ea5b31d3846a6a3",
+        "map_sha256": "54a8106da163187ad64b8c7a02090aa45967c2e2403cc232aee4b4c96dff445b",
+        "normalized_map_sha256": "b29d6389dfe1a60744123b2baab16d89fe237bc8c560ed17415aa52cae056611",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 16,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.293693737,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.776883375,
+          1.285027844,
+          0.231766878
+        ],
+        "bundle_sha256": "28c8e172ed33931d5c2d44920cd49e7e2310d416e3dc3e723b4761599e14d077",
+        "map_sha256": "6eb76baa1e203f375c369e0b82d55028ea8dcc924ec5737afed463e479b04211",
+        "normalized_map_sha256": "76ca5bd9905413ea2364a04a6012681563151e12c488a2da5e6a0e12360a2914",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.153147508,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.650407664,
+          1.2690704,
+          0.233653263
+        ],
+        "bundle_sha256": "28c8e172ed33931d5c2d44920cd49e7e2310d416e3dc3e723b4761599e14d077",
+        "map_sha256": "6eb76baa1e203f375c369e0b82d55028ea8dcc924ec5737afed463e479b04211",
+        "normalized_map_sha256": "76ca5bd9905413ea2364a04a6012681563151e12c488a2da5e6a0e12360a2914",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 7.300436969,
+        "exit_code": 0,
+        "session": "01a22686-06bd-704e-8c48-acdcfa0a1dbf",
+        "bundle_sha256": "28c8e172ed33931d5c2d44920cd49e7e2310d416e3dc3e723b4761599e14d077",
+        "map_sha256": "d028798c71f9cb8675a44e077270225dba59fe698c6c923cb030493178d5ae6a",
+        "normalized_map_sha256": "76ca5bd9905413ea2364a04a6012681563151e12c488a2da5e6a0e12360a2914",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.570549154,
+        "exit_code": 0,
+        "session": "01a22686-2355-7509-8e94-8c861e503fc3",
+        "bundle_sha256": "28c8e172ed33931d5c2d44920cd49e7e2310d416e3dc3e723b4761599e14d077",
+        "map_sha256": "d028798c71f9cb8675a44e077270225dba59fe698c6c923cb030493178d5ae6a",
+        "normalized_map_sha256": "76ca5bd9905413ea2364a04a6012681563151e12c488a2da5e6a0e12360a2914",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 17,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 7.222565462,
+        "exit_code": 0,
+        "session": "01a22686-298d-71a7-ada5-f9e269f6a4d2",
+        "bundle_sha256": "1daedad9c8b892612c84d8e657a6f2944cc194449855920483beaf75acf725f3",
+        "map_sha256": "c729904a8ffab73816834cb4605e4881e7c50e6c7073988289423f404602266e",
+        "normalized_map_sha256": "8d9039927cf52d3a192cd2c330042b7c9f677912145eb79f50a49103faeb872f",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.573345708,
+        "exit_code": 0,
+        "session": "01a22686-45d8-71c6-b02c-ca3cfec8cf41",
+        "bundle_sha256": "1daedad9c8b892612c84d8e657a6f2944cc194449855920483beaf75acf725f3",
+        "map_sha256": "c729904a8ffab73816834cb4605e4881e7c50e6c7073988289423f404602266e",
+        "normalized_map_sha256": "8d9039927cf52d3a192cd2c330042b7c9f677912145eb79f50a49103faeb872f",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.33752332,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.773838775,
+          1.317277319,
+          0.246392349
+        ],
+        "bundle_sha256": "1daedad9c8b892612c84d8e657a6f2944cc194449855920483beaf75acf725f3",
+        "map_sha256": "af4d095e789c00049f4052869342b7fb2a45e4e5f5f7c2efc6a1e4e68be9aa1c",
+        "normalized_map_sha256": "8d9039927cf52d3a192cd2c330042b7c9f677912145eb79f50a49103faeb872f",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.21292694,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.633257479,
+          1.351923597,
+          0.227728841
+        ],
+        "bundle_sha256": "1daedad9c8b892612c84d8e657a6f2944cc194449855920483beaf75acf725f3",
+        "map_sha256": "af4d095e789c00049f4052869342b7fb2a45e4e5f5f7c2efc6a1e4e68be9aa1c",
+        "normalized_map_sha256": "8d9039927cf52d3a192cd2c330042b7c9f677912145eb79f50a49103faeb872f",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 18,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.384714811,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.788244393,
+          1.36836474,
+          0.228089679
+        ],
+        "bundle_sha256": "ccba30d84341981e7301c28e21a4be9b6f9ad1034220aafcb915f3721b7c6c12",
+        "map_sha256": "b135460c8492c134397cb5c94a222bc06b3f0e9a53ac60e5a79de98a4a440aaa",
+        "normalized_map_sha256": "4cf9310753d35adcdb0c172e7c8d969dafd09c5296ea6d82f73acd6cf1077a1e",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.145471445,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.650346308,
+          1.255346955,
+          0.239761921
+        ],
+        "bundle_sha256": "ccba30d84341981e7301c28e21a4be9b6f9ad1034220aafcb915f3721b7c6c12",
+        "map_sha256": "b135460c8492c134397cb5c94a222bc06b3f0e9a53ac60e5a79de98a4a440aaa",
+        "normalized_map_sha256": "4cf9310753d35adcdb0c172e7c8d969dafd09c5296ea6d82f73acd6cf1077a1e",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 7.157838594,
+        "exit_code": 0,
+        "session": "01a22686-6fd7-7368-9438-b18bedc1359d",
+        "bundle_sha256": "ccba30d84341981e7301c28e21a4be9b6f9ad1034220aafcb915f3721b7c6c12",
+        "map_sha256": "1412bc5580832a1dd9857858444562f5be5666b018e040c419c6944c9ed1f6c6",
+        "normalized_map_sha256": "4cf9310753d35adcdb0c172e7c8d969dafd09c5296ea6d82f73acd6cf1077a1e",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.559586656,
+        "exit_code": 0,
+        "session": "01a22686-8be1-77bf-8194-e5855b6550d3",
+        "bundle_sha256": "ccba30d84341981e7301c28e21a4be9b6f9ad1034220aafcb915f3721b7c6c12",
+        "map_sha256": "1412bc5580832a1dd9857858444562f5be5666b018e040c419c6944c9ed1f6c6",
+        "normalized_map_sha256": "4cf9310753d35adcdb0c172e7c8d969dafd09c5296ea6d82f73acd6cf1077a1e",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 19,
+    "order": [
+      "before",
+      "native"
+    ],
+    "before": {
+      "edit": {
+        "seconds": 7.125145085,
+        "exit_code": 0,
+        "session": "01a22686-920e-73a0-b507-a971dc809355",
+        "bundle_sha256": "1345fd1fb24912dceefb65d3f570daafa17af469f2b20610f3919c8a0fc70c19",
+        "map_sha256": "f3f7ede1c456e18a1b9fcf8413bfe7ff999b8f170014d55bf9c49764d1fb80e1",
+        "normalized_map_sha256": "0f29e26deb2be66f6547e45dae8f4e82daa97a4e831d9b59bd293de5304c43a5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.54858276,
+        "exit_code": 0,
+        "session": "01a22686-adf7-761a-a0e4-4633029feb3d",
+        "bundle_sha256": "1345fd1fb24912dceefb65d3f570daafa17af469f2b20610f3919c8a0fc70c19",
+        "map_sha256": "f3f7ede1c456e18a1b9fcf8413bfe7ff999b8f170014d55bf9c49764d1fb80e1",
+        "normalized_map_sha256": "0f29e26deb2be66f6547e45dae8f4e82daa97a4e831d9b59bd293de5304c43a5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "native": {
+      "edit": {
+        "seconds": 2.309281546,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.769557921,
+          1.306991933,
+          0.232716313
+        ],
+        "bundle_sha256": "1345fd1fb24912dceefb65d3f570daafa17af469f2b20610f3919c8a0fc70c19",
+        "map_sha256": "fa98e8a6799457a5d1fea4c954682f1790862c16d63ee52692c90777643eada3",
+        "normalized_map_sha256": "0f29e26deb2be66f6547e45dae8f4e82daa97a4e831d9b59bd293de5304c43a5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.142700789,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.630988586,
+          1.28131634,
+          0.230379151
+        ],
+        "bundle_sha256": "1345fd1fb24912dceefb65d3f570daafa17af469f2b20610f3919c8a0fc70c19",
+        "map_sha256": "fa98e8a6799457a5d1fea4c954682f1790862c16d63ee52692c90777643eada3",
+        "normalized_map_sha256": "0f29e26deb2be66f6547e45dae8f4e82daa97a4e831d9b59bd293de5304c43a5",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  },
+  {
+    "round": 20,
+    "order": [
+      "native",
+      "before"
+    ],
+    "native": {
+      "edit": {
+        "seconds": 2.279242563,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.762625105,
+          1.279871165,
+          0.236730104
+        ],
+        "bundle_sha256": "da5a4d9a73a0fc0f37759bd27b7022be69ac7bc106a76328a24599cd3adbdd82",
+        "map_sha256": "44741ac226a026a752a494cfc76c94462227930caf465546c1c00d3d3d742857",
+        "normalized_map_sha256": "321c27a2067a6fa5376754ba4346a5329e6787a98d39be6092ee6c54e0858d13",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 2.590063721,
+        "exit_code": 0,
+        "phase_seconds": [
+          0.680904977,
+          1.66243325,
+          0.246708893
+        ],
+        "bundle_sha256": "da5a4d9a73a0fc0f37759bd27b7022be69ac7bc106a76328a24599cd3adbdd82",
+        "map_sha256": "44741ac226a026a752a494cfc76c94462227930caf465546c1c00d3d3d742857",
+        "normalized_map_sha256": "321c27a2067a6fa5376754ba4346a5329e6787a98d39be6092ee6c54e0858d13",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    },
+    "before": {
+      "edit": {
+        "seconds": 7.675869298,
+        "exit_code": 0,
+        "session": "01a22686-d8cf-7169-b658-485c0e6e0683",
+        "bundle_sha256": "da5a4d9a73a0fc0f37759bd27b7022be69ac7bc106a76328a24599cd3adbdd82",
+        "map_sha256": "8a6335c464cc0b2dead72810009a3a3e90b66671bc8333577dc089025836a1f0",
+        "normalized_map_sha256": "321c27a2067a6fa5376754ba4346a5329e6787a98d39be6092ee6c54e0858d13",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      },
+      "noop": {
+        "seconds": 1.562021761,
+        "exit_code": 0,
+        "session": "01a22686-f6df-766c-9ef0-9f7e59b342b0",
+        "bundle_sha256": "da5a4d9a73a0fc0f37759bd27b7022be69ac7bc106a76328a24599cd3adbdd82",
+        "map_sha256": "8a6335c464cc0b2dead72810009a3a3e90b66671bc8333577dc089025836a1f0",
+        "normalized_map_sha256": "321c27a2067a6fa5376754ba4346a5329e6787a98d39be6092ee6c54e0858d13",
+        "assets": {
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactdark.png": "16c9f5d9a076e1fa6344024a52e15c58f718ad745e7cf4d432906ae554a6b69e",
+          "drawable-mdpi/node_modules_reactnative_newappscreen_src_assets_reactlight.png": "25df0a0ad030d3e5cdc9b2d95d0aae5c06ce1876d06a06e507b1f8112bccf74f",
+          "raw/keep.xml": "c77e7e945f93987198cb1e18c85dc992f3c6362938387b257b90d1b33f34cd8f"
+        }
+      }
+    }
+  }
+]
