@@ -94,10 +94,6 @@ pub(crate) fn common_module_source() -> &'static str {
     prelude_source(COMMON_PRELUDE_PATH)
 }
 
-pub(crate) fn combined_module_source_for_workspace(root: &Path) -> Result<Cow<'static, str>> {
-    combined_module_source_for_workspace_recorded(root, &mut crate::LoadingInputs::default())
-}
-
 pub(crate) fn combined_module_source_for_workspace_recorded(
     root: &Path,
     loading: &mut crate::LoadingInputs,
@@ -107,6 +103,26 @@ pub(crate) fn combined_module_source_for_workspace_recorded(
         built_in_module_source(),
         &module_files,
     ))
+}
+
+pub(crate) fn resolver_module_source(
+    root: &Path,
+    required: &BTreeSet<String>,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Cow<'static, str>> {
+    let module_files = load_module_files_recorded(root, loading)?;
+    if module_files.is_empty()
+        && required
+            .iter()
+            .all(|kind| PRELUDE_INDEX.source_by_target_kind.contains_key(kind))
+    {
+        Ok(Cow::Owned(built_in_analysis_module_source(required)))
+    } else {
+        Ok(combine_module_sources(
+            built_in_module_source(),
+            &module_files,
+        ))
+    }
 }
 
 pub(crate) fn combined_analysis_module_source_for_workspace_recorded(
@@ -665,6 +681,68 @@ demo_kind = target_kind(docs = "Demo")
     }
 
     #[test]
+    fn resolver_source_includes_all_required_built_in_families_but_not_unrelated_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let required = BTreeSet::from(["cmake_native_workspace".into(), "xcode_workspace".into()]);
+        let mut loading = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut loading).unwrap();
+
+        assert!(source.contains("cmake_native_workspace = target_kind("));
+        assert!(source.contains("xcode_workspace = target_kind("));
+        assert!(!source.contains("rust_library = target_kind("));
+    }
+
+    #[test]
+    fn resolver_source_falls_back_to_full_prelude_for_unmapped_kinds() {
+        let temp = tempfile::tempdir().unwrap();
+        let required = BTreeSet::from(["unmapped_test_kind".into()]);
+        let source =
+            resolver_module_source(temp.path(), &required, &mut Default::default()).unwrap();
+        assert_eq!(source, built_in_module_source());
+    }
+
+    #[test]
+    fn resolver_source_keeps_full_prelude_with_workspace_modules_and_tracks_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let required = BTreeSet::from(["cmake_native_workspace".into()]);
+        let mut absent = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut absent).unwrap();
+        assert!(!source.contains("rust_library = target_kind("));
+        absent.validate_current().unwrap();
+
+        std::fs::write(
+            temp.path().join(TOML_BUILD_FILE_NAME),
+            "[modules]\npaths = ['*.star']\n",
+        )
+        .unwrap();
+        let path = temp.path().join("defs.star");
+        std::fs::write(&path, "workspace_alias = rust_library\n").unwrap();
+        assert!(absent.validate_current().is_err());
+        let mut present = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut present).unwrap();
+        assert!(source.starts_with(built_in_module_source()));
+        assert!(source.contains("workspace_alias = rust_library"));
+        present.validate_current().unwrap();
+
+        std::fs::write(&path, "workspace_alias = cmake_project\n").unwrap();
+        assert!(present.validate_current().is_err());
+        let mut edited = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut edited).unwrap();
+        assert!(source.contains("workspace_alias = cmake_project"));
+        edited.validate_current().unwrap();
+
+        let added = temp.path().join("extra.star");
+        std::fs::write(&added, "another_alias = rust_library\n").unwrap();
+        assert!(edited.validate_current().is_err());
+        let mut expanded = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut expanded).unwrap();
+        assert!(source.contains("another_alias = rust_library"));
+        expanded.validate_current().unwrap();
+        std::fs::remove_file(added).unwrap();
+        assert!(expanded.validate_current().is_err());
+    }
+
+    #[test]
     fn analysis_module_selects_only_required_target_kind_sources() {
         let source =
             built_in_analysis_module_source(&BTreeSet::from(["apple_library".to_string()]));
@@ -907,7 +985,9 @@ demo_kind = target_kind(docs = "Demo")
         )
         .unwrap();
 
-        let err = combined_module_source_for_workspace(tmp.path()).unwrap_err();
+        let err =
+            combined_module_source_for_workspace_recorded(tmp.path(), &mut Default::default())
+                .unwrap_err();
 
         assert!(err.to_string().contains("modules/bad.star"));
     }

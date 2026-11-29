@@ -182,17 +182,20 @@ impl AnalysisEngine {
 
     pub(crate) fn resolve_workspace_targets<T>(
         root: &Path,
+        resolver_kinds: &BTreeSet<String>,
         options: &AnalysisOptions,
         configuration: &crate::BuildConfiguration,
         mut loading: Option<&mut crate::LoadingInputs>,
         observations: &mut AnalysisObservations,
         operation: impl FnOnce(&mut ResolverCallback<'_>) -> Result<T>,
     ) -> Result<T> {
-        let source = match loading.as_deref_mut() {
-            Some(loading) => {
-                crate::modules::combined_module_source_for_workspace_recorded(root, loading)?
-            }
-            None => crate::modules::combined_module_source_for_workspace(root)?,
+        let source = {
+            let mut unrecorded = crate::LoadingInputs::default();
+            crate::modules::resolver_module_source(
+                root,
+                resolver_kinds,
+                loading.as_deref_mut().unwrap_or(&mut unrecorded),
+            )?
         };
         resolve_targets_in_starlark(
             &source,
@@ -1271,6 +1274,30 @@ fn configuration_value<'v>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrecorded_resolver_releases_loading_memory_before_expanding() {
+        let workspace = tempfile::tempdir().unwrap();
+        let capacity = 256 * 1024 * 1024;
+        let pool = Arc::new(struo_core::ResourcePool::new(
+            struo_core::ResourceLimits::new(1, capacity + 1024),
+        ));
+        super::super::with_analysis_resources_blocking(Arc::clone(&pool), || {
+            AnalysisEngine::resolve_workspace_targets(
+                workspace.path(),
+                &BTreeSet::from(["cmake_native_workspace".into()]),
+                &AnalysisOptions::default(),
+                &crate::BuildConfiguration::default(),
+                None,
+                &mut AnalysisObservations::default(),
+                |_| {
+                    assert!(pool.try_reserve_memory(capacity).is_some());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        });
+    }
 
     #[test]
     fn workspace_analysis_refreshes_configuration_and_modules() {

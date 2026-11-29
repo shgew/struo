@@ -173,8 +173,14 @@ pub(crate) fn expand_workspace_targets(
         .loading
         .as_ref()
         .map(|_| crate::LoadingInputs::default());
+    let resolver_kinds = schemas
+        .iter()
+        .filter(|schema| schema.has_resolver)
+        .map(|schema| schema.kind.clone())
+        .collect();
     let mut expanded = AnalysisEngine::resolve_workspace_targets(
         root,
+        &resolver_kinds,
         options,
         configuration,
         record.loading.as_mut(),
@@ -959,6 +965,62 @@ configured_set = target_kind(
 "#,
         );
         manifest.to_string()
+    }
+
+    #[test]
+    fn workspace_resolver_can_emit_a_target_with_another_resolver() {
+        let temp = tempfile::tempdir().unwrap();
+        write(
+            temp.path().join("struo.toml"),
+            r#"[modules]
+paths = ["defs.star"]
+[[target]]
+name = "root"
+kind = "first_kind"
+"#,
+        );
+        write(
+            temp.path().join("defs.star"),
+            r#"def _first(ctx):
+    return {"targets": [{"name": "generated", "kind": "second_kind"}]}
+def _second(ctx):
+    return {"attrs": {"marker": "expanded"}}
+first_kind = target_kind(resolver = _first)
+second_kind = target_kind(resolver = _second, attrs = [attr("marker", "string")])
+"#,
+        );
+
+        let graph = crate::graph::load_graph_workspace(temp.path()).unwrap();
+        let generated = graph
+            .iter()
+            .find(|target| target.label.id == "generated")
+            .unwrap();
+        assert_eq!(
+            generated.attrs["marker"],
+            AttrValue::String("expanded".into())
+        );
+    }
+
+    #[test]
+    fn selected_built_in_resolver_can_expand_a_second_resolver() {
+        let temp = tempfile::tempdir().unwrap();
+        write(
+            temp.path().join("package.json"),
+            r#"{"name":"fixture","version":"1.0.0","scripts":{"prepack":"bob build"},"react-native-builder-bob":{"source":"src"}}"#,
+        );
+        write(
+            temp.path().join("package-lock.json"),
+            r#"{"lockfileVersion":3,"packages":{"":{"name":"fixture","version":"1.0.0"}}}"#,
+        );
+        let engine = AnalysisEngine::for_target_kinds(
+            temp.path(),
+            crate::analysis::AnalysisOptions::default(),
+            &BTreeSet::from(["react_native_workspace".into()]),
+        )
+        .unwrap();
+
+        let graph = engine.load_graph_workspace(temp.path()).unwrap();
+        assert!(graph.iter().any(|target| target.label.id == "node_modules"));
     }
 
     #[test]
