@@ -4,6 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn discovers_bob_expo_and_jest_and_ignores_unrelated_test_changes() {
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();
@@ -30,7 +31,7 @@ fn discovers_bob_expo_and_jest_and_ignores_unrelated_test_changes() {
         ),
         (
             ".yarn/releases/yarn.cjs",
-            r#"#!/usr/bin/env node
+            r"#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const [command, arg] = process.argv.slice(2);
@@ -50,7 +51,7 @@ else if (arg === 'prepack') {
   fs.mkdirSync('dist');
   fs.writeFileSync('dist/result', String(load('library') + load('./components/Button.js')));
 }
-"#,
+",
         ),
         (
             "docs/package.json",
@@ -225,13 +226,13 @@ fn discovered_nested_yarn_install_only_stages_its_validated_config() {
         ("packages/ui/yarn.lock", "__metadata:\n  version: 8\n"),
         (
             "packages/ui/yarn.cjs",
-            r#"#!/usr/bin/env node
+            r"#!/usr/bin/env node
 const fs = require('node:fs');
 if (process.argv[2] === '--version') {
   if (fs.existsSync('rewrite-config')) fs.writeFileSync('.yarnrc.yml', 'npmAuthToken: rewritten-config-sentinel\n');
   console.log('4.9.1');
 } else fs.mkdirSync('node_modules');
-"#,
+",
         ),
     ] {
         let path = root.join(path);
@@ -732,6 +733,7 @@ fn pnpm_install_leaves_out_its_checkout_specific_state() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn vendored_yarn_runs_from_each_staged_tree_with_portable_keys() {
     let root = tempfile::tempdir().unwrap();
     let mut keys = Vec::new();
@@ -743,7 +745,7 @@ fn vendored_yarn_runs_from_each_staged_tree_with_portable_keys() {
         let launcher = workspace.join(".yarn/releases/yarn.cjs");
         std::fs::write(
             &launcher,
-            r#"#!/usr/bin/env node
+            r"#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const [command, , tag = 'cold'] = process.argv.slice(2);
@@ -761,7 +763,7 @@ else {
     fs.writeFileSync(state, root);
     if (command === 'install') fs.writeFileSync('node_modules/.yarn-state.yml', 'stable linker map');
 }
-"#,
+",
         )
         .unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
