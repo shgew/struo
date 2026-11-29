@@ -1,0 +1,1273 @@
+{
+  "metadata": {
+    "revision": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf",
+    "rounds": 24,
+    "layout": "direct",
+    "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+    "started_utc": "2026-11-29T08:37:24.606963+00:00",
+    "cpus": 16,
+    "tools": {
+      "cmake": "/home/user/.local/share/mise/installs/cmake/4.5.0/cmake-4.5.0-linux-x86_64/bin/cmake",
+      "ninja": "/home/user/.local/share/mise/installs/ninja/1.13.2/ninja",
+      "cc": "/usr/bin/x86_64-linux-gnu-gcc-13"
+    },
+    "versions": {
+      "cmake": "cmake version 4.5.0",
+      "ninja": "1.13.2",
+      "cc": "x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+    },
+    "binaries": {
+      "before": {
+        "sha256": "757bae64660e5c6fad0df8d0e96696df20cfcd60002d0f1f83f83c03712319f7",
+        "source": "04f309f4836a599325cc924bf2b306d97687a413"
+      },
+      "after": {
+        "sha256": "b299c04f9caccda4586bd1725f300cb2ec37216c4282645cb178e2c8058c5786",
+        "source": "d20eed2f4e7c576a00c682f7d80525feecb2d713"
+      }
+    }
+  },
+  "summary_seconds": {
+    "no-op": {
+      "before": {
+        "median": 0.0427055945,
+        "p95": 0.043899685,
+        "min": 0.040942112,
+        "max": 0.044007508
+      },
+      "after": {
+        "median": 0.0433937035,
+        "p95": 0.044829705,
+        "min": 0.041607654,
+        "max": 0.045520253
+      },
+      "native": {
+        "median": 0.0024300759999999998,
+        "p95": 0.002798534,
+        "min": 0.00225385,
+        "max": 0.002924871
+      }
+    },
+    "warm-edit": {
+      "before": {
+        "median": 0.0808990355,
+        "p95": 0.081906786,
+        "min": 0.079107411,
+        "max": 0.082054434
+      },
+      "after": {
+        "median": 0.0817751535,
+        "p95": 0.08375314,
+        "min": 0.080093535,
+        "max": 0.08383867
+      },
+      "native": {
+        "median": 0.0255568725,
+        "p95": 0.026928443,
+        "min": 0.024285772,
+        "max": 0.02744339
+      }
+    }
+  },
+  "edited_source_sha256": {
+    "1.3.1-bench-0000": "ecf1b6641eec9be1954201e5c298421c96153001042f3ae32355a69e5abf632b",
+    "1.3.1-bench-0001": "812b026912de871bac1e49cb16a08b7c07269f04dc78f8944c1cf48e836a693b",
+    "1.3.1-bench-0002": "7af093d57e11ce4d19312bee58e22b61c88eec7b23cb3094584f6f704a609cc6",
+    "1.3.1-bench-0003": "0584385b7367f5ff5c94a2d15707abf421162c6a824426f7798d761569b6a578",
+    "1.3.1-bench-0004": "b4b560b452c4107f61f3b27f5dd07d61b40a724b37f6d4998dfc339fb36d95e3",
+    "1.3.1-bench-0005": "82c753b1f42160369787e24b6770548fa2b6464f6a048ae2a31bb748d2f93d80",
+    "1.3.1-bench-0006": "0843b2de1251de3165c1441e80698249e8599279ac9ba24c9b1c4c9b291a9882",
+    "1.3.1-bench-0007": "53096a1cbe42ebce23e438a2b2c1d80adb87fb862bb51f9c67fd981865c48d75",
+    "1.3.1-bench-0008": "1af20d79822a8b5a1dfd1ae2792368216b57795af767568038286628ad46a89e",
+    "1.3.1-bench-0009": "1c1a5110c46643486e5b74bb7b7ad4cd5cd9dd80ca5e3eb2831258cd996cae36",
+    "1.3.1-bench-0010": "13f9d4fbcc19322dbf9dce801eeb33762d1f0c10650aea79f4295c3bc9480d77",
+    "1.3.1-bench-0011": "51f38c460625514ccc0db7e8fd880881831fec8e1a26df5d42ea2570cefe1d58",
+    "1.3.1-bench-0012": "dc3df3840bd08b5aec220605c73c46ed1b3eba44654b1a98a0c6ad46ea3b5fb3",
+    "1.3.1-bench-0013": "fc0a54bc7613996452bcd3f18a445a4099469fa1336551c7d586d3c36454a95e",
+    "1.3.1-bench-0014": "06e963127493f9c7c334776f9ea4747e67b4209fa32707afe51451042ceb2394",
+    "1.3.1-bench-0015": "a29176a3f5eeb710f61817228187bdb746d70b6d4553613ecebf60bb25b354f1",
+    "1.3.1-bench-0016": "d006eef3a58218ca477255551989f4fee0f539a14ae8845bec03f8ba6e9a43ae",
+    "1.3.1-bench-0017": "7c81536bd80a86605ea198a84919e54c7e6e4d14a2620c299ba625712149ae54",
+    "1.3.1-bench-0018": "aff9b7434ebb38cc288896617867dd751b3a378519206d3750d51d24b7549f5b",
+    "1.3.1-bench-0019": "f61c653a568e3ceb5cab245c416561f77fc01e9277f65ddb9eae93870c6e8a42",
+    "1.3.1-bench-0020": "1b0f7d01a9b4e29b5c759ed5c1aa8861e545490102a277c89de9b43a00c011c1",
+    "1.3.1-bench-0021": "a97d1df8a08fa2d9e278280228d5ff50542b8181c5ac761ee2b6244249d38229",
+    "1.3.1-bench-0022": "1bb95ad52790f0448ad7e9c381539758b879f5c2cb5bd1ff75254d5296b41228",
+    "1.3.1-bench-0023": "bf421b7cbe8be70ac207da58b95b2f8c63ff82f828f9b759dbe5772f52824ea7"
+  },
+  "samples": [
+    {
+      "mode": "before",
+      "scenario": "seed",
+      "ns": 545355119,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "seed",
+      "ns": 536186312,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "seed",
+      "ns": 175783297,
+      "log": "[1/17] Building C object CMakeFiles/zlib.dir/compress.c.o\n[2/17] Building C object CMakeFiles/zlib.dir/adler32.c.o\n[3/17] Building C object CMakeFiles/zlib.dir/crc32.c.o\n[4/17] Building C object CMakeFiles/zlib.dir/gzclose.c.o\n[5/17] Building C object CMakeFiles/zlib.dir/gzlib.c.o\n[6/17] Building C object CMakeFiles/zlib.dir/deflate.c.o\n[7/17] Building C object CMakeFiles/zlib.dir/gzwrite.c.o\n[8/17] Building C object CMakeFiles/zlib.dir/gzread.c.o\n[9/17] Building C object CMakeFiles/zlib.dir/infback.c.o\n[10/17] Building C object CMakeFiles/zlib.dir/inftrees.c.o\n[11/17] Building C object CMakeFiles/zlib.dir/inflate.c.o\n[12/17] Building C object CMakeFiles/zlib.dir/inffast.c.o\n[13/17] Building C object CMakeFiles/zlib.dir/uncompr.c.o\n[14/17] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[15/17] Building C object CMakeFiles/zlib.dir/trees.c.o\n[16/17] Linking C shared library libz.so.1.3.1\n[17/17] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 0,
+      "ns": 42832187,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 0,
+      "ns": 42641268,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 0,
+      "ns": 2367804,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 1,
+      "ns": 41057840,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 1,
+      "ns": 2312580,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 1,
+      "ns": 44829705,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 2,
+      "ns": 42778947,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 2,
+      "ns": 42635336,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 2,
+      "ns": 2553914,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 3,
+      "ns": 43749603,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 3,
+      "ns": 2338228,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 3,
+      "ns": 44007508,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 4,
+      "ns": 2798534,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 4,
+      "ns": 43602757,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 4,
+      "ns": 42869728,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 5,
+      "ns": 2263407,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 5,
+      "ns": 43657329,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 5,
+      "ns": 42697965,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 6,
+      "ns": 41932946,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 6,
+      "ns": 42903050,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 6,
+      "ns": 2564634,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 7,
+      "ns": 41390135,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 7,
+      "ns": 2269238,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 7,
+      "ns": 43790951,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 8,
+      "ns": 43347296,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 8,
+      "ns": 43294547,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 8,
+      "ns": 2463304,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 9,
+      "ns": 42778096,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 9,
+      "ns": 2587016,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 9,
+      "ns": 42444608,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 10,
+      "ns": 2508358,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 10,
+      "ns": 41886238,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 10,
+      "ns": 43440111,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 11,
+      "ns": 2490886,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 11,
+      "ns": 41607654,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 11,
+      "ns": 43899685,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 12,
+      "ns": 43202493,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 12,
+      "ns": 43756065,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 12,
+      "ns": 2380618,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 13,
+      "ns": 43017034,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 13,
+      "ns": 2253850,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 13,
+      "ns": 44130389,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 14,
+      "ns": 42395626,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 14,
+      "ns": 43203626,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 14,
+      "ns": 2297071,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 15,
+      "ns": 44000635,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 15,
+      "ns": 2396848,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 15,
+      "ns": 42904974,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 16,
+      "ns": 2543163,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 16,
+      "ns": 42700039,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 16,
+      "ns": 43899144,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 17,
+      "ns": 2353387,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 17,
+      "ns": 44245685,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 17,
+      "ns": 43306279,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 18,
+      "ns": 42191412,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 18,
+      "ns": 45520253,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 18,
+      "ns": 2611292,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 19,
+      "ns": 42662689,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 19,
+      "ns": 2507256,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 19,
+      "ns": 42879676,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 20,
+      "ns": 42601343,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 20,
+      "ns": 43019910,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 20,
+      "ns": 2477871,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 21,
+      "ns": 43155164,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 21,
+      "ns": 2340893,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 21,
+      "ns": 42172026,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 22,
+      "ns": 2367904,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 22,
+      "ns": 40942112,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 22,
+      "ns": 43653643,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "native",
+      "scenario": "no-op",
+      "round": 23,
+      "ns": 2924871,
+      "log": "ninja: no work to do.\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "after",
+      "scenario": "no-op",
+      "round": 23,
+      "ns": 42140997,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2b7568ca1cd2d95d39498bb1c11562437e73eb065f63ff9652f3e0b7bf3c350\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "no-op",
+      "round": 23,
+      "ns": 42711150,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e10f503b55944cb360151a6795e17d82f88f199169941d0d0f1410e08dc7e021\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 0,
+      "ns": 81483951,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"c1737f7e6ed9256a6c44fcfcf4f115f3f81911ee62f290258bd2c513ee6e263f\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0000"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 0,
+      "ns": 83718524,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"39771e7121622bdfe25d8b79cea754060f366d2e0d0fe3d9be9d12a66bf31664\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0000"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 0,
+      "ns": 25322251,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0000"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 1,
+      "ns": 81185109,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"e40c22a647e03d0d5dd8ca3dd6e5ae22383194200d5974d95f7321a4496cc712\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0001"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 1,
+      "ns": 25205992,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0001"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 1,
+      "ns": 81896727,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"bb7545300a4f6badaa79dbf9df36ce0d8fec9582a334c171a4fe521f4eef06a3\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0001"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 2,
+      "ns": 81182364,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"cec2e7f971ebb54a382dab37e158b54f39e8b55a80d2f4f0d3e2d4712451aa30\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0002"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 2,
+      "ns": 80143399,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"d643b9ae876fad7e7763ed1b3a6e4254657be3c2cff8d2eeee9d34a4793543e0\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0002"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 2,
+      "ns": 24835656,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0002"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 3,
+      "ns": 82571216,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"8b28670389e98692feda94b218c6344d11af03b1293418a3153b3ba3a00f7afa\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0003"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 3,
+      "ns": 25124609,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0003"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 3,
+      "ns": 81082796,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"f7671a9bbdfb089c2a75989e26a90cd45260367e59d38b67ffaf9c157810058a\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0003"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 4,
+      "ns": 26375552,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0004"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 4,
+      "ns": 80024616,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"c1af667d05a7c269b4ac5697afd351b33720ecd0d4b36075b8e54124dd5f4057\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0004"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 4,
+      "ns": 81114896,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"8fc494d850e37c27fbc2317a09be39ca0c09556951019934c3a1e0072669c0c6\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0004"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 5,
+      "ns": 25226591,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0005"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 5,
+      "ns": 82442774,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2f9eb33abfa1fd14a5ceb8cf24913b4049e06614d8c630728a548d5d940b9cb\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0005"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 5,
+      "ns": 81247737,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"c1715cf51ba1291647d5040156c900d493567e54f2177ae421f0590c8f66a31c\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0005"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 6,
+      "ns": 80505120,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"aeb83008fad3c82ce0e4d51c6d529a87af5e94540017be934f2f1cdaaea60284\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0006"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 6,
+      "ns": 81159541,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"9e62f6613cb255706b9c96f6f630856a7ea727bcd4945cc1ca1fb09db68e3da4\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0006"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 6,
+      "ns": 25455793,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0006"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 7,
+      "ns": 81244230,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b2679af3a2445df9f07687dacad8a7f4814483fc43cf00da52ec0b9b247ffe9c\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0007"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 7,
+      "ns": 25512609,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0007"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 7,
+      "ns": 80943554,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"11e19716518934424ed285f02bcd5c178c007f6d1c7c892ca34b3101c3ef298e\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0007"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 8,
+      "ns": 80144310,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"016851d687a566efe252488562e88e7ee8c30586c1c2d5bcfc9836ca317a7d1d\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0008"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 8,
+      "ns": 81823098,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"c3c933a69ba51f1f6edfd31a39b825ffbecd420f11e2221cc242520dde92ce1c\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0008"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 8,
+      "ns": 25580146,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0008"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 9,
+      "ns": 81080131,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"da25fa807dd74351f22b5597d4a9bcdc54b2740d0ca202167c4dbe58be64bd66\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0009"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 9,
+      "ns": 26928443,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0009"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 9,
+      "ns": 79107411,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"5da73ae97a0e06995e8794d436d6987e401a1da047856087771220cc45a0ba2a\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0009"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 10,
+      "ns": 26896823,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0010"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 10,
+      "ns": 80487877,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"7d6275f0f8282900c7c3935d4bb7ed704cf0e716f9f5f18bdfae61456f2e7ac9\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0010"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 10,
+      "ns": 82721699,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"786d11c70c58d3a3203ecf09db3f44fb6f7bed110207620176344b41fda25f4b\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0010"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 11,
+      "ns": 27443390,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0011"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 11,
+      "ns": 83406346,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"89550814cb6db95948975c37b549b6d665a1d087d4661d37202107979b5cbe5f\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0011"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 11,
+      "ns": 81906786,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"2e93ff2c31d7fe23d66c74181d35988fe4fe24e2acbe6822dcca5e4ee9313d1b\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0011"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 12,
+      "ns": 80356340,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"2019b7fe0c88d15344105eaf4d2f166595a794a209ea649a78223f2af21d8ca6\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0012"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 12,
+      "ns": 83838670,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"5cc4d60e8a7ccf2e0036b898f117957d074f4049fe39882b35d134de21b96780\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0012"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 12,
+      "ns": 25670827,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0012"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 13,
+      "ns": 81609717,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"613f14b3d3b24e37fcede28248e4466c17599d7e7e1fc8762470782e63c6a145\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0013"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 13,
+      "ns": 25556672,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0013"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 13,
+      "ns": 81318189,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"3a99411cc26b5911ddec7e083850d8fad28a4d93c584770992e5057d0a33980b\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0013"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 14,
+      "ns": 80358063,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"2d5a2dfc58f795964bda661318c0187603747736a25f524ee903d75653996c67\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0014"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 14,
+      "ns": 81299364,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"4bdbeb8793e9d8b8a4f162db27e47c34368afd60cb9bffc35a2d8b05dc01b84a\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0014"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 14,
+      "ns": 26045401,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0014"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 15,
+      "ns": 80093535,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"19ccf56913bec3b6dfaceb2bc8c4372dea33c43dd79890fb4bc406b1a46d6d14\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0015"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 15,
+      "ns": 25589293,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0015"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 15,
+      "ns": 82054434,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"3d482505b3a375eab0165270d7255120b51860cdc5de78071a45e7c17521c45d\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0015"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 16,
+      "ns": 26128918,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0016"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 16,
+      "ns": 80715275,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"f09b0c314f2053d59570177ed2baee0d0f2d2d455d1b0018232c039a79857191\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0016"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 16,
+      "ns": 80589248,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"fed82f3df192fb2e32828184db0f829739872fadbbd567b6ab353e35a051559c\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0016"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 17,
+      "ns": 26159776,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0017"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 17,
+      "ns": 82414331,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"4263b156ffdd165da9edf489c4d45f11f5e6246f02ceaff67a5020eede0ddc9f\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0017"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 17,
+      "ns": 80207069,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"8f8f702c771dbc658bea03a4e5c911fadf4e02c48e83a55f918feb5aa42b83ec\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0017"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 18,
+      "ns": 80469773,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"40587e38d08d67d25014d9a53cfb4a05490c5eb39c802b3b5bf287451a117c0b\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0018"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 18,
+      "ns": 81316626,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"3d2a6f1c5e9dfec33ca1e2b1afd3a8f96181dc846cbab542d66aba033fe91f5c\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0018"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 18,
+      "ns": 25284160,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0018"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 19,
+      "ns": 81812389,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"558fdc1c5c1ef56263ee99049d75f57d257f7893e5aeee11c4a42119ebb59285\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0019"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 19,
+      "ns": 24827651,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0019"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 19,
+      "ns": 82459045,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"c96258b30a12ee8c4749121f152cc5c176887dd07b3f01605348f5c4be04cd04\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0019"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 20,
+      "ns": 82373784,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"5eaf36d79de5b7d181c0fb19ff391558e798c2417a2c45635a9eac442760dd7f\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0020"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 20,
+      "ns": 79123090,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"cff19a91b8ea80729b50e10b2f5cbee00f3fe65e29713fa62ff98229ae611415\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0020"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 20,
+      "ns": 25569646,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0020"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 21,
+      "ns": 81866380,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"a08b5e710afca1d781a3469653bec62c087bbc5fccc175310fb4188896a5e385\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0021"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 21,
+      "ns": 25481220,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0021"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 21,
+      "ns": 79379953,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"8296e6709332810f09ec7c62e1e2c4a4482bd1b8f9b2bfdb18f843c6cab1a53a\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0021"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 22,
+      "ns": 25557073,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0022"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 22,
+      "ns": 80484571,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"60e370656f2d6060864e3df7b43aa0be69d6eade3b9ba542d7d1c54dbe0a4cd4\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0022"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 22,
+      "ns": 83753140,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"4e914effe1209747e9f59d54c7092b3afd5b9b37f947a962957c07fb6a2b8ea3\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0022"
+    },
+    {
+      "mode": "native",
+      "scenario": "warm-edit",
+      "round": 23,
+      "ns": 24285772,
+      "log": "[1/3] Building C object CMakeFiles/zlib.dir/zutil.c.o\n[2/3] Linking C shared library libz.so.1.3.1\n[3/3] Creating library symlink libz.so.1 libz.so\n",
+      "verified": "1.3.1-bench-0023"
+    },
+    {
+      "mode": "after",
+      "scenario": "warm-edit",
+      "round": 23,
+      "ns": 81683927,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"bd256812f3f7288218da4f1f5d48e729213cc76ff32c1b6829f47a6556bbb60c\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0023"
+    },
+    {
+      "mode": "before",
+      "scenario": "warm-edit",
+      "round": 23,
+      "ns": 81235583,
+      "log": "{\"target\":\"zlib\",\"kind\":\"cmake_project\",\"capability\":\"build\",\"status\":\"completed\",\"action_digest\":\"b682a9cb4f558f8d12d92ac3494546babd8fa95cb8d102d5e7befcd683759dfa\",\"cache\":\"bypass\",\"output_groups\":[\"default\",\"products\",\"library\"],\"required_outputs\":[],\"outputs\":[\".struo/out/zlib/products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/StruoCMakeBuild.cmake\",\".struo/tmp/analysis/zlib/StruoTreeInputs.txt\",\".struo/tmp/analysis/zlib/cmake-products/libz.so.1.3.1\",\".struo/tmp/analysis/zlib/cmake-products/struo-build-tree\"]}\n",
+      "verified": "1.3.1-bench-0023"
+    }
+  ]
+}
