@@ -1,0 +1,9 @@
+{
+  "marker_sha256_before": "12a0f9c9c02d1a175d4fec389bdc28c1676166aba619bb558acbb7e3b02e468a",
+  "marker_sha256_after": "12a0f9c9c02d1a175d4fec389bdc28c1676166aba619bb558acbb7e3b02e468a",
+  "product_sha256_before": "870415025eff547bafad41bbff28c74ddc984ad9de26240fee0dbc4b2eb3d46c",
+  "product_sha256_after": "5870e04acaf4671bde15e4944c3292a76273e5899d019978bb40440ac248cfca",
+  "ninja_dry_run": "ninja: Entering directory `/workspace/amp/repo/.amp/in/cmake-round/marker-cannot-cache-copy-k0hd2733/work/.struo/tmp/analysis/tree/cmake-build'\nninja: no work to do.",
+  "staged_before": "original",
+  "staged_after": "replacement"
+}

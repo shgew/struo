@@ -1,0 +1,89 @@
+{
+  "ctest": {
+    "source": "cmake_minimum_required(VERSION 3.20)\nproject(LiveTests NONE)\nenable_testing()\nset_property(DIRECTORY PROPERTY TEST_INCLUDE_FILES \"${CMAKE_SOURCE_DIR}/live.cmake\")\n",
+    "include_before": "add_test(first echo first)\n",
+    "include_after": "add_test(second echo second)\n",
+    "before": {
+      "backtraceGraph": {
+        "commands": [],
+        "files": [],
+        "nodes": []
+      },
+      "kind": "ctestInfo",
+      "tests": [
+        {
+          "command": [
+            "/usr/bin/echo",
+            "first"
+          ],
+          "name": "first",
+          "properties": [
+            {
+              "name": "WORKING_DIRECTORY",
+              "value": "/tmp/cmake-probe-contract-ekfm8tks/build"
+            }
+          ]
+        }
+      ],
+      "version": {
+        "major": 1,
+        "minor": 0
+      }
+    },
+    "after": {
+      "backtraceGraph": {
+        "commands": [],
+        "files": [],
+        "nodes": []
+      },
+      "kind": "ctestInfo",
+      "tests": [
+        {
+          "command": [
+            "/usr/bin/echo",
+            "second"
+          ],
+          "name": "second",
+          "properties": [
+            {
+              "name": "WORKING_DIRECTORY",
+              "value": "/tmp/cmake-probe-contract-ekfm8tks/build"
+            }
+          ]
+        }
+      ],
+      "version": {
+        "major": 1,
+        "minor": 0
+      }
+    },
+    "unchanged_sha256": {
+      "cmakeFiles-v1-c85e81d57878eead8007.json": "630022ea6972e0173f1b8afdb6763bb015a00fb7ce73761c64f01c6d26543504",
+      "codemodel-v2-3641df99efd38f0fb275.json": "76d7baed42f9554562ada440193afcf7384dd1dab48850023584b216f83a0bff",
+      "directory-.-c0864588125d49672f2a.json": "318542e98f698f0a211ec4fa70e907e615a66a361039b62912a2652ac79b1721",
+      "index-2026-11-29T21-40-44-0618.json": "475cf218776e2036c4e3cabea87c7e944f7b414f812b67ba6e85baddb28baa6a",
+      "toolchains-v1-02754429f3b3426c6b93.json": "dc84d4a6ee4e2874c655ce147a392571c08d157c5198cee3926fa266b6a1205c",
+      "build.ninja": "bb6a262340e76f1b8812c222640bf4b086963fb9072f550e2bda4e231d8f4a3a"
+    },
+    "unsupported_ctest_reply": {
+      "error": "unknown query file"
+    }
+  },
+  "query_cap_example": {
+    "cap": 16777216,
+    "bytes": {
+      "p": 8933529,
+      "q": 8933529,
+      "p,q": 17867058
+    },
+    "outputs_per_input": 8500,
+    "output_basename_suffix_bytes": 1040
+  },
+  "ordered_failure": {
+    "returncode": 2,
+    "stdout": "",
+    "stderr": "2026-11-29T21:42:53.826582Z ERROR struo: session failed session_id=01a22942-cd57-7066-83f5-054b8c9c7181 error=no target matches `versioned`; use one of these valid target selectors: `cmake`. Run `struo query targets` to list the available targets; the graph is incomplete because a target failed to load\n{\"schema\":\"struo.error.v1\",\"error\":{\"code\":\"host_tool_not_usable\",\"message\":\"no target matches `versioned`; use one of these valid target selectors: `cmake`. Run `struo query targets` to list the available targets; the graph is incomplete because a target failed to load: target kind resolver failed for `cmake`: `ninja` is not usable\\n\\n  resolved to  /tmp/cmake-ordered-errors-6a0o7wqb/ninja\\n  exited with  exit status: 37\\n  stderr       ordered-ninja-failure\\n\\nStruo runs the `ninja` the host resolves, not one of its own. Run `ninja` yourself from the workspace root to see the same failure, then repair that installation.\",\"diagnostics\":[{\"code\":\"host_tool_not_usable\",\"message\":\"target kind resolver failed for `cmake`: `ninja` is not usable\\n\\n  resolved to  /tmp/cmake-ordered-errors-6a0o7wqb/ninja\\n  exited with  exit status: 37\\n  stderr       ordered-ninja-failure\\n\\nStruo runs the `ninja` the host resolves, not one of its own. Run `ninja` yourself from the workspace root to see the same failure, then repair that installation.\",\"target\":\"cmake\",\"repairs\":[\"Struo runs the `ninja` the host resolves, not one of its own. Run `ninja` yourself from the workspace root to see the same failure, then repair that installation.\"]}]}}\n",
+    "ctest_invoked": false,
+    "executable_placeholder_created": false
+  }
+}
