@@ -1,0 +1,102 @@
+Randomized with seed 43670
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+test capability
+  reruns pytest when a linked default config changes selection (FAILED - 1)
+
+Examples:
+  1) test capability reruns pytest when a linked default config changes selection
+     When call struo --format json test tests
+
+     1.1) The stdout should include "cache":"miss"
+
+            expected "{"target":"tests","kind":"pytest_test","capability":"test","status":"completed","action_digest":"c34ea8ed8f735266fb45e30ce1cd549bf5331bae00fc57d6f36d2ab1026945d3","cache":"hit","output_groups":["default","test_results","logs"],"required_outputs":[],"outputs":[".struo/out/tests/test",".struo/out/tests/test/pytest-results.json",".struo/out/tests/test/pytest.log",".struo/out/tests/test/struo_pytest_adapter.py",".struo/out/tests/test/test_results.json"],"test_results":".struo/out/tests/test/test_results.json"}" to include ""cache":"miss""
+
+          # spec/test_capability_spec.sh:768
+
+     1.2) The contents of file /tmp/struo-spec.PEeCjm/workspace/.struo/out/tests/test/test_results.json should not include test_subtraction
+
+            expected "{
+              "artifacts": {
+                "logs": [
+                  ".struo/out/tests/test/pytest.log"
+                ],
+                "native_results": [
+                  ".struo/out/tests/test/pytest-results.json"
+                ]
+              },
+              "cases": [
+                {
+                  "attempts": [
+                    {
+                      "duration_ms": 0,
+                      "status": "passed"
+                    }
+                  ],
+                  "file": "tests/test_math.py",
+                  "id": "tests::tests/test_math.py::test_addition",
+                  "name": "test_addition",
+                  "runner_metadata": {
+                    "nodeid": "tests/test_math.py::test_addition"
+                  },
+                  "status": "passed",
+                  "suite": "tests/test_math.py"
+                },
+                {
+                  "attempts": [
+                    {
+                      "duration_ms": 0,
+                      "status": "passed"
+                    }
+                  ],
+                  "file": "tests/test_math.py",
+                  "id": "tests::tests/test_math.py::test_subtraction",
+                  "name": "test_subtraction",
+                  "runner_metadata": {
+                    "nodeid": "tests/test_math.py::test_subtraction"
+                  },
+                  "status": "passed",
+                  "suite": "tests/test_math.py"
+                },
+                {
+                  "attempts": [
+                    {
+                      "duration_ms": 0,
+                      "status": "passed"
+                    }
+                  ],
+                  "file": "tests/test_string.py",
+                  "id": "tests::tests/test_string.py::test_uppercase",
+                  "name": "test_uppercase",
+                  "runner_metadata": {
+                    "nodeid": "tests/test_string.py::test_uppercase"
+                  },
+                  "status": "passed",
+                  "suite": "tests/test_string.py"
+                }
+              ],
+              "runner": {
+                "metadata": {},
+                "type": "pytest"
+              },
+              "schema": "struo.test_results.v1",
+              "status": "passed",
+              "summary": {
+                "failed": 0,
+                "flaky": 0,
+                "passed": 3,
+                "skipped": 0,
+                "total": 3
+              },
+              "target": "tests"
+            }" not to include "test_subtraction"
+
+          # spec/test_capability_spec.sh:770
+
+Finished in 2.42 seconds (user 2.26 seconds, sys 0.16 seconds)
+1 example, 1 failure
+
+
+Failure examples / Errors: (Listed here affect your suite's status)
+
+shellspec spec/test_capability_spec.sh:759 # 1) test capability reruns pytest when a linked default config changes selection FAILED

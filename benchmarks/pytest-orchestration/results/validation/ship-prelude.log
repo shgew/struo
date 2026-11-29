@@ -1,0 +1,15 @@
+[1m[92m   Compiling[0m struo-cache-core v0.0.0 (/workspace/amp/repo/crates/struo-cache-core)
+[1m[92m   Compiling[0m struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+[1m[92m   Compiling[0m struo-cas v0.0.0 (/workspace/amp/repo/crates/struo-cas)
+[1m[92m   Compiling[0m struo-core v0.0.0 (/workspace/amp/repo/crates/struo-core)
+[1m[92m    Finished[0m `bootstrap` profile [unoptimized] target(s) in 25.04s
+[1m[33mwarning[0m: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+[1m[92mnote[0m: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+[1m[92m     Running[0m tests/prelude.rs (target/bootstrap/deps/prelude-3146c24263b664cd)
+
+running 3 tests
+test test_result_adapters::pytest_adapter_reports_one_attempt_per_test_with_failure_text ... ok
+test test_result_adapters::pytest_isolated_coverage_preserves_universe_and_rejects_child_process_evidence ... ok
+test test_result_adapters::pytest_adapter_preserves_native_ignores_source_boundaries_and_exact_selection ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 683 filtered out; finished in 2.33s

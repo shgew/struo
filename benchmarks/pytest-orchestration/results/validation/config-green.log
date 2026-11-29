@@ -1,0 +1,32 @@
+Randomized with seed 53132
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+test capability
+  returns every selected portable batch result when tests fail
+
+test capability
+  keeps plan and batch identity independent of worker capacity
+
+test capability
+  executes portable file batches on a fresh relocated worker without discovery state
+
+test capability
+  rejects stale portable inputs and unknown or duplicate batch assignments before execution
+
+test capability
+  replays one file batch without losing its fixture scope or complete manifest
+
+test capability
+  rejects an obsolete batch rather than executing a stale inventory
+
+test capability
+  fails a batch when runner collection adds unrequested cases
+
+test capability
+  discovers and schedules pytest files as parallel batches
+
+test capability
+  reruns pytest when its default config changes selection
+
+Finished in 26.07 seconds (user 25.73 seconds, sys 2.59 seconds)
+9 examples, 0 failures

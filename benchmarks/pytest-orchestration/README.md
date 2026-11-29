@@ -1,0 +1,117 @@
+# Local pytest orchestration
+
+This is a synthetic Linux benchmark for one `pytest_test` target. It compares
+two source-built Struo executables with the same pinned native pytest. It is
+not a comparison with a real project or with a remote cache.
+
+## Reproduce
+
+Build both recorded source revisions with the same toolchain and profile:
+
+```sh
+CARGO_PROFILE_BOOTSTRAP_STRIP=debuginfo mise exec -- cargo build --locked --profile bootstrap -p struo-cli --bin struo
+```
+
+Copy each executable to a separate path, set up a Python 3.12.3 virtual
+environment, and run:
+
+```sh
+python -m pip install pytest==8.3.5 iniconfig==2.1.0 packaging==25.0 pluggy==1.5.0
+python benchmarks/pytest-orchestration/run.py /path/to/before /path/to/after /path/to/new-results \
+    --base-revision <base-commit> --candidate-revision <candidate-commit> --pairs 20
+```
+
+The harness generates each workload from the same deterministic fixture:
+3 or 500 distinct test files, one test per file, one sibling directory per
+file which must not be traversed. Each arm gets its own live checkout and
+home. Untimed seeds warm both Struo caches and the native checkout. Each
+round renames one case and changes its asserted arithmetic, then compares:
+
+- **Edit:** Struo must run pytest and report all current cases.
+- **Hit:** Struo can reuse the successful result for the unchanged source.
+- **Restore:** Remove the normalized report, native report, and pytest log
+  before the timer. Struo must restore all three byte-for-byte without running
+  pytest. The unchanged hit must retain the same bytes as the recorded miss.
+
+Native runs `python -m pytest -q` with the same declared files as arguments and
+executes the suite in all three cells; pytest does not offer Struo's result hit
+or output restoration. Native exit status and pass count are checked. Struo's
+own results, action/cache state, and number of pytest subprocesses are checked
+for every invocation. The three arms rotate order, and setup, validation,
+and session-log removal are outside the wall clock. It is a page-cache-warm
+comparison, with local cache only, a 512 MiB Struo memory limit, and the Struo
+change tracker disabled. Seeds are not cold-start measurements. The separate
+instrumented collection run checks the exact current inventory, rather than
+using its elapsed time for the wall-clock comparison.
+
+The untimed cache control explicitly declares `pytest.ini`. It checks that
+switching to the changed adapter causes a miss, repeating the same inputs
+causes a hit, and editing the declared configuration causes a fresh execution.
+This round retains the baseline cache policy. It does not claim that all
+configuration files pytest might load are tracked without declaring them.
+
+## Results
+
+Seconds, median / exploratory nearest-rank p95, 20 observations per cell:
+
+| Scenario | Struo before | Struo after | Native pytest rerun | Slower Struo pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 3 files, edit | 1.013 / 1.235 | 1.000 / 1.422 | 0.093 / 0.120 | 10/20 |
+| 3 files, cache hit | 0.882 / 1.079 | 0.893 / 1.125 | 0.096 / 0.119 | 8/20 |
+| 3 files, restore | 0.879 / 1.084 | 0.867 / 1.238 | 0.090 / 0.139 | 13/20 |
+| 500 files, edit | 1.733 / 1.963 | 1.765 / 2.100 | 0.749 / 0.842 | 10/20 |
+| 500 files, cache hit | 0.995 / 1.192 | 1.004 / 1.220 | 0.748 / 0.865 | 11/20 |
+| 500 files, restore | 1.061 / 1.227 | 0.996 / 1.260 | 0.704 / 0.831 | 10/20 |
+
+The instrumented 500-file collection had identical inventory bytes. Time
+attributed to the adapter's ignore hook fell from 101 ms to 9 ms, and about
+377,000 generator calls disappeared. In the uninstrumented edit samples, the
+wide pytest action median fell from 723 ms to 707 ms. **Whole-command speedup
+is not consistent, and native parity was not reached.** Every candidate CLI
+p95 was slower than before in this run. Native executes the suite even in
+the hit and restore rows; these are not equivalent cache operations.
+
+All 360 timed commands and six seeds succeeded. The cache control verified
+miss, upgrade miss, unchanged hit, and declared config edit miss. The paired
+timings use the source-built bootstrap profile, which optimizes dependencies
+but not Struo's own crates. CPU affinity is in `results/meta.json`. Other local
+checks and rejected-candidate trials ran on disjoint affinity sets during
+parts of the run. CPU time and I/O were not exclusively allocated.
+
+`results/samples.jsonl` retains every observation, and `results/raw.tar.gz`
+retains session traces, native output, reports, the profiles and inventories,
+and untimed invalidation evidence. The archive was compared to the original
+tree. The exact measured product diff is in `results/candidate.patch.gz`.
+The benchmark kept the original before/after source pins when the product
+commit was rebased over unrelated main updates.
+
+## Why not replace pytest collection?
+
+- [pytest 8.3.5 collection](https://github.com/pytest-dev/pytest/blob/b55ab2aabb68c0ce94c3903139b062d0c2790152/src/_pytest/main.py#L391-L428) consults configuration, the conftest chain and ignores before descending into directories. Its directory collector deliberately treats initial explicit paths differently. Passing only the exact requested files or node IDs directly to execution would not preserve all these rules.
+- [pytest's cache provider](https://github.com/pytest-dev/pytest/blob/b55ab2aabb68c0ce94c3903139b062d0c2790152/src/_pytest/cacheprovider.py) stores values such as last failures and node IDs. Those are not a complete inventory or reusable successful action. Explicit options such as `--lf` change the work and are not used here.
+- [Bazel rules_python 1.7.0](https://github.com/bazel-contrib/rules_python/blob/d3ea893113375b0c0f788c3315d8a8f488d69af6/python/private/py_test_rule.bzl#L24-L31) builds an executable test with declared runtime and runfiles. [Buck2's Python prelude](https://github.com/facebook/buck2/blob/0f967e6b3c0086d8fcfc9a7da2589bc4380d2428/prelude/python/python_test.bzl#L30-L74) generates a manifest of explicit modules for its unittest-based test executable. Neither justifies bypassing pytest's collection hooks or persisting a version probe of an arbitrary host interpreter without a complete runtime input contract.
+
+## Diagnostics not used for the primary comparison
+
+`results/diagnostics/` retains the unoptimized CLI trials, the ancestor-set
+candidate, the first bounded candidate, and attempted default-config fixes.
+These varied in build profile, CPU affinity or concurrent activity, and in
+whether the validation passed. Do not pool them with the final pairs.
+
+The published baseline reused stale results after an undeclared package-root
+`pytest.ini` edit despite listing a schema default. The negative Shellspec and
+raw outputs are retained. Walking for default literals was rejected because it
+can touch unrelated trees; direct path detection alone did not track a linked
+destination edit; the resolved-destination variants would regress valid
+config aliases with a final non-UTF-8 name. None of those default-config
+changes are part of this round. Declare configuration and runtime data
+explicitly. Portable treatment of arbitrary config aliases remains separate
+work.
+
+One instrumented warm hit in `results/validation/` shows four independent
+Python version/import probe pairs, even though the test subprocess does not
+run. A separate bootstrap session showed substantial work both before action
+analysis and between a completed cache restore and result publication.
+These observations motivate profiling shared test metadata and discovery after
+the incoming runtime changes; they are not a quantified cause of all the
+wall-clock gap. Never reuse pre-run observations as post-run validation.
