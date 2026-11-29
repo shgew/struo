@@ -348,3 +348,37 @@ observations in execution order, archived stdout, stderr, resource samples,
 and reports, plus the baseline and candidate Shellspec logs. The baseline
 passed the mutation control; the isolated release candidate failed only the
 assertion that the changed run must not bind discovery.
+
+### Warm baseline after the shared glob changes
+
+This pairs two pushed revisions, `203bb505ea0c394a6620692d34754ccf456c628a`
+and `d9fadb99fd04a68c234c87d8a3975cc7a93839f6`. Both use unchanged Ruby
+rules and starter fixtures, and neither includes the artifact handoff draft.
+Build each with `mise exec -- cargo build --release --locked -p struo-cli
+--bin struo -j 8`, then run `warm.py` with the older binary first,
+the newer binary as `--candidate`, and `--base d9fadb99`. These pins differ
+in shared code, so the comparison does not isolate the glob changes.
+
+| Full warm CLI, 20 observations per arm | Older pin median / p95 | Newer pin median / p95 | Native median / p95 |
+| --- | ---: | ---: | ---: |
+| RSpec, two examples | 270.8 / 280.0 ms | 270.8 / 278.3 ms | 67.5 / 74.1 ms |
+| Minitest, two files | 48.3 / 51.3 ms | 46.9 / 50.8 ms | 72.6 / 77.2 ms |
+
+The p95 is exploratory nearest rank. The harness checked passing results
+for 120 timed runs, exact IDs for both Struo arms and native RSpec, and two
+passing file runs for native Minitest. Both Struo arms hit their caches
+and produced matching stable manifests. Native runs the tests on every sample;
+the Minitest result applies only to a Struo cache hit on these two files.
+The RSpec median was unchanged and remains about four times native.
+
+Separate process traces on the newer pin show four `ruby --version` probes
+for each runner and four additional `rspec --version` probes for RSpec.
+This confirms the startup cost persists; it does not make the probes safe
+to merge. Direct deferred normalization also remains out of production:
+the planner needs a bounded read of a verified regular-file artifact tied
+to the successful producer, not a workspace report another invocation can
+replace. The three targeted Shellspec examples passed: RSpec and Minitest
+batching and the RSpec version-probe mutation control.
+
+`startup/d9fadb99/` retains metadata, all paired samples and raw outputs,
+the separate traces and the Shellspec log from the AMD EPYC Linux orb.
