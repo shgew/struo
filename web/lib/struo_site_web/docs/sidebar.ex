@@ -304,7 +304,7 @@ defmodule StruoSiteWeb.Docs.Sidebar do
         label: "Target Kinds",
         slug: "/docs/reference/prelude",
         items: [
-          target_group("Core", ~w(archive_download artifact script)),
+          target_group("Core", ~w(archive_download archive_extract artifact script)),
           target_group("Android", ~w(android_resource android_library android_local_test
                 android_instrumentation_test android_binary)),
           target_group(
@@ -333,7 +333,10 @@ defmodule StruoSiteWeb.Docs.Sidebar do
           ),
           target_group(
             "JavaScript",
-            ~w(javascript_dependencies javascript_build vitest_test jest_test)
+            ~w(javascript_dependencies javascript_build javascript_berry_package
+                javascript_lockfile javascript_node_modules javascript_package
+                javascript_package_build javascript_registry_metadata
+                javascript_runtime_metadata vitest_test jest_test)
           ),
           target_group(
             "Kotlin",
@@ -348,7 +351,7 @@ defmodule StruoSiteWeb.Docs.Sidebar do
           target_group("Python", ~w(pytest_test)),
           target_group(
             "React Native",
-            ~w(react_native_dependencies react_native_module
+            ~w(react_native_workspace react_native_dependencies react_native_module
                 react_native_bundle react_native_codegen react_native_autolinking
                 react_native_apple_application react_native_android_application react_native_metro)
           ),

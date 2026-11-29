@@ -1594,7 +1594,7 @@ runtime does not parse ecosystem manifests or impose one version-selection
 algorithm. Existing importers that delegate solving to native managers are
 intermediate integrations.
 
-See [Ecosystems: Import Locked Third-Party Graphs](/guide/graph/ecosystems#import-locked-third-party-graphs)
+See [Ecosystems: Resolve third-party dependencies in the graph](/guide/graph/ecosystems#resolve-third-party-dependencies-in-the-graph)
 for the shared update, source-materialization, query, and first-party consumer
 workflow.
 
