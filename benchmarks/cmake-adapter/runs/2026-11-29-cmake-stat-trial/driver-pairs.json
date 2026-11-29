@@ -1,0 +1,152 @@
+[
+  {
+    "round": 0,
+    "first": "base",
+    "base": 14.154585,
+    "candidate": 13.355561
+  },
+  {
+    "round": 1,
+    "first": "candidate",
+    "candidate": 13.339051,
+    "base": 13.106023
+  },
+  {
+    "round": 2,
+    "first": "base",
+    "base": 12.892691,
+    "candidate": 12.566758
+  },
+  {
+    "round": 3,
+    "first": "candidate",
+    "candidate": 13.043064,
+    "base": 12.322929
+  },
+  {
+    "round": 4,
+    "first": "base",
+    "base": 12.78038,
+    "candidate": 12.669482
+  },
+  {
+    "round": 5,
+    "first": "candidate",
+    "candidate": 13.368035,
+    "base": 12.313712
+  },
+  {
+    "round": 6,
+    "first": "base",
+    "base": 12.619027,
+    "candidate": 12.443617
+  },
+  {
+    "round": 7,
+    "first": "candidate",
+    "candidate": 13.158591,
+    "base": 12.117813
+  },
+  {
+    "round": 8,
+    "first": "base",
+    "base": 12.146778,
+    "candidate": 12.361732
+  },
+  {
+    "round": 9,
+    "first": "candidate",
+    "candidate": 12.283015,
+    "base": 13.355752
+  },
+  {
+    "round": 10,
+    "first": "base",
+    "base": 11.89798,
+    "candidate": 12.986878
+  },
+  {
+    "round": 11,
+    "first": "candidate",
+    "candidate": 12.987369,
+    "base": 12.087757
+  },
+  {
+    "round": 12,
+    "first": "base",
+    "base": 12.04158,
+    "candidate": 12.718002
+  },
+  {
+    "round": 13,
+    "first": "candidate",
+    "candidate": 12.220317,
+    "base": 12.89758
+  },
+  {
+    "round": 14,
+    "first": "base",
+    "base": 12.767065,
+    "candidate": 13.096314
+  },
+  {
+    "round": 15,
+    "first": "candidate",
+    "candidate": 13.205329,
+    "base": 12.03098
+  },
+  {
+    "round": 16,
+    "first": "base",
+    "base": 11.970036,
+    "candidate": 12.369818
+  },
+  {
+    "round": 17,
+    "first": "candidate",
+    "candidate": 12.884245,
+    "base": 11.993129
+  },
+  {
+    "round": 18,
+    "first": "base",
+    "base": 12.632973,
+    "candidate": 13.052922
+  },
+  {
+    "round": 19,
+    "first": "candidate",
+    "candidate": 12.306689,
+    "base": 13.025871
+  },
+  {
+    "round": 20,
+    "first": "base",
+    "base": 12.267926,
+    "candidate": 12.274178
+  },
+  {
+    "round": 21,
+    "first": "candidate",
+    "candidate": 13.006174,
+    "base": 12.05237
+  },
+  {
+    "round": 22,
+    "first": "base",
+    "base": 13.185391,
+    "candidate": 13.225637
+  },
+  {
+    "round": 23,
+    "first": "candidate",
+    "candidate": 14.516986,
+    "base": 14.371843
+  },
+  {
+    "round": 24,
+    "first": "base",
+    "base": 12.161596,
+    "candidate": 14.718645
+  }
+]
