@@ -763,6 +763,7 @@ mod observation_completeness_tests {
         "plist_decode",
         "plist_encode",
         "prepare_path",
+        "private_empty_file",
         "private_path",
         "run_action",
         "starlark_loads",
