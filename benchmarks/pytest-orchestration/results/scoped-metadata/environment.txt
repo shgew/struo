@@ -1,0 +1,15 @@
+Linux 6.1.155+ x86_64
+Architecture:                            x86_64
+CPU(s):                                  16
+Model name:                              AMD EPYC
+               total        used        free      shared  buff/cache   available
+Mem:            7963         703        5276           8        2247        7260
+Swap:              0           0           0
+rustc 1.99.0 (b940084d7 2026-09-28)
+binary: rustc
+commit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4
+commit-date: 2026-09-28
+host: x86_64-unknown-linux-gnu
+release: 1.99.0
+LLVM version: 23.1.1
+0::/

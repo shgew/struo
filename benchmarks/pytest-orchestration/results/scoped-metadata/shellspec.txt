@@ -1,0 +1,44 @@
+Randomized with seed 41375
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+test capability
+  runs wide pytest suites within interpreter command-line limits
+
+test capability
+  keeps plan and batch identity independent of worker capacity
+
+test capability
+  fails a batch when runner collection adds unrequested cases
+
+test capability
+  withholds the portable pytest inventory when the host import changes during execution
+
+test capability
+  reports product coverage from deferred pytest observations
+
+test capability
+  restores pytest runner inputs when an edited suite must execute again
+
+test capability
+  replays one file batch without losing its fixture scope or complete manifest
+
+test capability
+  executes portable file batches on a fresh relocated worker without discovery state
+
+test capability
+  discovers and schedules pytest files as parallel batches
+
+test capability
+  rejects an obsolete batch rather than executing a stale inventory
+
+test capability
+  keeps a portable pytest inventory on a 512 MiB cache hit
+
+test capability
+  rejects stale portable inputs and unknown or duplicate batch assignments before execution
+
+test capability
+  returns every selected portable batch result when tests fail
+
+Finished in 23.00 seconds (user 22.91 seconds, sys 2.44 seconds)
+13 examples, 0 failures

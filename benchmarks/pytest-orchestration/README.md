@@ -322,3 +322,12 @@ lookup improved wide edit, hit, and restore times by 0.8%, 2.1%, and 1.7% by
 paired median. Small medians were effectively flat, small edit and restore
 exploratory p95 worsened, and edits still trailed native. See [release pins,
 all 360 samples, and the comparison against native pytest](results/literal-markers/).
+
+## Scoped test metadata
+
+The [pinned release-profile comparison](results/scoped-metadata/) isolates the
+generic scoped metadata engine. Paired median times fell 39–45% for three
+files and 6–15% for 2,500 files. Wide cache hits and restores beat a native
+rerun; edited suites and all three small scenarios still trailed native.
+The retained run includes all 360 samples, one losing wide edit pair, the
+portable manifest and cache checks, and 13 passing focused Shellspec examples.
