@@ -535,6 +535,27 @@ On no-ops, the median interval before target analysis fell from 2.666 to
 These are inclusive intervals, not isolated probe or SDK fingerprint
 timings. Batching did not bring the fixture close to native parity.
 
+### Post-batching target-analysis profile
+
+The [profile archive](apple-target-analysis-d9fadb99.tar.gz) contains
+three sampled cache hits on optimized `d9fadb99fd04a68c234c87d8a3975cc7a93839f6`,
+Xcode 26.6 and the unchanged fixture. Seed with the macOS command above
+using only the Struo arm and one round. Run `struo build Main --format json`
+again in that arm's seeded working directory with its isolated environment,
+`STRUO_LOG=trace`, and `/usr/bin/sample PID 4 1` attached to Struo. These
+instrumented runs are separate from the paired wall-time population.
+
+Before target analysis the three traced runs took 1.667, 1.700 and 1.641 s.
+Confined host-command waits accounted for 669, 691 and 667 main-thread
+samples; regular host commands were also visible. Once analysis began, the
+two sibling Swift libraries spent 1.221, 1.038 and 1.230 s in analysis,
+overlapping each other. In each run one worker walked a host tree
+(645, 627 and 624 samples in the stat fingerprint) while the other waited
+for the shared result. These overlapping counts are not additive. The
+walk is already shared; duplicating it would not eliminate the critical
+path. The sample does not identify the individual tree roots or time the
+walk independently. No observation policy was changed.
+
 ## Native implementation references
 
 - [Swift driver 6.3.2](https://github.com/swiftlang/swift-driver/blob/7d6b844f0c2497a997770a11536598b187066be9/Sources/SwiftDriver/IncrementalCompilation/IncrementalDependencyAndInputSetup.swift#L21-L62)
