@@ -277,6 +277,28 @@ receipt-to-schema-hit median fell from 13.64 to 12.82 ms. Edit wall time
 outside the compiler window fell from 39.86 to 39.16 ms. The result supports
 a small no-op improvement, not a clear editing improvement or native parity.
 
+`results/main-a6e7b95c/` reruns the release baseline at
+`a6e7b95c4b7763d7478ba894cc18363fedf574b8`. Main measured 35.88 / 36.83 ms
+for no-ops and 444.85 / 454.90 ms for edits, against native Zig's
+15.28 / 16.23 ms and 417.46 / 424.78 ms. On no-ops, receipt to cached schema
+took 12.43 ms, schema hit to graph reuse 12.80 ms, and analysis to finish
+5.91 ms. Edits spent 37.98 ms outside the compiler window.
+
+`results/schema-hash-a6e7b95c/` isolates switching the private schema cache
+filename hash from SHA-256 to BLAKE3. The full source and executable identity
+remain keyed; old records miss once, and the record format is unchanged.
+
+| Scenario | Struo control | BLAKE3 schema key | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 36.36 / 37.05 ms | 35.30 / 36.94 ms | 15.89 / 16.72 ms |
+| Semantic edit | 444.36 / 452.58 ms | 442.19 / 445.70 ms | 416.53 / 422.83 ms |
+
+Results are median / exploratory p95 over 20 paired rounds per run; all 123
+builds per run validated. The candidate won 16 no-op and 15 edit pairs.
+Receipt to schema hit fell from 12.51 to 11.34 ms on no-ops; edit time
+outside the compiler window fell from 38.59 to 37.47 ms. The paired gaps
+to native were still 19.23 ms and 23.41 ms, respectively.
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not

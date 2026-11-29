@@ -4,7 +4,6 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use super::{evaluate_prelude_exports, PreludeExports};
 
@@ -27,12 +26,12 @@ pub(super) fn load(source: &str) -> PreludeExports {
 }
 
 fn key(source: &str, executable: &str) -> String {
-    let mut hash = Sha256::new();
-    hash.update(b"struo.schemas.v4\0");
-    hash.update((executable.len() as u64).to_le_bytes());
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"struo.schemas.v5\0");
+    hash.update(&(executable.len() as u64).to_le_bytes());
     hash.update(executable.as_bytes());
     hash.update(source.as_bytes());
-    hex::encode(hash.finalize())
+    hash.finalize().to_hex().to_string()
 }
 
 fn load_at(source: &str, path: Option<&Path>) -> PreludeExports {
@@ -92,6 +91,13 @@ fn write(path: &Path, exports: &PreludeExports) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_key_uses_versioned_and_framed_content() {
+        let framed = b"struo.schemas.v5\0\x02\0\0\0\0\0\0\0abc";
+        assert_eq!(key("c", "ab"), blake3::hash(framed).to_hex().as_str());
+        assert_ne!(key("c", "ab"), key("bc", "a"));
+    }
 
     #[test]
     fn cached_exports_preserve_resolvers_examples_and_native_projects() {
