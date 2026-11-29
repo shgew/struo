@@ -1,0 +1,146 @@
+[
+  {
+    "name": "baseline",
+    "phase": "edit",
+    "round": 0,
+    "sec": 0.8885999299996001
+  },
+  {
+    "name": "native",
+    "phase": "edit",
+    "round": 0,
+    "sec": 0.5398224420000588
+  },
+  {
+    "name": "baseline",
+    "phase": "noop",
+    "round": 0,
+    "sec": 0.1210929250000845
+  },
+  {
+    "name": "native",
+    "phase": "noop",
+    "round": 0,
+    "sec": 0.3083921939996799
+  },
+  {
+    "name": "native",
+    "phase": "edit",
+    "round": 1,
+    "sec": 0.37672034900015205
+  },
+  {
+    "name": "baseline",
+    "phase": "edit",
+    "round": 1,
+    "sec": 0.22760762899997644
+  },
+  {
+    "name": "native",
+    "phase": "noop",
+    "round": 1,
+    "sec": 0.45612867499994536
+  },
+  {
+    "name": "baseline",
+    "phase": "noop",
+    "round": 1,
+    "sec": 0.13129185899970253
+  },
+  {
+    "name": "baseline",
+    "phase": "edit",
+    "round": 2,
+    "sec": 0.20625126799995996
+  },
+  {
+    "name": "native",
+    "phase": "edit",
+    "round": 2,
+    "sec": 0.37949560900005963
+  },
+  {
+    "name": "baseline",
+    "phase": "noop",
+    "round": 2,
+    "sec": 0.1442369790001976
+  },
+  {
+    "name": "native",
+    "phase": "noop",
+    "round": 2,
+    "sec": 0.29383983100024125
+  },
+  {
+    "name": "native",
+    "phase": "edit",
+    "round": 3,
+    "sec": 0.36478147100024216
+  },
+  {
+    "name": "baseline",
+    "phase": "edit",
+    "round": 3,
+    "sec": 0.20807390500021938
+  },
+  {
+    "name": "native",
+    "phase": "noop",
+    "round": 3,
+    "sec": 0.26885695800001486
+  },
+  {
+    "name": "baseline",
+    "phase": "noop",
+    "round": 3,
+    "sec": 0.1513720299999477
+  },
+  {
+    "name": "baseline",
+    "phase": "edit",
+    "round": 4,
+    "sec": 0.2051998699998876
+  },
+  {
+    "name": "native",
+    "phase": "edit",
+    "round": 4,
+    "sec": 0.3487163929999042
+  },
+  {
+    "name": "baseline",
+    "phase": "noop",
+    "round": 4,
+    "sec": 0.13352622200000042
+  },
+  {
+    "name": "native",
+    "phase": "noop",
+    "round": 4,
+    "sec": 0.2544185700003254
+  },
+  {
+    "name": "native",
+    "phase": "edit",
+    "round": 5,
+    "sec": 0.3321683959998154
+  },
+  {
+    "name": "baseline",
+    "phase": "edit",
+    "round": 5,
+    "sec": 0.16894727899989448
+  },
+  {
+    "name": "native",
+    "phase": "noop",
+    "round": 5,
+    "sec": 0.23103667799978211
+  },
+  {
+    "name": "baseline",
+    "phase": "noop",
+    "round": 5,
+    "sec": 0.11067136200017558
+  }
+]

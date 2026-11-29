@@ -51,11 +51,11 @@ SWIFT
     flags="$WORKSPACE/Flags.xcconfig"
     printf 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = ALPHA\n' > "$flags" || return
     touch -t 202601010101 "$flags" || return
-    (close_shellspec_fds; struo build ThemeApp --format json) > "$SPEC_ROOT/build.json" || return
+    (close_shellspec_fds; STRUO_CHANGE_TRACKER=0 struo build ThemeApp --format json) > "$SPEC_ROOT/build.json" || return
     "$WORKSPACE/.struo/out/ThemeApp/ThemeApp.app/Contents/MacOS/ThemeApp" || return
     printf 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = BRAVO\n' > "$flags" || return
     touch -t 202601010101 "$flags" || return
-    (close_shellspec_fds; struo build ThemeApp --format json) > "$SPEC_ROOT/build.json" || return
+    (close_shellspec_fds; STRUO_CHANGE_TRACKER=0 struo build ThemeApp --format json) > "$SPEC_ROOT/build.json" || return
     "$WORKSPACE/.struo/out/ThemeApp/ThemeApp.app/Contents/MacOS/ThemeApp"
   }
 

@@ -1,0 +1,134 @@
+# Go warm-loop benchmark
+
+This local-cache benchmark compares Struo and the Go toolchain on the vendored
+`hey` v0.1.4 checkout at `af177063f85bd935c55f1f2ee59c2898d9654f82`. It measures
+steady-state build no-ops, warm executable edits, and native graph discovery
+with and without edits. It does not measure cold builds, remote caching,
+unvendored module acquisition, cgo, or larger workspaces.
+
+```sh
+mise exec -- python3 benchmarks/warm-loop/go/run.py \
+  /tmp/sg-run --before /path/to/before/struo --after /path/to/after/struo \
+  --native --runs 20 --trace
+```
+
+The harness keeps independent live checkouts and caches for each mode and for
+discovery versus builds. It seeds them outside the timed samples, then varies
+execution order each round. Both build commands use a vendored, CGO-disabled
+Go 1.27.3 build with `-trimpath` and `-buildvcs=false`. Every timed edit replaces
+the same CLI error string with the same unique value in each checkout. The
+harness runs each built executable outside the timer to check that exact value.
+Discovery compares both Struo and native Go output with their validated seeds.
+The Go package-listing control is `go list -e -deps -test` with the same JSON
+fields as the published Struo resolver; it does not construct a Struo target
+graph. The optional descendant exec traces run after all timed samples and do
+not show work done inside an already-running watcher. p95 is exploratory nearest-rank;
+all measured samples, including outliers, contribute to the statistics.
+
+## Published-main control, 2026-11-29
+
+Struo source: `1ebb59e1a8509fe82a8d579e8994cb0722eec5d3`, built with local
+Rust 1.99.0, `CARGO_PROFILE_RELEASE_LTO=false`,
+`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`, and `CARGO_INCREMENTAL=0`.
+Linux x86-64 orb, 16 CPUs and 8 GiB RAM; change tracker enabled; no remote cache.
+Each cell contains 20 successful untraced runs from one interleaved control.
+These historical wall times include Python's exponential child-wait polling
+because the timed subprocess had a timeout. The coarse plateaus in the raw
+samples show this especially for short commands. The current harness waits
+without polling; don't use the historical numbers for parity or speedup claims.
+
+| Scenario | Struo median / p95 | Native Go median / p95 |
+| --- | ---: | ---: |
+| Build no-op | 15.6 / 31.6 ms | 63.9 / 64.1 ms |
+| Warm executable edit | 514.7 / 514.7 ms | 264.4 / 314.5 ms |
+| Unchanged discovery | 214.1 / 214.2 ms | 31.9 / 32.0 ms |
+| Discovery after an edit | 214.2 / 264.5 ms | 32.0 / 64.2 ms |
+
+The unchanged Struo build trace starts no Go subprocesses and its session log
+records a build-receipt hit. Both discovery traces run `go env`, `go list -m`,
+and `go list -e -deps -test`. The warm build trace runs these discovery probes,
+`go version`, a second `go env`, `go build`, and a Go telemetry subprocess.
+The action's isolated environment can cause Go to start its telemetry subprocess
+more often than the native command. That is part of end-to-end build time, not
+resolver time. This control predates the incoming Go resolver and runtime
+changes and does not measure their effects.
+
+Sources consulted: Go 1.27.3's `cmd/go/internal/work` [`buildActionID` and
+`linkActionID`](https://github.com/golang/go/blob/go1.27.3/src/cmd/go/internal/work/exec.go)
+hash source, tool/configuration and dependency identities separately for compile
+and link. [`useCache`](https://github.com/golang/go/blob/go1.27.3/src/cmd/go/internal/work/buildid.go)
+also recognizes the embedded identity in an existing executable. Struo's
+baseline already keeps `GOCACHE`, so a new incremental store is not an answer to
+the measured discovery overhead. At rules_go
+`77c0c68e5b79a571534a574e1b72af73e3ae0382`,
+[`emit_archive`](https://github.com/bazel-contrib/rules_go/blob/77c0c68e5b79a571534a574e1b72af73e3ae0382/go/private/actions/archive.bzl)
+declares separate compiler-export and link archives, with distinct dependency
+inputs; [`compilepkg`](https://github.com/bazel-contrib/rules_go/blob/77c0c68e5b79a571534a574e1b72af73e3ae0382/go/tools/builders/compilepkg.go)
+generates import and embed configuration before invoking the compiler. That
+design is useful for examining action granularity, not a drop-in replacement
+for native package resolution or its safety checks.
+
+See [metadata](published-main/meta.json), [summary](published-main/summary.json),
+[raw timings](published-main/samples.jsonl), and the
+[raw archive](published-main/evidence.tar.gz) for the successful commands,
+stdout, stderr, process traces, and per-invocation Struo logs. The archive
+includes `SHA256SUMS` for checking the extracted evidence.
+
+## Rejected trial: combine the Go version and environment probes
+
+Before: Struo `04f309f4836a599325cc924bf2b306d97687a413`. After: that same
+revision plus `candidate.patch` in the raw evidence archive. Both use
+the build flags above. This run used the corrected blocking wait and normal
+info logging. Every cell has 20 timed runs, interleaved across all three
+modes, plus one untimed trace. All paired source hashes and all 120 timed
+executable checks matched.
+
+| Scenario | Before median / p95 | Trial median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Build no-op | 14.2 / 15.3 ms | 15.3 / 18.0 ms | 33.3 / 35.8 ms |
+| Warm executable edit | 482.9 / 525.2 ms | 470.7 / 529.5 ms | 239.5 / 330.1 ms |
+| Unchanged discovery | 161.6 / 171.4 ms | 164.8 / 194.7 ms | 22.2 / 27.1 ms |
+| Discovery after an edit | 177.1 / 193.3 ms | 177.0 / 196.8 ms | 23.0 / 26.4 ms |
+
+The trial removed one of seven Go driver launches in the warm-edit trace.
+All three build traces used the same Go executable and matching build flags.
+The matched median warm-edit delta was only −4.1 ms versus the baseline and
++202.2 ms versus native Go. The trial's p95 was worse than the baseline's.
+The patch did not change discovery or the no-op
+receipt path; their differences are observed variation, not attributed gains
+or regressions.
+
+Do not ship the trial. The focused prelude regression failed before and 67
+Go-filtered prelude tests passed with the patch, but adversarial review found
+two compatibility problems. A driver found on PATH may be a wrapper and can
+reject the expanded `go env` probe or expose identity only via its `version`
+banner. Stock Go also allows unknown `GOFLAGS` with `go env` and rejects them
+with `go version`; the direct Go 1.27.3 control confirmed status 0 versus 1.
+The product patch was removed. The incoming Go resolver and toolchain snapshot
+are not part of either executable.
+
+See [metadata](combined-probe-trial/meta.json), [summary](combined-probe-trial/summary.json),
+[all trial samples](combined-probe-trial/samples.jsonl), and the
+[raw evidence archive](combined-probe-trial/evidence.tar.gz).
+
+## Published shared-runtime baseline
+
+Same pinned `hey` fixture and release build flags, 20 matched samples per
+cell. Before is `04f309f4836a599325cc924bf2b306d97687a413`; after is the
+published shared baseline `3944091b345d977f61d31f628f0a245d58c8977b`.
+Neither includes the separate Go resolver rewrite. Build and discovery both
+passed the same behavior and graph checks as the rejected trial.
+
+| Scenario | Before median / p95 | Shared baseline median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Build no-op | 13.4 / 15.1 ms | 14.1 / 14.4 ms | 34.6 / 39.4 ms |
+| Warm executable edit | 460.4 / 484.3 ms | 469.9 / 537.3 ms | 244.1 / 268.2 ms |
+| Unchanged discovery | 176.8 / 181.9 ms | 181.0 / 187.7 ms | 23.1 / 27.4 ms |
+| Discovery after an edit | 165.7 / 173.1 ms | 169.0 / 176.9 ms | 21.3 / 22.7 ms |
+
+The shared changes did not close the measured Go warm-edit or discovery gaps
+on this fixture. Both Struo builds beat native Go on the no-op median. This
+experiment compares complete binaries rather than isolating a runtime change.
+See [metadata](shared-baseline/meta.json), [summary](shared-baseline/summary.json),
+[all samples](shared-baseline/samples.jsonl), and the
+[raw evidence archive](shared-baseline/evidence.tar.gz).

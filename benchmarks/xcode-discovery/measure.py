@@ -33,9 +33,12 @@ def main():
     cli.add_argument("--probe", action="store_true", help="trace host tools in a separate run")
     cli.add_argument("--native", action="store_true", help="include xcodebuild in the paired run")
     cli.add_argument("--xcconfig-settings", type=int, default=0, help="add a generated project xcconfig of this size")
+    cli.add_argument("--shared-xcconfig", action="store_true", help="also use the generated xcconfig on both targets")
     args = cli.parse_args()
     if args.rounds < 1 or args.xcconfig_settings < 0:
         cli.error("rounds must be positive and xcconfig-settings must be nonnegative")
+    if args.shared_xcconfig and not args.xcconfig_settings:
+        cli.error("--shared-xcconfig requires --xcconfig-settings")
     binaries = {"before": args.before.resolve()}
     if args.after:
         binaries["after"] = args.after.resolve()
@@ -136,7 +139,11 @@ def main():
   BENCH_CONFIG = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Benchmark.xcconfig; sourceTree = "<group>"; };
 ''')
                 project_text = project_text.replace("children = (MAIN", "children = (BENCH_CONFIG, MAIN")
-                project_text = project_text.replace("PROJECT_DEBUG = {isa = XCBuildConfiguration;", "PROJECT_DEBUG = {isa = XCBuildConfiguration; baseConfigurationReference = BENCH_CONFIG;")
+                configurations = ["PROJECT_DEBUG"] + (["HOST_DEBUG", "WIDGET_DEBUG"] if args.shared_xcconfig else [])
+                for configuration in configurations:
+                    before = f"{configuration} = {{isa = XCBuildConfiguration;"
+                    assert project_text.count(before) == 1
+                    project_text = project_text.replace(before, before + " baseConfigurationReference = BENCH_CONFIG;")
                 (root / "Benchmark.xcconfig").write_text("".join(
                     f"BENCH_SETTING_{index:04} = value{index:04}\n" for index in range(args.xcconfig_settings)
                 ))
@@ -181,7 +188,8 @@ def main():
         "development_directory": capture("xcode-select", "-p"),
         "fixture_files": {str(path.relative_to(fixture)): sha256(path) for path in sorted(fixture.rglob("*")) if path.is_file()},
         "binaries": {mode: sha256(path) for mode, path in binaries.items()},
-        "instrumented": args.probe, "xcconfig_settings": args.xcconfig_settings, "summary": summary,
+        "instrumented": args.probe, "xcconfig_settings": args.xcconfig_settings,
+        "shared_xcconfig": args.shared_xcconfig, "summary": summary,
     }
     (args.output / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(summary, indent=2))

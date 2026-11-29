@@ -2,7 +2,7 @@
 
 This diagnostic compares two Struo binaries and native Nx on the same generated 41-project workspace. It exercises two `nx:run-commands` tasks, an app consuming a library build output, with six declared tasks per project. This is a synthetic direct-command workload, not a plugin-executor, test-suite, or native Nx performance claim across workspaces.
 
-The fixture uses Node 26.10.0, npm 11.19.1, and Nx 22.6.5 with a checked-in npm lockfile. Each variant gets an independent checkout, dependencies, local cache and runtime data. Installs and seeds are outside the reported timings. Each round replaces the library's input with the same new value in each checkout, times the builds in rotating order, then times no-ops in reverse order. The harness checks the bytes of both outputs and the expected cache status after each invocation. Both watchers are disabled, so results describe daemonless local execution, not warmed developer daemons. Nearest-rank p95 is exploratory; raw samples include all losses and outliers.
+The fixture uses Node 26.10.0, npm 11.19.1, and Nx 22.6.5 with a checked-in npm lockfile. Each variant gets an independent checkout, dependencies, local cache and runtime data. Installs and seeds are outside the reported timings. Each round replaces the library's input with the same new value in each checkout, times the builds in rotating order, then times no-ops in reverse order. The harness checks the bytes of both outputs and the expected cache status after each invocation. Both watchers are disabled by default. Run a separate experiment with `--watched` to enable the Struo change tracker and Nx daemon. In that mode a no-op can hit Struo's validated build receipt or leave Nx's existing outputs in place instead of restoring them. `samples.json` identifies those paths. Nearest-rank p95 is exploratory; raw samples include all losses and outliers.
 
 ```sh
 mise exec -- python3 benchmarks/nx-orchestration/run.py \
@@ -26,6 +26,39 @@ Use an idle host. `--trace` retains processes from an extra semantic edit, not a
 All 120 timed builds, three seeds, and three traced edits checked both output files and both task cache outcomes. The candidate lost 7 of 20 no-op pairs and 9 of 20 edit pairs to the baseline. The small median improvements do not show practical parity: native Nx was faster in every measured pair in both scenarios. This wall-clock benchmark does not isolate the resolver or measure peak resources.
 
 The [raw samples](results/samples.json), [summary](results/summary.json), [binary provenance and settings](results/meta.json), and [raw archive](results/raw.tar.gz) retain the complete run. The archive contains 216 files and was verified against the original files with `tar --compare`. SHA-256: `e6b2f2ba0649133467092754a4e3d160f5ba2dee7c352d72f0382ba3b2344e9f`.
+
+## Second round: affected-input list reuse, rejected
+
+The candidate computed the final affected-test inputs once per project rather than once per emitted task. It preserved the original order, inputs of filtered tasks and skipped upstream projects, and the distinction between root-project explicit inputs and ordinary root files. Baseline: `04f309f4836a599325cc924bf2b306d97687a413`; same release profile, fixture, modes and 20 paired rounds as above. Compare within this run, not across rounds; all three arms were slower than in the first run.
+
+| Mode | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | ---: | ---: |
+| Struo baseline | 0.779 / 1.232 s | 0.859 / 1.349 s |
+| Struo candidate | 0.782 / 1.195 s | 0.894 / 1.383 s |
+| Native Nx | 0.372 / 0.617 s | 0.417 / 0.665 s |
+
+All output and task cache checks passed. The candidate lost 13 no-op pairs and 12 edit pairs against baseline; native Nx won every pair. The reduced bookkeeping did not show an end-to-end benefit, so the resolver change was not shipped. The [patch](affected-inputs/candidate.patch.gz), [samples](affected-inputs/samples.json), [summary](affected-inputs/summary.json), [provenance](affected-inputs/meta.json) and [raw archive](affected-inputs/raw.tar.gz) retain the negative result. The 216-file archive was checked with `tar --compare`; SHA-256: `d666af9b69a32f14bad36ba1c9cbbebc24c1a39dabbbc29fcf47775f70afab55`.
+
+### Watched-mode smoke check
+
+A separate control reused the before binary and native workspaces, set `STRUO_CHANGE_TRACKER=1` and `NX_DAEMON=true`, and alternated six semantic-edit/no-op rounds starting with value `100`. Both outputs were checked every time. Excluding the first, watcher-startup round, medians were 0.134/0.206 s for Struo no-op/edit and 0.269/0.365 s for Nx. Native logs report keeping both outputs on watched no-ops. The first round and all outliers remain in the [samples](affected-inputs/watched-smoke/samples.json) and [command logs](affected-inputs/watched-smoke/raw.tar.gz). This small check reuses prior state, does not isolate the rejected patch, and does not establish parity or p95. Benchmark daemonless and watched modes separately.
+
+## Published shared runtime, 2026-11-29
+
+Baseline: `8db301785682efc11a4be4225fedcca667336259`, which contains the published shared runtime `f769a87e`. Built from unmodified product sources with `mise exec -- cargo build --release --locked -j 6 -p struo-cli`, Rust 1.99.0, on Linux 6.1.155+, 16 AMD EPYC CPUs, 7.78 GiB visible RAM. Struo used its default 5.18 GiB action budget; the native command used `--parallel=1`. These are fresh benchmark workspaces, not a comparison against the earlier Struo binaries.
+
+| Mode | Tool | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | --- | ---: | ---: |
+| Daemonless | Struo | 0.692 / 0.826 s | 0.750 / 0.931 s |
+| Daemonless | Nx | 0.391 / 0.458 s | 0.398 / 0.463 s |
+| Own watcher | Struo | 0.095 / 0.099 s | 0.138 / 0.144 s |
+| Own watcher | Nx | 0.244 / 0.268 s | 0.296 / 0.371 s |
+
+20 pairs per mode and phase. The median paired Struo/Nx ratios were 1.84 and 1.90 without watchers, and 0.39 and 0.47 with each tool's own watcher, respectively. Native Nx won all daemonless pairs; Struo won all own-watcher pairs. Every measured invocation checked both build outputs and cache outcomes. In all 40 timed watched invocations per tool, logs show Struo reusing the derived graph or the native Nx daemon handling the task execution report. Struo hit both task caches, not the build-receipt shortcut, on watched no-ops. Nx kept both existing outputs on every watched no-op.
+
+Reproduce with the command above, omitting `--candidate`, adding `--watched` in its own run, and using `--trace` only for the daemonless run. In watched mode, Struo uses its tracker with `NX_DAEMON=false`; native Nx uses its daemon. The [daemonless evidence](shared-runtime/daemonless/) and [own-watcher evidence](shared-runtime/own-watched/) include command logs, Struo sessions, complete samples and binary digests. A [superseded hybrid run](shared-runtime/hybrid/) passed `NX_DAEMON=true` to both tools, letting Struo use Nx's daemon for discovery too. It is not included in the table. A [failed daemonless rerun seed](shared-runtime/failed-seed/) is retained separately; Nx's native module failed to load when `/tmp` had only 12 MiB free, so no timings were recorded for that attempt.
+
+These results do not establish daemonless parity. For example, one timed daemonless Struo edit spent 0.531 s from configuration to the start of target analysis, including native graph discovery; that interval alone exceeded native Nx's median wall time. The watcher can avoid re-deriving the graph when it has a validated change window. That does not justify skipping native discovery without a watcher or changing Nx plugin isolation.
 
 ## Reference behavior
 

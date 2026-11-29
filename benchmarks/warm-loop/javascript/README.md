@@ -101,6 +101,91 @@ version-probe pairs on a warm edit. Traces identify subprocesses, not reliable
 wall latencies. Removing one duplicate declaration in Starlark would not remove
 the probes repeated by separate validation passes.
 
+### Optimized baseline on the 64-case fixture
+
+Use the whole-command harness in release-vs-native mode with a new output
+directory. These measurements use a `cargo build --locked --release -p
+struo-cli -j 6` binary, with `CARGO_PROFILE_RELEASE_DEBUG=0`, from
+`04f309f4836a599325cc924bf2b306d97687a413`, before the shared incremental
+orchestration update:
+
+```sh
+BASELINE_REVISION=04f309f4836a599325cc924bf2b306d97687a413 \
+  mise exec -- node benchmarks/warm-loop/javascript/run.mjs \
+  /path/to/release/struo --against-native /new/results/directory 20
+```
+
+| Scenario | Struo release median / p95 | Native median / p95 | Pairs slower than native |
+| --- | ---: | ---: | ---: |
+| Jest edit | 1,402 / 1,499 | 198 / 223 | 20/20 |
+| Jest unchanged | 1,136 / 1,196 | 195 / 249 | 20/20 |
+| Vitest edit | 1,379 / 1,539 | 265 / 304 | 20/20 |
+| Vitest unchanged | 1,089 / 1,202 | 263 / 290 | 20/20 |
+
+Times are in milliseconds; p95 is exploratory. The harness verified exact case
+identities, statuses, and 40 edit misses and 40 unchanged hits. Native used
+its own warm cache and reran all cases on each invocation. These numbers do
+not apply to the later shared baseline. See [provenance](results/release-native-20/meta.json),
+[summary](results/release-native-20/summary.json), [samples](results/release-native-20/samples.json),
+and [raw output](results/release-native-20/commands.jsonl.gz).
+
+### Published shared release baseline
+
+The same 20-pair command and release build profile were rerun with
+`BASELINE_REVISION=3944091b345d977f61d31f628f0a245d58c8977b`:
+
+| Scenario | Struo release median / p95 | Native median / p95 | Pairs slower than native |
+| --- | ---: | ---: | ---: |
+| Jest edit | 1,214 / 1,232 | 186 / 191 | 20/20 |
+| Jest unchanged | 979 / 995 | 185 / 188 | 20/20 |
+| Vitest edit | 1,205 / 1,224 | 239 / 243 | 20/20 |
+| Vitest unchanged | 947 / 968 | 239 / 242 | 20/20 |
+
+These are separate runs, not randomized pairs between the two Struo revisions.
+The remaining whole-command gap persists in release. The harness repeated the
+same correctness and cache-status checks. See [provenance](results/shared-release-native-20/meta.json),
+[summary](results/shared-release-native-20/summary.json), [samples](results/shared-release-native-20/samples.json),
+and [raw output](results/shared-release-native-20/commands.jsonl.gz).
+
+## Failure-report normalization
+
+Run the paired adapter and native controls with the same pinned toolchain:
+
+```sh
+mise exec -- node benchmarks/warm-loop/javascript/failure-prefix.mjs \
+  <baseline-source-revision> <bounded-prefix-source-revision> 20 > samples.jsonl
+```
+
+The harness extracts the embedded adapters from the source revisions and uses
+separate installs and homes. Both adapters must produce byte-identical native
+and normalized reports for the canned inputs. The real runner controls verify
+the failing exit, assertion status, and normalized message prefix. Native
+does not normalize the report or perform the adapter's Jest config read. The
+table measures adapter or native runner invocations, not the full Struo CLI.
+
+| Scenario | Before median / p95 | After median / p95 | Native median / p95 | Paired median delta | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Synthetic, small | 32.8 / 37.0 | 33.0 / 37.8 | | +0.9 | 14/20 |
+| Synthetic, 2.5 MB native report | 57.2 / 64.7 | 40.5 / 44.8 | | −18.0 | 0/20 |
+| Jest, large failure | 267.4 / 298.8 | 268.3 / 293.1 | 210.2 / 222.5 | −3.3 | 9/20 |
+| Vitest, large failure | 294.2 / 324.7 | 293.0 / 313.0 | 272.7 / 286.1 | −0.8 | 7/20 |
+
+Times are in milliseconds. The p95 is exploratory. The large synthetic report
+improved in every pair, but there was no clear real-runner wall-time gain and
+neither adapter reached native latency. The change bounds the temporary array
+to 4,000 Unicode code points, not the memory for the native report or ANSI
+scan. Independent Node 26.10.0 forced-GC probes with 80 failures checked that
+the final prefix retained about the same heap as the old implementation;
+a rejected substring variant retained 24–48 MB more in those probes. These
+are retained-heap checks, not peak RSS measurements.
+
+See all samples, including losses, from the [primary run](results/failure-prefix.jsonl.gz)
+and the [earlier run of the same adapter bytes](results/failure-prefix-initial.jsonl.gz).
+The [shared-head rerun](results/failure-prefix-shared.jsonl.gz) confirmed the
+large synthetic win: 50.9 / 53.4 to 36.4 / 39.2 ms, no losses in 20 pairs.
+It also confirmed no clear real-runner gain: Jest 250.3 vs native 199.3 ms,
+Vitest 264.0 vs native 242.2 ms. The small synthetic case lost 15/20 pairs.
+
 ## Upstream contracts
 
 - [Jest schedules tests even with a warm cache](https://github.com/jestjs/jest/blob/202dd8a14777c270607c2416bd5034c3c0abc984/packages/jest-core/src/runJest.ts#L429-L440).

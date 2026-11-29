@@ -1,0 +1,18 @@
+{
+  "baseline": "04f309f4836a599325cc924bf2b306d97687a413",
+  "compact": true,
+  "version": "ruby 4.0.10 (2026-11-19 revision a704b7cd95) +PRISM [x86_64-linux]",
+  "rspec": "RSpec 3.13\n  - rspec-core 3.13.7\n  - rspec-expectations 3.13.6\n  - rspec-mocks 3.13.9\n  - rspec-support 3.13.8",
+  "minitest": "6.0.0",
+  "ruby_sha256": "cbc9d61469f8f9239b97ddca9866e2de62e6aa2b0be39fadae181b81b2d1393a",
+  "rspec_launcher_sha256": "ea0157a136f482652e586b7f9e7689179e3ae8f676515379a5bb05800a008f89",
+  "binary_sha256": {
+    "before": "f20802c12c598c5db5b13179ac4d66ae1568d61c4362fc0749f2856199395227",
+    "after": "19a815c344d48b55bf89213cad27e51d2ff35667ce084212c687da4e9d075ea0"
+  },
+  "host": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpus": 16,
+  "utc": "2026-11-29T08:39:47Z",
+  "rounds": 20,
+  "inventory_examples": 10000
+}

@@ -37,14 +37,15 @@ def checked(argv, cwd, env, evidence):
     started = time.perf_counter_ns()
     with (evidence / "stdout").open("wb") as stdout, (evidence / "stderr").open("wb") as stderr:
         subprocess.run(
-            ["/usr/bin/time", "-f", "%M", "-o", str(evidence / "rss-kib"), *argv],
-            cwd=cwd, env=env, check=True, timeout=90, stdout=stdout, stderr=stderr,
+            ["/usr/bin/time", "-f", "%M", "-o", str(evidence / "rss-kib"),
+             "timeout", "--kill-after=5s", "90s", *argv],
+            cwd=cwd, env=env, check=True, stdout=stdout, stderr=stderr,
         )
         seconds = (time.perf_counter_ns() - started) / 1e9
     return seconds, int((evidence / "rss-kib").read_text())
 
 
-def run_pair(work, raw, binaries, ruby, runner, rounds):
+def run_pair(work, raw, binaries, ruby, runner, rounds, base, compact, include_plans):
     workspaces = {}
     for variant, binary in (*binaries.items(), ("native", None)):
         xdg = {key: str(work / variant / key) for key in ("XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME")}
@@ -53,11 +54,11 @@ def run_pair(work, raw, binaries, ruby, runner, rounds):
             cwd = work / variant / kind
             cwd.mkdir(parents=True)
             prefix = f"crates/struo-frontend/prelude/examples/{kind}-test-minimal"
-            paths = command(["git", "ls-tree", "-r", "--name-only", BASE, prefix], cwd=ROOT)
+            paths = command(["git", "ls-tree", "-r", "--name-only", base, prefix], cwd=ROOT)
             for path in paths.splitlines():
                 dest = cwd / path.removeprefix(prefix + "/")
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(subprocess.check_output(["git", "show", f"{BASE}:{path}"], cwd=ROOT))
+                dest.write_bytes(subprocess.check_output(["git", "show", f"{base}:{path}"], cwd=ROOT))
             if binary:
                 evidence = raw / f"seed-{variant}-{kind}"
                 evidence.mkdir()
@@ -66,6 +67,23 @@ def run_pair(work, raw, binaries, ruby, runner, rounds):
                 report = json.loads((out / "test_results.json").read_bytes())
                 assert report["summary"]["total"] == report["summary"]["passed"] == 2, report
                 shutil.copyfile(out / "test_results.json", evidence / "test_results.json")
+                if compact and variant == "after" and kind == "rspec":
+                    manifest = cwd / "struo.toml"
+                    original = manifest.read_text()
+                    (cwd / "product.rb").write_text("def sample; 42; end\n")
+                    manifest.write_text(original + '\ncompact_inventory = true\ncoverage_per_test = true\ncoverage_sources = ["product.rb"]\n')
+                    coverage = raw / "seed-after-rspec-coverage"
+                    coverage.mkdir()
+                    checked([binary, "test", "tests", "--format", "json"], cwd, env, coverage)
+                    inventory = out / "inventory.json"
+                    assert len(json.loads(inventory.read_bytes())["units"]) == 2
+                    shutil.copyfile(inventory, coverage / "inventory.json")
+                    shutil.copyfile(out / "struo_rspec_inventory_formatter.rb", cwd / "inventory_formatter.rb")
+                    manifest.write_text(original)
+                    if include_plans:
+                        restored = raw / "seed-after-rspec-plan"
+                        restored.mkdir()
+                        checked([binary, "test", "tests", "--format", "json"], cwd, env, restored)
             workspaces[variant, kind] = cwd, env
             if kind == "rspec":
                 (cwd / "large.rb").write_text(
@@ -73,8 +91,9 @@ def run_pair(work, raw, binaries, ruby, runner, rounds):
                     "    it(\"example #{index}\") { raise 'dry-run executed a body' }\n  end\nend\n"
                 )
     measurements = []
+    scenarios = ("rspec-plan", "minitest-plan", "rspec-inventory") if include_plans else ("rspec-inventory",)
     for n in range(rounds):
-        for scenario in ("rspec-plan", "minitest-plan", "rspec-inventory"):
+        for scenario in scenarios:
             pair = []
             observed = []
             order = ["before", "after"] if n % 2 == 0 else ["after", "before"]
@@ -95,6 +114,8 @@ def run_pair(work, raw, binaries, ruby, runner, rounds):
                     argv = [ruby, adapter, "--struo-runner", runner, "--struo-target", "tests",
                             "--struo-source", "large.rb", "--struo-results", "inventory.json",
                             "--struo-native-results", "native.json", "--struo-inventory"]
+                    if compact and variant == "after":
+                        argv.extend(["--struo-inventory-formatter", cwd / "inventory_formatter.rb"])
                 seconds, rss = checked(argv, cwd, env, evidence)
                 record = {"variant": variant, "seconds": seconds, "peak_rss_kib": rss}
                 if scenario.endswith("-plan"):
@@ -126,14 +147,19 @@ def main():
     parser.add_argument("after", type=Path)
     parser.add_argument("results", type=Path)
     parser.add_argument("--rounds", type=int, default=20)
+    parser.add_argument("--base", default=BASE)
+    parser.add_argument("--compact", action="store_true", help="Use the compact formatter in the after inventory arm")
+    parser.add_argument("--include-plans", action="store_true", help="Also measure both plan exports in compact mode")
     args = parser.parse_args()
     binaries = {name: str(getattr(args, name).resolve(strict=True)) for name in ("before", "after")}
     ruby, runner = map(shutil.which, ("ruby", "rspec"))
     assert ruby and runner and args.rounds > 0
     raw = args.results.resolve() / "raw"
     raw.mkdir(parents=True, exist_ok=False)
+    include_plans = args.include_plans or not args.compact
     write_json(raw.parent / "meta.json", {
-        "baseline": BASE, "version": command([ruby, "--version"]),
+        "baseline": args.base, "compact": args.compact, "include_plans": include_plans,
+        "version": command([ruby, "--version"]),
         "rspec": command([runner, "--version"]),
         "minitest": command([ruby, "-rminitest", "-e", "print Minitest::VERSION"]),
         "ruby_sha256": sha256(Path(ruby)), "rspec_launcher_sha256": sha256(Path(runner)),
@@ -143,7 +169,7 @@ def main():
         "rounds": args.rounds, "inventory_examples": EXAMPLES,
     })
     with tempfile.TemporaryDirectory(prefix="struo-ruby-benchmark-") as temp:
-        samples = run_pair(Path(temp), raw, binaries, ruby, runner, args.rounds)
+        samples = run_pair(Path(temp), raw, binaries, ruby, runner, args.rounds, args.base, args.compact, include_plans)
     write_json(raw.parent / "samples.json", samples)
     summary = {}
     for scenario in sorted({sample["scenario"] for sample in samples}):

@@ -87,6 +87,21 @@ fn only_attempt<'a>(report: &'a serde_json::Value, name: &str) -> &'a serde_json
 }
 
 #[test]
+fn shellspec_scoped_analysis_does_not_load_apple_rules() {
+    use struo_frontend::analysis::AnalysisEngine;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let engine = AnalysisEngine::for_target_kinds(
+        dir.path(),
+        Default::default(),
+        &std::collections::BTreeSet::from(["shellspec_test".to_owned()]),
+    )
+    .unwrap();
+    assert!(engine.target_kind_has_impl("shellspec_test"));
+    assert!(!engine.target_kind_has_impl("apple_application"));
+}
+
+#[test]
 fn shellspec_reports_escape_strings_and_preserve_duplicate_case_identity() {
     let dir = tempfile::TempDir::new().unwrap();
     let spec = "spec/quoted\"\\\t_spec.sh";
@@ -173,55 +188,71 @@ fn javascript_adapter_reports_assertion_durations_and_failure_messages() {
         &runner,
         r#"import fs from "node:fs"
 const output = process.argv.find(arg => arg.startsWith("--outputFile=")).slice("--outputFile=".length)
-fs.writeFileSync(output, JSON.stringify({ testResults: [{ name: "tests/math.test.js", assertionResults: [
+const report = JSON.stringify({ testResults: [{ name: "tests/math.test.js", assertionResults: [
   { title: "adds", fullName: "math adds", ancestorTitles: ["math"], status: "passed", duration: 12.6, failureMessages: [] },
   { title: "divides", fullName: "math divides", ancestorTitles: ["math"], status: "failed", duration: 3, failureMessages: ["\u001b[31mExpected 2\u001b[39m", "Received 3"] },
+  { title: "large failure", status: "failed", failureMessages: ["a".repeat(3997), "\u001b[31m🙂B\u001b[39mCUT".repeat(50000)] },
   { title: "later", fullName: "math later", ancestorTitles: ["math"], status: "pending", duration: null, failureMessages: [] },
   { title: "unmeasured", fullName: "math unmeasured", ancestorTitles: ["math"], status: "passed", failureMessages: [] },
-] }] }))
-process.exit(1)
+] }] })
+fs.writeFileSync(output, report)
+fs.writeFileSync(output + '.original', report)
+process.exit(7)
 "#,
     )
     .unwrap();
-    let results = dir.path().join("out/test_results.json");
-    std::fs::create_dir_all(results.parent().unwrap()).unwrap();
+    for runner_type in ["jest", "vitest"] {
+        let output_dir = dir.path().join(runner_type);
+        std::fs::create_dir(&output_dir).unwrap();
+        let results = output_dir.join("test_results.json");
+        let native = output_dir.join("native.json");
+        let output = run(Command::new("node")
+            .arg(&adapter)
+            .args([
+                "--struo-target",
+                "pkg/tests",
+                "--struo-runner-type",
+                runner_type,
+            ])
+            .arg("--struo-runner")
+            .arg(&runner)
+            .args(["--struo-runner-via-node", "true"])
+            .arg("--struo-native-results")
+            .arg(&native)
+            .arg("--struo-results")
+            .arg(&results)
+            .args(["--struo-source", "tests/math.test.js"])
+            .current_dir(dir.path()));
 
-    let output = run(Command::new("node")
-        .arg(&adapter)
-        .args([
-            "--struo-target",
-            "pkg/tests",
-            "--struo-runner-type",
-            "vitest",
-        ])
-        .arg("--struo-runner")
-        .arg(&runner)
-        .args(["--struo-runner-via-node", "true"])
-        .arg("--struo-native-results")
-        .arg(dir.path().join("out/native.json"))
-        .arg("--struo-results")
-        .arg(&results)
-        .args(["--struo-source", "tests/math.test.js"])
-        .current_dir(dir.path()));
-
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let report = read_report(&results);
-    assert_eq!(
-        only_attempt(&report, "adds"),
-        &serde_json::json!({"status": "passed", "duration_ms": 13})
-    );
-    assert_eq!(
-        only_attempt(&report, "divides"),
-        &serde_json::json!({"status": "failed", "duration_ms": 3, "failure": {"message": "Expected 2\nReceived 3"}})
-    );
-    assert_eq!(
-        only_attempt(&report, "later"),
-        &serde_json::json!({"status": "skipped"})
-    );
-    assert_eq!(
-        only_attempt(&report, "unmeasured"),
-        &serde_json::json!({"status": "passed"})
-    );
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert_eq!(
+            std::fs::read(&native).unwrap(),
+            std::fs::read(native.with_extension("json.original")).unwrap()
+        );
+        let report = read_report(&results);
+        assert_eq!(report["status"], "failed");
+        assert_eq!(report["runner"]["type"], runner_type);
+        assert_eq!(
+            only_attempt(&report, "adds"),
+            &serde_json::json!({"status": "passed", "duration_ms": 13})
+        );
+        assert_eq!(
+            only_attempt(&report, "divides"),
+            &serde_json::json!({"status": "failed", "duration_ms": 3, "failure": {"message": "Expected 2\nReceived 3"}})
+        );
+        assert_eq!(
+            only_attempt(&report, "large failure"),
+            &serde_json::json!({"status": "failed", "failure": {"message": format!("{}\n🙂B", "a".repeat(3997))}})
+        );
+        assert_eq!(
+            only_attempt(&report, "later"),
+            &serde_json::json!({"status": "skipped"})
+        );
+        assert_eq!(
+            only_attempt(&report, "unmeasured"),
+            &serde_json::json!({"status": "passed"})
+        );
+    }
 }
 
 #[test]
@@ -921,6 +952,95 @@ exit "${DISCOVERY_EXIT:-0}"
         !inventory.exists(),
         "failed discovery left a stale inventory"
     );
+}
+
+#[test]
+fn compact_rspec_inventory_matches_native_filters_and_refuses_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    for (file, function) in [
+        ("adapter.rb", "_ruby_rspec_adapter"),
+        ("formatter.rb", "_ruby_rspec_inventory_formatter"),
+    ] {
+        std::fs::write(dir.path().join(file), runner_source(function)).unwrap();
+    }
+    std::fs::write(
+        dir.path().join("example_spec.rb"),
+        "raise 'load failure' if ENV['INVENTORY_LOAD_FAILURE']\nRSpec.describe 'suite' do\n  it('excluded') { raise 'body executed' }\n  context 'nested' do\n    it('selected', fast: true) { raise 'body executed' }\n    it('pending', fast: true)\n  end\nend\n",
+    )
+    .unwrap();
+    let fixture = dir.path();
+    write_executable(
+        &fixture.join("malformed-runner"),
+        r#"#!/bin/sh
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = --out ]; then printf '%s' "$BAD_IDS" > "$2"; exit 0; fi
+  shift
+done
+exit 8
+"#,
+    );
+    for compact in [false, true] {
+        let adapter = |runner: &str| {
+            let mut command = Command::new("ruby");
+            command.current_dir(fixture).args([
+                "adapter.rb",
+                "--struo-target",
+                "tests",
+                "--struo-runner",
+                runner,
+                "--struo-results",
+                "inventory.json",
+                "--struo-native-results",
+                "native.json",
+                "--struo-source",
+                "example_spec.rb",
+                "--struo-inventory",
+            ]);
+            if compact {
+                command.args(["--struo-inventory-formatter", "./formatter.rb"]);
+            }
+            command
+        };
+        let mut command = adapter("rspec");
+        let output = run(command.args(["--", "--tag", "fast", "--error-exit-code", "7"]));
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            read_report(&fixture.join("inventory.json"))["units"],
+            serde_json::json!([
+                "tests::./example_spec.rb[1:2:1]",
+                "tests::./example_spec.rb[1:2:2]"
+            ])
+        );
+        if compact {
+            assert_eq!(
+                read_report(&fixture.join("native.json")),
+                serde_json::json!(["./example_spec.rb[1:2:1]", "./example_spec.rb[1:2:2]"])
+            );
+        }
+        let output = run(command.env("INVENTORY_LOAD_FAILURE", "1"));
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert!(!fixture.join("inventory.json").exists());
+        let output = run(command.args(["--error-exit-code", "0"]));
+        assert!(!output.status.success(), "{output:?}");
+        assert!(!fixture.join("inventory.json").exists());
+        let output = run(adapter("rspec").args(["--", "--tag", "missing"]));
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            read_report(&fixture.join("inventory.json"))["units"],
+            serde_json::json!([])
+        );
+        if compact {
+            for bad in [
+                r#"["example_spec.rb"]"#,
+                r#"["--exclude-pattern=unused[1:1]"]"#,
+                r#"["./example_spec.rb[1:2:1]","./example_spec.rb[1:2:1]"]"#,
+            ] {
+                let output = run(adapter("./malformed-runner").env("BAD_IDS", bad));
+                assert!(!output.status.success(), "{output:?}");
+                assert!(!fixture.join("inventory.json").exists());
+            }
+        }
+    }
 }
 
 #[test]

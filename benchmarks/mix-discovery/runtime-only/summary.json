@@ -1,0 +1,36 @@
+{
+  "noop": {
+    "native": {
+      "n": 20,
+      "median": 0.3027276655,
+      "exploratory_p95": 0.467887347
+    },
+    "before": {
+      "n": 20,
+      "median": 1.8341118495000002,
+      "exploratory_p95": 2.493092788
+    },
+    "after": {
+      "n": 20,
+      "median": 1.824599447,
+      "exploratory_p95": 2.475503739
+    }
+  },
+  "edit": {
+    "native": {
+      "n": 20,
+      "median": 0.5488501975,
+      "exploratory_p95": 1.291437748
+    },
+    "before": {
+      "n": 20,
+      "median": 2.4497396494999997,
+      "exploratory_p95": 5.626586207
+    },
+    "after": {
+      "n": 20,
+      "median": 2.370594144,
+      "exploratory_p95": 5.631907355
+    }
+  }
+}

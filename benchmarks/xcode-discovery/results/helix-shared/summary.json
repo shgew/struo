@@ -1,0 +1,107 @@
+{
+  "xcode": "Xcode 26.6\nBuild version 17F113",
+  "host": "ProductName:\t\tmacOS\nProductVersion:\t\t26.6.2\nBuildVersion:\t\t25G83",
+  "cpu": "arm64",
+  "vcpus": "8",
+  "memory_bytes": "8589934592",
+  "development_directory": "/Applications/Xcode_26.6.app/Contents/Developer",
+  "fixture_files": {
+    "Host/Helper.swift": "c66b6e68b5bdd8d96fc170faddf75a54330408318c3b6e060babf65840868b8c",
+    "Host/main.swift": "dd85d4d5af05aa3b488db4b522cac2676b0b8ad760c33701c9c22bb1905e3b8e",
+    "Native.xcodeproj/project.pbxproj": "5d3abb2093b13ff336f95384efbd076fc456cc2048b040cfbcfc212d8a584182",
+    "Widget/Helper.swift": "32a38988d574b1c8bea8b7b390de60c28c3538cb2ba1b6b0999ade3097689dc1",
+    "Widget/Info.plist": "57db4ce20a5012999719ac3f3987ce495ae584ccdbfce38d1115fda1e71bc3ae",
+    "Widget/Principal.swift": "6077c1da6f2164344a0352775acc4b17f23dfe8ec9faf18bee10ffc9908eb72e",
+    "prepare.sh": "59ce66c40204c7e9f2af87574f0d217dc3b3462dab7c6e394f489c1f9653eeb4",
+    "value.txt": "a25d3735134e1bed59eeb4975eac558d834d2a67f6c8bf52cf8f59c4cf2babf3"
+  },
+  "binaries": {
+    "before": "ac24db4bb2124876bb243da42b2f11ca924431eb086d56133141191c73f6cbb3",
+    "after": "04daa5010c9e3808eba5d7cd6713e80552cd47ab8a3d6eb71281d21792d43fbc"
+  },
+  "instrumented": false,
+  "xcconfig_settings": 1200,
+  "shared_xcconfig": true,
+  "summary": {
+    "seed": {
+      "before": {
+        "n": 1,
+        "median_s": 3.030797291,
+        "max_s": 3.030797291,
+        "exploratory_p95_s": null
+      },
+      "after": {
+        "n": 1,
+        "median_s": 2.886746875,
+        "max_s": 2.886746875,
+        "exploratory_p95_s": null
+      },
+      "native": {
+        "n": 1,
+        "median_s": 5.281460583,
+        "max_s": 5.281460583,
+        "exploratory_p95_s": null
+      }
+    },
+    "discovery": {
+      "before": {
+        "n": 21,
+        "median_s": 0.136513333,
+        "max_s": 0.276162792,
+        "exploratory_p95_s": 0.151833292
+      },
+      "after": {
+        "n": 21,
+        "median_s": 0.131540667,
+        "max_s": 0.188075708,
+        "exploratory_p95_s": 0.169746209
+      },
+      "native": {
+        "n": 21,
+        "median_s": 0.52452275,
+        "max_s": 1.090237417,
+        "exploratory_p95_s": 0.814829
+      }
+    },
+    "no-op": {
+      "before": {
+        "n": 21,
+        "median_s": 0.257387958,
+        "max_s": 0.463805833,
+        "exploratory_p95_s": 0.263973042
+      },
+      "after": {
+        "n": 21,
+        "median_s": 0.246060375,
+        "max_s": 0.269509583,
+        "exploratory_p95_s": 0.264708541
+      },
+      "native": {
+        "n": 21,
+        "median_s": 0.896544042,
+        "max_s": 1.734795917,
+        "exploratory_p95_s": 0.965620292
+      }
+    },
+    "warm-edit": {
+      "before": {
+        "n": 21,
+        "median_s": 0.5659425,
+        "max_s": 0.671796667,
+        "exploratory_p95_s": 0.596837875
+      },
+      "after": {
+        "n": 21,
+        "median_s": 0.547711084,
+        "max_s": 0.620151542,
+        "exploratory_p95_s": 0.591245833
+      },
+      "native": {
+        "n": 21,
+        "median_s": 0.938518375,
+        "max_s": 2.060396125,
+        "exploratory_p95_s": 1.190591
+      }
+    }
+  }
+}

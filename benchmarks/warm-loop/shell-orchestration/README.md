@@ -51,3 +51,34 @@ The script edit median improves 5.2%, and the unchanged median improves 7.4%.
 The native shell still has a substantially lower fixed cost. The unchanged
 ShellSpec control's edit samples moved from 684.69 / 724.37 ms to 689.97 /
 743.15 ms even without a ShellSpec change; these observations are retained.
+
+## Scoped ShellSpec analysis
+
+`shellspec-scope` compares `a4e3a1a3` with the standalone ShellSpec prelude
+change. This round does not change the annotated-script execution path.
+
+| Scenario | Before | Scoped module | Native |
+| --- | ---: | ---: | ---: |
+| ShellSpec unchanged | 534.17 / 588.10 | 478.03 / 532.52 | 130.99 / 133.37 |
+| ShellSpec changed | 708.27 / 761.35 | 651.83 / 698.49 | 132.90 / 135.42 |
+| Annotated script unchanged | 10.90 / 12.50 | 11.58 / 13.61 | 0.83 / 0.92 |
+| Annotated script changed | 12.69 / 13.78 | 12.79 / 17.97 | 0.72 / 0.86 |
+
+ShellSpec medians fell by about 56 ms in both cases but remain above the
+native control. Annotated-script controls were slower in this round, most
+visibly in the edited tail. All paired samples and separate traces are retained.
+
+`shellspec-scope-published` repeats the same 20 pairs against the published
+shared runtime baseline, `3944091b`. Median / exploratory nearest-rank p95, ms:
+
+| Scenario | Shared baseline | Scoped module | Native |
+| --- | ---: | ---: | ---: |
+| ShellSpec unchanged | 628.09 / 719.31 | 545.42 / 647.81 | 135.18 / 140.97 |
+| ShellSpec changed | 779.55 / 814.62 | 690.17 / 734.98 | 134.75 / 136.98 |
+| Annotated script unchanged | 11.54 / 13.28 | 12.02 / 13.96 | 0.89 / 1.07 |
+| Annotated script changed | 12.75 / 14.27 | 13.62 / 16.21 | 0.77 / 0.95 |
+
+The ShellSpec medians fell 13.2% and 11.5%, respectively. The script controls
+were again slower despite no script source changes between the binaries. The
+run does not establish why. Both Struo workflows remain slower than their
+native controls on this fixture.

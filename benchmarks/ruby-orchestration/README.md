@@ -81,3 +81,72 @@ calls does not eliminate subprocesses across analysis sessions.
   through the configured toolchain (and Bundler when declared). It does not
   reinterpret RSpec or Minitest semantics. The public Buck2 prelude does not
   list a Ruby rule family for comparison.
+
+## Compact RSpec formatter
+
+The second round pairs debug binaries from pushed baseline
+`04f309f4836a599325cc924bf2b306d97687a413`, with only the retained Ruby patch
+applied to the candidate. It reruns the same generated suite, not the two
+unchanged plan workloads. The untimed seed exercises the actual Struo target
+with both `compact_inventory` and `coverage_per_test` enabled; timed samples
+invoke the emitted adapter and formatter directly. The standard RSpec formatter
+still runs in the native control, and it remains the default in Struo.
+
+```sh
+mise exec -- python3 benchmarks/ruby-orchestration/run.py /path/to/before /path/to/after /path/to/new-results \
+  --base 04f309f4836a599325cc924bf2b306d97687a413 --compact
+```
+
+The first compact comparison used Python's timed `subprocess.run` wait,
+which polls and quantizes short observations. The corrected harness delegates
+the deadline to GNU `timeout` and waits synchronously. The exploratory run is
+retained but is not used for the measured result. Pre-review and partially
+reviewed diagnostics are also retained separately from the final samples.
+
+| 10,000 examples, 20 observations | Median | Exploratory p95 | Median peak RSS |
+| --- | ---: | ---: | ---: |
+| Previous Struo JSON inventory | 0.314 s | 0.325 s | 64,034 KiB |
+| Struo compact inventory | 0.297 s | 0.307 s | 61,792 KiB |
+| Native RSpec JSON dry run | 0.270 s | 0.352 s | 63,998 KiB |
+
+Compact inventory improved the before median by 5.2%, but remained 10.2%
+slower than bare RSpec at the median. The measured p95 was lower than bare
+RSpec in this run; the earlier corrected runs had a higher candidate p95, so
+this does not establish stable tail parity. All 60 timed inventories matched
+the expected native IDs; every generated body would have failed if executed.
+See `compact/results/` for the pins, candidate patch, all samples, archived
+raw outputs, diagnostic runs, and verification logs.
+
+A separate 20-pair process-only control removed the parent adapter from the
+timed command. The compact formatter alone took 0.255 s median / 0.259 s
+exploratory p95 versus 0.267 / 0.271 s for standard JSON. Both returned the
+same 10,000 native IDs; neither command wrote Struo's normalized inventory.
+The process trace shows a separate Ruby interpreter before RSpec and a short
+post-run validation phase. This identifies a candidate for further work, not
+end-to-end native parity. The two traces and all process-only timings are in
+`compact/results/process-profile.tar.gz`.
+
+### Optimized rerun on the shared baseline
+
+Both Struo executables were rebuilt with the pinned `cargo build --release
+--locked -p struo-cli --bin struo` profile, before and after the compact Ruby
+patch on `3944091b345d977f61d31f628f0a245d58c8977b`. Use `--compact
+--include-plans` and that baseline with the same harness. The normal RSpec
+seed is rerun after the opt-in coverage seed so both plans measure the same
+retained manifest. The formatter is copied out of the output directory before
+that normal seed replaces it. Two rejected harness attempts are retained.
+
+| Scenario, 20 observations | Before median / p95 | After median / p95 | Native median / p95 |
+| --- | ---: | ---: | ---: |
+| RSpec inventory | 0.389 / 0.455 s | 0.375 / 0.423 s | 0.350 / 0.409 s |
+| RSpec plan export | 0.719 / 0.810 s | 0.708 / 0.776 s | Not applicable |
+| Minitest plan export | 0.496 / 0.583 s | 0.505 / 0.589 s | Not applicable |
+
+The optimized compact path is 3.6% faster than the previous adapter and
+7.0% slower than bare native RSpec at the median. Its timing starts at the
+Ruby adapter, so Rust optimization affects artifact preparation outside that
+timer, not the formatter or subprocess runtime. The optimized plan exports
+are much faster than the historical debug samples; the different baseline
+and harness do not isolate the effect of optimization. The Minitest median
+increased 1.8% in this run, despite unchanged Minitest execution behavior.
+Full paired samples and raw evidence are under `compact/release/`.

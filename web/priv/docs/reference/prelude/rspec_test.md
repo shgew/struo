@@ -59,6 +59,7 @@ A complete discovery run is required before smaller batches are planned.
 | --- | --- | --- | --- | --- |
 | `ruby` | string | no | `ruby` | Ruby interpreter name, absolute path, or workspace-relative path |
 | `runner` | string | no | `rspec` | Ruby Specification runner name, absolute path, or workspace-relative path |
+| `compact_inventory` | bool | no | `false` | Collect only example IDs during discovery with an RSpec 3 runner that supports custom formatters |
 | `config` | list&lt;string&gt; | no | `Gemfile`, `Gemfile.lock` | Dependency and runner configuration inputs |
 | `data` | list&lt;string&gt; | no | `[]` | Runtime data and support inputs |
 | `args` | list&lt;string&gt; | no | `[]` | Additional runner arguments |
@@ -80,7 +81,12 @@ The target emits `struo_test_info` and exposes `test` with the `default`,
 `test_results`, and `logs` output groups.
 
 `test-discovery` emits the current example identifiers through native dry-run
-collection. Failed collection cannot publish an inventory. Opt-in
+collection. Failed collection cannot publish an inventory. Set
+`compact_inventory = true` when the configured RSpec 3 runner accepts
+`--require` and a custom `--format`, and its discovery does not depend on the
+standard JSON formatter. The discovery artifact then contains only native
+example IDs. Normal test execution still writes the standard RSpec report.
+Opt-in
 `coverage_per_test` uses the current inventory and measures one exact example
 per process, without reusing cached observations. Declare product Ruby paths
 in `coverage_sources`. Ruby Coverage must support `line_stub` so unloaded

@@ -758,6 +758,58 @@ PY
     The status should be success
   End
 
+  exercise_declaration_without_version_probes() {
+    install_version_manager_shims || return
+    mkdir -p "$WORKSPACE/app" "$SPEC_ROOT/wrapped"
+    cat > "$SPEC_ROOT/mise/bin/mise" <<EOF
+#!/bin/sh
+[ "\$1" = which ] || exit 43
+printf '%s\n' "\$2" >> "$SPEC_ROOT/lookup.log"
+case "\$2" in
+  elixir) printf '%s\n' "$SPEC_ROOT/wrapped/elixir" ;;
+  erl) printf '%s\n' "$erlang_bin/erl" ;;
+  *) exit 44 ;;
+esac
+EOF
+    cat > "$SPEC_ROOT/wrapped/elixir" <<EOF
+#!/bin/sh
+case "\$1" in
+  -v|--version|--short-version)
+    touch "$SPEC_ROOT/elixir-version-invoked"
+    echo 'unexpected elixir version probe' >&2
+    exit 42 ;;
+esac
+exec "$elixir_bin/elixir" "\$@"
+EOF
+    chmod +x "$SPEC_ROOT/mise/bin/mise" "$SPEC_ROOT/wrapped/elixir"
+    PATH="$SPEC_ROOT/mise/shims:$PATH"
+    printf 'ok\n' > "$SPEC_ROOT/declaration-status"
+    cat > "$WORKSPACE/app/mix.exs" <<'EX'
+defmodule Declaration.MixProject do
+  use Mix.Project
+  def project do
+    status = Path.expand("../../declaration-status", __DIR__) |> File.read!() |> String.trim()
+    if status != "ok", do: raise(status)
+    [app: :declaration, version: "0.1.0"]
+  end
+end
+EX
+    native_struo query targets > "$SPEC_ROOT/targets.json" || return
+    "$SPEC_PYTHON3" -c 'import json, sys; assert any(t["kind"] == "mix_project" for t in json.load(open(sys.argv[1])))' "$SPEC_ROOT/targets.json" || return
+    printf 'fresh declaration failure\n' > "$SPEC_ROOT/declaration-status"
+    if native_struo query targets > /dev/null 2> "$SPEC_ROOT/declaration.err"; then return 1; fi
+    grep -q 'fresh declaration failure' "$SPEC_ROOT/declaration.err" || return
+    test ! -e "$SPEC_ROOT/elixir-version-invoked" || return
+    [ "$(sort -u "$SPEC_ROOT/lookup.log")" = "$(printf 'elixir\nerl')" ]
+  }
+
+  It 'evaluates native declarations freshly with only the Elixir runtime'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    When call exercise_declaration_without_version_probes
+    The status should be success
+    The stderr should equal ""
+  End
+
   It 'resolves each Mix environment with the dependencies that environment selects'
     Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
     When call exercise_environment_specific_dependency_graphs

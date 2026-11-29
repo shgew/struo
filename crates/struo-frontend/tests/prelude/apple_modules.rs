@@ -621,6 +621,8 @@ fn scanner_cache_inputs_are_rejected_instead_of_remapped_to_empty_scratch() {
 
 #[test]
 fn absolute_scanner_outputs_are_normalized_before_remapping() {
+    let (relative, result) = plan(&scan_fixture(), "off", "{}");
+    result.unwrap();
     let mut scan = scan_fixture().to_string();
     scan = scan.replace(
         ".struo/out/modules/test/",
@@ -628,6 +630,10 @@ fn absolute_scanner_outputs_are_normalized_before_remapping() {
     );
     let (store, result) = plan(&serde_json::from_str(&scan).unwrap(), "off", "{}");
     result.unwrap();
+    for (absolute, relative) in store.actions.iter().zip(&relative.actions).take(2) {
+        assert_eq!(absolute.outputs, relative.outputs);
+        assert_eq!(absolute.argv, relative.argv);
+    }
     assert!(store.actions[1].argv.contains(&format!(
         "-fmodule-file=Native={}",
         store.actions[0].outputs[0]
