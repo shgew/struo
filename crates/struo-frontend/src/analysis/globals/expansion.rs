@@ -45,6 +45,36 @@ pub(super) fn pattern_matches(pattern: &glob::Pattern, path: &str) -> bool {
     pattern.matches_with(path, GLOB_MATCH_OPTIONS)
 }
 
+struct ExcludePattern<'a> {
+    pattern: glob::Pattern,
+    literal: Option<&'a str>,
+}
+
+impl<'a> ExcludePattern<'a> {
+    fn new(raw: &'a str) -> Result<Self, glob::PatternError> {
+        let pattern = glob::Pattern::new(raw)?;
+        // Anchored patterns can already reject on their first component. For
+        // leading globstars, look for a required literal before glob retries
+        // at each separator. Leave classes and Windows separators to glob.
+        let literal = if !raw.starts_with("**") || raw.contains('[') {
+            None
+        } else {
+            raw.rsplit(['/', '\\']).find_map(|segment| {
+                segment
+                    .split(['*', '?'])
+                    .filter(|part| !part.is_empty())
+                    .max_by_key(|part| part.len())
+            })
+        };
+        Ok(Self { pattern, literal })
+    }
+
+    fn matches(&self, path: &str) -> bool {
+        self.literal.is_none_or(|literal| path.contains(literal))
+            && pattern_matches(&self.pattern, path)
+    }
+}
+
 fn is_disposable_scratch(name: &OsStr) -> bool {
     name.as_encoded_bytes().starts_with(b".struo-scratch-")
 }
@@ -147,7 +177,7 @@ fn expand_globs_with_policy(
     let excludes = excludes
         .iter()
         .map(|pattern| {
-            glob::Pattern::new(pattern)
+            ExcludePattern::new(pattern)
                 .with_context(|| format!("invalid exclude glob pattern `{pattern}`"))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -321,7 +351,7 @@ fn collect_glob_matches(
     package: &str,
     walk_root: &Path,
     patterns: &[glob::Pattern],
-    excludes: &[glob::Pattern],
+    excludes: &[ExcludePattern<'_>],
     canonical_workspace: &Path,
     reject_symlinks: bool,
 ) -> Result<(Vec<String>, Vec<String>)> {
@@ -378,12 +408,10 @@ fn collect_glob_matches(
         if !matches {
             continue;
         }
-        let is_excluded = excludes
-            .iter()
-            .any(|p| pattern_matches(p, &package_relative));
+        let is_excluded = excludes.iter().any(|p| p.matches(&package_relative));
         let excluded_symlink_tree = descendant
             .as_deref()
-            .is_some_and(|path| excludes.iter().any(|p| pattern_matches(p, path)));
+            .is_some_and(|path| excludes.iter().any(|p| p.matches(path)));
         if is_excluded || excluded_symlink_tree {
             continue;
         }
@@ -455,7 +483,7 @@ fn glob_walk_entry(
     entry: &walkdir::DirEntry,
     workspace_root: &Path,
     package: &str,
-    excludes: &[glob::Pattern],
+    excludes: &[ExcludePattern<'_>],
     include_runtime: bool,
 ) -> bool {
     if entry.depth() == 0 {
@@ -478,7 +506,7 @@ fn glob_walk_entry(
     };
     let package_relative = workspace_path_relative_to_package(package, &ws_rel);
     let descendant = format!("{package_relative}/__struo_glob_descendant__");
-    !excludes.iter().any(|p| pattern_matches(p, &descendant))
+    !excludes.iter().any(|p| p.matches(&descendant))
 }
 
 pub(super) fn observe_glob_symlink_paths(workspace_root: &Path, paths: &[String]) -> Result<()> {
@@ -499,7 +527,7 @@ pub(super) fn observe_glob_symlink_selection(
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let excludes = excludes
         .iter()
-        .map(|pattern| glob::Pattern::new(pattern))
+        .map(|pattern| ExcludePattern::new(pattern))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     check_glob_prefixes(workspace_root, package, &patterns, &excludes, true)
 }
@@ -508,7 +536,7 @@ fn check_glob_prefixes(
     workspace_root: &Path,
     package: &str,
     patterns: &[glob::Pattern],
-    excludes: &[glob::Pattern],
+    excludes: &[ExcludePattern<'_>],
     record: bool,
 ) -> Result<()> {
     let package_dir = workspace_root.join(package);
@@ -533,9 +561,9 @@ fn check_glob_prefixes(
         let descendant = format!("{package_relative}/__struo_glob_descendant__");
         let literal = !pattern.as_str().contains(['*', '?', '[']);
         if excludes.iter().any(|exclude| {
-            exclude.as_str() == pattern.as_str()
-                || literal && pattern_matches(exclude, pattern.as_str())
-                || pattern_matches(exclude, &descendant)
+            exclude.pattern.as_str() == pattern.as_str()
+                || literal && exclude.matches(pattern.as_str())
+                || exclude.matches(&descendant)
         }) {
             continue;
         }
@@ -889,8 +917,86 @@ fn normalize_walk_name(name: &str) -> Result<std::ffi::OsString> {
 
 #[cfg(test)]
 mod narrow_walk_root_tests {
-    use super::narrow_walk_root;
+    use super::{expand_globs_with_excludes, narrow_walk_root, pattern_matches};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn recursive_excludes_agree_with_the_unfiltered_matcher() {
+        let workspace = tempfile::tempdir().unwrap();
+        let files = [
+            "inputs/.cache/cached.txt",
+            "inputs/pkg/.cache/cached.txt",
+            "inputs/pkg/.cache-extra/keep.txt",
+            "inputs/pkg/.state-é.json",
+            "inputs/pkg/.state-2.json",
+            "inputs/pkg/literal[.txt",
+            "inputs/pkg/literalx.txt",
+            "inputs/pkg/plain.txt",
+            "inputs/Plain.txt",
+            "inputs/pkg/{one,two}.txt",
+            "inputs/pkg/one.txt",
+            "inputs/marked-é-end.txt",
+            "inputs/pkg/marked-é.txt",
+        ];
+        for file in files {
+            let path = workspace.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "data").unwrap();
+        }
+        let includes = ["inputs/**/*".into()];
+        let mut sorted = files.to_vec();
+        sorted.sort_unstable();
+        for raw in [
+            "**/.cache/**",
+            "inputs/**/Plain.txt",
+            "**/plain.txt",
+            "**/.state-[é].json",
+            "**/.state-?.json",
+            "**/literal[[].txt",
+            "**/{one,two}.txt",
+            "**/marked-é*end.txt",
+            "**/marked-é.txt",
+            "inputs\\pkg\\plain.txt",
+            "**/*.txt",
+            "**/*",
+        ] {
+            let excludes = [raw.to_owned()];
+            let compiled = glob::Pattern::new(raw).unwrap();
+            let expected: Vec<_> = sorted
+                .iter()
+                .copied()
+                .filter(|path| !pattern_matches(&compiled, path))
+                .collect();
+            assert_eq!(
+                expand_globs_with_excludes(workspace.path(), "", &includes, &excludes).unwrap(),
+                expected,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn recursive_exclude_hint_preserves_synthetic_and_mixed_separator_matches() {
+        for (raw, path) in [
+            (
+                "**/linked/__struo_glob_descendant__",
+                "root/linked/__struo_glob_descendant__",
+            ),
+            ("**\\cache\\file", "root/cache/file"),
+            ("**/cache*end", "cache-end"),
+            ("**/cache*end", "cache"),
+        ] {
+            #[cfg(not(windows))]
+            if raw.contains('\\') {
+                continue;
+            }
+            let exclude = super::ExcludePattern::new(raw).unwrap();
+            assert_eq!(
+                exclude.matches(path),
+                pattern_matches(&exclude.pattern, path)
+            );
+        }
+    }
 
     fn compile(patterns: &[&str]) -> Vec<glob::Pattern> {
         patterns
