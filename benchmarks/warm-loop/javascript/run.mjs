@@ -8,19 +8,20 @@ import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 
 const [before, after, output, count = '20'] = process.argv.slice(2)
+const nativeOnly = after === '--against-native'
 const rounds = Number(count)
 assert(before && after && output && Number.isInteger(rounds) && rounds > 0,
-  'usage: node run.mjs BASELINE CANDIDATE NEW_RESULTS_DIRECTORY [PAIRS]')
+  'usage: node run.mjs BASELINE CANDIDATE|--against-native NEW_RESULTS_DIRECTORY [PAIRS]')
 assert.equal(process.version, 'v26.10.0')
 const fixture = path.dirname(fileURLToPath(import.meta.url))
-const binaries = { before: path.resolve(before), after: path.resolve(after) }
-assert(process.env.BASELINE_REVISION && process.env.CANDIDATE_REVISION, 'record both source revisions')
+const binaries = { before: path.resolve(before), ...(nativeOnly ? {} : { after: path.resolve(after) }) }
+assert(process.env.BASELINE_REVISION && (nativeOnly || process.env.CANDIDATE_REVISION), 'record Struo source revisions')
 const results = path.resolve(output)
 fs.mkdirSync(results)
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'struo-js-pairs-'))
 const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 const runners = ['jest', 'vitest']
-const modes = ['before', 'after']
+const modes = Object.keys(binaries)
 const cliModes = [...modes, 'native']
 const rows = []
 const logs = fs.openSync(path.join(results, 'commands.jsonl'), 'w')
@@ -88,7 +89,7 @@ function test(mode, runner, round, phase, revision) {
   }
   const row = cmd(phase, mode, runner, round, binaries[mode],
     ['--memory-limit', '768MiB', '--cpu-limit', '2', '--color', 'never', 'test', runner], { cwd: root, env })
-  assert.equal(row.stdout.includes('cache hit'), phase === 'hit', row.stdout)
+  assert(row.stdout.includes(`struo: test ${runner} (${runner}_test) cache ${phase === 'hit' ? 'hit' : 'miss'}`), row.stdout)
   const outputDir = path.join(root, '.struo', 'out', runner, 'test')
   const report = parse(path.join(outputDir, 'test_results.json'))
   assert.equal(report.status, 'passed')
@@ -163,31 +164,33 @@ try {
     npm: spawnSync('npm', ['--version'], { encoding: 'utf8' }).stdout.trim(),
     lockfileSha256: hash(path.join(fixture, 'package-lock.json')), rounds, platform: os.platform(),
     release: os.release(), arch: os.arch(), cpu: os.cpus()[0].model, cpus: os.availableParallelism(), memoryBytes: os.totalmem(), date: new Date().toISOString() }
-  assert.notEqual(meta.binaries.before, meta.binaries.after)
+  if (!nativeOnly) assert.notEqual(meta.binaries.before, meta.binaries.after)
   fs.writeFileSync(path.join(results, 'meta.json'), JSON.stringify(meta, null, 2) + '\n')
   const adapters = {}
   for (const mode of cliModes) {
     state[mode] = prepare(mode)
     for (const runner of runners) adapters[mode] = test(mode, runner, null, 'seed', 0)
   }
-  const baselineAdapter = fs.readFileSync(adapters.before, 'utf8')
-  const candidateAdapter = fs.readFileSync(adapters.after, 'utf8')
-  assert.notEqual(baselineAdapter, candidateAdapter)
-  assert.equal(candidateAdapter, baselineAdapter.replace('  let duplicates = false',
-    '  const requested = options.units.length ? new Set(options.units) : null\n  let duplicates = false')
-    .replace('options.units.length && !options.units.includes(identifier)', 'requested && !requested.has(identifier)'))
-  fs.writeFileSync(path.join(results, 'adapter-sha256.json'), JSON.stringify({ before: hash(adapters.before), after: hash(adapters.after) }, null, 2) + '\n')
-  for (const size of [64, 4000]) compareAdapter(adapters, size)
-  for (let round = 0; round < rounds; round++) {
-    for (const runner of round % 2 ? runners.toReversed() : runners) {
-      for (const mode of round % 2 ? modes.toReversed() : modes) filtered(adapters, mode, runner, round)
+  if (!nativeOnly) {
+    const baselineAdapter = fs.readFileSync(adapters.before, 'utf8')
+    const candidateAdapter = fs.readFileSync(adapters.after, 'utf8')
+    assert.notEqual(baselineAdapter, candidateAdapter)
+    assert.equal(candidateAdapter, baselineAdapter.replace('  let duplicates = false',
+      '  const requested = options.units.length ? new Set(options.units) : null\n  let duplicates = false')
+      .replace('options.units.length && !options.units.includes(identifier)', 'requested && !requested.has(identifier)'))
+    fs.writeFileSync(path.join(results, 'adapter-sha256.json'), JSON.stringify({ before: hash(adapters.before), after: hash(adapters.after) }, null, 2) + '\n')
+    for (const size of [64, 4000]) compareAdapter(adapters, size)
+    for (let round = 0; round < rounds; round++) {
+      for (const runner of round % 2 ? runners.toReversed() : runners) {
+        for (const mode of round % 2 ? modes.toReversed() : modes) filtered(adapters, mode, runner, round)
+      }
     }
   }
   for (let round = 0; round < rounds; round++) {
     for (const runner of round % 2 ? runners.toReversed() : runners) {
       const offset = round % cliModes.length
       const order = [...cliModes.slice(offset), ...cliModes.slice(0, offset)]
-      for (const mode of Math.floor(round / cliModes.length) % 2 ? order.toReversed() : order) {
+      for (const mode of !nativeOnly && Math.floor(round / cliModes.length) % 2 ? order.toReversed() : order) {
         test(mode, runner, round, 'edit', round + 1)
         test(mode, runner, round, 'hit', round + 1)
       }
@@ -201,7 +204,7 @@ try {
   }
   const median = values => (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2
   for (const group of Object.values(summary)) {
-    const deltas = group.before.map((value, i) => group.after[i] - value).sort((a, b) => a - b)
+    const deltas = group.before.map((value, i) => nativeOnly ? value - group.native[i] : group.after[i] - value).sort((a, b) => a - b)
     for (const mode of Object.keys(group)) {
       const sorted = group[mode].toSorted((a, b) => a - b)
       group[mode] = { count: sorted.length, medianMs: median(sorted),

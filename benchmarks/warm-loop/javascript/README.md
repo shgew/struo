@@ -101,6 +101,34 @@ version-probe pairs on a warm edit. Traces identify subprocesses, not reliable
 wall latencies. Removing one duplicate declaration in Starlark would not remove
 the probes repeated by separate validation passes.
 
+### Optimized baseline on the 64-case fixture
+
+Use the whole-command harness in release-vs-native mode with a new output
+directory. These measurements use a `cargo build --locked --release -p
+struo-cli -j 6` binary, with `CARGO_PROFILE_RELEASE_DEBUG=0`, from
+`04f309f4836a599325cc924bf2b306d97687a413`, before the shared incremental
+orchestration update:
+
+```sh
+BASELINE_REVISION=04f309f4836a599325cc924bf2b306d97687a413 \
+  mise exec -- node benchmarks/warm-loop/javascript/run.mjs \
+  /path/to/release/struo --against-native /new/results/directory 20
+```
+
+| Scenario | Struo release median / p95 | Native median / p95 | Pairs slower than native |
+| --- | ---: | ---: | ---: |
+| Jest edit | 1,402 / 1,499 | 198 / 223 | 20/20 |
+| Jest unchanged | 1,136 / 1,196 | 195 / 249 | 20/20 |
+| Vitest edit | 1,379 / 1,539 | 265 / 304 | 20/20 |
+| Vitest unchanged | 1,089 / 1,202 | 263 / 290 | 20/20 |
+
+Times are in milliseconds; p95 is exploratory. The harness verified exact case
+identities, statuses, and 40 edit misses and 40 unchanged hits. Native used
+its own warm cache and reran all cases on each invocation. These numbers do
+not apply to the later shared baseline. See [provenance](results/release-native-20/meta.json),
+[summary](results/release-native-20/summary.json), [samples](results/release-native-20/samples.json),
+and [raw output](results/release-native-20/commands.jsonl.gz).
+
 ## Failure-report normalization
 
 Run the paired adapter and native controls with the same pinned toolchain:
