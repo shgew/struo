@@ -10,6 +10,91 @@ use std::time::{Duration, Instant};
 use sha2::Digest as _;
 
 #[test]
+#[cfg(target_os = "macos")]
+fn mix_commands_reevaluate_external_declaration_reads_with_and_without_the_tracker() {
+    for tracker in ["0", "1"] {
+        for args in [
+            &["build"][..],
+            &["query", "targets"],
+            &["test", "--changed-path", "lib/fresh.ex"],
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().join("work");
+            std::fs::create_dir_all(workspace.join("lib")).unwrap();
+            std::fs::create_dir(workspace.join("test")).unwrap();
+            std::fs::write(workspace.join("test/test_helper.exs"), "ExUnit.start()\n").unwrap();
+            std::fs::write(workspace.join("test/fresh_test.exs"), "defmodule FreshTest do\n  use ExUnit.Case\n  test \"value\", do: assert(Fresh.value() == 1)\nend\n").unwrap();
+            std::fs::create_dir(root.path().join("runtime")).unwrap();
+            std::fs::set_permissions(
+                root.path().join("runtime"),
+                std::os::unix::fs::PermissionsExt::from_mode(0o700),
+            )
+            .unwrap();
+            assert!(Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&workspace)
+                .status()
+                .unwrap()
+                .success());
+            std::fs::write(
+                workspace.join("lib/fresh.ex"),
+                "defmodule Fresh do\n  def value, do: 1\nend\n",
+            )
+            .unwrap();
+            std::fs::write(
+                workspace.join("mix.exs"),
+                r#"defmodule Fresh.MixProject do
+  use Mix.Project
+  def project do
+    status = "../status" |> Path.expand(__DIR__) |> File.read!() |> String.trim()
+    if status != "ok", do: raise(status)
+    [app: :fresh, version: "0.1.0"]
+  end
+end
+"#,
+            )
+            .unwrap();
+            let status = root.path().join("status");
+            std::fs::write(&status, "ok\n").unwrap();
+            let run = |args: &[&str]| {
+                Command::new(env!("CARGO_BIN_EXE_struo"))
+                    .current_dir(&workspace)
+                    .args(["--format", "json"])
+                    .args(args)
+                    .env("STRUO_CHANGE_TRACKER", tracker)
+                    .env("STRUO_CACHE_PROVIDER", "local")
+                    .env("XDG_CACHE_HOME", root.path().join("cache"))
+                    .env("XDG_STATE_HOME", root.path().join("state"))
+                    .env("XDG_RUNTIME_DIR", root.path().join("runtime"))
+                    .output()
+                    .unwrap()
+            };
+            let seed = run(&["test"]);
+            let warm = run(&["test"]);
+            std::fs::write(&status, "fresh external status failure\n").unwrap();
+            let changed = run(args);
+            let _ = run(&["change-tracker", "stop"]);
+            for output in [seed, warm] {
+                assert!(
+                    output.status.success(),
+                    "tracker={tracker}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            assert!(
+                !changed.status.success(),
+                "tracker={tracker}, args={args:?}: reused a declaration after its external input changed"
+            );
+            assert!(
+                String::from_utf8_lossy(&changed.stderr).contains("fresh external status failure"),
+                "tracker={tracker}, args={args:?}: {}",
+                String::from_utf8_lossy(&changed.stderr)
+            );
+        }
+    }
+}
+
+#[test]
 fn mix_compiles_a_settled_package_while_an_unrelated_hex_fetch_is_pending() {
     acquire_and_compile(true, None);
 }
