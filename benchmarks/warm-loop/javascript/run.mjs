@@ -7,11 +7,12 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 
-const [before, after, output, count = '20'] = process.argv.slice(2)
+const [before, after, output, count = '20', mode] = process.argv.slice(2)
 const nativeOnly = after === '--against-native'
+const cliOnly = mode === '--cli-only'
 const rounds = Number(count)
-assert(before && after && output && Number.isInteger(rounds) && rounds > 0,
-  'usage: node run.mjs BASELINE CANDIDATE|--against-native NEW_RESULTS_DIRECTORY [PAIRS]')
+assert(before && after && output && Number.isInteger(rounds) && rounds > 0 && (mode === undefined || cliOnly),
+  'usage: node run.mjs BASELINE CANDIDATE|--against-native NEW_RESULTS_DIRECTORY [PAIRS] [--cli-only]')
 assert.equal(process.version, 'v26.10.0')
 const fixture = path.dirname(fileURLToPath(import.meta.url))
 const binaries = { before: path.resolve(before), ...(nativeOnly ? {} : { after: path.resolve(after) }) }
@@ -162,16 +163,21 @@ try {
   const meta = { baseline: process.env.BASELINE_REVISION, candidate: process.env.CANDIDATE_REVISION,
     binaries: Object.fromEntries(modes.map(mode => [mode, hash(binaries[mode])])), node: process.version,
     npm: spawnSync('npm', ['--version'], { encoding: 'utf8' }).stdout.trim(),
-    lockfileSha256: hash(path.join(fixture, 'package-lock.json')), rounds, platform: os.platform(),
+    lockfileSha256: hash(path.join(fixture, 'package-lock.json')), rounds, cliOnly, platform: os.platform(),
     release: os.release(), arch: os.arch(), cpu: os.cpus()[0].model, cpus: os.availableParallelism(), memoryBytes: os.totalmem(), date: new Date().toISOString() }
   if (!nativeOnly) assert.notEqual(meta.binaries.before, meta.binaries.after)
   fs.writeFileSync(path.join(results, 'meta.json'), JSON.stringify(meta, null, 2) + '\n')
   const adapters = {}
   for (const mode of cliModes) {
     state[mode] = prepare(mode)
-    for (const runner of runners) adapters[mode] = test(mode, runner, null, 'seed', 0)
+    for (const runner of runners) {
+      const adapter = test(mode, runner, null, 'seed', 0)
+      if (cliOnly && mode === 'after') assert.equal(hash(adapter), adapters[runner])
+      if (cliOnly && mode === 'before') adapters[runner] = hash(adapter)
+      adapters[mode] = adapter
+    }
   }
-  if (!nativeOnly) {
+  if (!cliOnly && !nativeOnly) {
     const baselineAdapter = fs.readFileSync(adapters.before, 'utf8')
     const candidateAdapter = fs.readFileSync(adapters.after, 'utf8')
     assert.notEqual(baselineAdapter, candidateAdapter)
@@ -205,12 +211,14 @@ try {
   const median = values => (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2
   for (const group of Object.values(summary)) {
     const deltas = group.before.map((value, i) => nativeOnly ? value - group.native[i] : group.after[i] - value).sort((a, b) => a - b)
+    const nativeDeltas = group.after && group.native?.map((value, i) => group.after[i] - value).sort((a, b) => a - b)
     for (const mode of Object.keys(group)) {
       const sorted = group[mode].toSorted((a, b) => a - b)
       group[mode] = { count: sorted.length, medianMs: median(sorted),
         p95Ms: sorted[Math.ceil(sorted.length * 0.95) - 1], maxMs: sorted.at(-1) }
     }
     group.paired = { medianDeltaMs: median(deltas), losses: deltas.filter(delta => delta > 0).length }
+    if (nativeDeltas) group.pairedAgainstNative = { medianDeltaMs: median(nativeDeltas), losses: nativeDeltas.filter(delta => delta > 0).length }
   }
   fs.writeFileSync(path.join(results, 'summary.json'), JSON.stringify(summary, null, 2) + '\n')
 } finally {
