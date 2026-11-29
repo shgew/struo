@@ -474,3 +474,27 @@ reports the runtime platform and honors its internal test version override.
 driver when the file is absent; that does not establish equivalence to
 probing Struo's selected executable. No probe or cache behavior was changed.
 See the [driver trace and query output](query-phase-profile/settled-driver-reads.tar.gz).
+
+### Skip splitting Go sources without a parent-relative path marker
+
+The pinned `hey` fixture has 73 Go files (1,808,377 bytes) and none contains
+`../`. Both scanners can only emit paths starting with that literal marker
+after slicing the source or stripping leading slashes. A substring check
+avoids splitting the common case without changing source observations,
+Go probes, or the scanner behavior on files that can supply a match.
+
+On `d9fadb99`, 20 rotated rounds compared optimized releases with and without
+the scan shortcut against Go 1.27.3. The harness checked graph equality,
+the expected incomplete query after edits, and the built binaries' behavior.
+
+| Scenario | Before median / p95 | After median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Warm no-op build | 17.35 / 17.81 ms | 17.38 / 17.65 ms | 29.40 / 32.13 ms |
+| Warm edit build | 436.2 / 447.3 ms | 433.2 / 442.3 ms | 214.4 / 220.7 ms |
+| Settled discovery | 164.6 / 166.0 ms | 160.2 / 163.6 ms | 21.8 / 23.2 ms |
+| Discovery after edit | 126.9 / 128.1 ms | 122.8 / 126.0 ms | 20.6 / 23.4 ms |
+
+The p95s are exploratory. Native discovery lists packages, not a Struo
+graph. The no-op was effectively unchanged; the benefit is modest and warm
+edits remain about twice as slow as native. See the
+[summary](relative-path-scan/summary.json) and [raw evidence](relative-path-scan/evidence.tar.gz).

@@ -2119,7 +2119,10 @@ def _go_native_resolve(relative, literal):
 def _go_native_relative_reads(files, sources, relative):
     out = []
     for source in sources:
-        chunks = (files.get(source) or "").split("\"")
+        text = files.get(source) or ""
+        if "../" not in text:
+            continue
+        chunks = text.split("\"")
         for index in range(1, len(chunks), 2):
             literal = chunks[index].lstrip("/")
             if not literal.startswith("../") or "\n" in literal:
@@ -2134,7 +2137,10 @@ def _go_native_relative_reads(files, sources, relative):
 def _go_native_cgo_includes(files, sources, relative):
     out = []
     for source in sources:
-        for line in (files.get(source) or "").split("\n"):
+        text = files.get(source) or ""
+        if "../" not in text:
+            continue
+        for line in text.split("\n"):
             line = line.strip()
             if line.startswith("//"):
                 line = line[2:].strip()
