@@ -529,3 +529,31 @@ and the [discarded partial run](linked-vendor/adapter-timing-enospc.tar.gz),
 which exhausted temporary storage and was rerun from scratch. The preceding
 clean `e94dabd3` control is retained in [summary](rebaseline-e94dabd3/summary.json)
 and [raw evidence](rebaseline-e94dabd3/evidence.tar.gz).
+
+### Clean release profile on `2e89f141`
+
+The same pinned `hey` fixture and Go 1.27.3 ran in 20 rotated pairs against
+native Go, without the local host-tree overlay. Times are median / exploratory
+p95. Native discovery returns a package list, not a Struo graph.
+
+| Scenario | Struo | Native Go |
+| --- | ---: | ---: |
+| Warm no-op build | 14.3 / 16.7 ms | 43.5 / 44.9 ms |
+| Warm edit build | 526.6 / 551.1 ms | 277.5 / 296.7 ms |
+| Settled discovery | 179.9 / 187.0 ms | 29.2 / 32.9 ms |
+| Discovery after edit | 130.8 / 135.1 ms | 26.0 / 27.4 ms |
+
+A separate instrumented release returned the same settled graph in 12
+queries. After discarding the first two queries, median wall time was
+168.6 ms. SDK tree validation was the largest measured component: 65.2 ms
+total, with 32.7 ms inside seed resolution and 32.6 ms inside replay. Four
+cached host-command input digest checks took 33.4 ms inside seed resolution.
+These are nested spans, not additive with the whole seed (93.7 ms) and
+replay host validation (35.5 ms). The uninstrumented traces still show no
+Go launch on settled discovery, and `go list` for `./...`, `.`, and
+`./requester` on a warm edit. Neither profiling nor timing changes product
+behavior; no speedup is claimed.
+
+See [paired summary](rebaseline-2e89f141/summary.json), [raw timings and
+traces](rebaseline-2e89f141/evidence.tar.gz), and [profile samples,
+instrumentation and raw spans](rebaseline-2e89f141/profile.tar.gz).
