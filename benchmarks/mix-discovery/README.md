@@ -360,3 +360,86 @@ The same baseline binary was substantially faster in this trial than in the
 first run, so cross-trial differences are not attributed to code. All 123
 production BEAM checks passed. The raw archive contains 328 records (SHA-256
 `f355740c5f2bce6f44a0d274cd870f338e5a97c88f706640c2b2d84ffec6fd9f`).
+
+## No-op phase attribution
+
+Medians below come from all 20 Struo session logs in the selective-resolver
+baseline, aligned to the outer wall time. Per-phase medians need not sum to the
+1.589 s wall median. The two pre-action windows include Starlark and process
+time; the logs do not time each individual host probe.
+
+| Wall-clock interval | Median |
+| --- | ---: |
+| Outside the logged session, including process startup and exit | 8 ms |
+| Session start to native project selection | 13 ms |
+| Native project selection to graph analysis, including native Mix discovery | 258 ms |
+| Graph analysis to first manifest subprocess, including BEAM toolchain probes | 682 ms |
+| Fresh native manifest subprocess | 284 ms |
+| Between manifest subprocesses | 1 ms |
+| Fresh projected manifest subprocess, including comparison | 283 ms |
+| Graph continuation, cache checks and session teardown | 14 ms |
+
+The separate process sample saw seven BEAM instances: native project
+discovery, `elixir --version`, `elixirc --version`, `mix --version`, the
+Mix-home/Hex probe, and the two fresh manifest checks. The Elixir and Mix
+version processes also report the underlying OTP runtime; no dedicated OTP
+version or compile BEAM was observed. This is sampling, not an exhaustive exec
+trace of short-lived launcher/helper processes. The command-action logs show a
+compile cache hit for every no-op, not a compiler invocation.
+
+[Mix's staleness checks](https://github.com/elixir-lang/elixir/blob/759443e724f55bf58e71c0603644e99058918d52/lib/mix/lib/mix/compilers/elixir.ex#L84-L111)
+decide whether to reuse *compiler* state after the project is loaded. They do
+not establish that `mix.exs` evaluation uses only the manifest, lock and config.
+The rules_elixir examples above use a declared source and toolchain closure,
+not a cache of arbitrary live project code. Struo's native read can observe
+undeclared workspace paths, and its separate projected read is how it detects
+that difference. Caching both by the commonly declared files would hide it.
+
+### Direct tool-probe timings
+
+[`probe-phase-profile/`](probe-phase-profile/) is an instrumented diagnostic,
+not a speedup trial. It builds release Struo at
+[`e13a5056`](https://github.com/tuist/struo/commit/e13a50565b7927116a46c149f0efe1a015b17559)
+with a timer immediately around each bounded host command. The temporary
+instrumentation logs elapsed microseconds, executable basename and a fixed
+operation label after capture, never arguments or environment values. It does
+not change the command or its inputs. Five interleaved native/Struo no-ops on
+the 8-vCPU arm64 Tuist sandbox provide the following subdivision:
+
+| Pre-action time | Median |
+| --- | ---: |
+| `elixir --version` | 128 ms |
+| `elixirc --version` | 155 ms |
+| `mix --version` | 173 ms |
+| Elixir evaluation for Mix home and Hex version | 140 ms |
+| Total of the four probes per trial | 630 ms |
+| Rest of pre-action window per trial | 5 ms |
+| Whole pre-action window | 635 ms |
+
+The 682 ms figure above and the 635 ms diagnostic are from different sampling
+blocks. The direct profile attributes nearly all of its own pre-action window
+to the probes, not the graph executor. No persistent probe-reuse change was
+made: the observed executables can be wrappers around a different runtime,
+and Mix home and Hex probing depends on more than the launcher contents or
+Elixir and OTP version strings. The 55-record archive (22 BEAM checks) has
+SHA-256 `0e1fc0de9b21ae9afd4ff461425e07074eb630b7f09e30860a75f35d44d61f0b`.
+
+### Held concurrent root evaluation
+
+[`held-parallel-root/`](held-parallel-root/) compares the same release base
+against separate uncached native and projected root producers that can overlap
+before a deferred full-result comparison. Nothing was cached or shipped.
+
+| Scenario | Native Mix median / p95 | Before median / p95 | Candidate median / p95 |
+| --- | ---: | ---: | ---: |
+| No-op | 0.232 / 0.238 s | 1.416 / 1.493 s | 1.244 / 1.379 s |
+| Semantic warm edit | 0.425 / 0.463 s | 1.921 / 2.011 s | 1.753 / 1.864 s |
+
+The candidate won 19 of 20 no-op pairs and all 20 edit pairs. Median paired
+savings were 0.170 s and 0.159 s respectively. All 123 BEAM checks passed.
+Review found that dropping a staging-only environment variable changes what
+executable manifests can observe, and moving native stdout into the bounded
+deferred reader rejects some previously accepted whitespace-padded results.
+The implementation was removed rather than ship those compatibility changes.
+The 328-record archive has SHA-256
+`9161845f45b405224988fd2fa5ae67be86d463da951d6159c6e84aaae1a1c8c1`.
