@@ -1275,8 +1275,25 @@ external dependencies fail closed instead of invoking native Cargo. Likewise,
 dependencies, including manifests using patch/replace. Use `cargo_workspace`
 without `vendor_dir` for supported graph-owned registry/Git selection and
 acquisition. Unsupported patch/replace selection still requires a bound
-snapshot until graph support is implemented. Discovery does not create or
-rewrite Cargo.lock. Each first-party workspace package lowers after its selected
+snapshot until graph support is implemented.
+
+The published `rust-binary-with-crate` starter uses `cargo_workspace` with a
+native lock pin for the external `itoa` crate. Its registry metadata and source
+archive are acquired by graph actions, so building it requires registry access
+or previously cached graph outputs. It does not use a vendored tree or a
+host-bound metadata snapshot. It is discoverable under `cargo_workspace` and
+`rust_binary`. The `cargo_dependencies` kind instead ships a
+`cargo-path-dependencies` starter for its supported local path-selection mode.
+Use the graph-owned starter when external registry or Git resolution is needed.
+
+Struo's own patched workspace retains an explicit native preparation step:
+`mise run release:prepare-rust-graph-deps` prepares vendored dependencies and
+provenance-bound metadata imports before graph commands run. This bootstrap is
+not graph-owned resolution and still requires native Cargo, Python 3.11 or newer,
+and source access when its prepared inputs change. Struo validates the imported inputs and
+selection; it never silently regenerates them by invoking native Cargo.
+
+Discovery does not create or rewrite Cargo.lock. Each first-party workspace package lowers after its selected
 dependency manifests and their incoming feature/context ancestors are available,
 so its dependency crates can compile while unrelated workspace archives arrive.
 The `cargo_graph_definitions` kind marks declaration completion without compiling

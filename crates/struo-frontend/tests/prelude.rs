@@ -11960,6 +11960,50 @@ fn prelude_swift_package_example_expands_local_dependency_pin() {
 }
 
 #[test]
+fn prelude_cargo_published_external_starter_loads_unmodified() {
+    for (kind, slug) in [
+        ("cargo_dependencies", "cargo-path-dependencies"),
+        ("rust_binary", "rust-binary-with-crate"),
+        ("cargo_workspace", "rust-binary-with-crate"),
+    ] {
+        let schema = built_in_target_kind_schema(kind).unwrap();
+        let bundle = struo_frontend::load_target_kind_example(&schema, slug).unwrap();
+        let workspace = TempDir::new().unwrap();
+        for file in bundle.files {
+            let path = workspace.path().join(&file.path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, file.decoded_contents().unwrap()).unwrap();
+        }
+        let lock = std::fs::read(workspace.path().join("Cargo.lock")).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        assert!(graph.iter().all(|target| target.diagnostics.is_empty()));
+        assert!(graph.iter().any(|target| target.kind == kind));
+        assert!(graph.iter().any(|target| target.kind == "rust_binary"));
+        if kind == "cargo_dependencies" {
+            let dependency = graph
+                .iter()
+                .find(|target| target.kind == "rust_crate")
+                .unwrap();
+            let Some(struo_frontend::AttrValue::String(path)) = dependency.attrs.get("crate_root")
+            else {
+                panic!("path dependency has no crate root");
+            };
+            assert_eq!(
+                std::fs::canonicalize(workspace.path().join(path)).unwrap(),
+                std::fs::canonicalize(workspace.path().join("greeting/src/lib.rs")).unwrap()
+            );
+        }
+        assert!(struo_frontend::validate_workspace(workspace.path())
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            std::fs::read(workspace.path().join("Cargo.lock")).unwrap(),
+            lock
+        );
+    }
+}
+
+#[test]
 fn prelude_cargo_dependencies_expands_locked_packages_into_graph_targets() {
     let workspace = cargo_sources::bound_cargo_example();
     let graph =

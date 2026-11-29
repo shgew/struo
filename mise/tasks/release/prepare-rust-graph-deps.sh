@@ -22,7 +22,7 @@ if [[ -n "${target}" && ! "${target}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
   exit 1
 fi
 
-for tool in jq mise; do
+for tool in jq mise python3; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
     echo "${tool} is required" >&2
     exit 1
@@ -35,15 +35,57 @@ else
   sha256=(shasum -a 256)
 fi
 
+compiler="$(mise exec -- rustc -vV)"
+host="$(awk '/^host: / {print $2}' <<<"${compiler}")"
+if [[ -z "${host}" ]]; then
+  echo "rustc -vV did not report a compiler host" >&2
+  exit 1
+fi
+snapshot_context="$(python3 - <<'PY'
+import glob, json, pathlib, tomllib
+graph = tomllib.loads(pathlib.Path('struo.toml').read_text())
+dependency = next(t for t in graph['target'] if t['name'] == 'cargo_dependencies')
+attrs = dependency['attrs']
+snapshots = [attrs['metadata_file'], attrs['host_metadata_file']]
+patterns = attrs.get('resolver_inputs') or dependency['srcs']
+paths = {p for pattern in patterns for p in glob.glob(pattern, recursive=True)
+         if pathlib.Path(p).is_file() and p not in snapshots}
+print(json.dumps({'inputs': {p: pathlib.Path(p).read_bytes().decode('utf-8') for p in sorted(paths)},
+                  'selection': {'features': sorted(set(attrs.get('features', []))),
+                                'all_features': attrs.get('all_features', False),
+                                'no_default_features': attrs.get('no_default_features', False),
+                                'target': attrs.get('target', '')},
+                  'snapshots': snapshots}, sort_keys=True))
+PY
+)"
+base_snapshot_files=()
+while IFS= read -r path; do
+  base_snapshot_files+=("${path}")
+done < <(jq -r '.snapshots[]' <<<"${snapshot_context}")
+snapshot_files=("${base_snapshot_files[@]}")
+if [[ -n "${target}" ]]; then
+  for path in "${base_snapshot_files[@]}"; do
+    snapshot_files+=("${path%.json}-${target}.json")
+  done
+fi
+snapshot_digest() {
+  local path
+  for path in "${snapshot_files[@]}"; do
+    [[ -f "${path}" ]] || return 1
+  done
+  "${sha256[@]}" "${snapshot_files[@]}" | "${sha256[@]}" | awk '{print $1}'
+}
+
 fingerprint="$(
   {
-    printf '%s\n' "${target}"
+    printf '%s\n' "${target}" "${compiler}" "${snapshot_context}"
     "${sha256[@]}" Cargo.lock Cargo.toml crates/*/Cargo.toml "${BASH_SOURCE[0]}"
     find third_party/libsqlite3-sys -type f -exec "${sha256[@]}" {} + | LC_ALL=C sort
   } | "${sha256[@]}" | awk '{print $1}'
 )"
 prepared_file="third_party/rust/.prepared"
-if [[ -d third_party/rust/vendor && -f "${prepared_file}" && "$(cat "${prepared_file}")" == "${fingerprint}" ]]; then
+snapshot_hash="$(snapshot_digest || true)"
+if [[ -n "${snapshot_hash}" && -d third_party/rust/vendor && -f "${prepared_file}" && "$(cat "${prepared_file}")" == "$(printf '%s\n%s' "${fingerprint}" "${snapshot_hash}")" ]]; then
   echo "prepare-rust-graph-deps: reusing prepared dependencies" >&2
   exit 0
 fi
@@ -79,16 +121,117 @@ mkdir -p third_party/rust
 retry_command "cargo vendor" cargo_vendor
 cp -R third_party/libsqlite3-sys third_party/rust/vendor/libsqlite3-sys-0.30.1
 
-metadata_args=(metadata --locked --format-version 1)
-if [[ -n "${target}" ]]; then
-  metadata_args+=(--filter-platform "${target}")
+metadata_args=(metadata --locked --format-version 1 --filter-platform "${host}")
+features="$(jq -r '.selection.features | join(",")' <<<"${snapshot_context}")"
+if [[ -n "${features}" ]]; then
+  metadata_args+=(--features "${features}")
+fi
+if [[ "$(jq -r '.selection.all_features' <<<"${snapshot_context}")" == true ]]; then
+  metadata_args+=(--all-features)
+fi
+if [[ "$(jq -r '.selection.no_default_features' <<<"${snapshot_context}")" == true ]]; then
+  metadata_args+=(--no-default-features)
 fi
 
 cargo_metadata() {
-  mise exec -- cargo "${metadata_args[@]}"
+  local raw_metadata tree
+  raw_metadata="$(mise exec -- cargo "${metadata_args[@]}")" || return 1
+  tree="$(mise exec -- cargo tree --color never --workspace --edges normal,build,dev \
+    --prefix indent --charset ascii --format '{p}|{f}' --locked \
+    --target "${metadata_args[5]}" "${metadata_args[@]:6}")" || return 1
+  python3 - <(printf '%s' "${raw_metadata}") <(printf '%s' "${tree}") <<'PY'
+import json, pathlib, sys
+
+metadata = json.loads(pathlib.Path(sys.argv[1]).read_text())
+tree = pathlib.Path(sys.argv[2]).read_text()
+versions = {package['id']: package['name'] + '@' + package['version']
+            for package in metadata.get('packages') or []}
+resolve = metadata.get('resolve') or {}
+platform_features, platform_edges, host_features, host_edges = {}, set(), {}, set()
+ancestors, host_context, sections = [], [], []
+for line in tree.splitlines():
+    content = line.lstrip('|`- ')
+    depth = (len(line) - len(content)) // 4
+    if content in ['[build-dependencies]', '[dev-dependencies]']:
+        sections = sections[:depth] + [content]
+        continue
+    package, separator, features = content.partition('|')
+    words = package.split(' ')
+    if not separator or len(words) < 2:
+        continue
+    features = features.removesuffix(' (*)')
+    key = words[0] + '@' + words[1].removeprefix('v')
+    ancestors = ancestors[:depth] + [key]
+    host = len(words) > 2 and words[2] == '(proc-macro)'
+    if depth > 0:
+        edge = (ancestors[depth - 1], key)
+        platform_edges.add(edge)
+        host = host or host_context[depth - 1] or sections[depth - 1] == '[build-dependencies]'
+        if host:
+            host_edges.add(edge)
+    host_context = host_context[:depth] + [host]
+    sections = sections[:depth] + ['']
+    enabled = platform_features.setdefault(key, set())
+    host_enabled = host_features.setdefault(key, set()) if host else set()
+    for feature in features.split(','):
+        if feature:
+            enabled.add(feature)
+            host_enabled.add(feature)
+nodes = []
+for node in resolve.get('nodes') or []:
+    key = versions.get(node.get('id'), '')
+    if key not in platform_features:
+        continue
+    node['features'] = sorted(platform_features[key])
+    node['deps'] = [dep for dep in node.get('deps') or []
+                    if (key, versions.get(dep.get('pkg'), '')) in platform_edges]
+    node['dependencies'] = [dep for dep in node.get('dependencies') or []
+                            if (key, versions.get(dep, '')) in platform_edges]
+    if key in host_features:
+        node['_struo_host'] = {
+            'features': sorted(host_features[key]),
+            'deps': [dep for dep in node['deps']
+                     if (key, versions.get(dep.get('pkg'), '')) in host_edges],
+        }
+    nodes.append(node)
+resolve['nodes'] = nodes
+metadata['resolve'] = resolve
+metadata['packages'] = [package for package in metadata.get('packages') or []
+                        if versions.get(package.get('id')) in platform_features]
+json.dump(metadata, sys.stdout)
+PY
 }
 
 metadata="$(retry_command "cargo metadata" cargo_metadata)"
+write_snapshot() {
+  local path="$1" selection_target="$2" is_host="$3" payload="$4"
+  mkdir -p "$(dirname "${path}")"
+  jq --slurpfile contexts <(printf '%s' "${snapshot_context}") --arg target "${selection_target}" \
+    --arg host_triple "${host}" --argjson host "${is_host}" '
+    $contexts[0] as $context |
+    .struo_snapshot = {
+      inputs: $context.inputs,
+      selection: ($context.selection + {
+        target: $target, host: $host,
+        host_triple: (if $host or $target == "" then $host_triple else "" end)
+      })
+    }' <<<"${payload}" > "${path}.tmp"
+  mv "${path}.tmp" "${path}"
+}
+base_target="$(jq -r '.selection.target' <<<"${snapshot_context}")"
+if [[ -n "${base_target}" ]]; then
+  echo "root cargo_dependencies must use the compiler host; explicit targets use --target" >&2
+  exit 1
+fi
+write_snapshot "${snapshot_files[0]}" "" false "${metadata}"
+write_snapshot "${snapshot_files[1]}" "" true "${metadata}"
+if [[ -n "${target}" ]]; then
+  metadata_args[5]="${target}"
+  target_metadata="$(retry_command "target cargo metadata" cargo_metadata)"
+  write_snapshot "${snapshot_files[2]}" "${target}" false "${target_metadata}"
+  write_snapshot "${snapshot_files[3]}" "${target}" true "${metadata}"
+  metadata="${target_metadata}"
+fi
 schlussel_manifest="$(
   jq -r '
     .packages[]
@@ -193,4 +336,4 @@ PY
   fi
 fi
 
-printf '%s\n' "${fingerprint}" > "${prepared_file}"
+printf '%s\n%s\n' "${fingerprint}" "$(snapshot_digest)" > "${prepared_file}"

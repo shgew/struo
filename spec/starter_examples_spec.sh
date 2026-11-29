@@ -37,6 +37,11 @@ verify_starter_example() {
   mkdir -p "$root"
 
   starter_run "$kind $slug materialize" "$STRUO_BIN" -C "$root" edit materialize-example "$kind" "$slug" >/dev/null || return
+  case "$kind/$slug" in
+    rust_binary/rust-binary-with-crate|cargo_workspace/rust-binary-with-crate)
+      starter_run "$kind $slug resolve" "$STRUO_BIN" -C "$root" build cargo --quiet || return
+      ;;
+  esac
   target_ids="$(
     starter_run "$kind $slug query" "$STRUO_BIN" -C "$root" --format json query targets |
       jq -r --arg kind "$kind" '.[] | select(.kind == $kind) | .id'
