@@ -132,3 +132,28 @@ experiment compares complete binaries rather than isolating a runtime change.
 See [metadata](shared-baseline/meta.json), [summary](shared-baseline/summary.json),
 [all samples](shared-baseline/samples.jsonl), and the
 [raw evidence archive](shared-baseline/evidence.tar.gz).
+
+## Rejected trial: avoid duplicate discovery decoding
+
+Before: `e84417df1e048c61c70fbbe1fa73551ab85c71fe`. After: the same revision
+plus `candidate.patch` in the raw archive. These are optimized release builds
+with the flags above. Each cell has 20 matched timed observations.
+
+| Scenario | Before median / p95 | Trial median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Build no-op | 12.2 / 12.9 ms | 12.8 / 13.8 ms | 30.0 / 33.6 ms |
+| Warm executable edit | 421.1 / 490.1 ms | 424.8 / 457.6 ms | 222.4 / 258.8 ms |
+| Unchanged discovery | 176.2 / 184.6 ms | 176.6 / 187.4 ms | 21.5 / 24.4 ms |
+| Discovery after an edit | 173.0 / 181.9 ms | 175.9 / 197.5 ms | 22.7 / 26.8 ms |
+
+The focused test confirmed two package-stream decodes and nested-root calls
+before the patch and one each after it. All 75 filtered prelude tests passed
+with the patch. Adversarial review found no correctness blockers and verified
+that the old per-run glob memo already avoids a second filesystem walk. The
+alias-shaping path keeps its second decode. No Go probes or checks were removed.
+
+Neither discovery case improved: the matched median deltas were +2.1 ms
+unchanged and +2.3 ms after an edit. The product patch was removed. The separate
+Go resolver rewrite was not in these binaries. See [metadata](discovery-reuse-trial/meta.json),
+[summary](discovery-reuse-trial/summary.json), [all samples](discovery-reuse-trial/samples.jsonl),
+and [raw evidence](discovery-reuse-trial/evidence.tar.gz).
