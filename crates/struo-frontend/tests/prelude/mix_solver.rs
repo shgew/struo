@@ -161,6 +161,37 @@ fn mix_legacy_hex_pins_require_authenticated_outer_checksums_before_acquisition(
 }
 
 #[test]
+fn hex_repository_discovery_uses_only_the_runtime_and_forwards_hex_settings() {
+    let source = format!(
+        r#"{}
+def host_which(name):
+    if name not in ["elixir", "erl"]:
+        fail("unexpected tool lookup: " + name)
+    return "/tools/" + name
+def host_symlink_target(path):
+    return ""
+def host_file_exists(path):
+    return False
+def host_env(name):
+    return {{"HOME": "/home/user", "HEX_OFFLINE": "true", "HEX_UNSAFE_REGISTRY": "1"}}.get(name, "")
+def host_command(argv, env = None):
+    if len(argv) != 3 or argv[:2] != ["/tools/elixir", "-e"] or "Hex.Repo.get_repo" not in argv[2]:
+        fail("unexpected command: " + str(argv[:2]))
+    if env.get("PATH") != "/tools:/tools:/usr/bin:/bin:/usr/sbin:/sbin" or env.get("HEX_HOME") != "/home/user/.hex" or env.get("HEX_OFFLINE") != "true" or env.get("HEX_UNSAFE_REGISTRY") != "1":
+        fail("Hex settings were not passed to the repository query")
+    return _json_encode({{"error": "registry verification required"}})
+def repository_error():
+    return _mix_hex_repository()["error"]
+"#,
+        all_prelude_source(),
+    );
+    assert_eq!(
+        eval_prelude_string_function_in(source, "repository_error", "()").unwrap(),
+        "registry verification required"
+    );
+}
+
+#[test]
 fn mix_graph_preserves_windows_volume_roots_when_mapping_path_dependencies() {
     let resolve_path = |path: &str| {
         let graph = json!({"environments": {"prod": {"mix_env": "prod", "mix_target": "host", "apps_paths": {}, "declarations": [{"app": "local", "path": path}]}}, "lock": {}, "lockfile": "", "retained_terms": {}});

@@ -264,3 +264,28 @@ as `sample-processes.py <new-output.jsonl> <trial-id> <struo-binary> --format js
 Process sampling can miss short launches and perturbs the build. Its durations
 are not part of the paired latency series and do not measure the savings from
 caching probes.
+
+## Runtime-only Hex repository lookup
+
+[`hex-runtime-only/`](hex-runtime-only/) compares native Mix, the Struo binary
+built from `eb700fc3`, and that checkout with the runtime-only Hex repository
+lookup. Both Struo binaries used the release settings above with `-j 5` on one
+8-vCPU arm64 Tuist macOS sandbox. The build inputs and recipe are author-reported;
+the harness pins the binaries by SHA-256. This run used native discovery.
+
+| Scenario | Native Mix median / p95 | Before median / p95 | Runtime-only median / p95 |
+| --- | ---: | ---: | ---: |
+| No-op | 0.250 / 0.487 s | 2.366 / 4.303 s | 1.872 / 3.306 s |
+| Semantic warm edit | 0.435 / 0.467 s | 2.687 / 2.829 s | 2.195 / 2.310 s |
+
+The candidate was faster in all 20 pairs in each scenario. Median paired
+savings were 0.561 s for no-ops and 0.476 s for edits. It still trails native
+Mix. All 123 production BEAM checks passed. All 41 groups used identical source
+bytes; each Struo arm logged 20 compile hits and 20 misses. The 328-record raw
+archive SHA-256 is `6c380b68671e351f0d175e40279e633c6a3f81429e1472890ecdd541e9653d77`.
+
+The repository query still runs the current Elixir executable with the same
+Hex settings. In a separate control, the exact query rejected an empty archive
+directory, loaded Hex 2.7.0 from a provisioned directory, and rejected disabled
+registry verification even with Hex installed. The change does not alter archive
+lookup, executable project declaration evaluation, or compile cache identity.

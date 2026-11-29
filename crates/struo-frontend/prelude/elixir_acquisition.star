@@ -259,18 +259,18 @@ def mix_expand_root_manifest(ctx):
     return {"targets": result.get("targets") or [], "deferred": result.get("deferred") or []}
 
 def _mix_hex_repository():
-    toolchain = _elixir_mix_toolchain(worker = False)
+    runtime = _elixir_host_runtime()
     home = host_env("HEX_CONFIG_HOME") or host_env("HEX_HOME") or (host_env("HOME") + "/.hex")
     config = home + "/hex.config"
     if host_file_exists(config):
         host_file_sha256(config)
-    env = _elixir_action_env(toolchain)
+    env = _elixir_action_env(runtime)
     env["HEX_HOME"] = home
     for key in ["HEX_CONFIG_HOME", "HEX_CACHE_HOME", "HEX_DATA_HOME", "HEX_MIRROR_URL", "HEX_MIRROR", "HEX_TRUSTED_MIRROR_URL", "HEX_TRUSTED_MIRROR", "HEX_UNSAFE_REGISTRY", "HEX_NO_VERIFY_REPO_ORIGIN", "HEX_OFFLINE"]:
         value = host_env(key)
         if value:
             env[key] = value
-    return json_decode(host_command([toolchain["elixir"], "-e", """
+    return json_decode(host_command([runtime["elixir"], "-e", """
 Mix.start()
 Mix.Local.append_archives()
 result = try do
