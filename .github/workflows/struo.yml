@@ -191,6 +191,15 @@ jobs:
           STRUO_BOOTSTRAP_SOURCE: source
       - name: Materialize Rust graph dependencies
         run: ./mise/tasks/release/prepare-rust-graph-deps.sh
+      - name: Provision and verify Hex for graph discovery
+        run: |
+          mise exec -- mix local.hex --force
+          mise exec -- elixir -e '
+            Mix.start()
+            Mix.Local.append_archives()
+            IO.inspect(Mix.path_for(:archives), label: "Hex archive directory")
+            unless Code.ensure_loaded?(Hex.State), do: raise("Hex archive is not loadable")
+          '
       # Fork pull requests cannot mint an OpenID Connect token, so they
       # fall back to the local cache and skip run reporting.
       - name: Authenticate with Tuist
