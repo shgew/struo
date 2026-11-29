@@ -1,0 +1,44 @@
+forgot action c32a246fbbc281a95beb80d575739fdad4c6271a542136038428805c60ebb725
+
+  struo  build apps/hello/Hello
+  ────────────────────────────────────────
+  ✓ apps/hello/HelloResources                                built      419ms
+  ✓ apps/hello/Greeting                                      built      1.0s
+  ✓ apps/hello/Hello                                         built      8.2s
+  ✓ apps/hello/Hello                                         built      9.9s
+struo: build apps/hello/Hello (android_binary) cache bypass, exit=0
+outputs: default, apk, dex, resources
+paths:
+  .struo/out/apps/hello/Hello/Hello.apk
+  .struo/out/apps/hello/Hello/Hello.jar
+  .struo/out/apps/hello/Hello/R.txt
+  .struo/out/apps/hello/Hello/aapt2_link_tool/StruoAndroidAapt2Link.java
+  .struo/out/apps/hello/Hello/aapt2_link_tool/classes
+  .struo/out/apps/hello/Hello/aapt2_link_tool/classes.sha256
+  .struo/out/apps/hello/Hello/aligned.apk
+  .struo/out/apps/hello/Hello/classes
+  .struo/out/apps/hello/Hello/classes.kotlin.sha256
+  .struo/out/apps/hello/Hello/classes.sha256
+  .struo/out/apps/hello/Hello/dex
+  .struo/out/apps/hello/Hello/dex.sha256
+  .struo/out/apps/hello/Hello/generated/r
+  .struo/out/apps/hello/Hello/generated/r_sources.sha256
+  .struo/out/apps/hello/Hello/java_classes
+  .struo/out/apps/hello/Hello/java_source_list_tool/StruoAndroidJavaSourceList.java
+  .struo/out/apps/hello/Hello/java_source_list_tool/classes
+  .struo/out/apps/hello/Hello/java_source_list_tool/classes.sha256
+  .struo/out/apps/hello/Hello/java_sources.base.list
+  .struo/out/apps/hello/Hello/java_sources.list
+  .struo/out/apps/hello/Hello/kotlin_sources.list
+  .struo/out/apps/hello/Hello/resources.apk
+  .struo/out/apps/hello/Hello/unsigned.apk
+
+  Done  4 built  in 9.9s
+
+.struo/out/apps/hello/Greeting/Greeting.aar: OK
+true
+META-INF/
+META-INF/MANIFEST.MF
+AndroidManifest.xml
+R.txt
+classes.jar

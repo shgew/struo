@@ -13,3 +13,9 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'struo-android-starter'
 include ':app', ':greeting'
+
+buildCache {
+    local {
+        directory = new File(settingsDir, '.gradle/task-output-cache')
+    }
+}
