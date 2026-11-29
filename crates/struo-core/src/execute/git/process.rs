@@ -251,7 +251,7 @@ async fn copy_bounded<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     limit: u64,
 ) -> Result<u64> {
     let mut bytes = 0_u64;
-    let mut buffer = [0_u8; 16 * 1024];
+    let mut buffer = vec![0_u8; 16 * 1024];
     loop {
         let read = input
             .read(&mut buffer)

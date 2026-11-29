@@ -11,7 +11,8 @@ fn action_inputs(action: &Action) -> Vec<WorkspacePath> {
     match action {
         Action::RunCommand { inputs, .. } => inputs.clone(),
         Action::CopyPath { sources, .. } => sources.clone(),
-        Action::LinkPath { source, .. } | Action::ExtractArchive { source, .. }
+        Action::LinkPath { source, .. }
+        | Action::ExtractArchive { source, .. }
         | Action::ExtractZip { source, .. } => {
             vec![source.clone()]
         }

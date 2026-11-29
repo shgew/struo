@@ -18,7 +18,7 @@ pub async fn capture_read_only_command(
     max_output_bytes: u64,
     allow_network_bind: bool,
 ) -> Result<Output> {
-    let (program, args) = argv.split_first().ok_or(Error::EmptyArgv)?;
+    let (program, arguments) = argv.split_first().ok_or(Error::EmptyArgv)?;
     let spawn_error = |source| Error::Spawn {
         program: program.clone(),
         source,
@@ -47,7 +47,7 @@ pub async fn capture_read_only_command(
         .or_insert_with(|| scratch_text.into());
     let mut command = super::command(
         program,
-        args,
+        arguments,
         workspace,
         &scratch_path,
         NetworkPolicy::Deny,
@@ -80,7 +80,7 @@ pub async fn capture_read_only_command(
 
 async fn read(mut pipe: impl AsyncRead + Unpin, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    let mut buffer = [0u8; 8192];
+    let mut buffer = vec![0u8; 8192];
     loop {
         let count = pipe.read(&mut buffer).await.map_err(|source| Error::Wait {
             program: "read-only probe".into(),

@@ -211,48 +211,16 @@ async fn spawn_and_capture(
     tracing::Span::current().record("program", tracing::field::display(program));
 
     let scratch = read_only_workspace
-        .then(|| {
-            let mut builder = tempfile::Builder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                builder.permissions(std::fs::Permissions::from_mode(0o700));
-            }
-            builder.tempdir()
-        })
-        .transpose()
-        .map_err(|source| Error::Spawn {
-            program: program.clone(),
-            source,
-        })?;
-    let scratch_path = scratch
-        .as_ref()
-        .map(|scratch| std::fs::canonicalize(scratch.path()))
-        .transpose()
-        .map_err(|source| Error::Spawn {
-            program: program.clone(),
-            source,
-        })?;
+        .then(|| read_only_scratch(program))
+        .transpose()?;
+    let scratch_path = scratch.as_ref().map(|(_, path)| path);
     let mut command = if let Some(scratch) = &scratch_path {
         if trace.is_some() {
             return Err(
                 crate::Executor::Local.unsupported("read-only-workspace with access tracing")
             );
         }
-        let path = scratch.to_string_lossy().into_owned();
-        env.insert("TMPDIR".into(), path.clone());
-        env.insert("TMP".into(), path.clone());
-        env.insert("TEMP".into(), path.clone());
-        env.entry("HOME".into()).or_insert(path);
-        read_only::command(
-            program,
-            rest,
-            workspace_root,
-            scratch,
-            network,
-            &env,
-            network == NetworkPolicy::BindOnly,
-        )?
+        read_only_command(program, rest, workspace_root, scratch, network, &mut env)?
     } else {
         match trace {
             Some(helper) => isolation::traced_command(network, helper, program, rest)?,
@@ -303,22 +271,7 @@ async fn spawn_and_capture(
     let (status, (mut stdout, mut stderr)) =
         Box::pin(supervise::supervise(group, program, timeout_ms, pipes)).await?;
     if read_only_workspace {
-        let mut redirected = ActionResult {
-            exit_code: 0,
-            stdout: None,
-            stderr: None,
-            outputs: BTreeMap::new(),
-        };
-        for (destination, digest) in [
-            (redirect.stdout, &mut stdout),
-            (redirect.stderr, &mut stderr),
-        ] {
-            if let (Some(destination), Some(value)) = (destination, *digest) {
-                redirected.outputs.insert(destination.to_string(), value);
-                *digest = None;
-            }
-        }
-        crate::outputs::restore_streams(&redirected, workspace_root, cache).await?;
+        restore_redirects(redirect, &mut stdout, &mut stderr, workspace_root, cache).await?;
     }
     let exit_code = status.code().unwrap_or(-1);
     debug!(
@@ -335,4 +288,66 @@ async fn spawn_and_capture(
         stderr,
         outputs: BTreeMap::new(),
     })
+}
+
+fn read_only_scratch(program: &str) -> Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let spawn_error = |source| Error::Spawn {
+        program: program.to_string(),
+        source,
+    };
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir().map_err(spawn_error)?;
+    let path = std::fs::canonicalize(scratch.path()).map_err(spawn_error)?;
+    Ok((scratch, path))
+}
+
+fn read_only_command(
+    program: &str,
+    arguments: &[String],
+    workspace: &Path,
+    scratch: &Path,
+    network: NetworkPolicy,
+    env: &mut BTreeMap<String, String>,
+) -> Result<Command> {
+    let path = scratch.to_string_lossy().into_owned();
+    env.insert("TMPDIR".into(), path.clone());
+    env.insert("TMP".into(), path.clone());
+    env.insert("TEMP".into(), path.clone());
+    env.entry("HOME".into()).or_insert(path);
+    read_only::command(
+        program,
+        arguments,
+        workspace,
+        scratch,
+        network,
+        env,
+        network == NetworkPolicy::BindOnly,
+    )
+}
+
+async fn restore_redirects(
+    redirect: Redirect<'_>,
+    stdout: &mut Option<struo_cas::Digest>,
+    stderr: &mut Option<struo_cas::Digest>,
+    workspace_root: &Path,
+    cache: &CacheProvider,
+) -> Result<()> {
+    let mut redirected = ActionResult {
+        exit_code: 0,
+        stdout: None,
+        stderr: None,
+        outputs: BTreeMap::new(),
+    };
+    for (destination, digest) in [(redirect.stdout, stdout), (redirect.stderr, stderr)] {
+        if let (Some(destination), Some(value)) = (destination, *digest) {
+            redirected.outputs.insert(destination.to_string(), value);
+            *digest = None;
+        }
+    }
+    crate::outputs::restore_streams(&redirected, workspace_root, cache).await
 }

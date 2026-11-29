@@ -40,9 +40,9 @@ pub(super) fn validate_request(action: &Action) -> Result<Option<&str>> {
     };
     transfer::validate_headers(request_headers, response_headers)?;
     let source = url.strip_prefix("git+");
-    if !(request_headers.is_empty() && response_headers.is_empty())
-        && !url.starts_with("http://")
-        && !url.starts_with("https://")
+    if !(url.starts_with("http://")
+        || url.starts_with("https://")
+        || request_headers.is_empty() && response_headers.is_empty())
     {
         return Err(failed("HTTP headers require an HTTP(S) source"));
     }
@@ -55,11 +55,10 @@ pub(super) fn validate_request(action: &Action) -> Result<Option<&str>> {
     Ok(source)
 }
 
-pub(super) async fn fetch_response(
-    action: &Action,
+fn validate_source<'a>(
+    action: &'a Action,
     workspace: &Path,
-    lease: Option<&ExecutionPermit>,
-) -> Result<()> {
+) -> Result<(Option<&'a str>, reqwest::Url, Option<std::path::PathBuf>)> {
     action.validate_execution_policy()?;
     let Action::FetchResponse {
         url,
@@ -67,11 +66,8 @@ pub(super) async fn fetch_response(
         trust_identity,
         refresh_identity,
         max_bytes,
-        allow_not_found,
         integrity,
         authorization_env,
-        request_headers,
-        response_headers,
         ..
     } = action
     else {
@@ -128,6 +124,28 @@ pub(super) async fn fetch_response(
     } else {
         None
     };
+    Ok((git_source, parsed, source_file))
+}
+
+pub(super) async fn fetch_response(
+    action: &Action,
+    workspace: &Path,
+    lease: Option<&ExecutionPermit>,
+) -> Result<()> {
+    let (git_source, parsed, source_file) = validate_source(action, workspace)?;
+    let Action::FetchResponse {
+        destination,
+        max_bytes,
+        allow_not_found,
+        integrity,
+        authorization_env,
+        request_headers,
+        response_headers,
+        ..
+    } = action
+    else {
+        unreachable!("validated fetch_response action")
+    };
     let limits = lease.map_or_else(RemoteIoLimits::default, ExecutionPermit::io_limits);
     let bound = (*max_bytes).min(limits.max_response_bytes);
     let absolute = destination.resolve(workspace);
@@ -140,29 +158,13 @@ pub(super) async fn fetch_response(
     } else {
         transfer::MAX_HEADER_BYTES as u64 + 128
     };
-    let staging = match lease {
-        Some(lease) => Some(
-            lease
-                .acquire_staging(bound.saturating_add(metadata_bound))
-                .await?,
-        ),
-        None => None,
-    };
-    let staged = Arc::new(
-        file_step(lease, "fetch_response", destination.as_str(), move || {
-            std::fs::create_dir_all(&parent)?;
-            let directory = tempfile::Builder::new()
-                .prefix(".struo-response-")
-                .tempdir_in(parent)?;
-            let body = std::fs::File::create(directory.path().join("body"))?;
-            Ok(StagedResponse {
-                directory,
-                body,
-                _staging: staging,
-            })
-        })
-        .await?,
-    );
+    let staged = stage_response(
+        destination.as_str(),
+        parent,
+        bound.saturating_add(metadata_bound),
+        lease,
+    )
+    .await?;
     let deadline = tokio::time::Instant::now() + limits.artifact_download_timeout;
     let transfer = async {
         if let Some(source) = git_source {
@@ -216,40 +218,85 @@ pub(super) async fn fetch_response(
     let label = destination.as_str().to_string();
     let retain_headers = !response_headers.is_empty();
     spawn_admitted(lease, move || {
-        let status = if found { "found" } else { "not_found" };
-        let mut metadata = serde_json::json!({ "version": 1, "status": status });
-        if retain_headers {
-            metadata["headers"] = serde_json::to_value(headers).expect("headers are serializable");
-        }
-        let metadata = metadata.to_string();
-        if metadata.len() > transfer::MAX_HEADER_BYTES + 128 {
-            return Err(failed("response metadata exceeds 64 KiB"));
-        }
-        std::fs::write(staged.directory.path().join("response.json"), metadata)
-            .map_err(|_| failed("writing response metadata failed"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            for path in [
-                staged.directory.path().join("body"),
-                staged.directory.path().join("response.json"),
-            ] {
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
-                    .map_err(|_| failed("setting response permissions failed"))?;
-            }
-            std::fs::set_permissions(
-                staged.directory.path(),
-                std::fs::Permissions::from_mode(0o755),
-            )
-            .map_err(|_| failed("setting response permissions failed"))?;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(Error::Timeout(limits.artifact_download_timeout));
-        }
-        crate::directory_blob::publish_atomic_directory(&label, staged.directory.path(), &absolute)
+        publish_response(
+            &staged,
+            (found, headers),
+            retain_headers,
+            (&label, &absolute),
+            deadline,
+            limits,
+        )
     })
     .await
     .map_err(|_| failed("response publication task failed"))?
+}
+
+async fn stage_response(
+    label: &str,
+    parent: std::path::PathBuf,
+    staging_bytes: u64,
+    lease: Option<&ExecutionPermit>,
+) -> Result<Arc<StagedResponse>> {
+    let staging = match lease {
+        Some(lease) => Some(lease.acquire_staging(staging_bytes).await?),
+        None => None,
+    };
+    Ok(Arc::new(
+        file_step(lease, "fetch_response", label, move || {
+            std::fs::create_dir_all(&parent)?;
+            let directory = tempfile::Builder::new()
+                .prefix(".struo-response-")
+                .tempdir_in(parent)?;
+            let body = std::fs::File::create(directory.path().join("body"))?;
+            Ok(StagedResponse {
+                directory,
+                body,
+                _staging: staging,
+            })
+        })
+        .await?,
+    ))
+}
+
+fn publish_response(
+    staged: &StagedResponse,
+    (found, headers): (bool, std::collections::BTreeMap<String, Vec<String>>),
+    retain_headers: bool,
+    (label, absolute): (&str, &Path),
+    deadline: tokio::time::Instant,
+    limits: RemoteIoLimits,
+) -> Result<()> {
+    let status = if found { "found" } else { "not_found" };
+    let mut metadata = serde_json::json!({ "version": 1, "status": status });
+    if retain_headers {
+        metadata["headers"] = serde_json::to_value(headers).expect("headers are serializable");
+    }
+    let metadata = metadata.to_string();
+    if metadata.len() > transfer::MAX_HEADER_BYTES + 128 {
+        return Err(failed("response metadata exceeds 64 KiB"));
+    }
+    std::fs::write(staged.directory.path().join("response.json"), metadata)
+        .map_err(|_| failed("writing response metadata failed"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        for path in [
+            staged.directory.path().join("body"),
+            staged.directory.path().join("response.json"),
+        ] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+                .map_err(|_| failed("setting response permissions failed"))?;
+        }
+        std::fs::set_permissions(
+            staged.directory.path(),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .map_err(|_| failed("setting response permissions failed"))?;
+    }
+    if tokio::time::Instant::now() >= deadline {
+        return Err(Error::Timeout(limits.artifact_download_timeout));
+    }
+    crate::directory_blob::publish_atomic_directory(label, staged.directory.path(), absolute)
 }
 
 fn failed(reason: impl Into<String>) -> Error {

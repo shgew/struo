@@ -192,9 +192,11 @@ fn preimage_file(file: &mut File) -> SourceTransactionResult<SourceState> {
     use sha2::Digest as _;
     let mut remaining = file.metadata()?.len();
     let mut hasher = sha2::Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
+    let mut buffer = vec![0u8; 64 * 1024];
     while remaining != 0 {
-        let limit = remaining.min(buffer.len() as u64) as usize;
+        let limit = usize::try_from(remaining)
+            .unwrap_or(usize::MAX)
+            .min(buffer.len());
         let count = file.read(&mut buffer[..limit])?;
         if count == 0 {
             return Err(invalid("source shrank while hashing"));

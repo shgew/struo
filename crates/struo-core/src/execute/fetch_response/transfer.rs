@@ -199,7 +199,7 @@ pub(super) async fn file(
             return Err(failed("source must be a regular file"));
         }
         check_size(metadata.len(), bound)?;
-        let mut buffer = [0_u8; 64 * 1024];
+        let mut buffer = vec![0_u8; 64 * 1024];
         let mut size = 0_u64;
         let mut hasher = integrity
             .as_ref()

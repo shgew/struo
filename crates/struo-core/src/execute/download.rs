@@ -665,7 +665,13 @@ pub(super) fn extract_zip_archive(
 ) -> Result<()> {
     let archive_file =
         std::fs::File::open(archive_path).map_err(|source| file_error(archive_path, source))?;
-    unpack_zip_archive(archive_file, destination, strip_components, limits, expansion)
+    unpack_zip_archive(
+        archive_file,
+        destination,
+        strip_components,
+        limits,
+        expansion,
+    )
 }
 
 fn unpack_zip_archive(

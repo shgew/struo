@@ -71,7 +71,7 @@ fn instructions(allow_network_bind: bool) -> io::Result<Vec<(u16, u8, u8, u32)>>
         (0x54, 0, 0, 0xf),
         (0x15, 0, 1, 1),
         (0x06, 0, 0, 0x7fff_0000),
-        (0x06, 0, 0, 0x0005_0000 | 13),
+        (0x06, 0, 0, 0x0005_0000 | 0x000d),
     ]);
     if allow_network_bind {
         result.extend([
@@ -89,9 +89,43 @@ fn instructions(allow_network_bind: bool) -> io::Result<Vec<(u16, u8, u8, u32)>>
             (0x15, 1, 0, 2),
             (0x15, 0, 1, 1),
             (0x06, 0, 0, 0x7fff_0000),
-            (0x06, 0, 0, 0x0005_0000 | 13),
+            (0x06, 0, 0, 0x0005_0000 | 0x000d),
         ]);
     }
+    for syscall in denied_syscalls(allow_network_bind) {
+        result.extend([
+            (
+                0x15,
+                0,
+                1,
+                u32::try_from(syscall).expect("syscall fits u32"),
+            ),
+            (0x06, 0, 0, 0x0005_0000 | 0x000d),
+        ]);
+    }
+    result.extend([
+        (
+            0x15,
+            0,
+            1,
+            u32::try_from(libc::SYS_clone3).expect("syscall fits u32"),
+        ),
+        (0x06, 0, 0, 0x0005_0000 | 0x0026),
+        (
+            0x15,
+            0,
+            3,
+            u32::try_from(libc::SYS_clone).expect("syscall fits u32"),
+        ),
+        (0x20, 0, 0, 16),
+        (0x45, 0, 1, 0x7e02_0000),
+        (0x06, 0, 0, 0x0005_0000 | 0x000d),
+    ]);
+    result.push((0x06, 0, 0, 0x7fff_0000));
+    Ok(result)
+}
+
+fn denied_syscalls(allow_network_bind: bool) -> Vec<libc::c_long> {
     let mut denied = vec![
         libc::SYS_ioctl,
         libc::SYS_connect,
@@ -128,37 +162,7 @@ fn instructions(allow_network_bind: bool) -> io::Result<Vec<(u16, u8, u8, u32)>>
     } else {
         denied.push(libc::SYS_socket);
     }
-    for syscall in denied {
-        result.extend([
-            (
-                0x15,
-                0,
-                1,
-                u32::try_from(syscall).expect("syscall fits u32"),
-            ),
-            (0x06, 0, 0, 0x0005_0000 | 13),
-        ]);
-    }
-    result.extend([
-        (
-            0x15,
-            0,
-            1,
-            u32::try_from(libc::SYS_clone3).expect("syscall fits u32"),
-        ),
-        (0x06, 0, 0, 0x0005_0000 | 38),
-        (
-            0x15,
-            0,
-            3,
-            u32::try_from(libc::SYS_clone).expect("syscall fits u32"),
-        ),
-        (0x20, 0, 0, 16),
-        (0x45, 0, 1, 0x7e02_0000),
-        (0x06, 0, 0, 0x0005_0000 | 13),
-    ]);
-    result.push((0x06, 0, 0, 0x7fff_0000));
-    Ok(result)
+    denied
 }
 
 #[cfg(test)]

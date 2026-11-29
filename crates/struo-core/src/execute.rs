@@ -590,17 +590,16 @@ async fn execute_command(
     };
 
     action.validate_execution_policy()?;
-    if *sandbox == SandboxMode::ReadOnlyWorkspace {
-        if !setup.clean_paths.is_empty()
+    if *sandbox == SandboxMode::ReadOnlyWorkspace
+        && (!setup.clean_paths.is_empty()
             || !setup.create_dirs.is_empty()
             || !setup.post_setup_inputs.is_empty()
             || validate_contract
-            || capture != OutputCapture::Store
-        {
-            return Err(Executor::Local.unsupported(
-                "read-only-workspace with filesystem setup, staging, or access auditing",
-            ));
-        }
+            || capture != OutputCapture::Store)
+    {
+        return Err(Executor::Local.unsupported(
+            "read-only-workspace with filesystem setup, staging, or access auditing",
+        ));
     }
     let invocation = local::Invocation {
         argv,

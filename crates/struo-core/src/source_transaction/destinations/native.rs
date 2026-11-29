@@ -10,17 +10,20 @@ pub(super) use unicode::canonical;
 
 #[cfg(target_os = "linux")]
 pub(super) fn policy(parent: &File) -> NamePolicy {
+    const FS_CASEFOLD_FL: libc::c_int = 0x4000_0000;
+
     let stat = match rustix::fs::fstatfs(parent) {
         Ok(stat) => stat,
         Err(error) => return NamePolicy::Unknown(format!("cannot query filesystem type: {error}")),
     };
-    let kind = stat.f_type as u32;
+    let kind = i128::from(stat.f_type) & i128::from(u32::MAX);
     let supported = [
-        libc::EXT4_SUPER_MAGIC as u32,
-        libc::F2FS_SUPER_MAGIC as u32,
-        libc::BTRFS_SUPER_MAGIC as u32,
-        libc::TMPFS_MAGIC as u32,
-    ];
+        libc::EXT4_SUPER_MAGIC,
+        libc::F2FS_SUPER_MAGIC,
+        libc::BTRFS_SUPER_MAGIC,
+        libc::TMPFS_MAGIC,
+    ]
+    .map(|magic| i128::from(magic) & i128::from(u32::MAX));
     if !supported.contains(&kind) {
         return NamePolicy::Unknown(format!("unsupported Linux filesystem type {kind:#x}"));
     }
@@ -34,7 +37,6 @@ pub(super) fn policy(parent: &File) -> NamePolicy {
             std::io::Error::last_os_error()
         ));
     }
-    const FS_CASEFOLD_FL: libc::c_int = 0x4000_0000;
     if flags & FS_CASEFOLD_FL == 0 {
         NamePolicy::ByteExact
     } else {

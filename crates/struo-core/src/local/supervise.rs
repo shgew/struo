@@ -82,9 +82,10 @@ pub(super) async fn supervise<T>(
         }
     }
 
-    let captured = match captured {
-        Some(captured) => captured,
-        None => tokio::select! {
+    let captured = if let Some(captured) = captured {
+        captured
+    } else {
+        tokio::select! {
             biased;
             () = &mut deadline => {
                 group.kill_group();
@@ -92,7 +93,7 @@ pub(super) async fn supervise<T>(
                 return Err(Error::Timeout(timeout.expect("only a configured deadline fires")));
             }
             result = drain(&mut group, program, &mut capture) => result?,
-        },
+        }
     };
     let status = group.reap().await.map_err(|source| Error::Wait {
         program: program.to_string(),

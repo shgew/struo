@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
@@ -141,7 +141,6 @@ pub(super) fn prepare(
                 if digest_file(&mut file)? != *digest {
                     return Err(invalid(format!("declared output `{path}` digest changed")));
                 }
-                use std::io::{Seek, SeekFrom};
                 file.seek(SeekFrom::Start(0))?;
                 Some(Output { file, size })
             }
@@ -198,9 +197,11 @@ pub(super) fn stage(prepared: &Prepared, active: &Active) -> SourceTransactionRe
             let mut reader = &output.file;
             let mut remaining = output.size;
             let mut hasher = blake3::Hasher::new();
-            let mut buffer = [0u8; 64 * 1024];
+            let mut buffer = vec![0u8; 64 * 1024];
             while remaining != 0 {
-                let limit = remaining.min(buffer.len() as u64) as usize;
+                let limit = usize::try_from(remaining)
+                    .unwrap_or(usize::MAX)
+                    .min(buffer.len());
                 let count = reader.read(&mut buffer[..limit])?;
                 if count == 0 {
                     return Err(invalid("declared output shrank while staging"));

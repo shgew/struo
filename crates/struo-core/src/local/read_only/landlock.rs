@@ -26,15 +26,15 @@ pub(super) fn require() -> io::Result<()> {
 }
 
 pub(super) fn restrict(scratch: &Path) -> io::Result<()> {
-    require()?;
-    // Mounts deny original-path truncation and link/rename mutations. The
-    // baseline ABI supplies WRITE_FILE for FIFOs without newer access bits.
-    let write_access: u64 = 0x1ff2;
     #[repr(C, packed)]
     struct PathBeneath {
         access: u64,
         parent: i32,
     }
+    require()?;
+    // Mounts deny original-path truncation and link/rename mutations. The
+    // baseline ABI supplies WRITE_FILE for FIFOs without newer access bits.
+    let write_access: u64 = 0x1ff2;
     // SAFETY: pointers describe initialized UAPI structs of the exact required
     // size. Successful descriptors transfer to OwnedFd. This runs only in the
     // dedicated helper, before any untrusted native code or loader environment.
