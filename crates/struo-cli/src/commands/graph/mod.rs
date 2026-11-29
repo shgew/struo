@@ -559,7 +559,7 @@ pub async fn test_with_filters(
             tracing::trace!(
                 target_id,
                 phase = "before_test",
-                elapsed_us = started.elapsed().as_micros() as u64,
+                elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
                 computed = fingerprint.is_some(),
                 "portable discovery binding"
             );
@@ -640,7 +640,7 @@ pub async fn test_with_filters(
         };
         tracing::trace!(
             target_id,
-            elapsed_us = started.elapsed().as_micros() as u64,
+            elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
             "test execution session"
         );
         // Release analysis reservations before fresh discovery, but keep the outputs guarded.

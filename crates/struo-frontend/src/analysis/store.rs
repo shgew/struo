@@ -1142,7 +1142,7 @@ impl HostCache {
         let (status, stdout, stderr) = capture_host_command_output(&mut command, max_output_bytes)
             .map_err(|error| anyhow!("running `{program}`: {error:#}"))?;
         tracing::trace!(
-            elapsed_us = started.elapsed().as_micros() as u64,
+            elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
             success = status.success(),
             "analysis host command"
         );

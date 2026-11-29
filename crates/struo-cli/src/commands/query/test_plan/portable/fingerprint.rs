@@ -54,7 +54,7 @@ pub(crate) fn discovery_fingerprint_recorded(
         } else {
             Value::Null
         };
-        tracing::trace!(target_id = %id, elapsed_us = started.elapsed().as_micros() as u64, "portable discovery metadata");
+        tracing::trace!(target_id = %id, elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), "portable discovery metadata");
         if id == target {
             ensure!(
                 node.capabilities
@@ -244,7 +244,7 @@ fn hash_target_inputs(
     }
     let mut hashed_inputs = BTreeSet::new();
     let mut file_digests = BTreeMap::new();
-    tracing::trace!(target_id = %node.label.id, elapsed_us = started.elapsed().as_micros() as u64, "portable discovery input selection");
+    tracing::trace!(target_id = %node.label.id, elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), "portable discovery input selection");
     let started = Instant::now();
     for (input, include_runtime) in inputs
         .iter()
@@ -262,7 +262,7 @@ fn hash_target_inputs(
         )
         .with_context(|| format!("hashing portable discovery input `{input}`"))?;
     }
-    tracing::trace!(target_id = %node.label.id, elapsed_us = started.elapsed().as_micros() as u64, logical_entries = hashed_inputs.len(), canonical_file_digests = file_digests.len(), "portable discovery input hashing");
+    tracing::trace!(target_id = %node.label.id, elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), logical_entries = hashed_inputs.len(), canonical_file_digests = file_digests.len(), "portable discovery input hashing");
     Ok(())
 }
 

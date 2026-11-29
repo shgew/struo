@@ -1005,13 +1005,13 @@ pub(crate) fn refresh_test_manifest_for_target(
 ) -> Result<TestManifest> {
     let started = std::time::Instant::now();
     let manifest = derive_test_manifest_for_target(workspace, target)?;
-    tracing::trace!(target_id = %target.label.id, elapsed_us = started.elapsed().as_micros() as u64, "test manifest derivation");
+    tracing::trace!(target_id = %target.label.id, elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), "test manifest derivation");
     let started = std::time::Instant::now();
     let graph = crate::native_invocation::query_graph(workspace).and_then(|(workspace, graph)| {
         ensure_graph_resolved(&graph)?;
         Ok((workspace, graph))
     });
-    tracing::trace!(target_id = %target.label.id, elapsed_us = started.elapsed().as_micros() as u64, "portable discovery graph reload");
+    tracing::trace!(target_id = %target.label.id, elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), "portable discovery graph reload");
     let started = std::time::Instant::now();
     let fingerprint = graph.and_then(|(workspace, graph)| {
         test_plan::portable::discovery_fingerprint(&workspace, &graph, &target.label.id)
@@ -1023,7 +1023,7 @@ pub(crate) fn refresh_test_manifest_for_target(
     let fingerprint = fingerprint
         .ok()
         .filter(|actual| discovery_before == Some(actual.as_str()));
-    tracing::trace!(target_id = %target.label.id, phase = "after_test", elapsed_us = started.elapsed().as_micros() as u64, computed, matched = fingerprint.is_some(), "portable discovery binding");
+    tracing::trace!(target_id = %target.label.id, phase = "after_test", elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), computed, matched = fingerprint.is_some(), "portable discovery binding");
     let manifest = manifest.with_discovery_fingerprint(fingerprint)?;
     write_test_manifest(workspace, &manifest)?;
     Ok(manifest)

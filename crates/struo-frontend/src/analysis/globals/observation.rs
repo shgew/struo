@@ -198,7 +198,7 @@ pub(super) fn expand_observed_paths(
         kind,
         patterns = patterns.len(),
         matches = paths.len(),
-        elapsed_us = started.elapsed().as_micros() as u64,
+        elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
         "analysis path expansion"
     );
     Ok(paths)

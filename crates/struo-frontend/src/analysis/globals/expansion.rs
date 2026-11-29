@@ -268,6 +268,32 @@ fn common_ancestor(a: &Path, b: &Path) -> PathBuf {
     result
 }
 
+fn glob_walk_depth(walk_root: &Path, package_dir: &Path, patterns: &[glob::Pattern]) -> usize {
+    if patterns.len() == 1
+        && glob::Pattern::escape(patterns[0].as_str()) == patterns[0].as_str()
+        && !Path::new(patterns[0].as_str())
+            .components()
+            .any(|component| component == Component::ParentDir)
+    {
+        0
+    } else if patterns.len() > 1
+        && walk_root == package_dir
+        && patterns.iter().all(|pattern| {
+            let name = pattern.as_str();
+            !name.is_empty()
+                && !name.contains(['/', '\\', ':', '*', '?', '[', ']'])
+                && name != "."
+                && name != ".."
+        })
+    {
+        // Enumerate actual names to preserve case-sensitive matching and the
+        // same symlink and exclusion rules on every filesystem.
+        1
+    } else {
+        usize::MAX
+    }
+}
+
 fn collect_glob_matches(
     workspace_root: &Path,
     package: &str,
@@ -283,32 +309,13 @@ fn collect_glob_matches(
         && patterns
             .iter()
             .any(|pattern| pattern.as_str().starts_with(".struo/"));
-    let max_depth = if patterns.len() == 1
-        && glob::Pattern::escape(patterns[0].as_str()) == patterns[0].as_str()
-        && !Path::new(patterns[0].as_str())
-            .components()
-            .any(|component| component == Component::ParentDir)
-    {
-        0
-    } else if patterns.len() > 1
-        && walk_root == workspace_root.join(package)
-        && patterns.iter().all(|pattern| {
-            let name = pattern.as_str();
-            !name.is_empty()
-                && !name.contains(['/', '\\', ':', '*', '?', '[', ']'])
-                && name != "."
-                && name != ".."
-        })
-    {
-        // Enumerate actual names to preserve case-sensitive matching and the
-        // same symlink and exclusion rules on every filesystem.
-        1
-    } else {
-        usize::MAX
-    };
     let walker = WalkDir::new(walk_root)
         .follow_links(false)
-        .max_depth(max_depth)
+        .max_depth(glob_walk_depth(
+            walk_root,
+            &workspace_root.join(package),
+            patterns,
+        ))
         .into_iter()
         .filter_entry(|entry| {
             glob_walk_entry(entry, workspace_root, package, excludes, include_runtime)
