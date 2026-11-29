@@ -463,6 +463,16 @@ import org.jetbrains.kotlin.buildtools.api.jvm.*;
 import org.jetbrains.kotlin.buildtools.api.jvm.operations.*;
 
 public final class StruoKotlinIncremental {
+    private static final class Logger implements KotlinLogger {
+        public boolean isDebugEnabled() { return true; }
+        public void error(String m, Throwable t) { System.err.println(m); if (t != null) t.printStackTrace(); }
+        public void warn(String m) { System.err.println(m); }
+        public void warn(String m, Throwable t) { System.err.println(m); }
+        public void info(String m) { System.err.println(m); }
+        public void lifecycle(String m) { System.err.println(m); }
+        public void debug(String m) { System.err.println(m); }
+    }
+
     private static String archiveDigest(Path path) throws Exception {
         if (!Files.isRegularFile(path)) return null;
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -485,15 +495,7 @@ public final class StruoKotlinIncremental {
         if (!tools.getCompilerVersion().equals("2.4.21"))
             throw new IllegalStateException("Expected Kotlin Build Tools 2.4.21");
         JvmPlatformToolchain jvm = JvmPlatformToolchain.from(tools);
-        KotlinLogger logger = new KotlinLogger() {
-            public boolean isDebugEnabled() { return true; }
-            public void error(String m, Throwable t) { System.err.println(m); if (t != null) t.printStackTrace(); }
-            public void warn(String m) { System.err.println(m); }
-            public void warn(String m, Throwable t) { System.err.println(m); }
-            public void info(String m) { System.err.println(m); }
-            public void lifecycle(String m) { System.err.println(m); }
-            public void debug(String m) { System.err.println(m); }
-        };
+        KotlinLogger logger = new Logger();
         try (KotlinToolchains.BuildSession session = tools.createBuildSession()) {
             var compile = jvm.jvmCompilationOperationBuilder(sources, classes);
             compile.getCompilerArguments().applyArgumentStrings(options);
@@ -551,6 +553,9 @@ def _kotlin_jvm_incremental_compile(ctx, tools, sources, fragments, java_sources
         return False
     if not output.endswith(".jar"):
         return False
+    output_parts = [part for part in _kotlin_jvm_output_name(ctx).split("/") if part and part != "."]
+    if output_parts and output_parts[0] == "incremental":
+        return False
     main_class = _kotlin_jvm_attr(ctx, "main_class", "")
     if any(["\n" in path or "\r" in path for path in compile_jars + [_kotlin_jvm_attr(ctx, "module_name", ""), main_class]]):
         return False
@@ -587,18 +592,29 @@ def _kotlin_jvm_incremental_compile(ctx, tools, sources, fragments, java_sources
         )
         support.append(destination)
     source = declare_output("incremental/StruoKotlinIncremental.java")
-    helper = declare_output("incremental/helper")
+    helper_classes = [
+        declare_output("incremental/StruoKotlinIncremental.class"),
+        declare_output("incremental/StruoKotlinIncremental$Logger.class"),
+    ]
+    helper_dir = _parent_dir(helper_classes[0])
     adapter = _kotlin_jvm_incremental_source()
     write_path(source, adapter)
     run_action(
-        argv = [tools["javac"], "--release", "17", "-encoding", "UTF-8", "-cp", ":".join(support), "-d", helper, source],
+        argv = [tools["javac"], "--release", "17", "-proc:none", "-encoding", "UTF-8", "-cp", ":".join(support), "-d", helper_dir, source],
         inputs = [source] + support,
-        outputs = [helper],
-        clean_paths = [helper],
-        create_dirs = [helper],
+        outputs = helper_classes,
+        clean_paths = helper_classes,
+        create_dirs = [helper_dir],
         env = _kotlin_jvm_env(ctx),
         toolchain_identity = tools["identity"] + "\x00" + _json_encode(jdk_identity),
         identifier = "kotlin_jvm_bta_adapter:" + ctx["label"]["id"],
+    )
+    helper_jar = declare_output("incremental/helper.jar")
+    write_archive(
+        [_artifact_entry(path, _basename(path)) for path in helper_classes],
+        helper_jar,
+        format = "zip",
+        identifier = "kotlin_jvm_bta_adapter_jar:" + ctx["label"]["id"],
     )
     dependencies = _unique(compile_jars + [tools["kotlin_stdlib"]] + implicit_jars)
     argv = _kotlin_jvm_compile_argv(ctx, tools, [], [], dependencies, output)
@@ -622,8 +638,8 @@ def _kotlin_jvm_incremental_compile(ctx, tools, sources, fragments, java_sources
         history = _action_history(ctx, "kotlin", "jvm.compile"),
         presentation = _action_metadata(context = [_action_context("kotlin.jvm_target", _kotlin_jvm_attr(ctx, "jvm_target", "17"), "JVM " + _kotlin_jvm_attr(ctx, "jvm_target", "17"))]),
         source_files = _action_source_files(_unique(sources + _kotlin_jvm_workspace_inputs(dependencies))),
-        argv = [tools["java"], "-Xmx512m", "-XX:TieredStopAtLevel=1", "-cp", ":".join([helper] + support), "StruoKotlinIncremental", state["path"], ":".join(support), options_path, sources_path, main_class],
-        inputs = _unique(sources + _kotlin_jvm_workspace_inputs(dependencies) + support + [helper, options_path, sources_path]),
+        argv = [tools["java"], "-Xmx512m", "-XX:TieredStopAtLevel=1", "-cp", ":".join([helper_jar] + support), "StruoKotlinIncremental", state["path"], ":".join(support), options_path, sources_path, main_class],
+        inputs = _unique(sources + _kotlin_jvm_workspace_inputs(dependencies) + support + [helper_jar, options_path, sources_path]),
         outputs = [output],
         local_state = state,
         resources = {"memory_bytes": 768 * 1024 * 1024},

@@ -35,7 +35,7 @@ def host_command(argv, env = None, merge_stderr = False):
     return {java_version:?}
 def host_cached_command(argv, inputs, env = None, merge_stderr = False):
     return host_command(argv, env = env, merge_stderr = merge_stderr)
-def _kotlin_jvm_tools(ctx, include_java, include_javac = False):
+def _kotlin_jvm_tools(ctx, include_java, include_javac = False, include_kotlinc = True):
     return {{"kotlinc": "/kotlin/bin/kotlinc", "kotlin_stdlib": "/kotlin/lib/kotlin-stdlib.jar", "java": "/jdk/bin/java", "javac": "/jdk/bin/javac", "identity": "compiler-v1"}}
 def _kotlin_jvm_sources(ctx):
     return ([{source_file:?}], {fragments})
@@ -152,10 +152,43 @@ fn kotlin_managed_state_is_opt_in_and_publishes_only_the_private_result_jar() {
         .iter()
         .any(|input| input.starts_with(&state.path)));
     assert!(action.argv.iter().any(|arg| arg == &state.path));
-    assert!(managed
+    let adapter = managed
         .actions
         .iter()
-        .any(|action| action.identifier.as_deref() == Some("kotlin_jvm_bta_adapter:app")));
+        .find(|action| action.identifier.as_deref() == Some("kotlin_jvm_bta_adapter:app"))
+        .unwrap();
+    let root = ".struo/out/app/incremental";
+    let classes = [
+        format!("{root}/StruoKotlinIncremental.class"),
+        format!("{root}/StruoKotlinIncremental$Logger.class"),
+    ];
+    assert_eq!(adapter.outputs, classes);
+    assert!(adapter.argv.iter().any(|arg| arg == "-proc:none"));
+    let archive = managed
+        .actions
+        .iter()
+        .find(|action| action.identifier.as_deref() == Some("kotlin_jvm_bta_adapter_jar:app"))
+        .unwrap();
+    assert_eq!(archive.inputs.len(), classes.len());
+    assert!(classes.iter().all(|class| archive.inputs.contains(class)));
+    let jar = format!("{root}/helper.jar");
+    assert_eq!(archive.outputs.as_slice(), std::slice::from_ref(&jar));
+    assert!(action.inputs.contains(&jar));
+    assert!(!action.inputs.iter().any(|input| input == root));
+    assert!(action.argv[4].starts_with(&format!("{jar}:")));
+}
+
+#[test]
+fn kotlin_custom_output_does_not_collide_with_managed_helpers() {
+    let store = declare(
+        true,
+        &serde_json::json!({"output": "./incremental/helper.jar"}),
+        "",
+    );
+    assert_eq!(store.actions.len(), 1);
+    let action = compile_action(&store);
+    assert!(action.local_state.is_none());
+    assert_eq!(action.outputs, [".struo/out/app/./incremental/helper.jar"]);
 }
 
 #[test]
