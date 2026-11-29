@@ -161,6 +161,47 @@ sandbox, so do not compare absolute times across runs or infer a general
 regression from this one run. All 120 timed builds produced the expected
 executable output.
 
+### Combined resolver baseline on macOS
+
+The [paired archive](apple-combined-resolver-pairs.tar.gz) compares
+optimized Struo `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d` with native
+SwiftPM in 20 rounds. All 80 timed builds printed the expected result.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo main | 5.543 / 6.214 s | 4.582 / 5.070 s |
+| Native SwiftPM | 0.645 / 0.698 s | 0.302 / 0.316 s |
+
+The unchanged fixture includes a SwiftPM graph declaration in addition to
+the direct Apple targets. Both `/tmp` and `/private/tmp` failed during the
+Struo seed with `native configuration aliases are unsupported: /tmp`.
+The measured run used private benchmark and temporary directories under
+the runner's home instead. The fixture and compiler flags did not change.
+This is a current-baseline comparison, not an A/B test of the resolver.
+
+In a separate [cache-hit profile](apple-combined-resolver-profile.tar.gz),
+resolver expansion accounted for 806 main-thread samples, including 706
+in two joins on confined host commands. The SDK tree fingerprint appeared
+in 334 analysis-worker samples. The samples come from one run; don't add
+counts from different threads or treat them as steady-state timings.
+
+### Rejected repeated scan-path normalization removal
+
+The [paired archive](apple-combined-scan-path-pairs.tar.gz) compares
+optimized `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d` with a Starlark-only
+candidate that normalized scanner paths once per record and kept the
+same host observations. Review found a drive-prefixed workspace edge
+case; the archived patch and 27 passing focused tests include the fix.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo main | 5.368 / 5.554 s | 4.471 / 4.638 s |
+| Scan-path candidate | 5.364 / 5.546 s | 4.464 / 4.592 s |
+| Native SwiftPM | 0.620 / 0.645 s | 0.293 / 0.299 s |
+
+All 120 timed runs produced the expected output. Both median improvements
+were under 0.2%, so the candidate was not retained.
+
 ### Rejected absolute-path normalization shortcut
 
 This [paired archive](apple-normalization-pairs-3944091b.tar.gz) builds
@@ -304,6 +345,20 @@ The edit median was effectively flat and no-ops improved by 4.6%; the
 exploratory p95 rose in both Struo cases. Default SDK discovery remains
 slower than the native comparator. All 120 timed builds passed disassembly
 and linkage checks.
+
+### Combined resolver baseline on Android
+
+The [paired archive](android-combined-resolver-pairs.tar.gz) compares
+optimized Struo `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d` with native
+SwiftPM. All 80 timed builds passed the disassembly and linkage checks.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo main | 350 / 360 ms | 241 / 251 ms |
+| Native SwiftPM | 267 / 274 ms | 154 / 165 ms |
+
+Default Struo was 31% slower on edits and 56% slower on no-ops on this
+host. This is a current-baseline comparison, not an A/B test of the resolver.
 
 ## Swift Android debug diagnostic
 
