@@ -129,3 +129,28 @@ production target. Median / exploratory p95 fell from **0.576 / 0.646 s** to
 **0.359 / 0.418 s**. This control compares Struo graph queries only, not native
 builds. A same-checkout build control reused the exact compile action digest
 across the before and after binaries.
+
+## Rerun on the published shared baseline
+
+`shared-main/` uses the same release build settings and compares
+[`3944091b`](https://github.com/tuist/struo/commit/3944091b345d977f61d31f628f0a245d58c8977b)
+with the same tree plus the shipped Mix change
+([`cb8516ba`](https://github.com/tuist/struo/commit/cb8516ba09cd2c8e24f8180c085b3c4b9f69d27f)).
+The binaries were built from a detached baseline worktree, before and after
+cherry-picking the Mix change. Their source states were `3944091b` and
+`327f76c76a140a325144cec571473c09e6a3d51e` respectively. The trace and timing
+method are unchanged; no results from different runs are pooled.
+
+| Scenario | Native Mix median / p95 | Shared baseline median / p95 | Shared plus Mix change median / p95 |
+| --- | ---: | ---: | ---: |
+| No-op | 0.264 / 0.300 s | 1.665 / 1.812 s | 1.665 / 1.907 s |
+| Semantic warm edit | 0.501 / 0.587 s | 2.151 / 2.639 s | 2.217 / 2.440 s |
+
+Each cell has 20 builds. All 126 exact production BEAM checks passed,
+including the seeds and traced controls. The 42 groups had identical edits
+across all three arms. Each Struo arm had 20 compile cache hits on no-ops and
+20 misses on timed edits. Both Struo traces still start 11 BEAM processes.
+The warm-edit median and no-op p95 regressed; the edit p95 fell. These data
+do not show a material full-build improvement, and Struo still trails native
+Mix on both cases. The raw archive retains 339 records, SHA-256
+`4f69eae0232a9d872868c54fe0d66d1a743326e5b54fc07cb2f66746ac996516`.
