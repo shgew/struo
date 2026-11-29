@@ -1,0 +1,174 @@
+# SwiftPM adapter orchestration baseline
+
+The pinned synthetic package in `measure.py` has a Swift library (`Core`)
+and an executable product (`Runner`). It has no remote dependencies, plugins,
+or resources. This isolates fixed overhead; it is not evidence about larger
+packages, remote dependency acquisition, or compiler incrementality across
+many files.
+
+## Published source baseline
+
+Source: [`1ebb59e1a8509fe82a8d579e8994cb0722eec5d3`](https://github.com/tuist/struo/commit/1ebb59e1a8509fe82a8d579e8994cb0722eec5d3).
+This is a locally built debug binary, not a release.
+The 8-vCPU Tuist sandbox ran macOS 26.6.2 on arm64, Xcode 26.6, Swift 6.3.3,
+and Rust 1.99.0. OS and binary identity are recorded in `published-baseline/meta.json`.
+
+| Scenario | Struo median / exploratory p95 | SwiftPM median / exploratory p95 |
+| --- | ---: | ---: |
+| Cold project discovery diagnostic | 1.132 / 1.142 s | 0.129 / 0.134 s |
+| Warm no-op | 0.889 / 0.964 s | 0.284 / 0.306 s |
+| Warm leaf semantic edit | 1.682 / 1.765 s | 0.448 / 0.486 s |
+| Warm core semantic edit | 1.835 / 1.868 s | 0.439 / 0.458 s |
+
+Twenty observations per cell, paired and alternating order. The p95 is the
+19th sorted observation, not a claim of statistical equivalence or a stable
+tail estimate. All 160 measured commands and eight seeds succeeded. Neither
+seeds nor output checks are included in the measured statistics. Every timed
+build was followed by a check of the real executable's printed result, and all
+discovery outputs were stable within each tool. Raw samples retain all slow
+observations and seeds. The session log archive contains 84 Struo traces.
+
+The discovery commands are related diagnostics, not directly equivalent work:
+Struo fingerprints its lowered graph without sources, whereas SwiftPM
+describes native targets. Project-local graph/scratch state is deleted outside
+each discovery timing; home caches and the operating-system page cache remain
+warm. Builds use the normal Struo change tracker and independent worktrees,
+homes, and caches. Native SwiftPM builds the product with its native build
+system and eight jobs; the Struo package target lowers the product to a signed
+app bundle, so these are behavior-equivalent executables, not identical builds.
+
+The interval from Struo's invocation configuration to target analysis had
+medians of 726 ms (no-op), 1,344 ms (leaf), and 1,356 ms (core). This interval
+includes multiple operations and is not interpreter time. All 20 no-ops
+reused the derived graph; 19 rejected the package-level build receipt because
+it had no declared outputs, and the first rejected it on an observed output
+directory change. Every measured edit re-derived the graph. The leaf app
+compile/link action took 134 ms median, and core edits took 120 ms for the
+library compiler and 125 ms for the app compile/link action. These intervals
+show where to profile further, rather than implying an attainable speedup.
+
+## Rejected expansion shortcut
+
+Paired debug builds at [`04f309f4`](https://github.com/tuist/struo/commit/04f309f4836a599325cc924bf2b306d97687a413)
+and that revision plus the saved patch, again on Xcode 26.6 / Swift 6.3.3.
+The shortcut skipped the expander when a root had no path dependency or
+acquired packages. It preserved both existing passes for path dependencies:
+the first pass is bounded and the second pass can continue a deep traversal.
+
+| Scenario | Before median / p95 | Candidate median / p95 | SwiftPM median / p95 |
+| --- | ---: | ---: | ---: |
+| Cold project discovery diagnostic | 1.220 / 1.460 s | 1.230 / 1.402 s | 0.142 / 0.173 s |
+| Warm no-op | 0.959 / 0.996 s | 0.959 / 0.990 s | 0.310 / 0.408 s |
+| Warm leaf semantic edit | 1.808 / 2.997 s | 1.755 / 2.900 s | 0.464 / 0.922 s |
+| Warm core semantic edit | 1.844 / 1.864 s | 1.846 / 1.928 s | 0.439 / 0.445 s |
+
+All 240 measured commands and 12 seeds succeeded. The candidate and control
+had identical discovery digests, and each timed build produced the expected
+executable value. The targeted regression failed before the patch, then 44
+targeted prelude test selections passed with it. Independent review found no
+resolver correctness blocker, but noted that the mocked dispatch regression
+does not prove mixed local/remote traversal or cover the depth boundary.
+
+The trial did not demonstrate a consistent gain. The median paired leaf gain
+was 10 ms, not the 53 ms difference between the two arm medians. Leaf latency
+drifted for all three executables, while discovery and core medians got slightly worse. The
+product patch was dropped. `expansion-trial/` retains the patch, exact samples,
+machine and executable identities, and 168 verified session logs.
+
+## Optimized published-source baseline
+
+The independently rebuilt, unmodified release binary at
+[`a4e3a1a3`](https://github.com/tuist/struo/commit/a4e3a1a34c2bae30c4cf158b851024271012be64)
+was faster than native for no-op, but not either semantic edit. This is a new
+paired baseline, not a before/after estimate of an adapter change.
+
+| Scenario | Struo release median / p95 | SwiftPM median / p95 |
+| --- | ---: | ---: |
+| Cold project discovery diagnostic | 0.328 / 0.335 s | 0.131 / 0.134 s |
+| Warm no-op | 0.210 / 0.218 s | 0.290 / 0.300 s |
+| Warm leaf semantic edit | 0.613 / 0.639 s | 0.451 / 0.475 s |
+| Warm core semantic edit | 0.748 / 0.767 s | 0.437 / 0.446 s |
+
+Twenty pairs per case; all 160 timed commands and eight seeds passed their
+real output checks. The median interval from invocation configuration to
+target analysis was 102 ms (no-op), 352 ms (leaf), and 352 ms (core).
+`release-native/` retains the exact samples, binary identity and 84 verified
+Struo traces. Use `cargo build --release --locked -p struo-cli --bin struo`
+instead of the debug build below to reproduce this baseline.
+
+## Published shared runtime baseline
+
+The unmodified binary at [`3944091b`](https://github.com/tuist/struo/commit/3944091b345d977f61d31f628f0a245d58c8977b)
+includes the shared runtime and host-file digest improvements. It still uses
+the legacy SwiftPM resolver. A Tuist macOS sandbox with an Apple M5 Pro
+(virtual), 8 vCPU and 8 GiB RAM ran the same workloads and toolchain versions
+as the previous baseline. Struo reported an action memory budget of about
+5.33 GiB.
+
+| Scenario | Struo release median / exploratory p95 | SwiftPM median / exploratory p95 |
+| --- | ---: | ---: |
+| Cold project discovery diagnostic | 0.284 / 0.310 s | 0.143 / 0.173 s |
+| Warm no-op | 0.153 / 0.183 s | 0.311 / 0.386 s |
+| Warm leaf semantic edit | 0.577 / 0.641 s | 0.469 / 0.505 s |
+| Warm core semantic edit | 0.719 / 0.779 s | 0.453 / 0.478 s |
+
+All 160 timed commands and eight seeds passed. Struo won all 20 no-op pairs
+and lost all 20 pairs for each edit case. The median configuration-to-analysis
+interval was 39 ms (no-op), 300 ms (leaf) and 302 ms (core). Every no-op reused
+the derived graph, and every edit re-derived it. In 19 of 20 no-ops the receipt
+reported no declared outputs; one reported a changed host path. These are trace
+observations, not a breakdown of interpreter time. `shared-baseline/` contains
+all samples, the binary checksum and 84 normalized traces. Do not interpret
+differences from the earlier run as paired before/after improvements.
+
+## Reproduce
+
+On the same Xcode version, build each Struo revision from source and copy each
+binary outside the checkout before changing revisions. Point `PATH` at real
+CMake/Ninja programs if a sandbox provides inactive shims.
+
+```sh
+MISE_DISABLE_TOOLS=pipx:pytest CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=6 \
+  mise exec rust@1.99.0 -- cargo build --locked -p struo-cli --bin struo
+
+python3 benchmarks/warm-loop/swiftpm/measure.py \
+  --before /path/to/struo-before --native --rounds 20 --output /path/to/new-directory
+```
+
+Pass `--after` for paired before/after runs (with optional native comparison).
+For the debug candidate, decompress `expansion-trial/candidate.patch.gz` and
+apply it at the pinned control revision before rebuilding the second binary.
+The shared baseline used `MISE_DISABLE_TOOLS=pipx:pytest CARGO_BUILD_JOBS=6
+mise exec rust@1.99.0 -- cargo build --release --locked -p struo-cli --bin struo`.
+The historical results used the pre-review harness preserved as
+`historical-harness.py.gz`. Its digest-only discovery check is weaker than the
+current harness: it did not independently validate the resolved target edges.
+Trace copies normalize sandbox paths, UUIDs and timestamps relative to the
+first event in each session. They retain all events and timing intervals.
+
+The current harness retains failed timed attempts before aborting, and checks
+the resolved discovery dependency chain outside the timer. The edits are
+successive and one-way. These runs do not establish reuse correctness after
+reverts, source removals, manifest changes, or dependency changes.
+
+No downloads are needed during the measured commands. Use `--without-tracker`
+only as a diagnostic that forces Struo to do more discovery work, not as a
+substitute for the normal warm comparison. Use `--skip-discovery` if a
+revision deliberately does not support cold read-only graph queries.
+
+## Source references
+
+- SwiftPM 6.3.3 [`getBuildDescription`](https://github.com/swiftlang/swift-package-manager/blob/5f6969f5b083b4415632114d4897c6f820761a7f/Sources/Build/BuildOperation.swift#L287-L319)
+  has a package-structure check before reusing the persisted build description.
+  Its [`ManifestLoader.CacheKey`](https://github.com/swiftlang/swift-package-manager/blob/5f6969f5b083b4415632114d4897c6f820761a7f/Sources/PackageLoading/ManifestLoader.swift#L1016-L1077)
+  includes manifest bytes, versions, environment and flags. That does not prove
+  arbitrary executable manifests are pure or make a persistent result safe to
+  reuse under Struo's contract.
+- Bazel [`rules_swift`](https://github.com/bazelbuild/rules_swift/blob/d27e50307ac9f818298f5c845f0cd058e48c1c5f/swift/internal/compiling.bzl#L960-L1005)
+  receives declared sources, toolchain and compilation settings before creating
+  the worker request. This is not a SwiftPM manifest evaluator and says nothing
+  about when executable manifest discovery can be skipped.
+- Buck2 [`swift_compilation.bzl`](https://github.com/facebook/buck2/blob/0f967e6b3c0086d8fcfc9a7da2589bc4380d2428/prelude/apple/swift/swift_compilation.bzl#L569-L623)
+  explicitly separates incremental vs split module/object execution and rejects
+  an incompatible content-based output layout. Those are compiler-execution
+  choices, separate from adapter discovery.

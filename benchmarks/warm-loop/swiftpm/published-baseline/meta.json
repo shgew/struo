@@ -1,0 +1,12 @@
+{
+  "rounds": 20,
+  "change_tracker_enabled": true,
+  "binaries_sha256": {
+    "before": "5bcc87d997e0f08d14db7e07335c45a357f718ca2def5704b336e90af18a25e9"
+  },
+  "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0\n",
+  "xcode": "Xcode 26.6\nBuild version 17F113\n",
+  "system": "ProductName:\t\tmacOS\nProductVersion:\t\t26.6.2\nBuildVersion:\t\t25G83\n",
+  "machine": "arm64",
+  "cpus": 8
+}
