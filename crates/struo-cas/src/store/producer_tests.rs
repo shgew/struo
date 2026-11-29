@@ -18,7 +18,14 @@ async fn produced_raw_compressed_magic_and_empty_blobs_match_streamed_identity()
     }
     let mut magic = ZSTD_BLOB_MAGIC.to_vec();
     magic.extend_from_slice(&random);
-    for bytes in [vec![], vec![b'x'; 1024 * 1024 + 1], random, magic] {
+    let parallel_root = tempfile::tempdir().unwrap();
+    let parallel = Cas::open(parallel_root.path());
+    for (bytes, encoded) in [
+        (vec![], false),
+        (vec![b'x'; 1024 * 1024 + 1], true),
+        (random, false),
+        (magic, true),
+    ] {
         let expected = Digest::of_bytes(&bytes);
         let produced = bytes.clone();
         let digest = cas
@@ -32,6 +39,22 @@ async fn produced_raw_compressed_magic_and_empty_blobs_match_streamed_identity()
             .unwrap();
         assert_eq!(digest, expected);
         assert_eq!(cas.get_blob(&digest).await.unwrap(), bytes);
+        let produced = bytes.clone();
+        let length = bytes.len() as u64;
+        let parallel_digest = parallel
+            .put_produced_pipelined_sized((), Some(length), move |writer| {
+                writer.write_all(&produced)
+            })
+            .await
+            .unwrap();
+        assert_eq!(parallel_digest, expected);
+        assert_eq!(parallel.get_blob(&parallel_digest).await.unwrap(), bytes);
+        let stored = std::fs::read(parallel.blob_path(&parallel_digest)).unwrap();
+        assert_eq!(stored.starts_with(ZSTD_BLOB_MAGIC), encoded);
+        if encoded {
+            let header = ZSTD_BLOB_MAGIC.len();
+            assert_eq!(&stored[header..header + 8], &length.to_le_bytes());
+        }
         assert_eq!(cas.put_stream(bytes.as_slice()).await.unwrap(), digest);
         assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
     }
@@ -58,12 +81,14 @@ async fn pipelined_producers_hash_large_writes_and_reject_partial_failures() {
     let bytes = vec![13; 2 * 512 * 1024 + 1];
     let digest = Digest::of_bytes(&bytes);
     let guard = Arc::clone(&resources).acquire_many_owned(2).await.unwrap();
-    cas.put_produced_pipelined(guard, move |writer| {
-        writer.write_all(&bytes)?;
-        Err(io::Error::other("producer stopped"))
-    })
-    .await
-    .unwrap_err();
+    let error = cas
+        .put_produced_pipelined(guard, move |writer| {
+            writer.write_all(&bytes)?;
+            Err(io::Error::other("producer stopped"))
+        })
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("producer stopped"));
     assert!(!cas.has_blob(&digest).await.unwrap());
     assert_eq!(resources.available_permits(), 2);
     assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
@@ -86,8 +111,8 @@ impl Drop for DropGate {
 async fn successful_publication_retains_guard_until_worker_drop_finishes() {
     let temp = tempfile::tempdir().unwrap();
     let cas = Cas::open(temp.path());
-    let resources = Arc::new(tokio::sync::Semaphore::new(1));
-    let permit = Arc::clone(&resources).acquire_owned().await.unwrap();
+    let resources = Arc::new(tokio::sync::Semaphore::new(2));
+    let permit = Arc::clone(&resources).acquire_many_owned(2).await.unwrap();
     let (entered, dropping) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let guard = DropGate {
@@ -98,7 +123,7 @@ async fn successful_publication_retains_guard_until_worker_drop_finishes() {
     let cache = cas.clone();
     let task = tokio::spawn(async move {
         cache
-            .put_produced(guard, |writer| writer.write_all(b"durable payload"))
+            .put_produced_pipelined(guard, |writer| writer.write_all(b"durable payload"))
             .await
     });
     tokio::time::timeout(Duration::from_secs(5), dropping)
@@ -112,7 +137,7 @@ async fn successful_publication_retains_guard_until_worker_drop_finishes() {
     assert!(resources.try_acquire().is_err());
     assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
     release.send(()).unwrap();
-    let permit = tokio::time::timeout(Duration::from_secs(5), resources.acquire())
+    let permit = tokio::time::timeout(Duration::from_secs(5), resources.acquire_many(2))
         .await
         .unwrap()
         .unwrap();
@@ -148,7 +173,7 @@ async fn publication_failure_cleans_scratch_without_replacing_a_blocking_shard_f
     std::fs::create_dir_all(shard.parent().unwrap()).unwrap();
     std::fs::write(shard, b"existing file").unwrap();
     let error = cas
-        .put_produced((), move |writer| writer.write_all(bytes))
+        .put_produced_pipelined((), move |writer| writer.write_all(bytes))
         .await
         .unwrap_err();
     assert!(matches!(error, crate::Error::Io { .. }));
@@ -161,15 +186,15 @@ async fn publication_failure_cleans_scratch_without_replacing_a_blocking_shard_f
 async fn cancelling_after_actual_writes_retains_worker_guard_and_cleans_scratch() {
     let temp = tempfile::tempdir().unwrap();
     let cas = Cas::open(temp.path());
-    let resources = Arc::new(tokio::sync::Semaphore::new(1));
-    let guard = Arc::clone(&resources).acquire_owned().await.unwrap();
+    let resources = Arc::new(tokio::sync::Semaphore::new(2));
+    let guard = Arc::clone(&resources).acquire_many_owned(2).await.unwrap();
     let (started, ready) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let cache = cas.clone();
     let task = tokio::spawn(async move {
         cache
-            .put_produced(guard, move |writer| {
-                writer.write_all(&vec![9; 512 * 1024])?;
+            .put_produced_pipelined(guard, move |writer| {
+                writer.write_all(&vec![9; 3 * 512 * 1024])?;
                 started.send(()).unwrap();
                 wait.recv_timeout(Duration::from_secs(5)).unwrap();
                 writer.write_all(b"must fail after cancellation")
@@ -193,7 +218,7 @@ async fn cancelling_after_actual_writes_retains_worker_guard_and_cleans_scratch(
     assert!(resources.try_acquire().is_err());
     assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
     release.send(()).unwrap();
-    let permit = tokio::time::timeout(Duration::from_secs(5), resources.acquire())
+    let permit = tokio::time::timeout(Duration::from_secs(5), resources.acquire_many(2))
         .await
         .unwrap()
         .unwrap();

@@ -11,11 +11,11 @@ use super::STREAM_CHUNK;
 #[cfg(test)]
 #[path = "stream_decode_tests.rs"]
 mod decode_tests;
+#[path = "stream_encoder.rs"]
+mod encoder;
 #[cfg(test)]
 #[path = "stream_guard_tests.rs"]
 mod guard_tests;
-#[path = "stream_hasher.rs"]
-mod hasher;
 #[path = "stream_input.rs"]
 mod input;
 #[path = "stream_writer.rs"]
@@ -188,7 +188,7 @@ fn encode(
         let captured = decoder.finish().into_inner().finish()?;
         finish(output, Some(captured), deferred_sync)
     } else {
-        let mut output = output::Writer::new(raw, encoded, expected)?.with_sha256(sha256);
+        let mut output = output::Writer::new(raw, encoded, expected, false)?.with_sha256(sha256);
         loop {
             let chunk = receiver.blocking_recv().ok_or_else(|| {
                 io::Error::new(io::ErrorKind::UnexpectedEof, "blob stream interrupted")

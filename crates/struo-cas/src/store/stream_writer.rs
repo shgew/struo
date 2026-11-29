@@ -8,8 +8,8 @@ mod tests;
 
 pub(super) struct Writer {
     raw: BufWriter<std::fs::File>,
-    encoded: Option<zstd::stream::write::Encoder<'static, BufWriter<std::fs::File>>>,
-    hasher: super::hasher::Hasher,
+    encoded: Option<super::encoder::Compression>,
+    hasher: blake3::Hasher,
     size: u64,
     raw_size: u64,
     defer_raw: bool,
@@ -23,6 +23,7 @@ impl Writer {
         raw: std::fs::File,
         mut encoded: std::fs::File,
         expected: Option<u64>,
+        pipelined: bool,
     ) -> io::Result<Self> {
         encoded.write_all(blob::ZSTD_BLOB_MAGIC)?;
         encoded.write_all(&0_u64.to_le_bytes())?;
@@ -32,7 +33,11 @@ impl Writer {
             blob::ZSTD_LEVEL,
         )?;
         compressor.set_pledged_src_size(expected)?;
-        output.encoded = Some(compressor);
+        output.encoded = Some(if pipelined {
+            super::encoder::Compression::pipelined(compressor)?
+        } else {
+            super::encoder::Compression::Inline(compressor)
+        });
         Ok(output)
     }
 
@@ -40,7 +45,7 @@ impl Writer {
         Self {
             raw: BufWriter::new(raw),
             encoded: None,
-            hasher: super::hasher::Hasher::new(),
+            hasher: blake3::Hasher::new(),
             size: 0,
             raw_size: 0,
             defer_raw: false,
@@ -54,11 +59,6 @@ impl Writer {
         use sha2::Digest as _;
         self.sha256 = expected.map(|expected| (sha2::Sha256::new(), expected));
         self
-    }
-
-    pub(super) fn pipeline_hash(&mut self) -> io::Result<()> {
-        self.hasher = super::hasher::Hasher::pipelined()?;
-        Ok(())
     }
 
     pub(super) fn consider_captured(&mut self, received: u64) {
@@ -80,7 +80,7 @@ impl Writer {
                 "blob exceeds declared size",
             ));
         }
-        self.hasher.update(bytes)?;
+        self.hasher.update(bytes);
         if let Some((hasher, _)) = &mut self.sha256 {
             use sha2::Digest as _;
             hasher.update(bytes);
@@ -120,11 +120,7 @@ impl Writer {
             .into_inner()
             .map_err(io::IntoInnerError::into_error)?;
         let mut encoded = if let Some(encoder) = self.encoded {
-            let mut encoded = encoder.finish()?;
-            encoded.flush()?;
-            encoded
-                .into_inner()
-                .map_err(io::IntoInnerError::into_error)?
+            encoder.finish()?
         } else {
             captured.ok_or_else(|| io::Error::other("missing captured encoding"))?
         };
@@ -144,7 +140,7 @@ impl Writer {
         };
         Ok((
             compressed,
-            Digest::from_bytes(*self.hasher.finalize()?.as_bytes()),
+            Digest::from_bytes(*self.hasher.finalize().as_bytes()),
             file,
         ))
     }

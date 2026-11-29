@@ -23,7 +23,7 @@ impl Write for Sink {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         check(&self.cancelled)?;
         let bytes = if self.pipelined {
-            &bytes[..bytes.len().min(super::hasher::PIPELINE_CHUNK)]
+            &bytes[..bytes.len().min(super::encoder::PIPELINE_CHUNK)]
         } else {
             bytes
         };
@@ -69,13 +69,10 @@ where
     let worker = tokio::task::spawn_blocking(move || {
         let _guard = guard;
         let mut sink = Sink {
-            output: output::Writer::new(raw, encoded, expected)?,
+            output: output::Writer::new(raw, encoded, expected, pipelined)?,
             cancelled,
             pipelined,
         };
-        if pipelined {
-            sink.output.pipeline_hash()?;
-        }
         {
             let mut writer = io::BufWriter::with_capacity(STREAM_CHUNK, &mut sink);
             produce(&mut writer)?;

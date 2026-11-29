@@ -49,10 +49,10 @@ impl CacheProvider {
         self.mirror_produced(digest).await
     }
 
-    /// Overlap digest calculation with an owned synchronous blob producer.
+    /// Overlap compression with an owned synchronous blob producer.
     ///
     /// The caller supplies a guard covering two worker reservations. One worker
-    /// produces/encodes bytes; a second hashes a bounded one-chunk queue. Both
+    /// produces and hashes bytes; a second compresses from a bounded one-chunk queue. Both
     /// workers finish before the guard is released, even on error or cancellation.
     /// Use [`put_produced`](Self::put_produced) when no additional capacity is available.
     /// Publication, digest validation and remote mirroring semantics are unchanged.
