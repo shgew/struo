@@ -1,0 +1,162 @@
+use std::{
+    io,
+    process::{Command, Stdio},
+};
+
+use tempfile::TempDir;
+use tokio::{
+    io::{join, Join},
+    process::{ChildStdin, ChildStdout},
+    runtime::Handle,
+    time::{timeout_at, Instant},
+};
+
+use super::{Connection, Input, Request, Response};
+use crate::{local::process_group::BlockingChild, ResourcePermit};
+
+/// An admitted, invocation-local process for the uncached synthetic pilot.
+/// The adapter must not spawn children, retain request writers, or access a
+/// request stage before receiving its frame. This is not a sandbox.
+pub struct Process {
+    connection: Connection<Join<ChildStdout, ChildStdin>>,
+    owned: Option<Owned>,
+}
+
+struct Owned {
+    child: BlockingChild,
+    stage: Option<TempDir>,
+    _permit: ResourcePermit,
+}
+
+impl Process {
+    /// Spawn a trusted pilot adapter with admission already reserved. The
+    /// reservation remains charged between requests and during retirement.
+    /// Call from a live Tokio runtime configured with I/O and time enabled.
+    ///
+    /// # Errors
+    /// Returns an error outside a Tokio runtime or if process creation fails.
+    ///
+    /// # Panics
+    /// Panics if called from a Tokio runtime without an I/O driver.
+    pub fn spawn(command: &mut Command, permit: ResourcePermit) -> io::Result<Self> {
+        Handle::try_current().map_err(io::Error::other)?;
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = BlockingChild::spawn(command)?;
+        let (reader, writer) = child.take_pipes();
+        let reader = ChildStdout::from_std(reader)?;
+        let writer = ChildStdin::from_std(writer)?;
+        Ok(Self {
+            connection: Connection::new(join(reader, writer)),
+            owned: Some(Owned {
+                child,
+                stage: None,
+                _permit: permit,
+            }),
+        })
+    }
+
+    /// Exchange one request under its existing deadline. The caller prepares
+    /// `root` and `scratch` inside the stage before submission. Return the stage
+    /// for inspection only, not publication. Cancellation after the first poll
+    /// retires the process with its stage; before polling, no stage is sent.
+    /// The deadline bounds response acceptance, not the wait for teardown.
+    ///
+    /// # Errors
+    /// Returns preparation, transport, or timeout errors after retirement.
+    ///
+    /// # Panics
+    /// The future must be polled on the spawning runtime with its time driver
+    /// enabled; Tokio panics when creating a timeout without a time driver.
+    pub async fn exchange(
+        mut self,
+        stage: TempDir,
+        cwd: &str,
+        arguments: &[&str],
+        inputs: &[Input<'_>],
+        outputs: &[&str],
+        deadline: Instant,
+    ) -> io::Result<(Self, Response, TempDir)> {
+        let owned = self.owned.as_mut().expect("live worker owns a process");
+        owned.stage = Some(stage);
+        let stage = owned.stage.as_ref().expect("stage attached");
+        let result = timeout_at(deadline, async {
+            let root = stage.path().join("root");
+            let scratch = stage.path().join("scratch");
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let utf8 = |path: &std::path::Path| {
+                path.to_str().map(str::to_owned).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "worker stage path must be UTF-8",
+                    )
+                })
+            };
+            let response = self
+                .connection
+                .exchange(&Request {
+                    root: &utf8(&root)?,
+                    cwd,
+                    scratch: &utf8(&scratch)?,
+                    arguments,
+                    inputs,
+                    outputs,
+                })
+                .await?;
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Ok(response)
+        })
+        .await
+        .unwrap_or_else(|error| Err(io::Error::new(io::ErrorKind::TimedOut, error)));
+        match result {
+            Ok(response) => {
+                let stage = owned.stage.take().expect("stage attached");
+                Ok((self, response, stage))
+            }
+            Err(error) => {
+                self.retire()?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Stop the pilot synchronously. This and `Drop` may block while reaping
+    /// the leader and removing the stage. Neither needs a live Tokio runtime.
+    ///
+    /// # Errors
+    /// Returns an error if removing the stage fails.
+    pub fn retire(mut self) -> io::Result<()> {
+        self.owned
+            .take()
+            .expect("live worker owns a process")
+            .close()
+    }
+}
+
+impl Owned {
+    fn close(self) -> io::Result<()> {
+        let Self {
+            child,
+            stage,
+            _permit,
+        } = self;
+        drop(child);
+        stage.map_or(Ok(()), TempDir::close)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Some(owned) = self.owned.take() {
+            if let Err(error) = owned.close() {
+                tracing::warn!(kind = ?error.kind(), "failed to remove retired worker stage");
+            }
+        }
+    }
+}

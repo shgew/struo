@@ -16,6 +16,8 @@
 
 mod blocking;
 pub use blocking::wait_bounded_command;
+#[cfg(target_os = "linux")]
+pub(crate) use blocking::BlockingChild;
 mod leader;
 #[cfg(any(
     target_os = "macos",

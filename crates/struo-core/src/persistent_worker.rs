@@ -10,6 +10,11 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+#[cfg(target_os = "linux")]
+mod process;
+#[cfg(target_os = "linux")]
+pub use process::Process;
+
 const VERSION: u32 = 1;
 const REQUEST_BYTES: usize = 8 * 1024 * 1024;
 const RESPONSE_BYTES: u32 = 256 * 1024;

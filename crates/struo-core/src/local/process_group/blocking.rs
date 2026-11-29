@@ -46,14 +46,14 @@ pub fn wait_bounded_command(command: &mut Command, timeout: Duration) -> io::Res
     }
 }
 
-struct BlockingChild {
+pub(crate) struct BlockingChild {
     child: Child,
     #[cfg(unix)]
     group: Option<super::registry::Registration>,
 }
 
 impl BlockingChild {
-    fn spawn(command: &mut Command) -> io::Result<Self> {
+    pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt as _;
@@ -76,6 +76,14 @@ impl BlockingChild {
                 child: command.spawn()?,
             })
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn take_pipes(&mut self) -> (std::process::ChildStdout, std::process::ChildStdin) {
+        (
+            self.child.stdout.take().expect("worker stdout is piped"),
+            self.child.stdin.take().expect("worker stdin is piped"),
+        )
     }
 
     fn exited(&mut self) -> io::Result<Option<ExitStatus>> {
