@@ -1,7 +1,8 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
@@ -112,13 +113,17 @@ impl std::error::Error for AnalysisFailure {}
 pub struct AnalysisEngine {
     source_path: Arc<str>,
     source: Arc<str>,
-    module: Arc<FrozenModule>,
-    target_kind_callbacks: TargetKindCallbacks,
-    target_kind_schemas: Arc<[TargetKindSchema]>,
+    compiled: Arc<CompiledPrelude>,
     host_cache: HostCache,
     options: AnalysisOptions,
     configuration: crate::manifest::BuildConfiguration,
     configuration_path_suffix: String,
+}
+
+struct CompiledPrelude {
+    module: FrozenModule,
+    target_kind_callbacks: TargetKindCallbacks,
+    target_kind_schemas: Vec<TargetKindSchema>,
 }
 
 impl fmt::Debug for AnalysisEngine {
@@ -127,8 +132,14 @@ impl fmt::Debug for AnalysisEngine {
             .field("source_path", &self.source_path)
             .field("source_len", &self.source.len())
             .field("module", &"<compiled>")
-            .field("target_kind_callbacks", &self.target_kind_callbacks)
-            .field("target_kind_schemas", &self.target_kind_schemas.len())
+            .field(
+                "target_kind_callbacks",
+                &self.compiled.target_kind_callbacks,
+            )
+            .field(
+                "target_kind_schemas",
+                &self.compiled.target_kind_schemas.len(),
+            )
             .field("host_cache", &self.host_cache)
             .field("options", &self.options)
             .field("configuration", &self.configuration)
@@ -183,15 +194,28 @@ impl AnalysisEngine {
 
     /// [`for_workspace`](Self::for_workspace) with explicit options.
     pub fn for_workspace_with_options(root: &Path, options: AnalysisOptions) -> Result<Self> {
+        static BUILT_IN_PRELUDE: OnceLock<Arc<CompiledPrelude>> = OnceLock::new();
+        let path = crate::modules::COMBINED_MODULE_PATH;
         let source = crate::modules::combined_module_source_for_workspace(root)?;
-        let mut engine = Self::from_source_with_path(
-            crate::modules::COMBINED_MODULE_PATH,
-            source,
+        let compiled = if matches!(source, Cow::Borrowed(_)) {
+            if let Some(compiled) = BUILT_IN_PRELUDE.get() {
+                Arc::clone(compiled)
+            } else {
+                let compiled = Arc::new(compile_prelude(path, &source, true)?);
+                Arc::clone(BUILT_IN_PRELUDE.get_or_init(|| compiled))
+            }
+        } else {
+            Arc::new(compile_prelude(path, &source, true)?)
+        };
+        Ok(Self {
+            source_path: path.into(),
+            source: source.into(),
+            compiled,
+            host_cache: HostCache::default(),
             options,
-            true,
-        )?;
-        engine.configuration = crate::manifest::load_workspace_configuration(root)?;
-        Ok(engine)
+            configuration: crate::manifest::load_workspace_configuration(root)?,
+            configuration_path_suffix: String::new(),
+        })
     }
 
     /// Like [`for_workspace_with_options`](Self::for_workspace_with_options)
@@ -244,14 +268,15 @@ impl AnalysisEngine {
     ) -> Result<Self> {
         let source_path = source_path.into();
         let source = source.into();
-        let (module, target_kind_callbacks, target_kind_schemas) =
-            compile_target_kind_callbacks(&source_path, &source, extract_target_kind_schemas)?;
+        let compiled = Arc::new(compile_prelude(
+            &source_path,
+            &source,
+            extract_target_kind_schemas,
+        )?);
         Ok(Self {
             source_path,
             source,
-            module: Arc::new(module),
-            target_kind_callbacks,
-            target_kind_schemas: target_kind_schemas.into(),
+            compiled,
             host_cache: HostCache::default(),
             options,
             configuration: crate::manifest::BuildConfiguration::default(),
@@ -266,11 +291,12 @@ impl AnalysisEngine {
 
     #[must_use]
     pub fn target_kind_has_impl(&self, kind: &str) -> bool {
-        self.target_kind_callbacks.has_impl(kind)
+        self.compiled.target_kind_callbacks.has_impl(kind)
     }
 
     pub fn target_kind_accepts_ready_dependencies(&self, kind: &str) -> bool {
-        self.target_kind_callbacks
+        self.compiled
+            .target_kind_callbacks
             .by_kind
             .get(kind)
             .is_some_and(|flags| flags.accepts_ready_dependencies)
@@ -278,7 +304,8 @@ impl AnalysisEngine {
 
     #[must_use]
     pub fn target_kind_has_resolver(&self, kind: &str) -> bool {
-        self.target_kind_schemas
+        self.compiled
+            .target_kind_schemas
             .iter()
             .any(|schema| schema.kind == kind && schema.has_resolver())
     }
@@ -287,7 +314,7 @@ impl AnalysisEngine {
         super::with_analysis_resources_blocking(Arc::clone(&self.host_cache.resources), || {
             crate::graph::load_graph_workspace_with_compiled_schemas(
                 root,
-                &self.target_kind_schemas,
+                &self.compiled.target_kind_schemas,
                 &self.options,
             )
             .map_err(anyhow::Error::new)
@@ -328,7 +355,7 @@ impl AnalysisEngine {
         super::with_analysis_resources_blocking(Arc::clone(&self.host_cache.resources), || {
             crate::graph::load_graph_workspace_with_compiled_schemas_and_targets_recorded(
                 root,
-                &self.target_kind_schemas,
+                &self.compiled.target_kind_schemas,
                 targets,
                 deferred,
                 &self.options,
@@ -584,8 +611,8 @@ impl AnalysisEngine {
             configuration_path_suffix: &self.configuration_path_suffix,
         };
         analyze_target_with_host_cache(
-            &self.module,
-            &self.target_kind_callbacks,
+            &self.compiled.module,
+            &self.compiled.target_kind_callbacks,
             self.host_cache.clone(),
             &analysis,
         )
@@ -699,11 +726,11 @@ pub fn target_kind_has_impl(kind: &str) -> Result<bool> {
     Ok(AnalysisEngine::new()?.target_kind_has_impl(kind))
 }
 
-fn compile_target_kind_callbacks(
+fn compile_prelude(
     path: &str,
     source: &str,
     extract_target_kind_schemas: bool,
-) -> Result<(FrozenModule, TargetKindCallbacks, Vec<TargetKindSchema>)> {
+) -> Result<CompiledPrelude> {
     Module::with_temp_heap(|module| {
         let ast = AstModule::parse(path, source.to_string(), &Dialect::Standard)
             .map_err(|error| anyhow!("prelude parse failed: {error:?}"))?;
@@ -748,7 +775,11 @@ fn compile_target_kind_callbacks(
         let module = module
             .freeze()
             .map_err(|error| anyhow!("prelude freeze failed: {error:?}"))?;
-        Ok((module, TargetKindCallbacks { by_kind }, target_kind_schemas))
+        Ok(CompiledPrelude {
+            module,
+            target_kind_callbacks: TargetKindCallbacks { by_kind },
+            target_kind_schemas,
+        })
     })
 }
 
@@ -1136,4 +1167,39 @@ fn configuration_value<'v>(
         ("arch", heap.alloc(&configuration.arch)),
         ("tokens", heap.alloc(AllocList(&configuration.tokens))),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_analysis_refreshes_configuration_and_modules() {
+        let workspace = tempfile::tempdir().unwrap();
+        let manifest = workspace.path().join("struo.toml");
+        std::fs::write(&manifest, "[workspace.configuration]\ntokens = ['first']\n").unwrap();
+        let first = AnalysisEngine::for_workspace(workspace.path()).unwrap();
+
+        std::fs::write(
+            &manifest,
+            "[workspace.configuration]\ntokens = ['second']\n",
+        )
+        .unwrap();
+        let second = AnalysisEngine::for_workspace(workspace.path()).unwrap();
+        assert!(Arc::ptr_eq(&first.compiled, &second.compiled));
+        assert_ne!(
+            first.implementation_fingerprint(),
+            second.implementation_fingerprint()
+        );
+
+        std::fs::write(&manifest, "[modules]\npaths = ['local.star']\n").unwrap();
+        std::fs::write(
+            workspace.path().join("local.star"),
+            "def _impl(ctx):\n    return {}\nlocal = target_kind(impl = _impl)\n",
+        )
+        .unwrap();
+        let local = AnalysisEngine::for_workspace(workspace.path()).unwrap();
+        assert!(local.target_kind_has_impl("local"));
+        assert!(!second.target_kind_has_impl("local"));
+    }
 }

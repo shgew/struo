@@ -29,6 +29,7 @@ impl AnalysisEngine {
         let (mut store, result) = with_active_store(store, || {
             Module::with_temp_heap(|module| {
                 let callback = self
+                    .compiled
                     .module
                     .get(implementation)
                     .with_context(|| format!("reading action planner `{implementation}`"))?;
