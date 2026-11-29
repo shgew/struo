@@ -22,8 +22,6 @@ pub struct Input<'a> {
 
 #[derive(Serialize)]
 pub struct Request<'a> {
-    /// Allocated by the supervisor, never reused on the same connection.
-    pub request_id: NonZeroU32,
     pub root: &'a str,
     pub cwd: &'a str,
     pub scratch: &'a str,
@@ -41,6 +39,46 @@ pub struct Response {
     pub diagnostics: String,
 }
 
+/// A singleplex worker session. Dropping an in-flight exchange discards the
+/// endpoint. Supply an exclusively owned, close-on-drop endpoint for the peer
+/// to observe closure. Never rewrap a discarded stream. The scheduler must
+/// still retire the process and its stage.
+pub struct Connection<T> {
+    channel: Option<T>,
+    next_id: NonZeroU32,
+}
+
+impl<T: AsyncRead + AsyncWrite + Unpin> Connection<T> {
+    pub fn new(channel: T) -> Self {
+        Self {
+            channel: Some(channel),
+            next_id: NonZeroU32::MIN,
+        }
+    }
+
+    /// Run one exchange. Ordinary tool failures are responses, not I/O errors.
+    ///
+    /// # Errors
+    /// Returns a protocol or I/O error and closes the transport on failure.
+    /// Returns `BrokenPipe` if already closed or the ID space was exhausted.
+    pub async fn exchange(&mut self, request: &Request<'_>) -> io::Result<Response> {
+        let Some(mut channel) = self.channel.take() else {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "closed worker session",
+            ));
+        };
+        let request_id = self.next_id;
+        write_request(&mut channel, request_id, request).await?;
+        let response = read_response(&mut channel, request_id).await?;
+        if let Some(next_id) = request_id.checked_add(1) {
+            self.next_id = next_id;
+            self.channel = Some(channel);
+        }
+        Ok(response)
+    }
+}
+
 /// Write a length-prefixed UTF-8 JSON request and flush the protocol channel.
 /// The prefix is a four-byte unsigned big-endian length.
 /// Discard the connection if the write is cancelled or fails.
@@ -50,11 +88,13 @@ pub struct Response {
 /// or the channel's I/O error if writing or flushing fails.
 pub async fn write_request(
     channel: &mut (impl AsyncWrite + Unpin),
+    request_id: NonZeroU32,
     request: &Request<'_>,
 ) -> io::Result<()> {
     #[derive(Serialize)]
     struct Frame<'a, 'data> {
         version: u32,
+        request_id: NonZeroU32,
         #[serde(flatten)]
         request: &'a Request<'data>,
     }
@@ -64,6 +104,7 @@ pub async fn write_request(
         &mut payload,
         &Frame {
             version: VERSION,
+            request_id,
             request,
         },
     )
