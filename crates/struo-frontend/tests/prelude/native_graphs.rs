@@ -130,6 +130,8 @@ def host_env(name):
 def host_which_optional(name):
     return "/tools/bazel"
 def host_command(argv, cwd = None, env = None, max_output_bytes = None):
+    if argv[1:] == ["info", "execution_root"]:
+        fail("an action without a runfiles manifest must not probe the execution root")
     if len(argv) > 1 and argv[1] == "aquery":
         if env.get("SDK_ROOT") != "" or env.get("CUSTOM") != "declared":
             fail("missing analysis environment")

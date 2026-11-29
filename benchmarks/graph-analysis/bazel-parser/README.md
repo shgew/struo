@@ -24,9 +24,22 @@ Each arm used an independent live workspace, cache, and warm Bazel server. A sin
 
 The candidate lost on no-op p95 and edit median versus the unchanged Struo executable, and both Struo variants lost to native in every reported cell. This does not establish an end-to-end improvement or native parity. The bundled raw evidence contains all samples and the superseded experiment that also shared dependency-set visits. That part was removed after review found that it could mask an existing recursion-depth diagnostic.
 
+## Optimized public builds after shared prelude reuse
+
+The release candidate combines response-local artifact path reuse with skipping the execution-root probe when there is no runfiles manifest to rewrite. Both optimized binaries were built with `CARGO_BUILD_JOBS=4 mise exec -- cargo build --locked --release -p struo-cli --bin struo` against base `5452b869e25d2c044d6decf466908031d3797c8e`. Native Bazel was again 8.4.2. The same rotating harness checked 123 successful builds including seeds, with 20 observations per cell.
+
+| Scenario | Native median / p95 | Release baseline median / p95 | Release candidate median / p95 |
+| --- | ---: | ---: | ---: |
+| No-op | 0.032 / 0.037 s | 0.141 / 0.158 s | 0.119 / 0.137 s |
+| Semantic edit | 0.037 / 0.049 s | 0.300 / 0.322 s | 0.277 / 0.295 s |
+
+The combined candidate reduced the release baseline medians by 15.9% and 7.6%, respectively. The comparison does not isolate the two changes. Native wins in both cases. The release evidence also retains the earlier unpaired-in-time baseline runs, which cannot isolate the shared baseline changes. The probe regression failed on the old route and passed on the candidate; all 13 Bazel native-project Shellspec examples passed on the paired candidate binary, including a runfiles manifest that still needs the probe.
+
 ## Evidence and reproduction
 
 `evidence.tar.gz` contains the replay JSON, fixture generator, scratch test body, paired harness, exact fixture and pins, binary checksums, CLI/session logs, source hashes, and all timings. Extract it into `.amp/in/bazel` from the repository root. Run `python3 .amp/in/bazel/pair.py <new-results-dir-name> <before-struo> <bazel-8.4.2> 20 <after-struo>` with freshly built binaries. To repeat the isolated parser replay, add the retained scratch body as a temporary `#[test]` in the frontend prelude integration suite, then run `CARGO_PROFILE_DEV_DEBUG=0 mise exec -- cargo test -p struo-frontend --test prelude bazel_aquery_parser_profile_scratch -- --nocapture`. It reads the archived response and baseline source; the candidate comes from the checkout.
+
+`release-evidence.tar.gz` contains the optimized comparison, source patches, provenance, correctness checks, and both earlier release baseline runs.
 
 ## Native reference
 
