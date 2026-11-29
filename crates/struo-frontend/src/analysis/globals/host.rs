@@ -532,6 +532,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn host_cached_command<'v>(
         argv: Value<'v>,
         inputs: Value<'v>,
@@ -647,10 +648,10 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                     let stamps = observations
                         .iter()
                         .map(|observation| -> Result<_> {
-                            let path = match observation {
-                                Observation::FileDigest { path, .. }
-                                | Observation::TreeDigest { path, .. } => path,
-                                _ => unreachable!(),
+                            let (Observation::FileDigest { path, .. }
+                            | Observation::TreeDigest { path, .. }) = observation
+                            else {
+                                unreachable!()
                             };
                             let stamp = crate::analysis::metadata::input_stamp(Path::new(path))?;
                             validate_cached_command_input(observation)?;
@@ -668,10 +669,10 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                         )
                     })?;
                     for (observation, stamp) in observations.iter().zip(stamps) {
-                        let path = match observation {
-                            Observation::FileDigest { path, .. }
-                            | Observation::TreeDigest { path, .. } => path,
-                            _ => unreachable!(),
+                        let (Observation::FileDigest { path, .. }
+                        | Observation::TreeDigest { path, .. }) = observation
+                        else {
+                            unreachable!()
                         };
                         anyhow::ensure!(
                             crate::analysis::metadata::input_stamp(Path::new(path))? == stamp,

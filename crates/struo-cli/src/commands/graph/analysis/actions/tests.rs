@@ -1542,6 +1542,7 @@ fn assert_declared_action_fingerprints(
 
 #[cfg(unix)]
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn declared_actions_record_success_evidence_per_action() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));

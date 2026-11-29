@@ -268,6 +268,10 @@ impl Producers {
         if let Some(lease) = prior.inner.execution_lease.get() {
             self.set_local_reuse(Arc::clone(lease), prior.local_state().cloned());
         }
+        lock(&self.inner.workspace_targets)
+            .extend(lock(&prior.inner.workspace_targets).iter().cloned());
+        lock(&self.inner.workspace_outputs)
+            .extend(lock(&prior.inner.workspace_outputs).iter().cloned());
     }
 
     pub(in crate::commands::graph::analysis) fn local_state(

@@ -97,7 +97,10 @@ fn suggested_execution_calls_exclude_helper_target_kinds() {
         .filter(|call| call.tool == "struo_build_target" || call.tool == "struo_run_target")
         .map(|call| call.arguments["target"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(execution_targets, ["apps/hello/hello", "apps/hello/hello"]);
+    assert_eq!(
+        execution_targets,
+        ["cargo_hello_bin_hello", "cargo_hello_bin_hello"]
+    );
 }
 
 #[test]

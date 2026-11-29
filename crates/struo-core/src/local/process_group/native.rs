@@ -123,9 +123,11 @@ impl GroupChild {
         let (stderr_fd, stderr) = output(stderr)?;
         let stdin = sys::duplicate(&File::open("/dev/null")?)?;
         let fds = [stdin, stdout_fd, stderr_fd];
-        let Some(mut actions) = sys::Actions::new(&cwd, &fds)? else {
+        let Some(actions) = sys::Actions::new(&cwd, &fds)? else {
             return Ok(None);
         };
+        #[cfg(target_os = "linux")]
+        let mut actions = actions;
         #[cfg(target_os = "linux")]
         for lease in leases {
             actions.inherit(lease.fd())?;

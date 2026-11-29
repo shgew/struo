@@ -23,7 +23,10 @@ mod records;
 pub use lease::WorkspaceExecutionLease;
 pub use manager::{LocalExecutionState, LocalStateTransaction};
 
-#[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+#[cfg(any(
+    target_os = "macos",
+    all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
+))]
 pub(crate) use lease::KernelLease;
 pub(crate) use lease::{attach, inheritance};
 

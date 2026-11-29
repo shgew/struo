@@ -69,6 +69,7 @@ impl Actions {
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn inherit(&mut self, fd: std::os::fd::RawFd) -> io::Result<()> {
         // SAFETY: fd is kept alive by the spawn caller. POSIX spawn dup2 with
         // identical descriptors clears CLOEXEC in the child only, unlike dup2.

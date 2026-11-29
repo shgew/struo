@@ -304,7 +304,13 @@ mod tests {
             vec![unit("a", "one.py")],
         );
 
-        let plan = plan_from_selection_with_graph(workspace.path(), &[], selection()).unwrap();
+        let graph = vec![serde_json::from_value(serde_json::json!({
+            "label": {"package": "tests", "name": "unit", "id": "tests/unit"},
+            "kind": "pytest_test",
+            "capabilities": []
+        }))
+        .unwrap()];
+        let plan = plan_from_selection_with_graph(workspace.path(), &graph, selection()).unwrap();
 
         assert_eq!(
             plan.batches,

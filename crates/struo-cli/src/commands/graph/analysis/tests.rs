@@ -951,11 +951,13 @@ async fn raw_graph_convenience_does_not_authorize_source_guards_handoff_or_repla
     raw.analyzer
         .analyze_target(&graph[0], workspace.path(), &[])
         .unwrap();
-    assert!(raw
-        .discovery_handoff()
-        .unwrap_err()
-        .to_string()
-        .contains("missing invocation loading evidence"));
+    let error = raw.discovery_handoff().unwrap_err();
+    assert!(
+        error
+            .chain()
+            .any(|cause| cause.to_string() == "missing invocation loading evidence"),
+        "{error:#}"
+    );
     let paired = BuildSession::new_with_options_with_configuration(
         workspace.path(),
         &cache,

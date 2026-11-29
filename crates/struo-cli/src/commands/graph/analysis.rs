@@ -299,6 +299,7 @@ impl BuildSession {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) async fn load_workspace_with_configuration(
         workspace: &Path,
         cache: &CacheProvider,

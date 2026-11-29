@@ -88,12 +88,12 @@ fn only_attempt<'a>(report: &'a serde_json::Value, name: &str) -> &'a serde_json
 
 #[test]
 fn shellspec_scoped_analysis_does_not_load_apple_rules() {
-    use struo_frontend::analysis::AnalysisEngine;
+    use struo_frontend::analysis::{AnalysisEngine, AnalysisOptions};
 
     let dir = tempfile::TempDir::new().unwrap();
     let engine = AnalysisEngine::for_target_kinds(
         dir.path(),
-        Default::default(),
+        AnalysisOptions::default(),
         &std::collections::BTreeSet::from(["shellspec_test".to_owned()]),
     )
     .unwrap();
