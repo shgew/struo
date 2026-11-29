@@ -56,6 +56,7 @@ impl<'de> Deserialize<'de> for LoadingMembership {
         struct Wire {
             kind: Text,
             root: Text,
+            package: Option<Text>,
             paths: Option<BoundedSequence<Text, MAX_ENTRIES>>,
             include: Option<BoundedSequence<Text, MAX_ENTRIES>>,
             exclude: Option<BoundedSequence<Text, MAX_ENTRIES>>,
@@ -81,6 +82,10 @@ impl<'de> Deserialize<'de> for LoadingMembership {
             },
             "resolver_files" => Self::ResolverFiles {
                 root: wire.root.0,
+                package: wire
+                    .package
+                    .ok_or_else(|| D::Error::custom("missing resolver package"))?
+                    .0,
                 include: strings(wire.include)?,
                 exclude: strings(wire.exclude)?,
                 paths: strings(wire.paths)?,
@@ -279,6 +284,15 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("entry budget"));
+    }
+
+    #[test]
+    fn legacy_resolver_membership_without_package_cannot_be_replayed() {
+        let source = r#"{"files":{},"paths":{},"membership":[{"kind":"resolver_files","root":"/workspace/package","include":["metadata.lock"],"exclude":[],"paths":["metadata.lock"]}]}"#;
+        assert!(serde_json::from_str::<LoadingInputs>(source)
+            .unwrap_err()
+            .to_string()
+            .contains("missing resolver package"));
     }
 
     #[test]

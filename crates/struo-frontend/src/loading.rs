@@ -59,6 +59,7 @@ enum LoadingMembership {
     },
     ResolverFiles {
         root: String,
+        package: String,
         include: Vec<String>,
         exclude: Vec<String>,
         paths: Vec<String>,
@@ -391,21 +392,17 @@ impl LoadingInputs {
                 }
                 LoadingMembership::ResolverFiles {
                     root,
+                    package,
                     include,
                     exclude,
                     paths,
-                } => {
-                    let actual = crate::analysis::expand_globs_with_excludes(
-                        Path::new(root),
-                        "",
-                        include,
-                        exclude,
-                    )
-                    .map_err(|error| changed(&error.to_string()))?;
-                    if &actual != paths {
-                        return Err(changed(root));
-                    }
-                }
+                } => resolver::validate_resolver_files(
+                    Path::new(root),
+                    package,
+                    include,
+                    exclude,
+                    paths,
+                )?,
             }
         }
         Ok(())

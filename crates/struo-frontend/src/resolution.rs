@@ -730,10 +730,10 @@ fn resolver_files_recorded(
         })?;
         for workspace_relative in matches {
             let path = root.join(&workspace_relative);
-            let relative = path.strip_prefix(&package_root).map_err(|_| {
+            path.strip_prefix(&package_root).map_err(|_| {
                 resolution_error(&target.id(), "resolver input is outside its owner package")
             })?;
-            selected.insert(display_path(relative));
+            selected.insert(workspace_relative);
             if !path.is_file() {
                 continue;
             }
@@ -815,7 +815,8 @@ fn resolver_files_recorded(
     };
     if let Some(loading) = loading {
         loading.record_resolver_files(
-            &package_root,
+            root,
+            &target.package,
             &gathered.patterns,
             &gathered.excludes,
             selected.into_iter().collect(),
@@ -1862,5 +1863,82 @@ kind = "rust_library"
 
         let error = resolver_files(temp.path(), &target).unwrap_err();
         assert!(error.to_string().contains("outside its owner package"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recorded_resolver_inputs_keep_literal_files_under_directory_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for package in ["real", "linked"] {
+            let owner = root.join(package);
+            write(owner.join("main.src"), "body\n");
+            write(owner.join("ignored/noise.src"), "ignored\n");
+            if package == "linked" {
+                write(owner.join("storage/deps.lock"), "locked\n");
+                symlink("storage", owner.join("metadata")).unwrap();
+            } else {
+                write(owner.join("metadata/deps.lock"), "locked\n");
+            }
+            let patterns = ["metadata/deps.lock", "**/*.src", "main.src"].map(str::to_owned);
+            let target = Target {
+                package: package.to_owned(),
+                kind: "resolved_set".to_owned(),
+                name: "packages".to_owned(),
+                deps: Vec::new(),
+                dependency_edges: BTreeMap::new(),
+                srcs: patterns.to_vec(),
+                visibility: Vec::new(),
+                attrs: BTreeMap::new(),
+                typed_attrs: BTreeMap::new(),
+                resolver_input_exclude: vec!["ignored".to_owned()],
+            };
+            let capture = |expected: &[&str]| {
+                let mut loading = crate::LoadingInputs::default();
+                let (files, _) =
+                    resolver_files_recorded(root, &target, Some(&mut loading)).unwrap();
+                assert_eq!(
+                    files.keys().map(String::as_str).collect::<Vec<_>>(),
+                    expected
+                );
+                loading
+            };
+            let present = ["main.src", "metadata/deps.lock"];
+            let lock = owner.join("metadata/deps.lock");
+            let initial: crate::LoadingInputs =
+                serde_json::from_slice(&serde_json::to_vec(&capture(&present)).unwrap()).unwrap();
+            initial.validate_current().unwrap();
+            write(owner.join("ignored/noise.src"), "still ignored\n");
+            initial.validate_current().unwrap();
+            write(owner.join("extra.src"), "extra\n");
+            assert!(initial.validate_current().is_err());
+            std::fs::remove_file(owner.join("extra.src")).unwrap();
+            write(lock.clone(), "changed\n");
+            assert!(initial.validate_current().is_err());
+            std::fs::remove_file(&lock).unwrap();
+            assert!(initial.validate_current().is_err());
+            let missing = capture(&["main.src"]);
+            missing.validate_current().unwrap();
+            write(lock.clone(), "locked\n");
+            assert!(missing.validate_current().is_err());
+
+            if package == "linked" {
+                let link = owner.join("metadata");
+                write(owner.join("other/deps.lock"), "different\n");
+                std::fs::remove_file(&link).unwrap();
+                symlink("other", &link).unwrap();
+                assert!(initial.validate_current().is_err());
+                write(lock, "locked\n");
+                initial.validate_current().unwrap();
+
+                std::fs::remove_file(&link).unwrap();
+                symlink("../real/metadata", &link).unwrap();
+                assert!(initial.validate_current().is_err());
+                let error = resolver_files(root, &target).unwrap_err();
+                assert!(error.to_string().contains("outside its owner package"));
+            }
+        }
     }
 }

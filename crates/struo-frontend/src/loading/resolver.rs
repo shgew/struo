@@ -1,15 +1,17 @@
-use super::{absolute, LoadingInputs, LoadingMembership, Path, Result};
+use super::{absolute, changed, LoadingInputs, LoadingMembership, Path, Result};
 
 impl LoadingInputs {
     pub(crate) fn record_resolver_files(
         &mut self,
         root: &Path,
+        package: &str,
         include: &[String],
         exclude: &[String],
         paths: Vec<String>,
     ) -> Result<()> {
         self.record_membership(LoadingMembership::ResolverFiles {
             root: absolute(root)?,
+            package: package.to_owned(),
             include: include.to_vec(),
             exclude: exclude.to_vec(),
             paths,
@@ -30,6 +32,49 @@ impl LoadingInputs {
         }
         Ok(())
     }
+}
+
+pub(super) fn validate_resolver_files(
+    root: &Path,
+    package: &str,
+    include: &[String],
+    exclude: &[String],
+    paths: &[String],
+) -> Result<()> {
+    let owner = root.join(package);
+    let owner_changed = || changed(&owner.to_string_lossy());
+    let canonical_owner = owner.canonicalize().map_err(|_| owner_changed())?;
+    let mut seen = vec![false; paths.len()];
+    for pattern in include {
+        let matches = crate::analysis::expand_globs_with_excludes(
+            root,
+            package,
+            std::slice::from_ref(pattern),
+            exclude,
+        )
+        .map_err(|error| changed(&error.to_string()))?;
+        for matched in matches {
+            let index = paths.binary_search(&matched).map_err(|_| owner_changed())?;
+            if seen[index] {
+                continue;
+            }
+            let path = root.join(matched);
+            if !path.starts_with(&owner)
+                || (path.is_file()
+                    && !path
+                        .canonicalize()
+                        .map_err(|_| owner_changed())?
+                        .starts_with(&canonical_owner))
+            {
+                return Err(owner_changed());
+            }
+            seen[index] = true;
+        }
+    }
+    if seen.contains(&false) {
+        return Err(owner_changed());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
