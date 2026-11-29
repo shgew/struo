@@ -34,9 +34,7 @@ pub(super) fn prepare(root: &Path, cas: &Cas, request: &super::Request) -> io::R
         }
     }
     if let Some(cwd) = &request.cwd {
-        if !checked_path(root, cwd, false)?.is_dir() {
-            return Err(invalid("action cwd is not a directory"));
-        }
+        fs::create_dir_all(checked_path(root, cwd, false)?)?;
     }
     Ok(())
 }
@@ -173,6 +171,77 @@ fn append<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn prepares_only_contained_action_working_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let mut cas = Cas::open(root.path().join("cas"), 4096).unwrap();
+        let source = root.path().join("source");
+        fs::write(&source, b"file").unwrap();
+        let digest = cas.publish(&source, None).unwrap();
+        for (name, cwd, inputs, succeeds) in [
+            ("fresh", "out/layout", vec![], true),
+            (
+                "symlink",
+                "alias/layout",
+                vec![
+                    Input {
+                        path: "inside".parse().unwrap(),
+                        kind: InputKind::Directory,
+                    },
+                    Input {
+                        path: "alias".parse().unwrap(),
+                        kind: InputKind::Symlink {
+                            target: "inside".into(),
+                        },
+                    },
+                ],
+                false,
+            ),
+            (
+                "file",
+                "out/layout",
+                vec![Input {
+                    path: "out".parse().unwrap(),
+                    kind: InputKind::File {
+                        digest,
+                        executable: false,
+                    },
+                }],
+                false,
+            ),
+        ] {
+            let workspace = root.path().join(name);
+            let request = super::super::Request {
+                version: super::super::PROTOCOL_VERSION,
+                environment: String::new(),
+                argv: vec![],
+                env: Default::default(),
+                cwd: Some(cwd.parse().unwrap()),
+                inputs,
+                post_setup_inputs: vec![],
+                outputs: vec![],
+                clean_paths: vec![],
+                create_dirs: vec![],
+                stdout: None,
+                stderr: None,
+                timeout_ms: None,
+                success_exit_codes: vec![0],
+                memory_bytes: 0,
+                shared_cache: None,
+            };
+            assert_eq!(
+                prepare(&workspace, &cas, &request).is_ok(),
+                succeeds,
+                "{name}"
+            );
+            if succeeds {
+                assert!(workspace.join(cwd).is_dir());
+            }
+            assert!(!workspace.join("inside/layout").exists());
+        }
+    }
 
     #[test]
     fn symlinks_cannot_escape_archive_or_materialization() {

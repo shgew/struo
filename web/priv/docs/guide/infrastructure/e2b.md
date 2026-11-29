@@ -21,9 +21,10 @@ and deletes the sandbox.
 
 - An E2B account and API key.
 - An [E2B template](https://e2b.dev/docs/template) containing the stable tools
-  shared by your actions. A Vitest template should provide Node.js, npm, and
-  `tar`. Keep repository dependencies such as `node_modules` in the action
-  graph instead of baking them into the template.
+  shared by your actions, plus `tar` and `mkdir` for workspace setup. Actions
+  with a nested working directory also need `sh` on `PATH`. A Vitest template
+  should provide Node.js and npm. Keep repository dependencies such as
+  `node_modules` in the action graph instead of baking them into the template.
 
 ## Configuration
 
