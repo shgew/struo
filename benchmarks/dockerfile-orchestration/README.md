@@ -1,5 +1,25 @@
 # Dockerfile analysis reuse
 
+## Release rebaseline at `e94dabd3`
+
+[Clean release revision](runs/2026-11-29-e94dabd3-release-baseline/revision),
+paired with Buildx v0.30.1 and BuildKit v0.26.3. Each row is 20 pairs;
+times are median / exploratory nearest-rank p95 in milliseconds.
+
+| Scenario | Struo | Native Buildx | Struo losses |
+| --- | ---: | ---: | ---: |
+| [Auto recipe and context edit](runs/2026-11-29-e94dabd3-release-baseline/auto/summary.json) | 197 / 208 | 58 / 71 | 19/20 |
+| Auto no-op | 83 / 85 | 54 / 59 | 20/20 |
+| [Whole-file context edit](runs/2026-11-29-e94dabd3-release-baseline/buildkit/summary.json) | 138 / 146 | 59 / 63 | 20/20 |
+| Whole-file no-op | 77 / 84 | 56 / 59 | 20/20 |
+
+The raw data retains the 1,058 ms native auto edit in round 10, the only
+round Struo won. Both modes still run the client version and fresh builder
+probes. The auto edit trace then runs one Buildx solve for the changed
+instruction and one for export, including 12 Git subprocesses in total.
+Whole-file mode invokes one solve. This rebaseline does not isolate changes
+against a previous Struo release and contains no candidate binary.
+
 ## Rejected Buildx Git metadata omission
 
 [Same-revision release pairs](runs/2026-11-29-d9fadb99-rejected-git-info/summary.json)

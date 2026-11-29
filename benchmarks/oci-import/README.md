@@ -5,6 +5,46 @@ layout inside Struo's copied-inputs sandbox. Both paths still produce the
 deterministic archive and its SHA-256 sidecar. The change does not modify
 Dockerfile or BuildKit execution.
 
+## Release rebaseline at `e94dabd3`
+
+[Clean release revision](runs/2026-11-29-e94dabd3-release-baseline/revision),
+paired with GNU tar 1.35 on tmpfs using the same 16 MiB layer. Each row is 20
+pairs; times are median / exploratory nearest-rank p95 in milliseconds.
+
+| Scenario | Struo | GNU tar control | Struo losses |
+| --- | ---: | ---: | ---: |
+| [Warm edit](runs/2026-11-29-e94dabd3-release-baseline/summary.json) | 85 / 90 | 18 / 19 | 20/20 |
+| No-op | 35 / 37 | 18 / 19 | 20/20 |
+
+The native no-op repeats extraction, repacking, and hashing; it does not
+implement cache reuse. The untimed Struo edit trace still shows a fresh tar
+version probe and two full layer copies. The harness verified each archive's
+checksum, cache restore after deleting outputs, and preservation of the last
+successful outputs after a truncated input. No candidate binary was measured.
+
+## Scratch intermediate trial at `e94dabd3`
+
+The [paired release trial](runs/2026-11-29-e94dabd3-scratch-intermediate/summary.json)
+marked only tar's scratch output as intermediate. It kept the fresh version
+probe, both layer copies, and the existing publication order. Times are median /
+exploratory p95 in milliseconds, with 20 pairs per scenario.
+
+| Scenario | Baseline | Candidate | GNU tar control | Candidate losses vs baseline |
+| --- | ---: | ---: | ---: | ---: |
+| Warm edit | 83.8 / 88.7 | 83.8 / 92.5 | 18.1 / 19.0 | 9/20 |
+| No-op | 34.5 / 37.9 | 34.6 / 37.6 | 17.5 / 26.5 | 10/20 |
+
+The candidate lost every pair to native. After deleting public outputs and
+scratch, an all-hit replay restored matching public outputs but left candidate
+scratch absent. With the layout copy entry also removed, it recovered scratch
+and reran only the layout copy, preserving exact archive bytes and checksum.
+Review found no correctness blocker, but when scratch is absent from local
+CAS, a remote hit may still leave it absent locally and force repeated walks
+of the target's actions.
+Because the pinned edit and no-op cases did not improve, the candidate was not
+adopted. The patch, red/green test logs, replay control, and raw profiles are
+retained with the samples.
+
 ## Rejected tar version probe reuse
 
 [Same-revision release pairs](runs/2026-11-29-d03b6cc5-rejected-tar-probe/summary.json)
