@@ -64,6 +64,21 @@ Run the shared-config scaling control by adding `--shared-xcconfig` to the 1,200
 
 Shared-config warm-edit p95 and maximum both increased (maximum 0.978 → 1.147 s), while the median decreased. The plain control's discovery p95 also increased. The distributions include ship-ready correctness checks, but the small timing changes should not be interpreted as general estimates of the cache speedup.
 
+### Rerun on the published Helix baseline
+
+The November 29 rerun compared `3944091b345d977f61d31f628f0a245d58c8977b` with the same tree plus the xcconfig reuse patch (local candidate `1fde027e08b13eba53749cd14f30b98758c4bef0`). Both CLI binaries used `mise exec rust -- cargo build --locked --release -p struo-cli --bin struo`. The run used the commands above on an Apple M5 Pro VM with eight vCPUs and 8 GiB, Xcode 26.6, Apple Swift 6.3.3 and Rust 1.99.0. The workspace, settings, build output and sequence of semantic edits were identical to the second round. There was no network cache and no change tracker. The summary files pin binary and fixture hashes.
+
+| Fixture | Case | Before median / p95 | After median / p95 | Native median / p95 |
+| --- | --- | ---: | ---: | ---: |
+| [Shared config](results/helix-shared/summary.json) | Discovery | 0.137 / 0.152 s | 0.132 / 0.170 s | 0.525 / 0.815 s |
+| Shared config | No-op | 0.257 / 0.264 s | 0.246 / 0.265 s | 0.897 / 0.966 s |
+| Shared config | Warm edit | 0.566 / 0.597 s | 0.548 / 0.591 s | 0.939 / 1.191 s |
+| [Plain](results/helix-plain/summary.json) | Discovery | 0.126 / 0.136 s | 0.126 / 0.134 s | 0.511 / 0.520 s |
+| Plain | No-op | 0.251 / 0.272 s | 0.241 / 0.252 s | 0.676 / 0.891 s |
+| Plain | Warm edit | 0.560 / 0.582 s | 0.545 / 0.573 s | 0.901 / 1.129 s |
+
+Each row has 21 observations per mode; see the [shared](results/helix-shared/samples.jsonl) and [plain](results/helix-plain/samples.jsonl) samples and corresponding command [logs](results/helix-shared/logs.tar.gz) ([plain](results/helix-plain/logs.tar.gz)). Graph fingerprints agreed before and after, and all builds passed the app and extension checks. Six macOS ShellSpec examples passed separately, including the same-size, same-mtime include edit with the change tracker disabled. The shared-config discovery and no-op p95s increased versus the Struo baseline; all measured Struo candidate medians and p95s remained below native. These are successive edits of one leaf source, not independent seed restores, a core edit, or a claim of equivalence between the discovery commands.
+
 ## Source references
 
 - [Swift Build describes and caches plans](https://github.com/swiftlang/swift-build/blob/d417bbcdd46bcd5afb99cc810b3d769d3e7f922f/Sources/SWBTaskExecution/BuildDescriptionManager.swift#L372-L445) by a build-description signature, with an in-memory lookup and an on-disk fallback. [Persistent build operations](https://github.com/swiftlang/swift-build/blob/d417bbcdd46bcd5afb99cc810b3d769d3e7f922f/Sources/SWBBuildSystem/BuildOperation.swift#L451-L482) select a persistent build database; [the build system cache](https://github.com/swiftlang/swift-build/blob/d417bbcdd46bcd5afb99cc810b3d769d3e7f922f/Sources/SWBBuildSystem/BuildOperation.swift#L538-L582) also checks environment and description before reusing the engine. This source describes the open-source engine, not the closed `xcodebuild` frontend or undocumented licensing behavior.
