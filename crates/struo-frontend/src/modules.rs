@@ -23,6 +23,15 @@ const COMMON_PRELUDE_PATH: &str = "common.star";
 static PRELUDE_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/prelude");
 static BUILT_IN_MODULE_SOURCE: LazyLock<String> = LazyLock::new(load_built_in_module_source);
 static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(load_prelude_index);
+static SOURCE_BY_EXPORT: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
+    let mut sources = BTreeMap::new();
+    for path in &PRELUDE_INDEX.sources {
+        for name in builtin_exports::definitions(path, prelude_source(path)) {
+            sources.insert(name, path.clone());
+        }
+    }
+    sources
+});
 
 mod builtin_exports;
 
@@ -32,7 +41,6 @@ struct PreludeIndex {
     #[cfg(test)]
     target_kinds: BTreeMap<String, Vec<String>>,
     source_by_target_kind: BTreeMap<String, String>,
-    source_by_export: BTreeMap<String, String>,
 }
 
 pub(crate) fn built_in_module_source() -> &'static str {
@@ -426,7 +434,7 @@ fn built_in_analysis_module_source(required_target_kinds: &BTreeSet<String>) -> 
         if let Some(path) = PRELUDE_INDEX
             .source_by_target_kind
             .get(kind)
-            .or_else(|| PRELUDE_INDEX.source_by_export.get(kind))
+            .or_else(|| SOURCE_BY_EXPORT.get(kind))
         {
             selected.insert(path.as_str());
         }
@@ -545,19 +553,12 @@ fn load_prelude_index() -> PreludeIndex {
                 );
             }
         }
-        let mut source_by_export = BTreeMap::new();
-        for path in &sources {
-            for name in builtin_exports::definitions(path, prelude_source(path)) {
-                source_by_export.insert(name, path.clone());
-            }
-        }
         PreludeIndex {
             sources,
             dependencies,
             #[cfg(test)]
             target_kinds,
             source_by_target_kind,
-            source_by_export,
         }
     })
 }
@@ -702,6 +703,53 @@ demo_kind = target_kind(docs = "Demo")
                 .map(|schema| schema.kind.as_str())
                 .collect::<Vec<_>>(),
             ["custom_kind"]
+        );
+    }
+
+    #[test]
+    fn edited_module_callbacks_reload_their_builtin_dependencies() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(
+            root.join(TOML_BUILD_FILE_NAME),
+            "[modules]\npaths = [\"defs.star\"]\n[[target]]\nname = \"demo\"\nkind = \"custom_kind\"\n",
+        )
+        .unwrap();
+        let module = root.join("defs.star");
+        let load = || {
+            crate::analysis::AnalysisEngine::for_target_kinds(
+                root,
+                crate::analysis::AnalysisOptions::default(),
+                &BTreeSet::from(["custom_kind".into()]),
+            )
+            .unwrap()
+        };
+        std::fs::write(
+            &module,
+            "def _custom(ctx):\n    return {\"value\": \"before\"}\ncustom_kind = target_kind(impl = _custom)\n",
+        )
+        .unwrap();
+        let target = crate::load_graph_workspace(root).unwrap().remove(0);
+        let before = load();
+        assert_eq!(
+            before.analyze_target(&target, root, &[]).unwrap().provider["value"],
+            "before"
+        );
+
+        std::fs::write(
+            &module,
+            "def _custom(ctx):\n    return {\"value\": shell_quote_for_action(\"after edit\")}\ncustom_kind = target_kind(impl = _custom)\n",
+        )
+        .unwrap();
+        let stale = before.load_graph_workspace(root).unwrap_err();
+        assert!(
+            stale.to_string().contains("inputs changed while loading"),
+            "{stale}"
+        );
+        let after = load();
+        assert_eq!(
+            after.analyze_target(&target, root, &[]).unwrap().provider["value"],
+            "'after edit'"
         );
     }
 
