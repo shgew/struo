@@ -1,0 +1,51 @@
+{
+  "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "processor": "x86_64",
+  "cpus": 16,
+  "rounds": 20,
+  "work": "/tmp/struo-zig-bench-kfi2snqf",
+  "sources": {
+    "build.zig": "09fa34b75d84481aef32fe2c253d4e97169ff2fda133372ea40f4a976ca4b641",
+    "struo.toml": "581ac2d3bcdf13b9985e5543ea61ca9b7013db5541ca86ec4f394fba1ffbb0ab",
+    "group.star": "89ce8d7d927fd71f756466407022307f8e8b28ecfb7b31e6fa09656c2e0d6e59",
+    "src/main.zig": "a6e7ddaafc0d262829cfc1485860d436ff7e8f5ad286096e72a28245bf05d620",
+    "run.py": "910e05e954bb873226c663175337fe7ab1d2c374db53348a7196c7923d31906d"
+  },
+  "commands": {
+    "baseline": [
+      "/workspace/amp/repo/.amp/in/zig-bin/baseline",
+      "--format",
+      "json",
+      "--cpu-limit",
+      "3",
+      "--memory-limit",
+      "2GiB",
+      "build",
+      "all"
+    ],
+    "candidate": [
+      "/workspace/amp/repo/.amp/in/zig-bin/candidate",
+      "--format",
+      "json",
+      "--cpu-limit",
+      "3",
+      "--memory-limit",
+      "2GiB",
+      "build",
+      "all"
+    ],
+    "native": [
+      "/home/user/.local/share/mise/installs/zig/0.16.0/zig",
+      "build",
+      "-j3"
+    ]
+  },
+  "binary_sha256": {
+    "baseline": "59dbce0e6409cc6b650511116fd522b0cc43a9c81176abab42d7feab8225aab0",
+    "candidate": "6a6f334369734f1effa481fde831930dbdf0becd0124503df89e8298ba0f2fa0",
+    "native": "2317bbb91798556d9d0f38aabdac23db83f0979b25f767259ae474546724087c"
+  },
+  "zig_version": "0.16.0",
+  "tracker": "on",
+  "cache": "local"
+}

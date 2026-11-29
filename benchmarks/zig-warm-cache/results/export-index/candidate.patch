@@ -1,0 +1,262 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 9c4f667a..71add365 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -6770,6 +6770,7 @@ dependencies = [
+  "sha1",
+  "sha2 0.11.0",
+  "starlark",
++ "starlark_syntax",
+  "struo-core",
+  "struo-host-tree",
+  "struo-presentation",
+diff --git a/crates/struo-frontend/Cargo.toml b/crates/struo-frontend/Cargo.toml
+index b3d758fa..a32c68f3 100644
+--- a/crates/struo-frontend/Cargo.toml
++++ b/crates/struo-frontend/Cargo.toml
+@@ -40,6 +40,10 @@ url = "2.5"
+ walkdir.workspace = true
+ serde_yaml = "0.9"
+ 
++[build-dependencies]
++blake3.workspace = true
++starlark_syntax = "0.14.2"
++
+ [target.'cfg(unix)'.dependencies]
+ rustix = { version = "1.1", features = ["fs"] }
+ 
+diff --git a/crates/struo-frontend/build.rs b/crates/struo-frontend/build.rs
+index 76d6ce10..0662e431 100644
+--- a/crates/struo-frontend/build.rs
++++ b/crates/struo-frontend/build.rs
+@@ -1,11 +1,20 @@
+ use std::{
+     collections::BTreeSet,
+     env, fs, io,
++    io::{BufWriter, Write},
+     path::{Path, PathBuf},
+ };
+ 
++use starlark_syntax::syntax;
++
++#[path = "src/modules/export_definitions.rs"]
++mod export_definitions;
++
+ fn main() -> io::Result<()> {
+     println!("cargo:rerun-if-changed=build.rs");
++    println!("cargo:rerun-if-changed=src/modules/export_definitions.rs");
++    println!("cargo:rustc-check-cfg=cfg(struo_embedded_prelude_exports)");
++    println!("cargo:rustc-cfg=struo_embedded_prelude_exports");
+ 
+     let manifest_dir = PathBuf::from(
+         env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set for build scripts"),
+@@ -13,7 +22,39 @@ fn main() -> io::Result<()> {
+     let prelude = manifest_dir.join("prelude");
+     let root = prelude.canonicalize()?;
+     let mut visited = BTreeSet::new();
+-    emit_rerun_if_changed(&prelude, &root, &mut visited)
++    emit_rerun_if_changed(&prelude, &root, &mut visited)?;
++    write_export_index(&root)
++}
++
++fn write_export_index(root: &Path) -> io::Result<()> {
++    let mut paths = fs::read_dir(root)?.collect::<io::Result<Vec<_>>>()?;
++    paths.sort_by_key(fs::DirEntry::file_name);
++    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set for build scripts"));
++    let mut output = BufWriter::new(fs::File::create(out_dir.join("prelude_exports.rs"))?);
++    writeln!(output, "&[")?;
++    for entry in paths {
++        let name = entry.file_name();
++        let Some(name) = name.to_str().filter(|name| name.ends_with(".star")) else {
++            continue;
++        };
++        if !entry.file_type()?.is_file() {
++            continue;
++        }
++        let Ok(source) = fs::read_to_string(entry.path()) else {
++            continue;
++        };
++        if let Ok(names) = export_definitions::definitions(name, &source) {
++            let digest = blake3::hash(source.as_bytes());
++            writeln!(
++                output,
++                "    ({name:?}, {:?}, &{:?}),",
++                digest.as_bytes(),
++                names.into_iter().collect::<Vec<_>>()
++            )?;
++        }
++    }
++    writeln!(output, "]")?;
++    output.flush()
+ }
+ 
+ fn emit_rerun_if_changed(
+diff --git a/crates/struo-frontend/src/modules.rs b/crates/struo-frontend/src/modules.rs
+index 60856b71..47806740 100644
+--- a/crates/struo-frontend/src/modules.rs
++++ b/crates/struo-frontend/src/modules.rs
+@@ -10,7 +10,7 @@ use crate::manifest::load_module_paths_toml_str;
+ use crate::TOML_BUILD_FILE_NAME;
+ use include_dir::{include_dir, Dir};
+ use starlark::environment::{GlobalsBuilder, Module};
+-use starlark::syntax::{AstModule, Dialect};
++use starlark::syntax::{self, AstModule, Dialect};
+ use starlark::values::dict::DictRef;
+ use starlark::values::list::ListRef;
+ use starlark::values::Value;
+@@ -23,17 +23,45 @@ const COMMON_PRELUDE_PATH: &str = "common.star";
+ static PRELUDE_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/prelude");
+ static BUILT_IN_MODULE_SOURCE: LazyLock<String> = LazyLock::new(load_built_in_module_source);
+ static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(load_prelude_index);
++type PreludeExportIndex = [(&'static str, [u8; 32], &'static [&'static str])];
++#[allow(unexpected_cfgs)]
++const EMBEDDED_EXPORTS: &PreludeExportIndex = {
++    #[cfg(struo_embedded_prelude_exports)]
++    {
++        include!(concat!(env!("OUT_DIR"), "/prelude_exports.rs"))
++    }
++    #[cfg(not(struo_embedded_prelude_exports))]
++    {
++        &[]
++    }
++};
+ static SOURCE_BY_EXPORT: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
+     let mut sources = BTreeMap::new();
+     for path in &PRELUDE_INDEX.sources {
+-        for name in builtin_exports::definitions(path, prelude_source(path)) {
+-            sources.insert(name, path.clone());
++        let source = prelude_source(path);
++        if let Some(names) = embedded_export_names(path, source) {
++            for &name in names {
++                sources.insert(name.to_owned(), path.clone());
++            }
++        } else {
++            for name in builtin_exports::definitions(path, source) {
++                sources.insert(name, path.clone());
++            }
+         }
+     }
+     sources
+ });
+ 
+ mod builtin_exports;
++mod export_definitions;
++
++fn embedded_export_names(path: &str, source: &str) -> Option<&'static [&'static str]> {
++    let index = EMBEDDED_EXPORTS
++        .binary_search_by(|(candidate, _, _)| (*candidate).cmp(path))
++        .ok()?;
++    let (_, digest, names) = &EMBEDDED_EXPORTS[index];
++    (blake3::hash(source.as_bytes()).as_bytes() == digest).then_some(*names)
++}
+ 
+ struct PreludeIndex {
+     sources: Vec<String>,
+@@ -656,6 +684,28 @@ demo_kind = target_kind(docs = "Demo")
+         assert!(!source.contains("apple_library = target_kind("));
+     }
+ 
++    #[test]
++    fn prelude_fallback_index_matches_parsed_exports_in_source_order() {
++        let mut expected = BTreeMap::new();
++        for path in &PRELUDE_INDEX.sources {
++            let source = prelude_source(path);
++            let names = builtin_exports::definitions(path, source);
++            if !EMBEDDED_EXPORTS.is_empty() {
++                let embedded = embedded_export_names(path, source).expect(path);
++                assert!(embedded
++                    .iter()
++                    .copied()
++                    .eq(names.iter().map(String::as_str)));
++                assert!(embedded_export_names(path, "changed = 1").is_none());
++            }
++            for name in names {
++                expected.insert(name, path.clone());
++            }
++        }
++        assert!(!expected.is_empty());
++        assert_eq!(*SOURCE_BY_EXPORT, expected);
++    }
++
+     #[test]
+     fn custom_only_analysis_module_uses_common_prelude() {
+         let source = built_in_analysis_module_source(&BTreeSet::from(["custom_kind".to_string()]));
+diff --git a/crates/struo-frontend/src/modules/builtin_exports.rs b/crates/struo-frontend/src/modules/builtin_exports.rs
+index 7a3b162f..6164cda9 100644
+--- a/crates/struo-frontend/src/modules/builtin_exports.rs
++++ b/crates/struo-frontend/src/modules/builtin_exports.rs
+@@ -1,35 +1,12 @@
+ use std::collections::BTreeSet;
+ 
+-use starlark::syntax::ast::{AssignTarget, AstStmt, Stmt};
+ use starlark::syntax::{AstModule, Dialect};
+ 
+ use crate::{Error, Result};
+ 
+ pub(super) fn definitions(path: &str, source: &str) -> BTreeSet<String> {
+-    fn collect(statement: &AstStmt, names: &mut BTreeSet<String>) {
+-        let name = match &statement.node {
+-            Stmt::Def(definition) => Some(&definition.name.node.ident),
+-            Stmt::Assign(assignment) => match &assignment.lhs.node {
+-                AssignTarget::Identifier(name) => Some(&name.node.ident),
+-                _ => None,
+-            },
+-            Stmt::Statements(statements) => {
+-                for statement in statements {
+-                    collect(statement, names);
+-                }
+-                None
+-            }
+-            _ => None,
+-        };
+-        if let Some(name) = name.filter(|name| !name.starts_with('_')) {
+-            names.insert(name.clone());
+-        }
+-    }
+-    let ast = AstModule::parse(path, source.to_owned(), &Dialect::Standard)
+-        .unwrap_or_else(|error| panic!("built-in module `{path}` failed to parse: {error}"));
+-    let mut names = BTreeSet::new();
+-    collect(ast.statement(), &mut names);
+-    names
++    super::export_definitions::definitions(path, source)
++        .unwrap_or_else(|error| panic!("built-in module `{path}` failed to parse: {error}"))
+ }
+ 
+ pub(super) fn references(path: &str, source: &str) -> Result<BTreeSet<String>> {
+diff --git a/crates/struo-frontend/src/modules/export_definitions.rs b/crates/struo-frontend/src/modules/export_definitions.rs
+new file mode 100644
+index 00000000..4c7d7e6d
+--- /dev/null
++++ b/crates/struo-frontend/src/modules/export_definitions.rs
+@@ -0,0 +1,31 @@
++use std::collections::BTreeSet;
++
++use super::syntax::ast::{AssignTarget, AstStmt, Stmt};
++use super::syntax::{AstModule, Dialect};
++
++pub(crate) fn definitions(path: &str, source: &str) -> Result<BTreeSet<String>, String> {
++    fn collect(statement: &AstStmt, names: &mut BTreeSet<String>) {
++        let name = match &statement.node {
++            Stmt::Def(definition) => Some(&definition.name.node.ident),
++            Stmt::Assign(assignment) => match &assignment.lhs.node {
++                AssignTarget::Identifier(name) => Some(&name.node.ident),
++                _ => None,
++            },
++            Stmt::Statements(statements) => {
++                for statement in statements {
++                    collect(statement, names);
++                }
++                None
++            }
++            _ => None,
++        };
++        if let Some(name) = name.filter(|name| !name.starts_with('_')) {
++            names.insert(name.clone());
++        }
++    }
++    let ast = AstModule::parse(path, source.to_owned(), &Dialect::Standard)
++        .map_err(|error| error.to_string())?;
++    let mut names = BTreeSet::new();
++    collect(ast.statement(), &mut names);
++    Ok(names)
++}

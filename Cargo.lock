@@ -6770,6 +6770,7 @@ dependencies = [
  "sha1",
  "sha2 0.11.0",
  "starlark",
+ "starlark_syntax",
  "struo-core",
  "struo-host-tree",
  "struo-presentation",

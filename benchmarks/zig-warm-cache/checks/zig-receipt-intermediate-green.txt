@@ -1,0 +1,9 @@
+Randomized with seed 41850
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+C and Zig graph target kinds
+  reuses the tracked Zig group receipt and repairs a missing child
+
+Finished in 2.63 seconds (user 7.30 seconds, sys 0.76 seconds)
+1 example, 0 failures
+

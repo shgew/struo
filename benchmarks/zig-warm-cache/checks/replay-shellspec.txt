@@ -1,0 +1,108 @@
+Randomized with seed 16178
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+C and Zig graph target kinds
+  materializes C and Zig starter examples
+
+C and Zig graph target kinds
+  keeps per-target Zig scratch separate from published outputs
+
+C and Zig graph target kinds
+  runs a Zig binary target through struo run
+
+C and Zig graph target kinds
+  compiles generated modules, invalidates changed inputs, and restores cached sources
+
+C and Zig graph target kinds
+  describes C and Zig provider contracts through query schema
+
+C and Zig graph target kinds
+  does not treat a dependency module strip flag as stripping the root module
+
+C and Zig graph target kinds
+  fails a build whose dependency names no target and suggests the package-relative label
+
+C and Zig graph target kinds
+  reuses the tracked Zig group receipt and repairs a missing child
+
+C and Zig graph target kinds
+  discovers dependency-rooted Zig tests through struo query tests
+
+C and Zig graph target kinds
+  bypasses Zig caching when a response follows a flag-shaped operand
+
+C and Zig graph target kinds
+  compiles and restores changed Zig source bytes with the original mtime
+
+C and Zig graph target kinds
+  names the module_paths repair when a package exports several modules
+
+C and Zig graph target kinds
+  does not clean Zig scratch through a symlink to an external directory
+
+C and Zig graph target kinds
+  builds a C++ provider target with the C++ compiler only when needed
+
+C and Zig graph target kinds
+  tests against packages fetched by zig into zig-pkg
+
+C and Zig graph target kinds
+  runs a Zig test with custom runner and inherited environment
+
+C and Zig graph target kinds
+  restores explicitly stripped LLVM outputs from the cache
+
+C and Zig graph target kinds
+  runs a configured Zig test target through struo test
+
+C and Zig graph target kinds
+  writes failed Zig test result artifacts
+
+C and Zig graph target kinds
+  reports LLVM backend failures without silently falling back
+
+C and Zig graph target kinds
+  discovers C and Zig target kinds through the public query surface
+
+C and Zig graph target kinds
+  does not read a module root from another package builder
+
+C and Zig graph target kinds
+  does not reuse self-hosted Zig compiler outputs
+
+C and Zig graph target kinds
+  builds a provider-only C target without probing C tools
+
+C and Zig graph target kinds
+  bypasses unstripped Zig compilation without removing debug information
+
+C and Zig graph target kinds
+  bypasses caching when explicit no-strip overrides strip=true
+
+C and Zig graph target kinds
+  runs a Zig test target through struo test
+
+C and Zig graph target kinds
+  generates Zig build options modules
+
+C and Zig graph target kinds
+  removes obsolete archive members when C sources are removed
+
+C and Zig graph target kinds
+  builds a C provider target
+
+C and Zig graph target kinds
+  builds Zig binary, configured binary, static library, configured library, and shared library targets with C provider deps
+
+C and Zig graph target kinds
+  replays a repeated Zig test run entirely from the cache
+
+C and Zig graph target kinds
+  gives a local path package its package_deps once, with keyword option names
+
+C and Zig graph target kinds
+  builds Zig targets that use dependency roots, direct C sources, collision-safe modules, and auxiliary outputs
+
+Finished in 35.92 seconds (user 44.01 seconds, sys 4.97 seconds)
+34 examples, 0 failures
+

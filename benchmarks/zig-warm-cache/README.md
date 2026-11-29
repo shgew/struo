@@ -1,0 +1,183 @@
+# Zig local cache freshness benchmark
+
+This Linux fixture compares `zig build` with Struo before and after the local
+scratch policy. Both build three independent native binaries using Zig 0.16.0,
+LLVM, Debug optimization and explicit stripping. No variant generates docs.
+The Struo group allows concurrent actions rather than walking independent CLI
+roots sequentially. This is a synthetic build, not Zig project-wide parity.
+
+## Reproduce
+
+The Struo control for the initial rounds is commit
+`1ebb59e1a8509fe82a8d579e8994cb0722eec5d3`. The patches under `results/`
+identify the exact changes applied to that tree for each candidate. Build each
+tool with the pinned Rust 1.99.0 release
+profile (`CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_INCREMENTAL=0 mise exec -- cargo
+build --locked --release -p struo-cli --bin struo`), save the executables at
+distinct paths, and run on an otherwise idle machine:
+
+```sh
+python3 benchmarks/zig-warm-cache/run.py \
+  /path/to/baseline/struo /path/to/candidate/struo "$(mise which zig)" /tmp/zig-results
+```
+
+The three modes have independent live workspaces, homes, and caches. Seeds are
+recorded but excluded from warm statistics. Each round rotates the execution
+order and times a no-op followed by the same semantic edit in each workspace.
+The harness runs all three binaries after every measurement and records their
+exit codes, SHA-256 digests, and the matching source digest. The timer covers
+the build subprocess, not editing or checking the outputs. No network or disk
+cache shaping is applied. The Struo change tracker is on, with a local CAS,
+three CPU slots and a 2 GiB memory budget. Native Zig uses `-j3`; this limits
+native build jobs, not every compiler thread.
+
+Each cell has 20 observations. The reported p95 is exploratory nearest rank.
+Per-variant `meta.json` records fixture and executable SHA-256 hashes and exact
+commands; `samples.jsonl` retains every timing and correctness result, including
+losses. The gzip archives retain raw stdout, stderr and Struo session logs.
+
+## Safety controls
+
+The native compiler's Zig 0.16.0 [ZIR reader](https://codeberg.org/ziglang/zig/src/tag/0.16.0/src/Zcu/PerThread.zig#L774)
+compares inode, mtime and size. Its ordinary project sources use local ZIR,
+while the SDK and global-cache paths use global ZIR. A same-inode, same-size
+edit with restored mtime produced a stale executable, including stale content
+restored from Struo's CAS. Clearing just the native local cache made Zig read
+the changed bytes; clearing just the global cache did not. The regression and
+review counterexamples are retained under `checks/`.
+
+Zig's [CLI compilation mode](https://codeberg.org/ziglang/zig/src/tag/0.16.0/src/main.zig#L3537)
+does not disable its ZIR cache merely because the binary output is explicit.
+[rules_zig v0.16.0](https://github.com/hermeticbuild/rules_zig/blob/63c52c43d11ada805da99028725ec4fb3857ac2c/zig/private/common/zig_build.bzl#L478-L489)
+points both Zig cache variables to the configured toolchain cache; it is not
+evidence that mutable, in-place workspace source metadata is sufficient for
+Struo. The upstream Zig source archive was verified against SHA-256
+`43186959edc87d5c7a1be7b7d2a25efffd22ce5807c7af99067f86f99641bfdf`.
+
+Two ideas were rejected. A direct Zig probe combining compile and docs changed
+the contents of the generated documentation archive, so those actions remain
+separate. The `rejected-sharing` candidate cut initial aggregate Zig global
+cache bytes from 125,262,849 to 41,754,341 but did not improve the warm median;
+cross-target sharing also let custom Zig library inputs reuse stale global ZIR.
+The `fresh-local` candidate addressed that issue but still used a non-flat
+scratch path and mishandled global-only cache overrides. Its measurements are
+retained as diagnostic results, not used as measurements of the final variant.
+
+| Candidate | Scenario | Control median / p95 | Candidate median / p95 | Native median / p95 |
+| --- | --- | ---: | ---: | ---: |
+| Rejected sharing | No-op | 35.84 / 41.60 ms | 36.16 / 43.02 ms | 19.05 / 22.34 ms |
+| Rejected sharing | Semantic edit | 507.70 / 592.81 ms | 508.36 / 563.62 ms | 484.19 / 579.29 ms |
+| Fresh local, before review fixes | No-op | 36.40 / 48.75 ms | 36.76 / 45.00 ms | 20.11 / 25.47 ms |
+| Fresh local, before review fixes | Semantic edit | 533.62 / 663.72 ms | 527.45 / 634.95 ms | 502.99 / 560.15 ms |
+| Argument handling, before confinement | No-op | 38.61 / 50.41 ms | 37.49 / 61.44 ms | 20.58 / 29.28 ms |
+| Argument handling, before confinement | Semantic edit | 537.13 / 712.80 ms | 543.45 / 657.81 ms | 502.52 / 618.45 ms |
+| Symlink confinement, before mount handling | No-op | 40.79 / 50.02 ms | 41.92 / 59.00 ms | 22.47 / 27.07 ms |
+| Symlink confinement, before mount handling | Semantic edit | 552.26 / 705.36 ms | 567.35 / 764.61 ms | 525.00 / 581.04 ms |
+| Published shared baseline, no Zig patch | No-op | 37.96 / 42.64 ms | 39.21 / 45.92 ms | 21.00 / 24.58 ms |
+| Published shared baseline, no Zig patch | Semantic edit | 588.54 / 618.72 ms | 570.52 / 616.01 ms | 545.45 / 589.42 ms |
+| Immutable-prelude baseline, no Zig patch | No-op | 29.51 / 31.36 ms | 30.81 / 33.08 ms | 16.22 / 17.54 ms |
+| Immutable-prelude baseline, no Zig patch | Semantic edit | 455.54 / 473.74 ms | 457.70 / 464.44 ms | 439.24 / 451.76 ms |
+| Receipt replay and fresh cache diagnostic | No-op | 30.16 / 31.79 ms | 8.08 / 9.09 ms | 16.42 / 17.14 ms |
+| Receipt replay and fresh cache diagnostic | Semantic edit | 452.05 / 473.22 ms | 458.11 / 469.44 ms | 437.70 / 452.93 ms |
+| Combined-resolver baseline, no Zig patch | No-op | 31.79 / 41.71 ms | 94.26 / 100.95 ms | 16.63 / 21.00 ms |
+| Combined-resolver baseline, no Zig patch | Semantic edit | 468.28 / 633.64 ms | 521.05 / 543.26 ms | 439.30 / 469.83 ms |
+
+The intermediate `reviewed` and `confined` runs use release builds and were
+not shipped. A test with a symlinked scratch parent failed before confinement
+and passed after it. A second test showed that symlink confinement alone did
+not protect a same-filesystem bind mount: the external sentinel was deleted
+before removal failed. `checks/bind-mount.sh` reproduces that result inside a
+private Linux user and mount namespace. Neither intermediate variant reached
+native no-op or semantic-edit performance.
+
+`results/shared-baseline/` compares the initial control to unmodified release
+commit `8db301785682efc11a4be4225fedcca667336259`, which includes the published
+shared orchestration changes. All 20 shared-baseline no-ops rejected the
+receipt with `no declared outputs`; all 20 semantic edits rejected on source
+changes. The tracked Zig group and native SwiftPM package regressions under
+`checks/` both reproduced the receipt miss while still restoring missing
+child outputs.
+
+`results/prelude-baseline/` compares the unmodified shared release control
+`8db301785682efc11a4be4225fedcca667336259` against unmodified release
+`5452b869e25d2c044d6decf466908031d3797c8e`, which includes immutable prelude
+reuse. All 20 no-ops still reject the actionless-root receipt for `no declared
+outputs`; all 20 edits reject on source changes.
+
+`results/replay/` uses the same shared release control and applies
+`results/replay-code.patch.gz` to `e84417df1e048c61c70fbbe1fa73551ab85c71fe`.
+All 20 warm no-ops hit the receipt; all 20 edits rejected it on source change.
+The candidate combines two changes and has unresolved review findings. It is
+diagnostic evidence, not a release result; the edit median still loses to
+both the paired Struo control and native Zig.
+
+`results/combined-baseline/` compares unmodified `5452b869e25d2c044d6decf466908031d3797c8e`
+and `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d`, both release builds. Both
+rejected the receipt on all 20 no-ops for `no declared outputs` and on all
+20 semantic edits for `source change`.
+
+`results/rebased-baseline/` pairs that same combined release against an
+unmodified `e54b6bfe959a1167157bc88d9ef8ddcc71843e7d` release and native Zig
+0.16.0. Each cell has 20 samples (median / exploratory p95):
+
+| Scenario | Combined control | Rebased control | Native |
+| --- | ---: | ---: | ---: |
+| No-op | 99.23 / 101.42 ms | 100.18 / 102.65 ms | 19.42 / 20.85 ms |
+| Semantic edit | 560.55 / 568.77 ms | 558.63 / 573.64 ms | 473.30 / 481.37 ms |
+
+All 123 builds, including seeds, produced the expected exit codes from all
+three independently built binaries. In session `01a22754-4fc1-75b1-bd76-07ef2f28dc8d`,
+the receipt missed at +1.29 ms, cached prelude schemas were available at
++20.45 ms, the derived graph was reused at +81.78 ms, and the session ended
+at +97.74 ms. This locates the time in one trace without attributing it to a
+particular implementation. The fresh wrapper check also passed on this release.
+
+### Built-in export index diagnostic
+
+`results/export-index-profile/` pairs unmodified `e54b6bfe` with the same
+release plus one duration probe in the fallback export index and native Zig
+0.16.0. On the five no-ops, the fallback index took 43.21–44.06 ms
+(43.42 ms median); the instrumented build took 90.83 ms median end to end,
+versus 90.56 ms for the uninstrumented control and 16.22 ms for native Zig.
+The probe measures indexing built-in Starlark exports, not decoding the
+saved graph. It does not measure the savings of eliminating that work. This
+five-round diagnostic does not establish p95; the full 20-round comparison
+above remains the release baseline. The diagnostic retains the exact patch,
+individual durations, build samples, and raw logs.
+
+`results/export-index/` compares the same unmodified release against the
+reviewed build-time index patch on `e54b6bfe` and native Zig 0.16.0, with
+20 measured rounds per cell. The output checks passed on all 123 builds,
+including seeds. Median / exploratory p95:
+
+| Scenario | Struo control | Struo with embedded index | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 90.53 / 95.46 ms | 51.12 / 52.58 ms | 15.97 / 17.54 ms |
+| Semantic edit | 498.14 / 506.29 ms | 460.19 / 466.06 ms | 419.22 / 425.74 ms |
+
+The candidate was faster than the paired Struo control, not native Zig.
+It keeps parser fallback for builds that do not run the Cargo build script
+and for built-in entries whose source bytes do not match the generated index.
+It does not change workspace module loading, receipts, or native membership
+validation. The raw logs, exact patch, and fresh-wrapper check are retained.
+
+### Why the receipt candidate was held back
+
+Review found that the candidate validates analysis observations but does not
+prove watcher coverage for every transitive action input. A declared input
+below a workspace symlink can read a file outside the workspace. The normal
+action path rehashes it; the watcher does not follow the link. If only the
+external file changes, the candidate can accept the old output even though
+its digest still matches the receipt. Review also found a race when an output
+changes after its digest check but before the remaining outputs are checked.
+A future candidate needs complete action-input coverage (or fresh digest
+checks where coverage is missing) and a watcher barrier after output checks.
+
+Zig compile targets currently record a fresh `zig version` probe. Zig 0.16.0
+prints its compiled-in version, but Struo can select a wrapper rather than
+that binary. An end-to-end test changes only a wrapper's external version
+file after a successful cached build and requires the next build to reject
+the old pin. `host_cached_command` keyed only on the executable cannot
+preserve that check. In contrast, rules_zig validates managed SDKs with a
+declared tool dependency and makes the validation output an input to later
+actions. That does not make arbitrary local Zig wrappers hermetic.

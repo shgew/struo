@@ -1,0 +1,24 @@
+Randomized with seed 20820
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+C and Zig graph target kinds
+  bypasses Zig caching when a response follows a flag-shaped operand (FAILED - 1)
+
+Examples:
+  1) C and Zig graph target kinds bypasses Zig caching when a response follows a flag-shaped operand
+     When call build_zig_cache_layout response
+
+     1.1) The contents of file /tmp/struo-spec.4gO2qc/workspace/cache-layout-restore.json should include "cache":"bypass"
+
+            expected "{"target":"configured","kind":"zig_binary","capability":"build","status":"completed","action_digest":"53401c7ce40275cbb000d331b93616a0904d1e465fa0d35b5fa7396d855ab893","cache":"hit","output_groups":["binary","asm","llvm_ir","llvm_bc","zig_docs"],"required_outputs":[],"outputs":[".struo/out/configured/zig-cache/compile"]}" to include ""cache":"bypass""
+
+          # spec/zig_graph_spec.sh:812
+
+Finished in 0.44 seconds (user 0.37 seconds, sys 0.10 seconds)
+1 example, 1 failure
+
+
+Failure examples / Errors: (Listed here affect your suite's status)
+
+shellspec spec/zig_graph_spec.sh:809 # 1) C and Zig graph target kinds bypasses Zig caching when a response follows a flag-shaped operand FAILED
+

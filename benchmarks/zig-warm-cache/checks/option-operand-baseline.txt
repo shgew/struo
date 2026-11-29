@@ -1,0 +1,31 @@
+Randomized with seed 41927
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+C and Zig graph target kinds
+  keeps per-target Zig scratch separate from published outputs (FAILED - 1)
+
+Examples:
+  1) C and Zig graph target kinds keeps per-target Zig scratch separate from published outputs
+     When call build_zig_cache_layout
+
+     1.1) The line 6 of stdout should eq .struo/tmp/zig-local-cache/<target-digest>/compile
+
+            expected: ".struo/tmp/zig-local-cache/<target-digest>/compile"
+                 got: ".struo/out/configured/zig-cache/local"
+
+          # spec/zig_graph_spec.sh:797
+
+     1.2) The contents of file /tmp/struo-spec.Zm362c/workspace/cache-layout-restore.json should include "cache":"hit"
+
+            expected "{"target":"configured","kind":"zig_binary","capability":"build","status":"completed","action_digest":"90c693bd300d78351789a99cb1aa3eacfa4769ec921076b0186ec9d5b39f41fe","cache":"bypass","output_groups":["binary","asm","llvm_ir","llvm_bc","zig_docs"],"required_outputs":[],"outputs":[".struo/out/configured/zig-cache/compile"]}" to include ""cache":"hit""
+
+          # spec/zig_graph_spec.sh:798
+
+Finished in 0.49 seconds (user 0.40 seconds, sys 0.12 seconds)
+1 example, 1 failure
+
+
+Failure examples / Errors: (Listed here affect your suite's status)
+
+shellspec spec/zig_graph_spec.sh:790 # 1) C and Zig graph target kinds keeps per-target Zig scratch separate from published outputs FAILED
+

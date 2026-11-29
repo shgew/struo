@@ -1,0 +1,32 @@
+Randomized with seed 66143
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+C and Zig graph target kinds
+  compiles and restores changed Zig source bytes with the original mtime (FAILED - 1)
+
+Examples:
+  1) C and Zig graph target kinds compiles and restores changed Zig source bytes with the original mtime
+     When call build_zig_preserved_mtime
+
+     1.1) The line 2 of stdout should equal edited: 42
+
+            expected: "edited: 42"
+                 got: "edited: 41"
+
+          # spec/zig_graph_spec.sh:991
+
+     1.2) The line 3 of stdout should equal restored: 42
+
+            expected: "restored: 42"
+                 got: "restored: 41"
+
+          # spec/zig_graph_spec.sh:992
+
+Finished in 3.22 seconds (user 3.28 seconds, sys 0.42 seconds)
+1 example, 1 failure
+
+
+Failure examples / Errors: (Listed here affect your suite's status)
+
+shellspec spec/zig_graph_spec.sh:986 # 1) C and Zig graph target kinds compiles and restores changed Zig source bytes with the original mtime FAILED
+

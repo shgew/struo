@@ -1,0 +1,8 @@
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+C and Zig graph target kinds
+  checks an unchanged Zig wrapper again after its external version changes
+
+Finished in 0.67 seconds (user 0.60 seconds, sys 0.09 seconds)
+1 example, 0 failures
+

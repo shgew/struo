@@ -1,0 +1,19 @@
+diff --git a/crates/struo-frontend/src/modules.rs b/crates/struo-frontend/src/modules.rs
+index 60856b71..5594295e 100644
+--- a/crates/struo-frontend/src/modules.rs
++++ b/crates/struo-frontend/src/modules.rs
+@@ -24,12 +24,14 @@ static PRELUDE_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/prelude");
+ static BUILT_IN_MODULE_SOURCE: LazyLock<String> = LazyLock::new(load_built_in_module_source);
+ static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(load_prelude_index);
+ static SOURCE_BY_EXPORT: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
++    let start = std::time::Instant::now();
+     let mut sources = BTreeMap::new();
+     for path in &PRELUDE_INDEX.sources {
+         for name in builtin_exports::definitions(path, prelude_source(path)) {
+             sources.insert(name, path.clone());
+         }
+     }
++    tracing::debug!(elapsed_us = start.elapsed().as_micros(), "profile built-in export index");
+     sources
+ });
+ 

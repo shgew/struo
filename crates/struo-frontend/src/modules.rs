@@ -10,7 +10,7 @@ use crate::manifest::load_module_paths_toml_str;
 use crate::TOML_BUILD_FILE_NAME;
 use include_dir::{include_dir, Dir};
 use starlark::environment::{GlobalsBuilder, Module};
-use starlark::syntax::{AstModule, Dialect};
+use starlark::syntax::{self, AstModule, Dialect};
 use starlark::values::dict::DictRef;
 use starlark::values::list::ListRef;
 use starlark::values::Value;
@@ -23,17 +23,45 @@ const COMMON_PRELUDE_PATH: &str = "common.star";
 static PRELUDE_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/prelude");
 static BUILT_IN_MODULE_SOURCE: LazyLock<String> = LazyLock::new(load_built_in_module_source);
 static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(load_prelude_index);
+type PreludeExportIndex = [(&'static str, [u8; 32], &'static [&'static str])];
+#[allow(unexpected_cfgs)]
+const EMBEDDED_EXPORTS: &PreludeExportIndex = {
+    #[cfg(struo_embedded_prelude_exports)]
+    {
+        include!(concat!(env!("OUT_DIR"), "/prelude_exports.rs"))
+    }
+    #[cfg(not(struo_embedded_prelude_exports))]
+    {
+        &[]
+    }
+};
 static SOURCE_BY_EXPORT: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
     let mut sources = BTreeMap::new();
     for path in &PRELUDE_INDEX.sources {
-        for name in builtin_exports::definitions(path, prelude_source(path)) {
-            sources.insert(name, path.clone());
+        let source = prelude_source(path);
+        if let Some(names) = embedded_export_names(path, source) {
+            for &name in names {
+                sources.insert(name.to_owned(), path.clone());
+            }
+        } else {
+            for name in builtin_exports::definitions(path, source) {
+                sources.insert(name, path.clone());
+            }
         }
     }
     sources
 });
 
 mod builtin_exports;
+mod export_definitions;
+
+fn embedded_export_names(path: &str, source: &str) -> Option<&'static [&'static str]> {
+    let index = EMBEDDED_EXPORTS
+        .binary_search_by(|(candidate, _, _)| (*candidate).cmp(path))
+        .ok()?;
+    let (_, digest, names) = &EMBEDDED_EXPORTS[index];
+    (blake3::hash(source.as_bytes()).as_bytes() == digest).then_some(*names)
+}
 
 struct PreludeIndex {
     sources: Vec<String>,
@@ -654,6 +682,29 @@ demo_kind = target_kind(docs = "Demo")
         assert!(source.contains("react_native_metro = target_kind("));
         assert!(source.contains("def _android_device_ready_script():"));
         assert!(!source.contains("apple_library = target_kind("));
+    }
+
+    #[test]
+    #[allow(unexpected_cfgs)]
+    fn prelude_fallback_index_matches_parsed_exports_in_source_order() {
+        let mut expected = BTreeMap::new();
+        for path in &PRELUDE_INDEX.sources {
+            let source = prelude_source(path);
+            let names = builtin_exports::definitions(path, source);
+            if cfg!(struo_embedded_prelude_exports) {
+                let embedded = embedded_export_names(path, source).expect(path);
+                assert!(embedded
+                    .iter()
+                    .copied()
+                    .eq(names.iter().map(String::as_str)));
+                assert!(embedded_export_names(path, "changed = 1").is_none());
+            }
+            for name in names {
+                expected.insert(name, path.clone());
+            }
+        }
+        assert!(!expected.is_empty());
+        assert_eq!(*SOURCE_BY_EXPORT, expected);
     }
 
     #[test]
