@@ -1,0 +1,69 @@
+diff --git a/crates/struo-cli/src/commands/graph/analysis.rs b/crates/struo-cli/src/commands/graph/analysis.rs
+index a4902ea0..bfec656d 100644
+--- a/crates/struo-cli/src/commands/graph/analysis.rs
++++ b/crates/struo-cli/src/commands/graph/analysis.rs
+@@ -321,6 +321,7 @@ impl BuildSession {
+         let (workspace_targets, loading) = resolved
+             .workspace_targets_recorded(workspace)
+             .context("loading workspace")?;
++        tracing::debug!("zig timing: workspace targets ready");
+         let target_kinds = workspace_targets
+             .iter()
+             .map(|target| target.kind.clone())
+@@ -337,8 +338,10 @@ impl BuildSession {
+         )?
+         .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone())
+         .with_loading_inputs(Some(loading.clone()));
++        tracing::debug!("zig timing: analysis engine ready");
+         let resolution_cache = ResolutionCache::open(workspace);
+         let memo = AnalysisMemo::open(workspace, analyzer.transitive_sets());
++        tracing::debug!("zig timing: analysis memo ready");
+         let resolution_key = memo.executable_identity().and_then(|identity| {
+             resolution_cache::key(
+                 analyzer.module_source(),
+@@ -351,6 +354,7 @@ impl BuildSession {
+                 ],
+             )
+         });
++        tracing::debug!("zig timing: resolution key ready");
+         let reused = resolution_key
+             .as_deref()
+             .and_then(|key| resolution_cache.reuse_recorded(&analyzer, workspace, key, changes))
+diff --git a/crates/struo-frontend/src/analysis/engine.rs b/crates/struo-frontend/src/analysis/engine.rs
+index c719d8b5..71be018f 100644
+--- a/crates/struo-frontend/src/analysis/engine.rs
++++ b/crates/struo-frontend/src/analysis/engine.rs
+@@ -335,17 +335,20 @@ impl AnalysisEngine {
+         target_kinds: &BTreeSet<String>,
+         mut loading: crate::LoadingInputs,
+     ) -> Result<Self> {
++        tracing::debug!("zig timing: compose analysis source");
+         let source = crate::modules::combined_analysis_module_source_for_workspace_recorded(
+             root,
+             target_kinds,
+             &mut loading,
+         )?;
++        tracing::debug!(bytes = source.len(), "zig timing: analysis source ready");
+         let mut engine = Self::from_source_with_path(
+             crate::modules::COMBINED_MODULE_PATH,
+             source,
+             options,
+             true,
+         )?;
++        tracing::debug!("zig timing: analysis prelude compiled");
+         engine.configuration =
+             crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
+         engine.constructor_loading = Some(loading);
+@@ -890,10 +893,12 @@ fn compile_prelude(
+     Module::with_temp_heap(|module| {
+         let ast = AstModule::parse(path, source.to_string(), &Dialect::Standard)
+             .map_err(|error| anyhow!("prelude parse failed: {error:?}"))?;
++        tracing::debug!("zig timing: analysis AST ready");
+         let globals = globals_for_prelude();
+         let mut eval = Evaluator::new(&module);
+         eval.eval_module(ast, &globals)
+             .map_err(|error| anyhow!("prelude eval failed: {error:?}"))?;
++        tracing::debug!("zig timing: analysis module evaluated");
+         let mut by_kind = BTreeMap::new();
+         let target_kinds = crate::modules::exported_target_kind_values(&module);
+         let target_kind_schemas = if extract_target_kind_schemas {

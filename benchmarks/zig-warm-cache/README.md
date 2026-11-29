@@ -466,6 +466,65 @@ python3 benchmarks/zig-warm-cache/phases.py "$run" > "$run/phases.json"
 python3 "$run/intervals.py" "$run" > "$run/intervals.json"
 ```
 
+### Workspace schema lookup: attribution and rejected prototypes
+
+[`results/workspace-attribution-27fc5acc/`](results/workspace-attribution-27fc5acc/)
+uses the same `27fc5acc62075e624a6c910accce0e7c4a95fc33` release profile in both
+Struo binaries. The control has `control-instrumentation.patch`; the detailed
+binary uses `detail-instrumentation.patch` instead, which includes the control
+markers. It compares those binaries with the same Zig 0.16.0 fixture, commands,
+memory limit and local caches described above. All 123 runs matched executable
+hashes and expected exit codes. The detailed trace did not run a Zig-specific
+resolver in workspace target loading.
+
+| Consecutive marker interval | No-op median | Edit median |
+| --- | ---: | ---: |
+| Built-in schema clone | 0.785 ms | 0.794 ms |
+| Workspace module schema collection | 2.686 ms | 2.672 ms |
+| Schema assembly after module collection | 0.099 ms | 0.095 ms |
+| Resolver-kind collection and native schema lookup | 0.647 ms | 0.652 ms |
+| Native marker scan, seed synthesis and merge | 0.109 ms | 0.109 ms |
+| Loading validation | 0.173 ms | 0.172 ms |
+| Return and drop | 0.225 ms | 0.225 ms |
+| Schema hit to workspace targets ready, total | 4.745 ms | 4.714 ms |
+
+The control medians for the total were 4.781 and 4.771 ms. The median paired
+differences (detail minus control) were −0.060 ms and −0.059 ms, with both
+ranges crossing zero. The intervals include work inside each marker pair and
+their logging overhead. These data attribute time; they do not estimate a
+performance gain or isolate instrumentation overhead. The retained phase JSON
+comes from `phases.py`, once for each Struo mode, and the stage JSON comes from
+running `python3 <run>/intervals.py <run>` on those files and raw sessions.
+
+The uninstrumented prototypes below were paired against the same
+`ab3e48de8b85f7142507ca50497d147409201137` release. Each run has 20 warm pairs
+per scenario plus seeds, with exact patches, binary hashes and all samples.
+No production change from these trials shipped.
+
+| Prototype | Scenario | Struo control | Struo prototype | Native Zig |
+| --- | --- | ---: | ---: | ---: |
+| [Reuse module reads and exports](results/workspace-snapshot-rejected-ab3e48de/) | No-op | 26.76 / 28.47 ms | 25.37 / 25.85 ms | 15.66 / 17.26 ms |
+| | Semantic edit | 438.31 / 444.44 ms | 436.21 / 444.03 ms | 420.10 / 431.29 ms |
+| [Also check freshness on native schema error](results/workspace-snapshot-retry-rejected-ab3e48de/) | No-op | 27.52 / 28.85 ms | 26.96 / 28.58 ms | 15.56 / 17.27 ms |
+| | Semantic edit | 443.49 / 450.93 ms | 442.93 / 455.25 ms | 423.05 / 432.10 ms |
+| [Reuse exports only](results/workspace-exports-rejected-ab3e48de/) | No-op | 27.21 / 29.33 ms | 25.93 / 27.45 ms | 16.00 / 17.63 ms |
+| | Semantic edit | 442.56 / 449.47 ms | 441.53 / 448.93 ms | 426.21 / 436.83 ms |
+
+Median / exploratory nearest-rank p95. All 123 builds in each run had matching
+hashes and exit codes. The final prototype passed all 16 workspace unit tests.
+An adversarial review found that the
+first prototype could report an old unknown-kind error instead of telling the
+caller to retry after a module edit. A test-only injection made that case
+fail through the real loader; the second prototype passed it. The second
+still changed behavior for edits before per-file schema evaluation and for
+schema-only callers. Reusing only the existing exports handle preserved those
+reads, but review identified another error-precedence change: if an old
+native project declaration exhausts the discovery budget after the user has
+removed it from disk, the prototype can return the budget error before final
+validation. The baseline detects the module edit on its native-schema read.
+This is not a stale successful build, but the small possible gain does not
+justify more error-path machinery to preserve the retry diagnostic.
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not
