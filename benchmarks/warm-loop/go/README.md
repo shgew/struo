@@ -312,3 +312,143 @@ See [metadata](selective-prelude-baseline/meta.json),
 [all paired samples](selective-prelude-baseline/samples.jsonl), and the
 [raw evidence](selective-prelude-baseline/evidence.tar.gz), including
 the filesystem traces and verified executable output.
+
+## Settled query phase profile and package-list pilot
+
+Ten instrumented, untraced settled queries on optimized release
+`02080483`, using the same pinned vendored fixture, all returned the seed
+graph. Median wall time was 166.7 ms. Two independent host-tree validation
+passes accounted for 61.2 ms; the paired remainder was 105.7 ms. The table
+reports phase medians, which need not add to the median total.
+
+| Phase outside tree validation | Median |
+| --- | ---: |
+| Native invocation discovery | 13.5 ms |
+| Seed loading validation | 1.2 ms |
+| Analysis engine initialization | 15.2 ms |
+| Seed graph resolution, excluding tree validation | 59.8 ms |
+| Replay decoding and key verification | 1.2 ms |
+| Replay source and loading validation | 2.9 ms |
+| Replay host validation, excluding tree validation | 3.0 ms |
+| Replay graph validation | 0.7 ms |
+| Outside timing spans | 8.2 ms |
+
+A separate native Go 1.27.3 pilot compared the three list shapes with a
+single non-test `go list -e -deps -json=… ./...`, requesting Go's `Deps`
+field. On ten rotated rounds each, the three individual medians summed to
+66.2 ms, versus 24.3 ms for the union. In both the original fixture and a
+variant with an unrelated missing import, projecting the union onto Go's
+reported transitive dependency names matched both narrow package streams
+as maps by import path after normalizing `DepOnly`, not as ordered streams.
+The sum of medians is not a measured Struo speedup.
+
+A separate synthetic differential checked full requested Go records against
+a two-main, one-library vendored module. Ordinary and tagged builds matched
+after projection (32 records each); a separate `-test` union matched the
+134-record narrow test closure when given the expected internal, external,
+and test-binary roots. The non-test union does not supply those test variants.
+These are fixture checks, not a proof of equivalent Struo graphs.
+
+Two counterexamples rule out using the union unconditionally. A missing
+import shared by both mains reports `a/main.go:2:8` in the union even when
+the selected build is `b`, whose narrow probe reports `b/main.go:2:8`.
+Struo surfaces that position. In automatic PGO mode, the union names a
+dependency `example.test/p/lib [example.test/p/a]` that the narrow list names
+`example.test/p/lib`. The empty `default.pgo` triggers Go's package-list
+behavior; it is not a valid build profile. The candidate also has no bounded
+handoff: the scheduler rejects a metadata file over 16 MiB before Starlark
+can filter or fall back. Neither measured fixture hits that limit, but emitting
+transitive dependency names for every package can grow quadratically.
+Keep the existing narrow probes unless an alternative preserves diagnostics,
+package identities and output admission. No Go resolver change was made.
+
+See the [phase medians](query-phase-profile/phases.json),
+[native pilot samples](query-phase-profile/native-list-pilot.json), and
+[raw timing evidence](query-phase-profile/evidence.tar.gz). The
+[differential checker](query-phase-profile/check_package_lists.py) takes a
+fresh output directory and runs under `mise exec -- python3`. The
+[differential evidence](query-phase-profile/package-list-differential.tar.gz)
+contains the exact argv, stdout, stderr, and checksums for every probe.
+
+### Why the three package lists do not all overlap
+
+Process traces on the same pinned `hey` fixture show distinct schedules:
+
+| Command | Observed package-list order |
+| --- | --- |
+| `struo build go_hey` | Seed, root probe, then `requester` probe |
+| `struo build go` | Seed, then root and `requester` probes overlapping |
+| `struo --cpu-limit 1 build go` | Seed, then one narrow probe at a time |
+
+The seed discovers the main-module packages from `./...` and creates their
+probe targets. For a named build, the root probe discovers the transitive
+edge to `requester`; the latter cannot be queued as selected work until
+then. In the aggregate build both packages are selected after the seed, so
+the existing scheduler can admit both probes. Changing the optimization
+benchmark to build the aggregate would change the workload. Launching extra
+probes speculatively for named builds would change which packages are read
+and can surface errors outside the selected closure.
+
+The overlapping probes started about 1.2 ms apart under `strace`; neither
+attempted a Go build-cache lock. Go's subsequent build took and released a
+shared `trim.txt` lock. These traces establish order and observed lock use,
+not untraced wall time or absence of contention on all toolchains. The
+one-CPU run preserved the build result while removing the overlap. Attempts
+with 384 MiB and 640 MiB were refused by workspace or graph loading before
+the probes ran, so they do not measure action-level memory serialization.
+The probe actions still use the normal action memory admission path. No new
+Rust mechanism is needed for independent probe actions.
+
+### Seed-resolution breakdown and paired control
+
+On `02080483` and pinned Go 1.27.3, 20 rotated rounds compared the previous
+timing binary, the same product code with added seed timers, and native Go.
+Both Struo binaries used the same optimized release settings. This compares
+instrumentation overhead and gives a native reference, not a product gain.
+
+| Scenario | Previous timers median / p95 | Detailed timers median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Warm no-op build | 18.5 / 19.0 ms | 18.6 / 19.0 ms | 32.7 / 33.5 ms |
+| Warm edit build | 446.6 / 451.8 ms | 448.7 / 454.0 ms | 219.2 / 224.8 ms |
+| Settled discovery | 166.2 / 170.5 ms | 166.8 / 170.5 ms | 22.0 / 23.2 ms |
+| Discovery after edit | 130.4 / 132.0 ms | 129.7 / 132.3 ms | 22.5 / 23.4 ms |
+
+The p95 values are exploratory nearest-rank estimates. Native discovery
+lists packages rather than returning a Struo graph. After an edit Struo
+intentionally reports an incomplete deferred graph. The harness checked
+both Struo graphs, the structured incomplete diagnostic, and the behavior
+of the binaries after edits.
+
+The detailed run's settled seed resolution took 59.2 ms median excluding
+tree validation. The Starlark resolver callback accounted for 40.1 ms of
+that time, after subtracting 30.9 ms of tree validation. Parsing took 3.3 ms
+and module evaluation 7.0 ms; source assembly took 0.6 ms, context setup
+0.4 ms, and result conversion under 0.1 ms. The remaining seed work took
+7.7 ms; the timers do not split it further. These are medians of component
+samples, so the numbers need not sum exactly. The largest unresolved cost
+is inside the resolver callback, not Starlark parsing or module loading.
+
+See the [timings](query-phase-profile/seed-followup-timings.json),
+[phase and process samples](query-phase-profile/seed-followup-phases.json),
+and [raw evidence](query-phase-profile/seed-followup-evidence.tar.gz),
+including both instrumentation patches as one diff, process traces, failed
+memory controls, and harness output.
+
+### Remeasured on main with the Linux host-command wait change
+
+An optimized release build of `d03b6cc5` (including `7cdfaf96`) and native
+Go 1.27.3 used the same pinned `hey` fixture and vendor overlay for 20
+rotated pairs, plus one traced pair per scenario outside the timings.
+
+| Scenario | Struo median / p95 | Native Go median / p95 |
+| --- | ---: | ---: |
+| Warm no-op build | 20.6 / 25.1 ms | 38.1 / 41.2 ms |
+| Warm edit build | 503.8 / 513.2 ms | 249.8 / 265.0 ms |
+| Settled discovery | 180.1 / 185.1 ms | 24.7 / 26.9 ms |
+| Discovery after edit | 141.3 / 143.8 ms | 25.6 / 27.0 ms |
+
+The p95 estimates are exploratory. The discovery rows compare different
+outputs as above. Both tools were slower than in the earlier run; this
+is a current baseline, not an isolated estimate of the Linux wait change.
+See the [timings](query-phase-profile/latest-main-timings.json) and
+[raw evidence](query-phase-profile/latest-main-evidence.tar.gz).
