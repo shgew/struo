@@ -1,5 +1,44 @@
 # Dockerfile analysis reuse
 
+## Rejected intermediate metadata removal at `00c5acba`
+
+[20 paired release rounds](runs/2026-11-29-00c5acba-snapshot-metadata/summary.json),
+median / exploratory p95 in milliseconds:
+
+| Scenario | Baseline | Candidate | Native Buildx | Candidate losses vs baseline / native |
+| --- | ---: | ---: | ---: | ---: |
+| Recipe and context edit | 167.1 / 182.1 | 167.5 / 184.5 | 49.5 / 55.0 | 11/20 / 19/20 |
+| No-op | 76.9 / 81.8 | 76.8 / 81.2 | 46.3 / 50.7 | 8/20 / 20/20 |
+
+The candidate omitted `--metadata-file` for intermediate snapshots only.
+[Buildx](https://github.com/docker/buildx/blob/9e66234aa13328a5e75b75aa5574e1ca6d6d9c01/build/provenance.go)
+then skipped collecting provenance for those metadata files after each solve.
+The final metadata and exporters were unchanged, and paired Struo manifest
+digests matched. All 44 Dockerfile prelude tests passed. Review found no
+stock Buildx correctness blocker, but noted the cold upgrade of snapshot
+cache entries and loss of per-step sidecars for consumers that read them
+directly. The measured cases did not improve, so the patch was not adopted.
+
+## Terminal COPY fusion control at `27fc5acc`
+
+In the [20 release pairs](runs/2026-11-29-27fc5acc-terminal-copy/summary.json),
+Struo auto edit was 206 / 277 ms versus 63 / 71 ms for native Buildx;
+no-op was 86 / 110 ms versus 59 / 79 ms (median / exploratory p95).
+Struo lost all 20 pairs in each case. Native solves once before running both
+exporters. Auto mode additionally writes the COPY snapshot and imports it as
+an OCI base for the final solve.
+
+The [fusion control](runs/2026-11-29-27fc5acc-terminal-copy/fusion-observations.txt)
+replayed the generated Buildx recipes with a fixed source mtime. Fusing COPY
+and LABEL with the final exporters' timestamp rewrite changed the layer,
+manifest, and archive. BuildKit v0.26.3's `rewriteRemoteWithEpoch` skips the
+immutable base layer in the split path but rewrites it in the fused path.
+Disabling the rewrite in the fused path matched archive bytes and layout on
+this fixture alone; it still removes Struo's independently reusable COPY
+snapshot for label-only edits. Bazel rules_oci can reuse declared blobs when
+assembling an image, but does not implement BuildKit's export contract.
+No production candidate or candidate timings are claimed.
+
 ## Release rebaseline at `e94dabd3`
 
 [Clean release revision](runs/2026-11-29-e94dabd3-release-baseline/revision),
