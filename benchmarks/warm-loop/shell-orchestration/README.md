@@ -142,3 +142,40 @@ the CLI published test results within 15 ms of acquiring the gate. These
 single observations locate most of the time before action execution but do
 not isolate a particular operation or establish a speedup. The raw timed
 rows, syscall summaries and cold and warm session traces are retained.
+
+## Published scoped metadata and script sorting trial
+
+`published-scoped-metadata.tar.gz` compares `d03b6cc5` with `203bb505`, which
+includes both cached schema deduplication and scoped test metadata. Twenty
+alternating optimized release pairs per scenario, median / exploratory p95
+in milliseconds:
+
+| Scenario | Previous main | Scoped metadata main | Native |
+| --- | ---: | ---: | ---: |
+| ShellSpec unchanged | 259.30 / 296.37 | 40.24 / 42.56 | 128.96 / 131.69 |
+| ShellSpec changed | 372.15 / 383.10 | 165.62 / 169.63 | 125.45 / 127.90 |
+| Annotated script unchanged | 8.14 / 8.63 | 7.87 / 8.95 | 0.47 / 0.49 |
+| Annotated script changed | 8.83 / 9.12 | 8.47 / 8.80 | 0.46 / 0.48 |
+
+ShellSpec beat native on all 20 cache hits and lost on all 20 edits. In a
+separate 12-pair edit profile, ShellSpec took 126.29 ms from runner admission
+through first output capture, versus 124.23 ms for native end to end. Struo
+spent about 24 ms before the execution gate and another 8.47 ms from action
+completion to result publication. These intervals do not isolate individual
+operations. The archive contains the raw rows, checksums and phase traces.
+
+`rejected-script-glob-sort.tar.gz` compares the same `203bb505` baseline with
+an unpublished patch that removed a redundant script input sort. Review caught
+increased peak memory with duplicate aliases in an earlier variant. The
+measured patch retains per-pattern deduplication and its raw match limit.
+
+| Scenario | Baseline | Candidate | Native |
+| --- | ---: | ---: | ---: |
+| ShellSpec unchanged | 42.28 / 44.86 | 42.52 / 44.50 | 132.44 / 133.49 |
+| ShellSpec changed | 175.76 / 178.44 | 175.71 / 177.18 | 130.76 / 132.82 |
+| Annotated script unchanged | 9.94 / 11.82 | 9.62 / 10.52 | 0.72 / 0.91 |
+| Annotated script changed | 11.21 / 13.89 | 11.26 / 13.21 | 0.67 / 0.79 |
+
+The candidate passed 57 exec examples with no failures and three opt-in
+skips. It did not reduce path resolution calls or improve the edited median,
+so it was dropped. The executed patch, test logs and all timings are retained.
