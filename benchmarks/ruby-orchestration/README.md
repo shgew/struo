@@ -269,3 +269,28 @@ was 11.7% slower than native at the median in this run. Inventory timing
 starts at the Ruby adapter and does not exercise the Rust host-command
 wait path. The plan arms do exercise it but are identical controls; this
 run does not isolate that change. Raw evidence is in `startup/d03b6cc5/`.
+
+### After scoped test metadata loading
+
+Built `203bb505ea0c394a6620692d34754ccf456c628a` in release mode, including
+`ec5e235e`. Run `warm.py BINARY RESULTS --base 203bb505` for the full CLI
+comparison. For the adapter and plan controls, run `run.py` with that same
+binary in both slots, `--base 203bb505 --compact --include-plans`.
+
+| Scenario, 20 observations | Struo median / p95 | Native median / p95 |
+| --- | ---: | ---: |
+| Full RSpec, two passing examples | 315 / 322 ms | 77 / 83 ms |
+| Full Minitest, two passing files | 55 / 59 ms | 82 / 87 ms |
+| Standard RSpec adapter discovery, 10,000 IDs | 331 / 373 ms | 291 / 332 ms |
+| Compact RSpec adapter discovery, 10,000 IDs | 315 / 355 ms | 291 / 332 ms |
+
+Every timed full CLI Struo run is a verified local cache hit. Native RSpec
+executes both examples and writes its native JSON; native Minitest executes
+each file in its own Ruby process. Both native arms rerun tests on every
+sample. Minitest's win is for cache hits on these two files, not cold
+execution or discovery. Compact discovery still trails native by 8.4% at
+the median; that timer excludes CLI startup. Plan export medians were
+212–213 ms for RSpec and about 37 ms for Minitest, with no native plan
+equivalent. No prior binary was timed alongside this run, so changes from
+earlier results do not isolate `ec5e235e`. The samples and raw outputs are
+in `startup/203bb505/`.
