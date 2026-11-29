@@ -93,6 +93,21 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
 ) -> Pin<Box<dyn Future<Output = Result<BuildOutcome>> + Send + 'a>> {
     Box::pin(async move {
         producers.report_to(event_bus, workers);
+        let workspace_local = producers.local_state().is_some()
+            && (analysis.actions.iter().any(|action| {
+                action.local_state.is_some()
+                    || matches!(
+                        action.operation,
+                        Some(DeclaredActionOperation::ExpandActions { .. })
+                    )
+            }) || target
+                .dependency_ids()
+                .any(|id| producers.workspace_target(id)));
+        if workspace_local {
+            producers.mark_workspace_target(&target.label.id);
+            producers
+                .mark_workspace_outputs(analysis.actions.iter().flat_map(|action| &action.outputs));
+        }
         let repair = Repair {
             workspace,
             cache,
@@ -111,6 +126,7 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 provider.clone().into(),
                 &actions,
                 dependency_inputs,
+                workspace_local,
             )?;
         }
         let local_tools = producers
@@ -376,6 +392,15 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
             for outcome in outcomes {
                 match outcome {
                     Ok((outcome, retained, policy)) => {
+                        if let Some(pipeline) = pipeline {
+                            pipeline
+                                .action_complete(
+                                    &target.label.id,
+                                    &outcome.result.outputs,
+                                    outcome.cache_state != struo_core::EvidenceCacheState::Hit,
+                                )
+                                .await?;
+                        }
                         state.record(outcome, !record_success_evidence, retained, &policy);
                     }
                     Err(error) if failure.is_none() => failure = Some(error),
@@ -396,6 +421,8 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
 
         let records = state.take_evidence_records();
         crate::commands::evidence::append_records(workspace, &records).await;
-        Ok(state.finish(&target.label.id, provider))
+        let mut outcome = state.finish(&target.label.id, provider);
+        outcome.workspace_local = workspace_local;
+        Ok(outcome)
     })
 }

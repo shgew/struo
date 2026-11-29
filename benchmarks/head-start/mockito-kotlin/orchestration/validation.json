@@ -1,0 +1,43 @@
+{
+  "date": "2026-11-28T21:40:46.794288+00:00",
+  "checks": [
+    {
+      "name": "shared_action_tests",
+      "command": "RUSTC_WRAPPER=/absolute/path/to/strip-cli-rustc.sh mise exec -- cargo test -j 1 -p struo-cli -p struo-frontend --bin struo commands::graph::analysis::actions::",
+      "passed": 133,
+      "log": "shared_action_tests.log"
+    },
+    {
+      "name": "local_state_integrations",
+      "command": "RUSTC_WRAPPER=/absolute/path/to/strip-cli-rustc.sh mise exec -- cargo test -j 1 -p struo-cli -p struo-frontend --test local_execution_state --test kotlin_local_state",
+      "passed": 16,
+      "log": "local_state_integrations.log"
+    },
+    {
+      "name": "cached_command_tests",
+      "command": "RUSTC_WRAPPER=/absolute/path/to/strip-cli-rustc.sh mise exec -- cargo test -j 1 -p struo-cli -p struo-frontend --test prelude prelude_host_cached_command",
+      "passed": 3,
+      "log": "cached_command_tests.log"
+    },
+    {
+      "name": "kotlin_prelude_tests",
+      "command": "RUSTC_WRAPPER=/absolute/path/to/strip-cli-rustc.sh mise exec -- cargo test -j 1 -p struo-cli -p struo-frontend --test prelude kotlin",
+      "passed": 9,
+      "log": "kotlin_prelude_tests.log"
+    },
+    {
+      "command": "mise exec -- cargo fmt --all -- --check",
+      "exit": 0
+    },
+    {
+      "command": "git diff --check",
+      "exit": 0
+    }
+  ],
+  "measured_edits": 40,
+  "semantic_validation": "Each timed edit followed by running the actual edited overload in a separate JVM; output must equal round number. Both modes check retained unrelated class mtime. Assertions fail the harness on mismatch.",
+  "compiler_execution": "Every measured session contains exactly one completed kotlin_jvm_compile:library cache miss; verified while generating phases.json.",
+  "profile": "Five untraced edits and two separately traced edits pass the same JVM return-value check.",
+  "limitations": "Targeted checks, not the full workspace suite. No new native-tool or remote-cache comparison.",
+  "fixture_note": "The new recovery fixture initially compared a raw-content digest to the mode-preserving output envelope. It was corrected to capture the expected file with the public output API, then evict it. No production change was needed."
+}

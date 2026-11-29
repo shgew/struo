@@ -36,6 +36,21 @@ The consumer median fell 3.6% on no-ops and 3.8% on warm edits. The direct media
 - The [initial](results/profile-traces.tar.gz), [consumer](results/consumer-traces.tar.gz) and [direct](results/direct-traces.tar.gz) archives retain the unfiltered process and filesystem traces from separate builds. Each before/after trace pair loses one `cmake -E copy` process and retains the Ninja dry run. The matching version-probe counts in the consumer traces do not establish a subprocess-count benefit from moving copy-only analysis below its early return.
 - The new executable-staging regression failed on the baseline because it resolved the copy-only target's nonexistent build program; the candidate passed all 45 CMake ShellSpec examples. The review follow-up found no new adapter blocker. It identified a separate, pre-existing race if an undeclared `file(READ)` input changes between configure reading it and the post-build walk; this optimization does not address that race.
 
+## Optimized follow-up: idle stamp writes
+
+Both Struo binaries use `cargo build --release` with LTO disabled and 16 codegen units. The candidate stops rewriting private stamps on no-op builds and rejects compiler replacement during validation instead of recording the replacement as if it built the existing outputs. It leaves both compiler identity checks in place. Median / exploratory p95 in milliseconds, 24 observations per cell:
+
+| Layout | Scenario | Before | After | Native |
+| --- | --- | ---: | ---: | ---: |
+| Consumer | No-op | 46.14 / 47.66 | 46.59 / 47.45 | 2.49 / 2.89 |
+| Consumer | Warm edit | 84.37 / 86.51 | 85.85 / 88.47 | 25.92 / 27.71 |
+| Direct | No-op | 42.71 / 43.90 | 43.39 / 44.83 | 2.43 / 2.80 |
+| Direct | Warm edit | 80.90 / 81.91 | 81.78 / 83.75 | 25.56 / 26.93 |
+
+No median improvement was observed; native still wins all four comparisons. The [consumer](results/optimized/consumer.json) and [direct](results/optimized/direct.json) JSON records retain 288 checked timed builds and six seeds, independently verified against the recorded medians and p95s. Both layouts also have [consumer traces](results/optimized/consumer-traces.tar.gz) or [direct traces](results/optimized/direct-traces.tar.gz) from separate runs. The optimized no-op still executes the tool version probes, CMake driver, and Ninja dry run. Trace intervals are not untraced phase timings.
+
+Both new ShellSpec cases failed against the first-round binary. The optimized candidate passed 47/47 CMake examples, including unchanged stamp and exported marker checks and a deterministic compiler replacement during Ninja's dry run followed by a successful retry. This follow-up is a correctness fix, not a speedup.
+
 ## Reference implementations
 
 - [CMake's Ninja build command](https://github.com/Kitware/CMake/blob/f3a3cb0c6542ee497d8e9ec85f3603acb64736ca/Source/cmGlobalNinjaGenerator.cxx#L1017) delegates native execution to Ninja. [Ninja's dirty scan](https://github.com/ninja-build/ninja/blob/3441b633c2fe2c494e958780ba0f4227b1327634/src/graph.cc#L49) follows graph edges, dependency records, and file status. It cannot replace the adapter's checks for files the configure or build steps read without telling Ninja.

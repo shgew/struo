@@ -89,6 +89,7 @@ def _apple_swift_action(ctx, attrs, swiftc, deps, **action):
         action["argv"] = action["argv"] + ["-coverage-prefix-map", execution_path("") + "=."]
     action["inputs"] = _unique(action["inputs"] + _collect_transitive(deps, "transitive_plugin_resource_inputs", []))
     if not attrs.get("explicit_modules"):
+        action = _apple_incremental_action(ctx, attrs, swiftc, action)
         run_action(**action)
         return
     # Textual interfaces retain their own Swift deployment target, but must

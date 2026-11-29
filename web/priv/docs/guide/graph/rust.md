@@ -104,6 +104,40 @@ binary in their package, and see the package's `CARGO_*` variables. Entries in
 the `[env]` table of Cargo configuration reach the compiler, build scripts,
 tests, and `struo run`.
 
+### Cargo compiler flags
+
+Generated Cargo targets read compiler flags from the resolver's
+`.cargo/config.toml`, or `.cargo/config` when both exist. Include that file in
+`resolver_inputs` when you declare an explicit Cargo seed with restricted inputs.
+Struo selects flags in Cargo's precedence order:
+
+1. `CARGO_ENCODED_RUSTFLAGS`, when set, split on the unit separator (`\x1f`).
+2. `RUSTFLAGS`, when set, split on spaces without shell quoting.
+3. `target.<triple>.rustflags`, followed by flags from matching
+   `target.'cfg(...)'.rustflags` tables in sorted key order.
+4. `build.rustflags`, when the target tables contribute no flags.
+
+Configuration accepts arrays of arguments or whitespace-separated strings.
+An explicitly empty `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` selects no flags
+and suppresses lower-precedence configuration, matching Cargo.
+`CARGO_TARGET_<TRIPLE>_RUSTFLAGS` and `CARGO_BUILD_RUSTFLAGS` append to their
+corresponding configuration lists. Struo evaluates nested `all`, `any`, and
+`not` predicates against the selected compiler's `--print cfg` output,
+including bare predicates such as `unix` and key/value predicates such as
+`target_os = "linux"`.
+
+Without an explicit target, these flags reach workspace products, tests,
+dependencies, procedural macros, and build-script compilation. With an explicit
+target, including the host triple, they apply to target artifacts only;
+build scripts and other host tools do not inherit them. Build scripts receive
+the consuming crate's flags in `CARGO_ENCODED_RUSTFLAGS`. Profile-derived flags
+stay out of that variable. Explicit `dep_rustc_flags` on a Cargo seed remain
+additional dependency-only flags after the configured flags.
+
+This support does not merge ancestor or Cargo-home configuration files, process
+Cargo `--config` overrides, or implement unstable `[host]` and
+`target-applies-to-host` settings.
+
 ### Confirm caching
 
 Run the same build twice without changing an input:
@@ -320,6 +354,15 @@ units to the compiler. A package built with `opt-level = 3` gets the same
 setting under Struo, and its build script sees `OPT_LEVEL=3`. Procedural macros
 stay unoptimized unless `build-override` or a per-package override says
 otherwise, as in Cargo.
+
+Struo also applies explicit profile `strip` settings: `true` strips symbols,
+`"debuginfo"` strips debug information, and `false` or `"none"` disables
+stripping. Without an explicit setting, Struo follows Cargo and adds
+`-C strip=debuginfo` only when the unit and its immediate dependencies disable
+profile debug information. This removes debug symbols from the standard
+library. A debug-enabled dependency prevents implicit stripping, as does a
+compiler flag that requests debug information. Explicit compiler `strip` flags
+take precedence.
 
 A build script that depends on `cc`, `cmake`, or `autotools` receives
 `NUM_JOBS=4`, which those crates use for parallel native compiles, and its run
@@ -643,7 +686,7 @@ requests.
   through a path it never writes out in full selects nothing unless it sits
   in one of those directories.
 - Only the `dev` and `test` profiles are read. `--release` and custom
-  profiles, `panic`, `lto`, and `strip` settings are not applied. As in Cargo,
+  profiles, `panic`, and `lto` settings are not applied. As in Cargo,
   objects leave out LLVM bitcode unless the profile enables `lto`, which keeps
   build outputs and the cache roughly half the size.
 - A `debug` setting is applied only when a profile names it. Without one,
@@ -653,6 +696,74 @@ requests.
   build script binaries.
 - Compatibility attributes listed as unsupported in a target kind reference
   fail validation when set to a non-empty value.
+
+## Local incremental compilation
+
+Opt into managed workspace-local incremental state in the root `struo.toml`:
+
+```toml
+[local_execution_state]
+enabled = true
+max_size = "2GiB"
+```
+
+Choose a positive explicit disk budget. Without this table, Struo keeps the
+existing stateless compiler command. Enabling the feature adds rustc's
+`-C incremental` option to eligible compile actions before response-file
+generation.
+
+The initial subset includes workspace `rlib` and binary compilation at
+optimization level zero, without LTO or a `release` configuration token.
+Downloaded or materialized dependency sources, test compilation, proc macros,
+other crate types, coverage and unstable `-Z` options stay stateless. Eligible
+crates can consume proc-macro dependencies and build-script directives. Struo
+includes the exact build-script stdout input digests in state compatibility
+to track dynamic compiler options and environment. The Cargo resolver marks LTO
+profiles ineligible even when it omits LTO from the emitted compiler flags.
+
+Keep unmanaged incremental options out of `rustc_flags` when enabling this
+mode. Struo rejects `-C incremental=...`, `-Cincremental=...`,
+`--codegen incremental=...`, `--codegen=incremental=...`, and equivalent
+spellings, including empty values. Opaque user response files also fail this
+check because they could hide a conflicting option. Remove those flags and
+configure `[local_execution_state]` instead.
+
+Source edits and dependency artifact byte changes retain the same state
+family. Struo fingerprints compiler identity and driver libraries,
+profile flags, features, environment, dependency identities and paths, and
+the compiler argument shape to detect incompatible configuration changes.
+Only the explicit compiler environment contributes; unrelated inherited log,
+state and cache directory variables do not reset managed state. Compiler
+identity uses cached file probes rather than hashing the entire sysroot tree.
+Source and dependency artifact content digests remain ordinary action inputs,
+outside the state compatibility fingerprint. Rustc validates which internal
+incremental work it can reuse.
+
+Mutable state stays in the workspace. Struo keeps successful stateful results
+and their dependent targets local-only; it can still retrieve or publish
+pure prerequisites through the shared cache. A shared output restore does not
+reconstruct warm compiler state. Dependents wait for successful execution and
+input validation rather than consuming provisional compiler metadata. Stable
+regular-file outputs can then release eligible consumers while Struo captures
+them into the local cache. The producer keeps its output locks and resource
+reservation through capture, and Struo rechecks digests and inputs before
+publishing its result. Executables can consume completed library outputs before
+the library target finishes sealing its cache results. Stable generated
+directories become available after their producing action finishes, with
+cached directories restored before use. Independent crates still compile
+concurrently within the resource pool.
+
+This mode currently requires Linux local execution and a supported sandbox
+policy. Compiler descendants must preserve inherited lease descriptors and
+finish writing before reporting success. Leases prevent a later invocation
+from reusing state while a surviving compiler still writes after the CLI exits.
+This is a cooperative command contract, not isolation from hostile commands.
+Unsupported combinations fail closed. If private producer outputs are evicted
+before safe recovery, Struo asks you to run the build again rather than reuse
+unverified results. The disk budget controls reservations and retention, not
+a hard quota on compiler writes. See the
+[configuration reference](/reference/manifest#local-execution-state).
+Warm-edit performance parity with Cargo has not been established.
 
 ## Target kinds
 

@@ -608,6 +608,25 @@ def test_package_configuration():
         assert result.returncode == 0, result.stdout + result.stderr
         report = json.load(open('out/package.json'))
         assert [case['name'] for case in report['cases']] == ['test_import']
+").unwrap();
+    let output = run(Command::new("pytest")
+        .args(["-q", "check_collection.py"])
+        .env("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+        .current_dir(dir.path()));
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn pytest_adapter_preserves_lexical_source_ancestor_boundaries() {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("adapter.py"),
+        runner_source("_python_pytest_adapter"),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("check_collection.py"), r"import json
+import subprocess
+import sys
 
 def test_source_ancestor_boundaries():
     from pathlib import Path

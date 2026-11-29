@@ -1,0 +1,2 @@
+579fd0f29b0c9df86854eb649778f633f3a50457ce5fef6bedc5c91b77039f85  /tmp/struo-before-completed-readiness
+1f915783c8f37be7b1d4053dcba8abf978f5ffb34efc4350bc1a5acb409749ea  /workspace/amp/repo/target/release/struo

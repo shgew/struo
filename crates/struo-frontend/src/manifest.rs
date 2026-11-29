@@ -22,6 +22,7 @@ struct ManifestData<Targets> {
     cache_provider: Option<CacheProviderToml>,
     reporting: Option<ReportingToml>,
     local_cache: Option<LocalCacheToml>,
+    local_execution_state: Option<LocalExecutionStateToml>,
     modules: Option<ModulesToml>,
     rules: Option<ModulesToml>,
     trigger: Option<toml::Value>,
@@ -46,6 +47,20 @@ impl<Targets: Default + serde::de::DeserializeOwned> ManifestData<Targets> {
                 diagnostics,
             })?;
         }
+        if let Some(config) = &manifest.local_execution_state {
+            if !package.is_empty() {
+                return Err(Error::ManifestSchema {
+                    path: path.to_string(),
+                    kind: ManifestSchemaError::LocalExecutionStateInPackage,
+                });
+            }
+            if config.enabled && config.max_size.is_none_or(|size| size.0 == 0) {
+                return Err(Error::ManifestSchema {
+                    path: path.to_string(),
+                    kind: ManifestSchemaError::LocalExecutionStateBudget,
+                });
+            }
+        }
         Ok(manifest)
     }
 }
@@ -56,6 +71,45 @@ impl<Targets: Default + serde::de::DeserializeOwned> ManifestData<Targets> {
 #[serde(default, deny_unknown_fields)]
 struct LocalCacheToml {
     max_size: Option<SizeToml>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct LocalExecutionStateToml {
+    enabled: bool,
+    max_size: Option<SizeToml>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalExecutionStateConfig {
+    pub max_size: u64,
+}
+
+pub fn load_local_execution_state(root: &Path) -> Result<Option<LocalExecutionStateConfig>> {
+    let path = root.join(TOML_BUILD_FILE_NAME);
+    let source = match std::fs::read_to_string(&path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(Error::Read {
+                path: path.display().to_string(),
+                source,
+            })
+        }
+    };
+    let path = path.display().to_string();
+    let manifest = ManifestData::<serde::de::IgnoredAny>::parse(&path, &source, "")?;
+    let Some(config) = manifest
+        .local_execution_state
+        .filter(|config| config.enabled)
+    else {
+        return Ok(None);
+    };
+    let max_size = config
+        .max_size
+        .expect("enabled configuration was validated")
+        .0;
+    Ok(Some(LocalExecutionStateConfig { max_size }))
 }
 
 /// A size written as a byte count or as text such as `"50GB"`, checked

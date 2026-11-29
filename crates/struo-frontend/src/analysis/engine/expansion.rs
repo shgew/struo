@@ -25,6 +25,7 @@ impl AnalysisEngine {
             self.host_cache.clone(),
         );
         store.execution.clone_from(&self.options.execution);
+        store.local_execution_state = self.options.local_execution_state;
         let (mut store, result) = with_active_store(store, || {
             Module::with_temp_heap(|module| {
                 let callback = self
@@ -56,6 +57,7 @@ impl AnalysisEngine {
             })
         });
         result?;
+        super::super::local_state::validate_actions(&store.actions, store.local_execution_state)?;
         if store.actions.iter().any(|action| {
             matches!(
                 action.operation,

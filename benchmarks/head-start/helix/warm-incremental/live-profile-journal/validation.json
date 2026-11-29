@@ -1,0 +1,13 @@
+{
+  "timings_validated": 122,
+  "measured_builds": 120,
+  "seed_builds": 2,
+  "source_patches": 40,
+  "struo_session_logs": 61,
+  "failed_sessions": 0,
+  "rounds_per_measured_cell": 20,
+  "build_p95": "nearest rank, exploratory",
+  "paired_ratio": "Struo / Cargo wall seconds for the same edit round; no-op blocks are not interleaved",
+  "binary_sha256": "579fd0f29b0c9df86854eb649778f633f3a50457ce5fef6bedc5c91b77039f85",
+  "archive_files_validated": 467
+}

@@ -15,6 +15,7 @@ mod declared_args;
 mod declared_inputs;
 mod engine;
 mod globals;
+mod local_state;
 mod metadata;
 mod presentation;
 mod property_list;
@@ -53,7 +54,8 @@ pub use store::{
     with_active_store, AnalysisObservations, AnalysisStore, CachedToolCommand, CommandPolicy,
     DeclaredAction, DeclaredActionOperation, DeclaredArchiveEntry, DeclaredArchiveEntryKind,
     DeclaredArchiveFormat, DeclaredArgFile, DeclaredArgFileFormat, DeclaredCopyPathMode,
-    DeclaredInputDiscovery, DeclaredPreparePathMode, DeclaredReadyOutput, Observation,
+    DeclaredInputDiscovery, DeclaredLocalState, DeclaredPreparePathMode, DeclaredReadyOutput,
+    Observation,
 };
 pub use transitive_set::{transitive_sets_available, Node, TransitiveSets};
 /// If `value` is the canonical select-shape Map (`{ "select": { ... }

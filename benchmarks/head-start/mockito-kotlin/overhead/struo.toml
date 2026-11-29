@@ -1,0 +1,16 @@
+[local_execution_state]
+enabled = true
+max_size = "512MiB"
+[[target]]
+name = "dependencies"
+kind = "java_import"
+[target.attrs]
+jars = ["libs/*.jar"]
+
+[[target]]
+name = "library"
+kind = "kotlin_jvm_library"
+srcs = ["mockito-kotlin/src/main/kotlin/**/*.kt"]
+deps = ["./dependencies"]
+[target.attrs]
+jvm_target = "11"

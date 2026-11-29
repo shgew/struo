@@ -1,0 +1,21 @@
+struo: build library (kotlin_jvm_library) cache miss, exit=0
+outputs: default, jar
+paths:
+  .struo/out/library/incremental/StruoKotlinIncremental.java
+  .struo/out/library/incremental/helper
+  .struo/out/library/incremental/options.txt
+  .struo/out/library/incremental/sources.txt
+  .struo/out/library/incremental/support/annotations
+  .struo/out/library/incremental/support/kotlin-build-tools-api
+  .struo/out/library/incremental/support/kotlin-build-tools-cri-impl
+  .struo/out/library/incremental/support/kotlin-build-tools-impl
+  .struo/out/library/incremental/support/kotlin-compiler-embeddable
+  .struo/out/library/incremental/support/kotlin-compiler-runner
+  .struo/out/library/incremental/support/kotlin-daemon-client
+  .struo/out/library/incremental/support/kotlin-daemon-embeddable
+  .struo/out/library/incremental/support/kotlin-reflect
+  .struo/out/library/incremental/support/kotlin-script-runtime
+  .struo/out/library/incremental/support/kotlin-stdlib
+  .struo/out/library/incremental/support/kotlin-tooling-core
+  .struo/out/library/incremental/support/kotlinx-coroutines-core-jvm
+  .struo/out/library/library.jar

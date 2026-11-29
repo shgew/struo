@@ -243,16 +243,25 @@ fn parse(text: &str) -> Option<BTreeMap<String, Entry>> {
     Some(entries)
 }
 
-/// Describe a tree by the metadata of everything in it, without reading any
-/// contents on Unix. Other platforms hash contents rather than trusting mutable
-/// timestamps. Entries are visited in sorted order so the description is stable.
+/// Describe a file or tree by its metadata, without reading contents on Unix.
+/// Other platforms hash contents rather than trusting mutable timestamps.
+/// Entries are visited in sorted order so the description is stable.
 pub fn tree_stat_fingerprint(root: &Path) -> std::io::Result<String> {
     #[cfg(unix)]
     {
         let mut hasher = sha2::Sha256::new();
         hasher.update(b"struo.tree_stat.v3\0");
         let mut unsettled = None;
-        hash_stat_directory(root, root, &mut hasher, 0, &mut unsettled)?;
+        let metadata = std::fs::metadata(root)?;
+        if metadata.is_file() {
+            hasher.update(b"file\0");
+            hasher.update(host_file_mode(&metadata).to_le_bytes());
+            hasher.update(metadata.len().to_le_bytes());
+            hasher.update(stat_change_marker(&metadata));
+            unsettled = crate::unsettled_stamp(&metadata);
+        } else {
+            hash_stat_directory(root, root, &mut hasher, 0, &mut unsettled)?;
+        }
         if let Some(stamp) = unsettled {
             hasher.update(stamp.to_le_bytes());
         }
@@ -354,6 +363,81 @@ fn stat_change_marker(metadata: &std::fs::Metadata) -> [u8; STAT_MARKER_LEN] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn settled_file_digests_survive_reopening_but_not_same_length_rewrites() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("compiler");
+        let path = tmp.path().join("cache");
+        std::fs::write(&file, "first").unwrap();
+        let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::thread::sleep(crate::SETTLE_WINDOW * 2);
+        let cache = TreeDigestCache::open(path.clone());
+        assert_eq!(
+            cache
+                .digest("file", &file, || std::fs::read_to_string(&file))
+                .unwrap(),
+            "first"
+        );
+        let cache = next_run(cache, &path);
+        assert_eq!(
+            cache
+                .digest("file", &file, || panic!("unchanged file must be reused"))
+                .unwrap(),
+            "first"
+        );
+        std::fs::write(&file, "other").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        let cache = next_run(cache, &path);
+        assert_eq!(
+            cache
+                .digest("file", &file, || std::fs::read_to_string(&file))
+                .unwrap(),
+            "other"
+        );
+        std::fs::write(&file, "third").unwrap();
+        assert_eq!(
+            next_run(cache, &path)
+                .digest("file", &file, || std::fs::read_to_string(&file))
+                .unwrap(),
+            "third"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_digests_follow_replaced_symlink_targets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        let second = tmp.path().join("second");
+        let link = tmp.path().join("compiler");
+        let path = tmp.path().join("cache");
+        std::fs::write(&first, "first").unwrap();
+        std::fs::write(&second, "other").unwrap();
+        std::os::unix::fs::symlink(&first, &link).unwrap();
+        std::thread::sleep(crate::SETTLE_WINDOW * 2);
+        let cache = TreeDigestCache::open(path.clone());
+        assert_eq!(
+            cache
+                .digest("file", &link, || std::fs::read_to_string(&link))
+                .unwrap(),
+            "first"
+        );
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&second, &link).unwrap();
+        assert_eq!(
+            next_run(cache, &path)
+                .digest("file", &link, || std::fs::read_to_string(&link))
+                .unwrap(),
+            "other"
+        );
+    }
 
     #[cfg(not(unix))]
     #[test]

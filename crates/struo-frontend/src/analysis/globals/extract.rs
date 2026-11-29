@@ -45,6 +45,7 @@ pub(super) fn extract_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::ExtractArchive {
                 source: source.to_string(),
                 destination: destination.to_string(),

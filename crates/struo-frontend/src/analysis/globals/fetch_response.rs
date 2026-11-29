@@ -125,6 +125,7 @@ pub(super) fn fetch_response_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::FetchResponse {
                 url: url.to_owned(),
                 git_revision,

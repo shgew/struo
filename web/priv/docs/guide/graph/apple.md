@@ -374,6 +374,25 @@ does not implement provisioning or nested-code signing. See Apple's
 and [notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 for distribution requirements.
 
+## Local incremental Swift compilation
+
+Eligible unoptimized Swift module compilations can use the workspace's
+opt-in [local execution state](/reference/manifest#local-execution-state).
+Struo retains Swift driver dependency records, per-source objects and its
+module cache privately, then copies successful outputs to their declared
+locations after input validation. Compiler and SDK identity, flags, source
+membership and dependency configuration partition state. Source content
+changes with preserved, backwards or same-second timestamps reset state
+rather than trusting the compiler's timestamp checks.
+
+This integration excludes explicit modules, whole-module optimization,
+optimized builds, mixed-language or bridging-header compilation, compiler
+plugins and coverage. Other action shapes keep stateless compilation.
+The managed-state runtime currently requires Linux. This does not enable
+managed state on macOS; Linux Apple builds still require a compatible
+[Darwin SDK](/guide/graph/apple/linux). Native Linux Swift validation does
+not establish Apple SDK correctness or parity with Xcode or SwiftPM.
+
 ## Limitations
 
 - `struo run` launches on a simulator or the macOS host. Launching directly on

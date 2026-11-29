@@ -138,10 +138,15 @@ async fn fresh_execution_cannot_replace_an_established_observation() {
         .await
         .expect_err("uncached execution must not bypass observation authority");
     assert!(error.to_string().contains("refresh_identity"), "{error}");
-    let error =
-        run_uncached_admitted_leaving_outputs(&action, workspace.path(), runner.cache(), None)
-            .await
-            .expect_err("leaving outputs must not bypass observation authority");
+    let error = run_uncached_admitted_leaving_outputs(
+        &action,
+        workspace.path(),
+        runner.cache(),
+        None,
+        None,
+    )
+    .await
+    .expect_err("leaving outputs must not bypass observation authority");
     assert!(error.to_string().contains("refresh_identity"), "{error}");
     let permit = runner
         .resources

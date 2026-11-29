@@ -28,6 +28,7 @@ pub(super) fn test_action_globals(builder: &mut GlobalsBuilder) {
         record_action(DeclaredAction {
             input_discovery: None,
             ready_outputs: Vec::new(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::MergeTestCoverage {
                 target: target.into(),
                 inventory: inventory.into(),

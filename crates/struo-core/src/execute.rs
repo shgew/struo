@@ -445,6 +445,30 @@ async fn execute_portable_action(
             }
             capture_file_action_outputs(&outputs, workspace_root, cache, lease).await
         }
+        Action::DownloadFile {
+            url,
+            sha256,
+            destination,
+            authorization_env,
+            ..
+        } => {
+            download::download_file(
+                url,
+                sha256,
+                destination,
+                authorization_env.as_deref(),
+                workspace_root,
+                lease,
+            )
+            .await?;
+            capture_file_action_outputs(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await
+        }
         Action::ExtractArchive {
             source,
             destination,

@@ -45,6 +45,22 @@ fn observed_file_sha256(path: &str) -> anyhow::Result<String> {
     Ok(digest)
 }
 
+fn validate_cached_command_input(observation: &Observation) -> Result<()> {
+    let (actual, expected) = match observation {
+        Observation::FileDigest { path, sha256 } => (file_sha256_hex(Path::new(path))?, sha256),
+        Observation::TreeDigest { path, sha256 } => (
+            struo_host_tree::host_tree_sha256_hex(Path::new(path))?,
+            sha256,
+        ),
+        _ => unreachable!(),
+    };
+    anyhow::ensure!(
+        actual == *expected,
+        "host_cached_command input changed during execution"
+    );
+    Ok(())
+}
+
 #[starlark_module]
 pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     #[allow(clippy::unnecessary_wraps)]
@@ -91,19 +107,23 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         Ok(host_os_str().to_string())
     }
 
-    /// Read one host environment variable, optionally preserving absence as None.
+    /// Read one host environment variable, preserving missing and empty values.
     #[allow(clippy::unnecessary_wraps)]
     fn host_env<'v>(
         name: &str,
+        default: Option<Value<'v>>,
         #[starlark(require = named, default = false)] preserve_absence: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
-        if !analysis_active() {
-            return Ok(if preserve_absence {
+        let default = default.unwrap_or_else(|| {
+            if preserve_absence {
                 Value::new_none()
             } else {
                 eval.heap().alloc("")
-            });
+            }
+        });
+        if !analysis_active() {
+            return Ok(default);
         }
         let value = with_store(|store| -> Result<Option<String>> {
             let store = store.ok_or_else(|| anyhow!("host_env called outside analysis"))?;
@@ -113,11 +133,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             name: name.to_string(),
             value: value.clone(),
         });
-        Ok(match value {
-            Some(value) => eval.heap().alloc(value),
-            None if preserve_absence => Value::new_none(),
-            None => eval.heap().alloc(""),
-        })
+        Ok(value.map_or(default, |value| eval.heap().alloc(value)))
     }
 
     fn host_env_snapshot<'v>(
@@ -524,6 +540,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         check: Option<bool>,
         identity: Option<&str>,
         #[starlark(require = named)] files: Option<Value<'v>>,
+        #[starlark(require = named)] merge_stderr: Option<bool>,
     ) -> anyhow::Result<String> {
         if !analysis_active() {
             return Ok(String::new());
@@ -540,6 +557,8 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             .map(|value| unpack_string_dict(value, "env"))
             .transpose()?
             .unwrap_or_default();
+        let merge_stderr = merge_stderr.unwrap_or(false);
+        let check = check.unwrap_or(true);
         if cwd.is_some_and(|path| !Path::new(path).is_absolute()) {
             anyhow::bail!("host_cached_command cwd must be absolute");
         }
@@ -569,8 +588,8 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                         &resolved_argv,
                         env,
                         Some(&cwd),
-                        false,
-                        check.unwrap_or(true),
+                        merge_stderr,
+                        check,
                         HOST_COMMAND_OUTPUT_LIMIT,
                     )
                 })
@@ -581,21 +600,43 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         observe(Observation::EnvironmentDigest {
             sha256: environment.clone(),
         });
-        let ((output, success), digests) = with_store(|store| -> Result<_> {
+        let ((output, success), observations) = with_store(|store| -> Result<_> {
             let store = store.context("host_cached_command called outside analysis")?;
-            let mut digests = Vec::new();
+            let mut observations = Vec::new();
             for path in std::iter::once(&resolved).chain(inputs.iter()) {
                 if !Path::new(path).is_absolute() {
-                    anyhow::bail!("host_cached_command inputs must be absolute file paths");
+                    anyhow::bail!(
+                        "host_cached_command inputs must be absolute file or directory paths"
+                    );
                 }
                 store.host_cache.observe_path(Path::new(path));
-                let digest = file_sha256_hex(Path::new(path))?;
-                digests.push((path.clone(), digest));
+                let observation = if Path::new(path).is_dir() {
+                    Observation::TreeDigest {
+                        path: path.clone(),
+                        sha256: cached_host_tree_digest(
+                            &store.host_cache,
+                            &store.workspace_root,
+                            Path::new(path),
+                        )?,
+                    }
+                } else {
+                    Observation::FileDigest {
+                        path: path.clone(),
+                        sha256: file_sha256_hex(Path::new(path))?,
+                    }
+                };
+                observations.push(observation);
             }
-            let slot = sha256_hex(&serde_json::to_vec(&(&argv, &env, &cwd))?);
+            let slot = sha256_hex(&serde_json::to_vec(&(
+                &argv,
+                &env,
+                &cwd,
+                merge_stderr,
+                check,
+            ))?);
             let key = sha256_hex(&serde_json::to_vec(&(
-                "validated-inputs-v2",
-                &digests,
+                "validated-inputs-v3",
+                &observations,
                 &environment,
                 identity,
                 executable,
@@ -603,14 +644,16 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             ))?);
             let output =
                 crate::analysis::metadata::command(&store.workspace_root, &slot, &key, || {
-                    let stamps = digests
+                    let stamps = observations
                         .iter()
-                        .map(|(path, expected)| -> Result<_> {
+                        .map(|observation| -> Result<_> {
+                            let path = match observation {
+                                Observation::FileDigest { path, .. }
+                                | Observation::TreeDigest { path, .. } => path,
+                                _ => unreachable!(),
+                            };
                             let stamp = crate::analysis::metadata::input_stamp(Path::new(path))?;
-                            anyhow::ensure!(
-                                file_sha256_hex(Path::new(path))? == *expected,
-                                "host_cached_command input changed before execution"
-                            );
+                            validate_cached_command_input(observation)?;
                             Ok(stamp)
                         })
                         .collect::<Result<Vec<_>>>()?;
@@ -619,17 +662,22 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                             &resolved_argv,
                             env,
                             Some(&cwd),
-                            false,
-                            check.unwrap_or(true),
+                            merge_stderr,
+                            check,
                             HOST_COMMAND_OUTPUT_LIMIT,
                         )
                     })?;
-                    for ((path, expected), stamp) in digests.iter().zip(stamps) {
+                    for (observation, stamp) in observations.iter().zip(stamps) {
+                        let path = match observation {
+                            Observation::FileDigest { path, .. }
+                            | Observation::TreeDigest { path, .. } => path,
+                            _ => unreachable!(),
+                        };
                         anyhow::ensure!(
-                            crate::analysis::metadata::input_stamp(Path::new(path))? == stamp
-                                && file_sha256_hex(Path::new(path))? == *expected,
+                            crate::analysis::metadata::input_stamp(Path::new(path))? == stamp,
                             "host_cached_command input changed during execution"
                         );
+                        validate_cached_command_input(observation)?;
                     }
                     anyhow::ensure!(
                         inherited_environment_sha256() == environment
@@ -638,10 +686,10 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                     );
                     Ok(output)
                 })?;
-            Ok((output, digests))
+            Ok((output, observations))
         })?;
-        for (path, sha256) in digests {
-            observe(Observation::FileDigest { path, sha256 });
+        for observation in observations {
+            observe(observation);
         }
         if !success {
             observe_unrecordable();

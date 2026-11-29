@@ -1,0 +1,20 @@
+{
+  "timings": 63,
+  "measured_edits": 60,
+  "successful_builds": true,
+  "behavior": "Harness completed JVM return-value assertions for all 60 edits and initial seeds",
+  "unrelated_class_retained": "Harness checked KStubbing.class for both managed variants on every edit",
+  "trace_compiler_counts": {
+    "stateless": 21,
+    "before": 21,
+    "after": 21
+  },
+  "warm_compiler_median_ms": {
+    "stateless": 3181.5,
+    "before": 2314.5,
+    "after": 1748.5
+  },
+  "binary_checksums_match": true,
+  "source_files": 20,
+  "source_lines": 1998
+}

@@ -1,0 +1,41 @@
+   Compiling struo-core v0.0.0 (/workspace/amp/repo/crates/struo-core)
+   Compiling struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+   Compiling struo-events-client v0.0.0 (/workspace/amp/repo/crates/struo-events-client)
+   Compiling struo-cli v0.0.0 (/workspace/amp/repo/crates/struo-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 45.73s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/local_execution_state.rs (target/debug/deps/local_execution_state-01daf8b87496d10c)
+
+running 6 tests
+test a_discovered_source_edited_during_execution_cannot_publish_a_working_result ... ok
+test a_source_edited_while_queued_cannot_publish_under_its_previous_key ... ok
+test private_history_reuses_only_current_results_and_recovers_failed_attempts ... ok
+test timestamp_dependent_state_resets_ambiguous_edits_and_publishes_private_files ... ok
+test successful_private_output_releases_consumers_before_later_producer_actions ... ok
+test rust_workspace_edits_and_reverts_produce_current_executable_behavior ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.41s
+
+     Running tests/kotlin_local_state.rs (target/debug/deps/kotlin_local_state-82edc2e046863fcd)
+
+running 4 tests
+test kotlin_managed_state_is_opt_in_and_publishes_only_the_private_result_jar ... ok
+test kotlin_configuration_and_external_dependency_content_partition_compatibility ... ok
+test kotlin_version_discovery_tracks_compiler_and_runtime_payloads ... ok
+test kotlin_unsupported_modes_keep_the_stateless_contract ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+     Running tests/local_execution_state.rs (target/debug/deps/local_execution_state-6f0519efd6789776)
+
+running 6 tests
+test local_execution_state_configuration_is_explicit_positive_and_root_only ... ok
+test local_execution_state_public_descriptor_round_trips_and_legacy_defaults_survive ... ok
+test local_execution_state_configuration_inputs_are_explicit_and_legacy_defaulted ... ok
+test local_execution_state_family_and_compatibility_have_separate_identities ... ok
+test local_execution_state_private_outputs_and_timestamp_inputs_are_checked ... ok
+test local_execution_state_rejects_malformed_and_aliased_declarations ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+

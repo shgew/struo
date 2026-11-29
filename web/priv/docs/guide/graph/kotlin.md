@@ -216,11 +216,46 @@ packaging. Use
 [`kotlin_apple_framework`](/reference/prelude/kotlin_apple_framework) when an
 Apple target should consume Kotlin/Native code as a framework.
 
+## Local incremental compilation
+
+On Linux with Kotlin 2.4.21 and JDK 17, eligible library and binary builds
+can retain compiler state across edits. Enable it in the workspace manifest:
+
+```toml
+[local_execution_state]
+enabled = true
+max_size = "2GiB"
+```
+
+Struo downloads checksum-pinned Kotlin Build Tools dependencies on the first
+build. Subsequent builds use Kotlin's incremental compiler to track edits
+and source removal, retain unaffected classes and produce a fresh JAR.
+Compiler options, JDK identity and dependency configuration partition state.
+Results and dependent targets stay workspace-local. Stateless compilation
+remains the default.
+
+The short-lived compiler JVM uses first-tier JIT compilation to limit startup
+overhead. Dependency archive snapshots are reused only after their SHA-256
+content is checked; changed archives are snapshotted again even when their
+timestamps are preserved. Directory classpaths are always snapshotted again.
+No background compiler daemon survives the action's resource reservation.
+
+The supported subset uses single-fragment `.kt` sources, JAR outputs and JVM
+targets `1.8`, `11` or `17`. Mixed Java, scripts, compiler plugins, friends,
+explicit language/API versions, custom manifests, tool overrides and extra
+compiler options keep the stateless path. JVM option environment variables
+also disable managed reuse. Kotlin test targets and Android target kinds do
+not use this integration. Source reuse alone does not establish build-time
+parity with Gradle; measure the complete invocation on your project.
+
+See [local execution state](/reference/manifest#local-execution-state) for
+ownership, disk budgeting and recovery limits.
+
 ## Limitations
 
 - Generated source directories and Kotlin symbol processing are not supported.
   Keep those pipelines in a script target.
-- Annotation processing, incremental compilation,
+- Annotation processing,
   interface archive generation, and test framework lifecycle integration are
   not part of the Kotlin JVM target kinds. Android local tests are available
   through [`android_local_test`](/reference/prelude/android_local_test).

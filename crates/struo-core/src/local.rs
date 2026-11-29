@@ -126,31 +126,41 @@ fn spawn(
     network: NetworkPolicy,
     stdout: Option<std::fs::File>,
     stderr: Option<std::fs::File>,
+    workspace: &Path,
 ) -> std::io::Result<GroupChild> {
+    let leases = crate::local_state::inheritance(workspace)?;
     #[cfg(target_os = "macos")]
     {
         let _ = network;
         // Avoid running libSystem fork handlers in a multithreaded process.
-        GroupChild::spawn_native(command.as_std(), stdout.as_ref(), stderr.as_ref())?.ok_or_else(
-            || {
-                std::io::Error::new(
-                    std::io::ErrorKind::Unsupported,
-                    "local execution requires posix_spawn working-directory support",
-                )
-            },
-        )
+        GroupChild::spawn_native_with_leases(
+            command.as_std(),
+            stdout.as_ref(),
+            stderr.as_ref(),
+            &leases,
+        )?
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "local execution requires posix_spawn working-directory support",
+            )
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
         #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
         if !network.is_denied() {
-            if let Some(child) =
-                GroupChild::spawn_native(command.as_std(), stdout.as_ref(), stderr.as_ref())?
-            {
+            if let Some(child) = GroupChild::spawn_native_with_leases(
+                command.as_std(),
+                stdout.as_ref(),
+                stderr.as_ref(),
+                &leases,
+            )? {
                 return Ok(child);
             }
         }
         let _ = network;
+        crate::local_state::attach(command, leases);
         command.stdout(stdout.map_or_else(Stdio::piped, Stdio::from));
         command.stderr(stderr.map_or_else(Stdio::piped, Stdio::from));
         GroupChild::spawn(command)
@@ -276,9 +286,11 @@ async fn spawn_and_capture(
 
     let started = std::time::Instant::now();
     let mut group =
-        spawn(&mut command, network, stdout, stderr).map_err(|source| Error::Spawn {
-            program: program.clone(),
-            source,
+        spawn(&mut command, network, stdout, stderr, workspace_root).map_err(|source| {
+            Error::Spawn {
+                program: program.clone(),
+                source,
+            }
         })?;
     let stdout_pipe = group.take_stdout();
     let stderr_pipe = group.take_stderr();

@@ -39,8 +39,8 @@ use super::source_digest_cache::KnownChanges;
 use super::{AvailableInput, BuildOutcome};
 use crate::commands::change_tracker::ChangePosition;
 
-// Older outcomes kept every record in one file, which each build read whole.
-const SCHEMA: &str = "struo.target-outcomes.v11";
+// Earlier workspace outcomes could be recorded under a stale source key.
+const SCHEMA: &str = "struo.target-outcomes.v13";
 const INDEX: &str = "index.json";
 const RECORDS: &str = "records";
 
@@ -58,6 +58,7 @@ struct Expansion {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Record {
+    workspace_local: bool,
     /// Names the build: same name, same target definition and same dependency
     /// outcomes.
     key: String,
@@ -95,6 +96,7 @@ struct Record {
 
 #[derive(Serialize)]
 struct RecordRef<'a> {
+    workspace_local: bool,
     key: String,
     sources: &'a DeclaredInputs,
     observations: &'a AnalysisObservations,
@@ -431,6 +433,7 @@ impl TargetOutcomes {
             }
         };
         let record = RecordRef {
+            workspace_local: outcome.workspace_local,
             key,
             observations,
             sources: declared_inputs,
@@ -606,6 +609,7 @@ impl Record {
             input.materialized = false;
         }
         Some(BuildOutcome {
+            workspace_local: self.workspace_local,
             provider: self.provider,
             action_digest: self.action_digest,
             input_digest: self.input_digest,

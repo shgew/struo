@@ -1,0 +1,572 @@
+diff --git a/.cargo/config.toml b/.cargo/config.toml
+index af4312d..e3e1229 100644
+--- a/.cargo/config.toml
++++ b/.cargo/config.toml
+@@ -15,3 +15,6 @@ rustflags = ["--cfg", "tokio_unstable", "-C", "target-feature=-crt-static"]
+ xtask = "run --package xtask --"
+ integration-test = "test --features integration --profile integration --workspace --test integration"
+ 
++
++[env]
++HELIX_DISABLE_AUTO_GRAMMAR_BUILD = "1"
+diff --git a/Cargo.toml b/Cargo.toml
+index 3a8bfd9..6056bf4 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -72,3 +72,6 @@ repository = "https://github.com/helix-editor/helix"
+ homepage = "https://helix-editor.com"
+ license = "MPL-2.0"
+ rust-version = "1.90"
++
++[profile.dev]
++debug = 0
+diff --git a/helix-core/src/lib.rs b/helix-core/src/lib.rs
+index 09865ca..041ea22 100644
+--- a/helix-core/src/lib.rs
++++ b/helix-core/src/lib.rs
+@@ -75,3 +75,233 @@ pub mod unicode {
+ pub use uri::Uri;
+ 
+ pub use tree_house::Language;
++
++// live profile core 1
++
++// live profile core 2
++
++// live profile core 3
++
++// live profile core 4
++
++// live profile core 5
++
++// live profile core 6
++
++// live profile core 7
++
++// live profile core 8
++
++// live profile core 9
++
++// live profile core 10
++
++// live profile core 11
++
++// live profile core 12
++
++// live profile core 13
++
++// live profile core 14
++
++// live profile core 15
++
++// live profile core 16
++
++// live profile core 17
++
++// live profile core 18
++
++// live profile core 19
++
++// live profile core 20
++
++// journal pressure control
++
++// repeated journal pressure control
++
++// repeated journal pressure control
++
++// journal comparison before 1 0
++
++// journal comparison before 1 1
++
++// journal comparison before 2 0
++
++// journal comparison before 2 1
++
++// journal comparison before 3 0
++
++// journal comparison before 3 1
++
++// journal comparison after 1 0
++
++// journal comparison after 1 1
++
++// journal comparison after 2 0
++
++// journal comparison after 2 1
++
++// journal comparison after 3 0
++
++// journal comparison after 3 1
++
++// live profile core 1
++
++// live profile core 2
++
++// live profile core 3
++
++// live profile core 4
++
++// live profile core 5
++
++// live profile core 6
++
++// live profile core 7
++
++// live profile core 8
++
++// live profile core 9
++
++// live profile core 10
++
++// live profile core 11
++
++// live profile core 12
++
++// live profile core 13
++
++// live profile core 14
++
++// live profile core 15
++
++// live profile core 16
++
++// live profile core 17
++
++// live profile core 18
++
++// live profile core 19
++
++// live profile core 20
++
++// completed readiness core baseline 1
++
++// completed readiness core patched 1
++
++// completed readiness core patched 2
++
++// completed readiness core baseline 2
++
++// completed readiness core baseline 3
++
++// completed readiness core patched 3
++
++// completed readiness core patched 4
++
++// completed readiness core baseline 4
++
++// completed readiness core baseline 5
++
++// completed readiness core patched 5
++
++// completed readiness core patched 6
++
++// completed readiness core baseline 6
++
++// completed readiness core baseline 7
++
++// completed readiness core patched 7
++
++// completed readiness core patched 8
++
++// completed readiness core baseline 8
++
++// completed readiness core baseline 9
++
++// completed readiness core patched 9
++
++// completed readiness core patched 10
++
++// completed readiness core baseline 10
++
++// completed readiness core baseline 11
++
++// completed readiness core patched 11
++
++// completed readiness core patched 12
++
++// completed readiness core baseline 12
++
++// completed readiness core baseline 13
++
++// completed readiness core patched 13
++
++// completed readiness core patched 14
++
++// completed readiness core baseline 14
++
++// completed readiness core baseline 15
++
++// completed readiness core patched 15
++
++// completed readiness core patched 16
++
++// completed readiness core baseline 16
++
++// completed readiness core baseline 17
++
++// completed readiness core patched 17
++
++// completed readiness core patched 18
++
++// completed readiness core baseline 18
++
++// completed readiness core baseline 19
++
++// completed readiness core patched 19
++
++// completed readiness core patched 20
++
++// completed readiness core baseline 20
++
++// wired readiness core patched 1
++
++// wired readiness core patched 2
++
++// wired readiness core patched 3
++
++// wired readiness core patched 4
++
++// wired readiness core patched 5
++
++// wired readiness core patched 6
++
++// wired readiness core patched 7
++
++// wired readiness core patched 8
++
++// wired readiness core patched 9
++
++// wired readiness core patched 10
++
++// wired readiness core patched 11
++
++// wired readiness core patched 12
++
++// wired readiness core patched 13
++
++// wired readiness core patched 14
++
++// wired readiness core patched 15
++
++// wired readiness core patched 16
++
++// wired readiness core patched 17
++
++// wired readiness core patched 18
++
++// wired readiness core patched 19
++
++// wired readiness core patched 20
+diff --git a/helix-term/src/commands.rs b/helix-term/src/commands.rs
+index aa53920..52a806f 100644
+--- a/helix-term/src/commands.rs
++++ b/helix-term/src/commands.rs
+@@ -7269,3 +7269,307 @@ fn lsp_or_syntax_workspace_symbol_picker(cx: &mut Context) {
+         syntax_workspace_symbol_picker(cx);
+     }
+ }
++
++// profile paired leaf edit
++
++// profile warm leaf 1
++
++// profile warm leaf 2
++
++// profile warm leaf 3
++
++// profile warm leaf 4
++
++// profile warm leaf 5
++
++// profile warm leaf 6
++
++// profile warm leaf 7
++
++// profile warm leaf 8
++
++// profile warm leaf 9
++
++// profile warm leaf 10
++
++// profile warm leaf 11
++
++// live profile leaf 1
++
++// live profile leaf 2
++
++// live profile leaf 3
++
++// live profile leaf 4
++
++// live profile leaf 5
++
++// live profile leaf 6
++
++// live profile leaf 7
++
++// live profile leaf 8
++
++// live profile leaf 9
++
++// live profile leaf 10
++
++// live profile leaf 11
++
++// live profile leaf 12
++
++// live profile leaf 13
++
++// live profile leaf 14
++
++// live profile leaf 15
++
++// live profile leaf 16
++
++// live profile leaf 17
++
++// live profile leaf 18
++
++// live profile leaf 19
++
++// live profile leaf 20
++
++// live profile leaf 1
++
++// live profile leaf 2
++
++// live profile leaf 3
++
++// live profile leaf 4
++
++// live profile leaf 5
++
++// live profile leaf 6
++
++// live profile leaf 7
++
++// live profile leaf 8
++
++// live profile leaf 9
++
++// live profile leaf 10
++
++// live profile leaf 11
++
++// live profile leaf 12
++
++// live profile leaf 13
++
++// live profile leaf 14
++
++// live profile leaf 15
++
++// live profile leaf 16
++
++// live profile leaf 17
++
++// live profile leaf 18
++
++// live profile leaf 19
++
++// live profile leaf 20
++
++// completed readiness leaf baseline 1
++
++// completed readiness leaf patched 1
++
++// completed readiness leaf patched 2
++
++// completed readiness leaf baseline 2
++
++// completed readiness leaf baseline 3
++
++// completed readiness leaf patched 3
++
++// completed readiness leaf patched 4
++
++// completed readiness leaf baseline 4
++
++// completed readiness leaf baseline 5
++
++// completed readiness leaf patched 5
++
++// completed readiness leaf patched 6
++
++// completed readiness leaf baseline 6
++
++// completed readiness leaf baseline 7
++
++// completed readiness leaf patched 7
++
++// completed readiness leaf patched 8
++
++// completed readiness leaf baseline 8
++
++// completed readiness leaf baseline 9
++
++// completed readiness leaf patched 9
++
++// completed readiness leaf patched 10
++
++// completed readiness leaf baseline 10
++
++// completed readiness leaf baseline 11
++
++// completed readiness leaf patched 11
++
++// completed readiness leaf patched 12
++
++// completed readiness leaf baseline 12
++
++// completed readiness leaf baseline 13
++
++// completed readiness leaf patched 13
++
++// completed readiness leaf patched 14
++
++// completed readiness leaf baseline 14
++
++// completed readiness leaf baseline 15
++
++// completed readiness leaf patched 15
++
++// completed readiness leaf patched 16
++
++// completed readiness leaf baseline 16
++
++// completed readiness leaf baseline 17
++
++// completed readiness leaf patched 17
++
++// completed readiness leaf patched 18
++
++// completed readiness leaf baseline 18
++
++// completed readiness leaf baseline 19
++
++// completed readiness leaf patched 19
++
++// completed readiness leaf patched 20
++
++// completed readiness leaf baseline 20
++
++// wired readiness leaf baseline-before 1
++
++// wired readiness leaf baseline-before 2
++
++// wired readiness leaf baseline-before 3
++
++// wired readiness leaf baseline-before 4
++
++// wired readiness leaf baseline-before 5
++
++// wired readiness leaf baseline-before 6
++
++// wired readiness leaf baseline-before 7
++
++// wired readiness leaf baseline-before 8
++
++// wired readiness leaf baseline-before 9
++
++// wired readiness leaf baseline-before 10
++
++// wired readiness leaf baseline-before 11
++
++// wired readiness leaf baseline-before 12
++
++// wired readiness leaf baseline-before 13
++
++// wired readiness leaf baseline-before 14
++
++// wired readiness leaf baseline-before 15
++
++// wired readiness leaf baseline-before 16
++
++// wired readiness leaf baseline-before 17
++
++// wired readiness leaf baseline-before 18
++
++// wired readiness leaf baseline-before 19
++
++// wired readiness leaf baseline-before 20
++
++// wired readiness leaf patched 1
++
++// wired readiness leaf patched 2
++
++// wired readiness leaf patched 3
++
++// wired readiness leaf patched 4
++
++// wired readiness leaf patched 5
++
++// wired readiness leaf patched 6
++
++// wired readiness leaf patched 7
++
++// wired readiness leaf patched 8
++
++// wired readiness leaf patched 9
++
++// wired readiness leaf patched 10
++
++// wired readiness leaf patched 11
++
++// wired readiness leaf patched 12
++
++// wired readiness leaf patched 13
++
++// wired readiness leaf patched 14
++
++// wired readiness leaf patched 15
++
++// wired readiness leaf patched 16
++
++// wired readiness leaf patched 17
++
++// wired readiness leaf patched 18
++
++// wired readiness leaf patched 19
++
++// wired readiness leaf patched 20
++
++// wired readiness leaf baseline-after 1
++
++// wired readiness leaf baseline-after 2
++
++// wired readiness leaf baseline-after 3
++
++// wired readiness leaf baseline-after 4
++
++// wired readiness leaf baseline-after 5
++
++// wired readiness leaf baseline-after 6
++
++// wired readiness leaf baseline-after 7
++
++// wired readiness leaf baseline-after 8
++
++// wired readiness leaf baseline-after 9
++
++// wired readiness leaf baseline-after 10
++
++// wired readiness leaf baseline-after 11
++
++// wired readiness leaf baseline-after 12
++
++// wired readiness leaf baseline-after 13
++
++// wired readiness leaf baseline-after 14
++
++// wired readiness leaf baseline-after 15
++
++// wired readiness leaf baseline-after 16
++
++// wired readiness leaf baseline-after 17
++
++// wired readiness leaf baseline-after 18
++
++// wired readiness leaf baseline-after 19
++
++// wired readiness leaf baseline-after 20

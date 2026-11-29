@@ -900,6 +900,84 @@ TOML
     The stdout should equal 'exported executable'
   End
 
+  keep_idle_native_tree_stamps() {
+    copy_exported_executable >/dev/null || return
+    build="$WORKSPACE/.struo/tmp/analysis/tree/cmake-build"
+    exported="$WORKSPACE/.struo/tmp/analysis/tree/cmake-products/struo-build-tree"
+    cp "$exported" "$SPEC_ROOT/exported-before" || return
+    for stamp in identity sources walk work; do
+      marker="$build/struo-tree-$stamp"
+      [ -f "$marker" ] && touch -t 200001010000 "$marker" || return
+    done
+    struo --format json build product > /dev/null || return
+    cmp "$exported" "$SPEC_ROOT/exported-before" || return
+    "$SPEC_PYTHON3" - "$build" <<'PY'
+from pathlib import Path
+import sys
+
+for stamp in ('identity', 'sources', 'walk', 'work'):
+    path = Path(sys.argv[1]) / f'struo-tree-{stamp}'
+    assert path.stat().st_mtime < 1_000_000_000, f'no-op rewrote {stamp}'
+PY
+    [ "$?" -eq 0 ] || return 1
+    "$WORKSPACE/.struo/out/product/products/probe"
+  }
+
+  It 'keeps the validated native build tree untouched on a no-op'
+    Skip if 'CMake native toolchain unavailable' cmake_tools_unavailable
+    Skip if 'runs a Unix executable from the product directory' [ "$(uname -s)" = Windows_NT ]
+    When call keep_idle_native_tree_stamps
+    The status should be success
+    The stdout should equal 'exported executable'
+  End
+
+  reject_compiler_replacement_during_idle_probe() {
+    real_cc="$(command -v cc)" || return
+    real_ninja="$(command -v ninja)" || return
+    printf '#!/bin/sh\nexec "%s" -DBUILD_VALUE=11 "$@"\n' "$real_cc" > "$SPEC_ROOT/compiler"
+    printf '#!/bin/sh\nexec "%s" -DBUILD_VALUE=29 "$@"\n' "$real_cc" > "$SPEC_ROOT/replacement"
+    cat > "$SPEC_ROOT/ninja" <<SH
+#!/bin/sh
+if [ "\$1" = -n ] && [ -f "$SPEC_ROOT/replace" ]; then
+  mv "$SPEC_ROOT/replacement" "$SPEC_ROOT/compiler" && rm "$SPEC_ROOT/replace" || exit 1
+fi
+exec "$real_ninja" "\$@"
+SH
+    chmod +x "$SPEC_ROOT/compiler" "$SPEC_ROOT/replacement" "$SPEC_ROOT/ninja"
+    printf 'cmake_minimum_required(VERSION 3.20)\nproject(Exported C)\nadd_executable(probe probe.c)\n' > "$WORKSPACE/CMakeLists.txt"
+    printf '#include <stdio.h>\nint main(void) { printf("%%d\\n", BUILD_VALUE); }\n' > "$WORKSPACE/probe.c"
+    cat > "$WORKSPACE/struo.toml" <<TOML
+[[target]]
+name = "tree"
+kind = "cmake_project"
+srcs = ["CMakeLists.txt", "probe.c"]
+[target.attrs]
+export_build_tree = true
+products = ["probe{exe_suffix}"]
+build_program = "$SPEC_ROOT/ninja"
+configure_args = ["-DCMAKE_C_COMPILER:FILEPATH=$SPEC_ROOT/compiler"]
+TOML
+    struo --format json build tree > /dev/null || return
+    "$WORKSPACE/.struo/out/tree/products/probe" || return
+    touch "$SPEC_ROOT/replace"
+    if struo --format json build tree > "$SPEC_ROOT/result" 2>&1; then
+      echo 'published after compiler replacement'
+      return 1
+    fi
+    grep -q 'CMake compiler changed while validating' "$SPEC_ROOT/result" || return
+    struo --format json build tree > /dev/null || return
+    "$WORKSPACE/.struo/out/tree/products/probe"
+  }
+
+  It 'rejects compiler replacement during a no-op build and refreshes it on retry'
+    Skip if 'CMake native toolchain unavailable' cmake_tools_unavailable
+    Skip if 'uses Unix compiler and Ninja launchers' [ "$(uname -s)" = Windows_NT ]
+    When call reject_compiler_replacement_during_idle_probe
+    The status should be success
+    The line 1 of stdout should equal 11
+    The line 2 of stdout should equal 29
+  End
+
   always_run_target_data_reaches_tests() {
     mkdir "$WORKSPACE/data"
     cat > "$WORKSPACE/CMakeLists.txt" <<'CMAKE'

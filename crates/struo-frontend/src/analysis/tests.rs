@@ -16,6 +16,8 @@ use tempfile::TempDir;
 mod action_history;
 #[path = "tests/expansion.rs"]
 mod expansion;
+#[path = "tests/local_state.rs"]
+mod local_state;
 #[path = "tests/metadata.rs"]
 mod metadata;
 #[cfg(unix)]
@@ -390,6 +392,41 @@ fn host_env_rejects_non_utf8_instead_of_recording_absence() {
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn host_env_default_distinguishes_missing_empty_and_present_values() {
+    let source = r#"value = repr([
+    host_env("MISSING"), host_env("MISSING", default = None),
+    host_env("MISSING", default = "fallback"),
+    host_env("EMPTY", default = None), host_env("PRESENT", default = None),
+])"#;
+    assert_eq!(
+        eval_string(source).unwrap(),
+        r#"["", None, "fallback", None, None]"#
+    );
+    let tmp = TempDir::new().unwrap();
+    let host_cache = HostCache::with_env(BTreeMap::from([
+        ("EMPTY".to_string(), String::new()),
+        ("PRESENT".to_string(), "value".to_string()),
+    ]));
+    let observations = host_cache.clone();
+    let store = AnalysisStore::with_host_cache(
+        tmp.path().to_path_buf(),
+        String::new(),
+        ".struo/out".to_string(),
+        host_cache,
+    );
+    let (_, value) = with_active_store(store, || eval_string(source).unwrap());
+    assert_eq!(value, r#"["", None, "fallback", "", "value"]"#);
+    assert_eq!(
+        observations.observed_environment(),
+        BTreeMap::from([
+            ("MISSING".to_string(), None),
+            ("EMPTY".to_string(), Some(String::new())),
+            ("PRESENT".to_string(), Some("value".to_string())),
+        ])
     );
 }
 

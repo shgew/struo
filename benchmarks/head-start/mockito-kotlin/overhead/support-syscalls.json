@@ -1,0 +1,22 @@
+{
+  "method": "Syscalls containing /incremental/support/ in filesystem trace. Session timestamps bound phases. strace durations are not latency measurements. Counts include attempted calls and exclude resumed lines without paths.",
+  "counts": {
+    "before_command": {
+      "statx": 68088,
+      "getdents64": 5422
+    },
+    "command": {
+      "execve": 1,
+      "statx": 13
+    },
+    "first_revalidation": {
+      "statx": 34044,
+      "getdents64": 2711
+    },
+    "second_revalidation": {
+      "statx": 34044,
+      "getdents64": 2711
+    },
+    "after_revalidation": {}
+  }
+}

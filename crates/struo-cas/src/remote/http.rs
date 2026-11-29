@@ -4,6 +4,8 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_compression::codecs::zstd::params::DParameter;
@@ -105,6 +107,7 @@ pub struct HttpCacheRemote {
     base: Url,
     key_prefix: String,
     auth: HttpCacheAuth,
+    head_many_supported: Arc<AtomicBool>,
 }
 
 /// Private connection material for a trusted service performing cache transfers.
@@ -159,6 +162,7 @@ impl HttpCacheRemote {
             base,
             key_prefix: key_prefix.to_string(),
             auth,
+            head_many_supported: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -201,7 +205,7 @@ impl HttpCacheRemote {
         operation: &'static str,
         request: reqwest::RequestBuilder,
     ) -> Result<reqwest::Response> {
-        request.send().await.map_err(|error| {
+        let response = request.send().await.map_err(|error| {
             Error::remote(
                 PROVIDER,
                 operation,
@@ -210,7 +214,15 @@ impl HttpCacheRemote {
                 // tenant names, out of logs.
                 error.without_url().to_string(),
             )
-        })
+        })?;
+        if response
+            .headers()
+            .get("x-struo-head-many")
+            .is_some_and(|value| value == "1")
+        {
+            self.head_many_supported.store(true, Ordering::Relaxed);
+        }
+        Ok(response)
     }
 
     fn finish_put(response: &reqwest::Response) -> Result<()> {
@@ -244,6 +256,76 @@ impl RemoteStore for HttpCacheRemote {
             StatusCode::NOT_FOUND => Ok(None),
             status if status.is_success() => content_length(&response, "head").map(Some),
             status => Err(status_error("head", status)),
+        }
+    }
+
+    async fn head_many(&self, keys: &[String]) -> Result<Vec<Option<u64>>> {
+        let mut sizes = Vec::with_capacity(keys.len());
+        for keys in keys.chunks(super::MAX_HEAD_BATCH_KEYS) {
+            if keys.len() > 1 && self.head_many_supported.load(Ordering::Relaxed) {
+                let wire_keys = keys
+                    .iter()
+                    .map(|key| format!("{NAMESPACE}{}", key.replace('/', ".")))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let response = self
+                    .send(
+                        "head many",
+                        self.request(Method::HEAD, &keys[0])?
+                            .header("x-struo-head-keys", wire_keys),
+                    )
+                    .await?;
+                if !response.status().is_success() && response.status() != StatusCode::NOT_FOUND {
+                    return Err(status_error("head many", response.status()));
+                }
+                if let Some(header) = response.headers().get("x-struo-head-sizes") {
+                    if response.status() != StatusCode::OK {
+                        return Err(protocol_error("invalid batch response status"));
+                    }
+                    let values = header
+                        .to_str()
+                        .map_err(|_| protocol_error("invalid batch sizes"))?;
+                    let batch = values
+                        .split(',')
+                        .take(keys.len() + 1)
+                        .map(|value| {
+                            if value == "-" {
+                                Ok(None)
+                            } else if !value.is_empty()
+                                && value.bytes().all(|byte| byte.is_ascii_digit())
+                            {
+                                value
+                                    .parse::<u64>()
+                                    .map(Some)
+                                    .map_err(|_| protocol_error("invalid batch size"))
+                            } else {
+                                Err(protocol_error("invalid batch size"))
+                            }
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    if batch.len() != keys.len() {
+                        return Err(protocol_error(
+                            "availability response count does not match request",
+                        ));
+                    }
+                    sizes.extend(batch);
+                    continue;
+                }
+                // A rolling downgrade may stop supporting the advertised extension.
+                self.head_many_supported.store(false, Ordering::Relaxed);
+            }
+            for key in keys {
+                sizes.push(self.head(key).await?);
+            }
+        }
+        Ok(sizes)
+    }
+
+    fn max_head_batch_keys(&self) -> usize {
+        if self.head_many_supported.load(Ordering::Relaxed) {
+            super::MAX_HEAD_BATCH_KEYS
+        } else {
+            1
         }
     }
 
@@ -616,6 +698,55 @@ mod tests {
             .put_bytes(&key, Bytes::from_static(b"x"))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn batch_responses_are_validated_and_downgrades_fall_back() {
+        for (value, code, expected) in [
+            (Some("17,-,0"), 200, Ok(vec![Some(17), None, Some(0)])),
+            (Some("17,-"), 200, Err(ErrorKind::Protocol)),
+            (Some("17,invalid,0"), 200, Err(ErrorKind::Protocol)),
+            (Some("17,+1,0"), 200, Err(ErrorKind::Protocol)),
+            (Some("17,-,0"), 404, Err(ErrorKind::Protocol)),
+            (Some("17,-,0"), 401, Err(ErrorKind::Refused)),
+            (Some("17,-,0"), 503, Err(ErrorKind::Unavailable)),
+            (None, 200, Ok(vec![Some(9); 3])),
+        ] {
+            let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let count = requests.clone();
+            let app = axum::Router::new().fallback(move |request: Request| {
+                let count = count.clone();
+                async move {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    let mut response = Response::builder().header("content-length", "9");
+                    if request.headers().contains_key("x-struo-head-keys") {
+                        response = response.status(code);
+                        if let Some(value) = value {
+                            response = response.header("x-struo-head-sizes", value);
+                        }
+                    } else if count.load(Ordering::Relaxed) == 1 {
+                        response = response.header("x-struo-head-many", "1");
+                    }
+                    response.body(Body::empty()).unwrap()
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let store = remote(&url);
+            let keys = ["a", "b", "c"].map(|key| blob_key(&Digest::of_bytes(key.as_bytes())));
+            store.head(&keys[0]).await.unwrap();
+            let result = store.head_many(&keys).await.map_err(|error| error.kind());
+            assert_eq!(result, expected);
+            if value.is_none() {
+                assert_eq!(requests.load(Ordering::Relaxed), 5);
+                assert_eq!(store.head_many(&keys).await.unwrap(), vec![Some(9); 3]);
+                assert_eq!(requests.load(Ordering::Relaxed), 8);
+            } else {
+                assert_eq!(requests.load(Ordering::Relaxed), 2);
+            }
+            task.abort();
+        }
     }
 
     #[tokio::test]

@@ -92,6 +92,16 @@ impl RemoteStore for SpritesCacheRemote {
         self.remote().await?.head(key).await
     }
 
+    async fn head_many(&self, keys: &[String]) -> Result<Vec<Option<u64>>> {
+        self.remote().await?.head_many(keys).await
+    }
+
+    fn max_head_batch_keys(&self) -> usize {
+        self.remote
+            .get()
+            .map_or(1, RemoteStore::max_head_batch_keys)
+    }
+
     async fn get(&self, key: &str) -> Result<Option<RemoteBody>> {
         self.remote().await?.get(key).await
     }

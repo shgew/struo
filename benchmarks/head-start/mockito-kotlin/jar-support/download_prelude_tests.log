@@ -1,0 +1,12 @@
+   Compiling struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.07s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/prelude.rs (target/debug/deps/prelude-1251d8ccf0ae5fcf)
+
+running 2 tests
+test prelude_download_file_declares_a_checksum_pinned_regular_output ... ok
+test prelude_archive_download_omits_an_empty_authorization_env ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 687 filtered out; finished in 0.02s
+

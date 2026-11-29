@@ -23,6 +23,40 @@ use crate::{
 use super::fs::remove_path_blocking;
 use super::{file_step, spawn_admitted};
 
+pub(super) async fn download_file(
+    url: &str,
+    expected_sha256: &str,
+    destination: &WorkspacePath,
+    authorization_env: Option<&str>,
+    workspace_root: &Path,
+    lease: Option<&ExecutionPermit>,
+) -> Result<()> {
+    let integrity = Integrity::new("sha256", expected_sha256)
+        .map_err(|reason| Error::InvalidDownloadFile { reason })?;
+    download(
+        DownloadRequest {
+            urls: &[url.to_owned()],
+            integrity: &integrity,
+            extract: None,
+            strip_components: 0,
+            destination,
+            authorization_env,
+        },
+        workspace_root,
+        lease,
+    )
+    .await
+    .map_err(|error| match error {
+        Error::InvalidDownloadAndExtract { reason } => Error::InvalidDownloadFile { reason },
+        Error::FileAction { path, source, .. } => Error::FileAction {
+            action: "download_file",
+            path,
+            source,
+        },
+        error => error,
+    })
+}
+
 /// What one `download` action fetches and where it puts it.
 pub(super) struct DownloadRequest<'a> {
     pub urls: &'a [String],

@@ -254,22 +254,49 @@ fn malformed_cache_files_are_ignored() {
     assert!(cache.digest(workspace.path(), "source.rs").is_ok());
 }
 
-#[test]
-fn changed_outputs_do_not_reuse_the_recorded_digest() {
+#[tokio::test]
+async fn changed_outputs_do_not_reuse_the_recorded_digest() {
     let workspace = tempfile::tempdir().unwrap();
     let relative = ".struo/out/library.rlib";
     std::fs::create_dir_all(workspace.path().join(".struo/out")).unwrap();
     std::fs::write(workspace.path().join(relative), "first").unwrap();
+    let provider =
+        struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cache")));
+    let outputs = struo_core::capture_outputs_admitted(
+        &[struo_core::WorkspacePath::try_from(relative).unwrap()],
+        workspace.path(),
+        &provider,
+        struo_core::OutputSymlinkMode::default(),
+        None,
+    )
+    .await
+    .unwrap();
     std::thread::sleep(struo_host_tree::SETTLE_WINDOW * 2);
-    let expected = struo_cas::Digest::of_bytes(b"encoded output");
+    let expected = outputs[relative];
     let cache = SourceDigestCache::open(workspace.path());
     cache.record_output(workspace.path(), relative, expected);
 
     assert!(cache.output_matches(workspace.path(), relative, expected));
+    assert!(cache.verify_output(workspace.path(), relative, expected));
 
+    let modified = std::fs::metadata(workspace.path().join(relative))
+        .unwrap()
+        .modified()
+        .unwrap();
     std::fs::write(workspace.path().join(relative), "other").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(workspace.path().join(relative))
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
 
     assert!(!cache.output_matches(workspace.path(), relative, expected));
+    cache.with_known_changes(KnownChanges::Since {
+        sources: BTreeSet::new(),
+        outputs: BTreeSet::new(),
+    });
+    assert!(!cache.verify_output(workspace.path(), relative, expected));
 }
 
 #[cfg(target_os = "linux")]

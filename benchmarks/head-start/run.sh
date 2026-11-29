@@ -10,6 +10,17 @@
 
 set -eu
 
+canonical_path() {
+  node --input-type=module - "$1" <<'JS'
+import fs from 'node:fs';
+import path from 'node:path';
+const destination = path.resolve(process.argv[2]);
+let parent = destination;
+while (!fs.existsSync(parent)) parent = path.dirname(parent);
+console.log(path.join(fs.realpathSync(parent), path.relative(parent, destination)));
+JS
+}
+
 root="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 if [ $# -ne 1 ] || [ ! -f "$root/$1/project.sh" ]; then
   printf 'usage: %s <project>\nprojects: %s\n' "$0" "$(cd "$root" && ls -d */ | tr -d / | tr '\n' ' ')" >&2
@@ -24,7 +35,8 @@ profiles="${PROFILES:-loopback:0:0 rtt-10ms:10:0 rtt-50ms:50:0 rtt-150ms:150:0 s
 history_commits="${HISTORY_COMMITS:-500}"
 port="${PORT:-18093}"
 state="$project/.state"
-results="$project/results"
+canonical_state="$(canonical_path "$state")"
+results="$(canonical_path "${RESULTS_DIR:-$project/results}")"
 . "$project/project.sh"
 # Both tools must build with the project's own settings, not the caller's.
 isolate_env
@@ -34,7 +46,17 @@ if [ ! -x "$binary" ]; then
   exit 2
 fi
 
-rm -rf "$state" "$results"
+case "$results" in
+  "$canonical_state"|"$canonical_state"/*)
+    printf 'Keep results outside disposable state: %s\n' "$state" >&2
+    exit 2 ;;
+esac
+if [ -e "$results" ] || [ -L "$results" ]; then
+  printf 'Results path exists; refusing to overwrite evidence. Set RESULTS_DIR to a new path: %s\n' "$results" >&2
+  exit 2
+fi
+
+rm -rf "$state"
 mkdir -p "$state/config/struo" "$state/server" "$state/runs" "$results"
 upstream="$state/upstream"
 source="$state/source.git"
@@ -60,10 +82,13 @@ printf '{"token":"%s"}\n' "$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" >"$st
 chmod 600 "$state/credential.json"
 BENCHMARK_CACHE_TOKEN="$(sed 's/.*"token":"\([^"]*\)".*/\1/' "$state/credential.json")"
 export BENCHMARK_CACHE_TOKEN
-"$binary" --memory-limit 512MiB cache serve --listen "127.0.0.1:$port" \
-  --data-dir "$state/server" --token-file "$state/credential.json" --max-size 16GiB \
-  >"$state/server.log" 2>&1 &
-server=$!
+start_server() {
+  "$binary" --memory-limit 512MiB cache serve --listen "127.0.0.1:$port" \
+    --data-dir "$state/server" --token-file "$state/credential.json" --max-size 16GiB \
+    >>"$state/server.log" 2>&1 &
+  server=$!
+}
+start_server
 proxy=
 trap 'kill $server $proxy 2>/dev/null || true' EXIT
 
@@ -87,7 +112,7 @@ fresh() {
   rm -rf "$work" "$state/local"
   git -c advice.detachedHead=false clone --quiet "$source" "$work"
 }
-edit() { printf '\n// edited %s\n' "$(now)" >>"$work/$1"; }
+edit() { printf '\n// benchmark edit %s\n' "$i" >>"$work/$1"; }
 
 time_native() { # output prefix
   start=$(now)
@@ -96,6 +121,13 @@ time_native() { # output prefix
 }
 
 time_struo() { # output prefix, round trip ms, megabits per second
+  if [ -d "$state/seed-cache" ]; then
+    kill "$server"
+    wait "$server" 2>/dev/null || true
+    rm -rf "$state/server"
+    cp -a "$state/seed-cache" "$state/server"
+    start_server
+  fi
   node "$root/proxy.mjs" --listen $((port + 1)) --upstream "$port" --log "$1.jsonl" --rtt-ms "$2" --mbit "$3" &
   proxy=$!
   sleep 0.5
@@ -117,6 +149,10 @@ for file in $edits; do cases="$cases edit-${file%%/*}:$file"; done
 mkdir -p "$state/runs/seed"
 fresh
 time_struo "$state/runs/seed/struo-loopback-1" 0 0
+kill "$server"
+wait "$server" 2>/dev/null || true
+cp -a "$state/server" "$state/seed-cache"
+start_server
 
 # Runs are interleaved so drift on the machine spreads over every scenario.
 for i in $(seq "$runs"); do
@@ -173,13 +209,18 @@ cat >"$results/meta.json" <<EOF
   "edits": "$edits",
   "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "struo": "$("$binary" --version)",
+  "struo_source_revision": "${STRUO_SOURCE_REVISION:-unknown}",
+  "struo_binary_sha256": "$(sha256sum "$binary" | cut -d ' ' -f 1)",
+  "struo_build_origin": "${STRUO_BUILD_ORIGIN:-unspecified}",
   "native": "$(cd "$work" && sh -c "$native_version")",
   "native_build": "$native_build",
   "setup": "$setup_notes",
   "machine": "$(uname -sm), $(nproc) CPUs, $(awk '/MemTotal/ {printf "%.0f GiB", $2 / 1048576}' /proc/meminfo 2>/dev/null || sysctl -n hw.memsize)",
   "runs": $runs,
   "profiles": "$profiles",
+  "cache_reset": "Shared cache restored to the seed snapshot before each measured Struo build; copies and server startup are outside the timer.",
   "history_commits": $history_commits
 }
 EOF
 node "$root/summarize.mjs" "$state" "$results"
+(cd "$state" && find runs -type f \( -name '*.ms' -o -name '*.jsonl' \) | sort | tar -czf "$results/raw.tar.gz" -T -)

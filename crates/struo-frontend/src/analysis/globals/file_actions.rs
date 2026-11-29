@@ -72,6 +72,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::WriteFile {
                 path: path.to_string(),
                 bytes,
@@ -145,6 +146,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::CopyPath {
                 sources,
                 destination: destination.to_string(),
@@ -227,6 +229,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::MaterializeHostFile {
                 source: source.to_string(),
                 source_sha256,
@@ -310,6 +313,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::MaterializeHostTree {
                 source: source.to_string(),
                 source_sha256,
@@ -370,6 +374,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::LinkPath {
                 source: source.to_string(),
                 destination: destination.to_string(),
@@ -432,6 +437,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::PreparePath {
                 path: path.to_string(),
                 mode,
@@ -508,6 +514,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::WriteTreeDigest {
                 root: root.to_string(),
                 output: output.to_string(),
@@ -593,6 +600,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::WriteArchive {
                 entries,
                 output: output.to_string(),
@@ -696,6 +704,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             presentation: None,
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::ExtractZip {
                 source: source.to_string(),
                 destination: destination.to_string(),
@@ -725,6 +734,77 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
                 source.rsplit('/').next().unwrap_or(source)
             )),
             source_files: Vec::new(),
+        });
+        Ok(NoneType)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn download_file<'v>(
+        url: &str,
+        sha256: &str,
+        destination: &str,
+        authorization_env: Option<String>,
+        identifier: Option<String>,
+        cacheable: Option<bool>,
+        #[starlark(require = named)] presentation: Option<Value<'v>>,
+        #[starlark(require = named)] display_name: Option<String>,
+        #[starlark(require = named)] source_files: Option<Value<'v>>,
+    ) -> anyhow::Result<NoneType> {
+        if !analysis_active() {
+            return Ok(NoneType);
+        }
+        if url.trim().is_empty() {
+            return Err(anyhow!("download_file url must not be empty"));
+        }
+        struo_core::Integrity::new("sha256", sha256).map_err(|_| {
+            anyhow!("download_file sha256 must be exactly 64 hexadecimal characters")
+        })?;
+        if authorization_env
+            .as_deref()
+            .is_some_and(|name| name.trim().is_empty())
+        {
+            return Err(anyhow!("download_file authorization_env must not be empty"));
+        }
+        record_action(DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
+            presentation: unpack_presentation(presentation),
+            history: None,
+            resources: struo_core::ResourceRequest::default(),
+            local_state: None,
+            operation: Some(DeclaredActionOperation::DownloadFile {
+                url: url.to_owned(),
+                sha256: sha256.to_owned(),
+                destination: destination.to_owned(),
+                authorization_env,
+            }),
+            argv: Vec::new().into(),
+            arg_files: Vec::new(),
+            inputs: Vec::new().into(),
+            outputs: vec![destination.to_owned()],
+            stdout: None,
+            stderr: None,
+            clean_paths: Vec::new(),
+            create_dirs: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+            sandbox: None,
+            network: None,
+            timeout_ms: None,
+            success_exit_codes: vec![0],
+            cacheable: cacheable.unwrap_or(true),
+            inherit_parent_env: false,
+            depends_on_prior_actions: false,
+            intermediate: false,
+            toolchain_identity: None,
+            identifier: Some(identifier.unwrap_or_else(|| format!("download_file:{destination}"))),
+            display_name: display_name.or_else(|| {
+                Some(format!(
+                    "Fetch {}",
+                    destination.rsplit('/').next().unwrap_or(destination)
+                ))
+            }),
+            source_files: unpack_source_files(source_files)?,
         });
         Ok(NoneType)
     }
@@ -817,6 +897,7 @@ fn record_download(
         presentation: unpack_presentation(presentation),
         history: None,
         resources: struo_core::ResourceRequest::default(),
+        local_state: None,
         operation: Some(DeclaredActionOperation::Download {
             urls,
             integrity,

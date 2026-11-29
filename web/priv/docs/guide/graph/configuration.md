@@ -85,6 +85,29 @@ and any extra tokens the ecosystem understands. Each ecosystem guide, such as
 [Apple](/guide/graph/apple), describes its tokens and restrictions in a
 "Choose values by configuration" section.
 
+## Workspace-local compiler state
+
+The root manifest can enable managed compiler state separately from build
+selection tokens:
+
+```toml
+[local_execution_state]
+enabled = true
+max_size = "2GiB"
+```
+
+Choose a positive disk budget. The default remains stateless compilation.
+The initial Rust subset covers non-LTO, unoptimized development workspace
+libraries and binaries, with exclusions for tests and compiler plugins.
+Build-script directives contribute to state compatibility. Stateful results
+and their dependents stay local to the workspace;
+pure dependencies keep normal shared caching. Unsupported executor or sandbox
+combinations fail rather than silently changing that contract.
+
+Read [Local incremental compilation](/guide/graph/rust#local-incremental-compilation)
+for the complete subset and [Local execution state](/reference/manifest#local-execution-state)
+for budget syntax.
+
 ## Next steps
 
 - [Typed Build Graph](/guide/graph/): declare targets and dependencies to

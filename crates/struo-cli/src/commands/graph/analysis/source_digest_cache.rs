@@ -423,6 +423,21 @@ impl SourceDigestCache {
                 .get(relative)
                 .is_some_and(|entry| entry.digest == expected);
         }
+        self.check_output(workspace, relative, expected, false)
+    }
+
+    /// Check the current disk, not the watcher snapshot from before execution.
+    pub(crate) fn verify_output(&self, workspace: &Path, relative: &str, expected: Digest) -> bool {
+        self.check_output(workspace, relative, expected, true)
+    }
+
+    fn check_output(
+        &self,
+        workspace: &Path,
+        relative: &str,
+        expected: Digest,
+        verify_changed: bool,
+    ) -> bool {
         let Some(described) = describe_output(workspace, relative) else {
             return false;
         };
@@ -440,7 +455,7 @@ impl SourceDigestCache {
                         || described.fingerprint.unsettled.is_some(),
                 )
             });
-        if matches || !unsettled || described.tree.is_some() {
+        if matches || (!unsettled && !verify_changed) || described.tree.is_some() {
             return matches;
         }
         // Outputs are recorded the moment they are written, so their

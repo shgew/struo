@@ -1,0 +1,10 @@
+{
+  "timings_validated": 383,
+  "struo_session_logs": 202,
+  "incorrect_session_log_captures": [
+    "seed--baseline--struo--0"
+  ],
+  "source_patches": 80,
+  "archive_files_verified_sha256": 1431,
+  "failed_builds": 0
+}

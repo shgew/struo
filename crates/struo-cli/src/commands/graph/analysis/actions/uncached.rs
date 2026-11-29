@@ -42,6 +42,7 @@ pub(super) async fn execute_declared(
             } else {
                 struo_core::OutputCapture::Store
             },
+            false,
         )
         .await?;
         if declared.intermediate && result.exit_code == 0 {
@@ -84,6 +85,7 @@ pub(super) async fn execute_declared(
         &declared.create_dirs,
         &declared.arg_files,
         struo_core::OutputCapture::Store,
+        false,
     )
     .await?;
     super::provider::replay_output(
@@ -180,6 +182,7 @@ pub(super) async fn run_uncached_action_admitted(
                 cwd.as_ref()
                     .map_or_else(|| workspace.to_path_buf(), |path| path.resolve(workspace)),
             );
+            struo_core::inherit_workspace_execution_lease(workspace, &mut command)?;
             command.kill_on_drop(true);
 
             let mut result = if stdout_path.is_some() || stderr_path.is_some() {
@@ -223,7 +226,8 @@ pub(super) async fn run_uncached_action_admitted(
         | Action::ExtractZip { .. }
         | Action::GitAcquire { .. }
         | Action::FetchResponse { .. }
-        | Action::Download { .. } => run_core_admitted(action, workspace, cache, lease).await,
+        | Action::Download { .. }
+        | Action::DownloadFile { .. } => run_core_admitted(action, workspace, cache, lease).await,
     }
 }
 
@@ -241,6 +245,7 @@ async fn run_sandboxed(
         action,
         workspace,
         cache,
+        None,
         lease.clone(),
     )
     .await

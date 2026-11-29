@@ -55,6 +55,7 @@ pub(super) async fn restore(
             }?;
             Ok(result)
         },
+        || true,
     )
     .await
 }
@@ -74,6 +75,7 @@ pub(super) async fn restore_admitted(
             repair.restore(&result).await?;
             Ok(result)
         },
+        || !repair.has_repairs(),
     )
     .await
 }
@@ -84,6 +86,7 @@ async fn restore_with<'a, F, W>(
     available: &BTreeMap<String, AvailableInput>,
     declared: &DeclaredAction,
     restore: F,
+    can_reuse: impl Fn() -> bool,
 ) -> Result<Restoration>
 where
     F: Fn(Cow<'a, ActionResult>) -> W,
@@ -139,15 +142,20 @@ where
             continue;
         }
         let result = restore(result).await?;
-        match result {
-            Cow::Borrowed(result) => restored.extend(result.outputs.keys().cloned()),
-            Cow::Owned(result) => restored.extend(result.outputs.into_keys()),
-        }
+        extend_outputs(&mut restored, result);
     }
-    let reusable = if all {
+    let reusable = reusable_inputs(workspace, pending, available, &prior, &required);
+    // Recovery can restore older inputs. Only omit the final ordered restore
+    // when no repair ran and no remaining input can trigger another restore.
+    let reusable = if all
+        && (!can_reuse()
+            || required
+                .iter()
+                .any(|path| !available[path].materialized && !reusable.contains(path)))
+    {
         BTreeSet::new()
     } else {
-        reusable_inputs(workspace, pending, available, &prior, &required)
+        reusable
     };
     let outputs = required
         .iter()
@@ -172,10 +180,7 @@ where
                 .keys()
                 .any(|parent| path != parent && Path::new(path).starts_with(parent))
         });
-        match result {
-            Cow::Borrowed(result) => restored.extend(result.outputs.keys().cloned()),
-            Cow::Owned(result) => restored.extend(result.outputs.into_keys()),
-        }
+        extend_outputs(&mut restored, result);
     }
     tracing::trace!(
         restored_outputs = restored.len(),
@@ -187,6 +192,13 @@ where
         ready: restored.union(&required).cloned().collect(),
         paths: restored,
     })
+}
+
+fn extend_outputs(restored: &mut BTreeSet<String>, result: Cow<'_, ActionResult>) {
+    match result {
+        Cow::Borrowed(result) => restored.extend(result.outputs.keys().cloned()),
+        Cow::Owned(result) => restored.extend(result.outputs.into_keys()),
+    }
 }
 
 fn reusable_inputs(
@@ -203,10 +215,15 @@ fn reusable_inputs(
             .next_back()
             == Some(&available[*path].blob_digest)
     });
-    super::super::materialization::independent_paths(workspace, prior, matching.map(String::as_str))
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+    let barriers = prior.union(required).cloned().collect();
+    super::super::materialization::independent_paths(
+        workspace,
+        &barriers,
+        matching.map(String::as_str),
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 pub(super) fn mark_restored(state: &mut DeclaredActionsState, restored: &Restoration) {

@@ -67,6 +67,12 @@ pub enum DeclaredActionOperation {
         uncompressed_sha256_output: Option<String>,
         format: DeclaredArchiveFormat,
     },
+    DownloadFile {
+        url: String,
+        sha256: String,
+        destination: String,
+        authorization_env: Option<String>,
+    },
     ExtractArchive {
         source: String,
         destination: String,
@@ -198,6 +204,8 @@ pub enum DeclaredPreparePathMode {
 )]
 pub struct DeclaredAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_state: Option<DeclaredLocalState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presentation: Option<struo_presentation::ActionPresentation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<struo_presentation::ActionHistoryKey>,
@@ -271,6 +279,20 @@ pub struct DeclaredAction {
     pub input_discovery: Option<DeclaredInputDiscovery>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ready_outputs: Vec<DeclaredReadyOutput>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredLocalState {
+    pub path: String,
+    pub compatibility: String,
+    pub estimated_growth_bytes: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compatibility_inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timestamp_inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -554,6 +576,7 @@ pub struct AnalysisStore {
     pub build_dir: String,
     pub resolving_graph: bool,
     pub execution: Option<struo_core::RemoteExecution>,
+    pub local_execution_state: bool,
     pub declared_outputs: Vec<String>,
     pub actions: Vec<DeclaredAction>,
     /// This target's own observations. The host cache below is shared with
@@ -584,6 +607,7 @@ impl AnalysisStore {
             build_dir,
             resolving_graph: false,
             execution: None,
+            local_execution_state: false,
             declared_outputs: Vec::new(),
             actions: Vec::new(),
             observations: AnalysisObservations::default(),
@@ -772,6 +796,7 @@ pub(super) struct HostCache {
     paths: Arc<Mutex<BTreeSet<PathBuf>>>,
     globs: Arc<SingleFlight<GlobKey, Arc<Vec<String>>>>,
     host_file_digests: Arc<SingleFlight<PathBuf, String>>,
+    file_digest_cache: Arc<struo_host_tree::TreeDigestCache>,
     host_tree_digests: Arc<SingleFlight<PathBuf, String>>,
     host_env: Arc<HostEnvLookup>,
     tool_paths: Arc<BTreeMap<String, String>>,
@@ -798,6 +823,7 @@ impl Clone for HostCache {
             paths: Arc::clone(&self.paths),
             globs: Arc::clone(&self.globs),
             host_file_digests: Arc::clone(&self.host_file_digests),
+            file_digest_cache: Arc::clone(&self.file_digest_cache),
             host_tree_digests: Arc::clone(&self.host_tree_digests),
             host_env: Arc::clone(&self.host_env),
             tool_paths: Arc::clone(&self.tool_paths),
@@ -826,6 +852,11 @@ impl HostCache {
             paths: Arc::new(Mutex::new(BTreeSet::new())),
             globs: Arc::new(SingleFlight::new()),
             host_file_digests: Arc::new(SingleFlight::new()),
+            file_digest_cache: Arc::new(struo_host_tree::TreeDigestCache::open(
+                struo_core::Xdg::from_env()
+                    .cache_home
+                    .join("struo/host-file-digests"),
+            )),
             host_tree_digests: Arc::new(SingleFlight::new()),
             host_env: Arc::new(host_env),
             tool_paths: Arc::new(BTreeMap::new()),
@@ -953,7 +984,13 @@ impl HostCache {
     {
         self.observe_path(path);
         self.host_file_digests
-            .get_or_compute(path.to_path_buf(), hash)
+            .get_or_compute(path.to_path_buf(), || {
+                Ok(self
+                    .file_digest_cache
+                    .digest("host-file-sha256", path, || {
+                        hash().map_err(std::io::Error::other)
+                    })?)
+            })
     }
 
     pub(super) fn host_tree_digest<F>(&self, path: &Path, hash: F) -> Result<String>

@@ -5,8 +5,9 @@ tool and with Struo, from a fresh checkout that can use a shared cache. The name
 is the claim. Struo gives the project's contributors and CI a head start; it is
 never a story about the project being slow, and the post credits the project.
 
-Every number posted about a project comes from `<project>/results/`, which the
-harness writes and the repository keeps, so anyone can check and rerun it.
+Read [README.md](README.md) for experiment selection, the evidence contract, statistical limits and run report format. Apply that protocol to new runners and project-specific diagnostics too.
+
+Every number posted about a project comes from its exact retained results directory, which the repository keeps so anyone can check and rerun it. Existing published paths remain valid; keep new experiments in separate run directories.
 
 ## Method
 
@@ -25,6 +26,9 @@ harness writes and the repository keeps, so anyone can check and rerun it.
    limit each way. It runs without root and on macOS, unlike `tc netem`, and
    shapes only cache traffic, not the native tool's.
 4. Fills the shared cache with one Struo build, then runs `RUNS` (3) rounds.
+   Restores that seed snapshot before each measured Struo build, outside the
+   timer, so earlier edits cannot warm later profiles or evict baseline lookups.
+   Uses the same edit for both tools and all profiles within a round.
    Each round builds every scenario from a fresh clone at the same path with
    the native tool and with Struo over every network profile, then once with
    Struo and no shared cache. Rounds interleave tools and scenarios so machine
@@ -33,7 +37,7 @@ harness writes and the repository keeps, so anyone can check and rerun it.
    build directory and Struo its local cache.
 6. Records one native build's per-unit timeline and writes `meta.json`
    (versions, date, machine, parameters), `summary.json`, `timeline.json` and
-   `RESULTS.md`.
+   `RESULTS.md`, plus `raw.tar.gz` with timing files and proxy request logs.
 
 Scenarios: `fresh` (nothing changed), `edit-<dir>` for every file in `edits`
 (appends a comment, so the file's target and its dependents rebuild), `cold`
@@ -56,16 +60,19 @@ The proxy charges one round trip per request and one per new connection. A serve
 
 ## Run
 
-Build or download the Struo release being measured, then:
+Build or download the Struo release being measured, then select a new results directory:
 
 ```sh
-STRUO_BINARY=path/to/struo mise exec -- benchmarks/head-start/run.sh helix
+STRUO_BINARY=/absolute/path/to/struo RESULTS_DIR=/absolute/path/to/new-results mise exec -- benchmarks/head-start/run.sh helix
 ```
 
-Measure a published release, not a local build, and run on an otherwise idle
-machine: no renders, browsers or other builds alongside. A run of Helix takes
+Use published releases for marketing claims. When the user asks to measure
+unreleased improvements, label the results and video as unpublished; set
+`STRUO_SOURCE_REVISION` and `STRUO_BUILD_ORIGIN` to record the exact source
+and CI artifact or local build. The harness also records the binary checksum.
+Run on an otherwise idle machine: no renders, browsers or other builds alongside. A run of Helix takes
 about 30 minutes and 5 GiB of disk under `<project>/.state/`, which is ignored.
-Commit `results/` with the project.
+Retain the selected results directory with the project. The runner refuses to overwrite an existing destination.
 
 ## Add a project
 
@@ -94,6 +101,6 @@ works, that the native and Struo builds produce the same artifact, and that
 - Show where Struo is slower too: `cold`, the incremental edits, and any
   profile where the native tool wins stay in `RESULTS.md` and in the project's
   README.
-- The card and post use only numbers in `results/`, and say which profile
+- The card and post use only numbers in the linked retained run, and say which profile
   they come from.
 - The social card and posting steps are in `socials/head-start/AGENTS.md`.

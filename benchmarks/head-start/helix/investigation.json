@@ -1,0 +1,1113 @@
+{
+  "measured_date": "2026-11-28T08:44:50.066Z",
+  "struo_source_revision": "d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7",
+  "struo_binary_sha256": "591d98e027b7ea3e5c6e1e238f633d7ee587daa9e8cb9a770e4de323cc5a35cc",
+  "build_origin": "Unpublished Linux release CI artifact, GitHub Actions run 46075910899",
+  "helix_revision": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+  "rust": "1.99.0",
+  "machine": "Linux x86_64, 16 CPUs, 8 GiB",
+  "local_controls": "Three rounds; identical comment edits for Cargo incremental on/off and Struo; distinct Cargo target directories; Struo local cache only; inherited Cargo overrides cleared; all tools retain build state. Project setup changes remained uncommitted, unlike the main matrix; compare within this experiment, not absolute times across experiments.",
+  "local_medians_ms": {
+    "helix-term": {
+      "cargo-on": 2303,
+      "cargo-off": 7481,
+      "struo": 8701
+    },
+    "helix-core": {
+      "cargo-on": 3244,
+      "cargo-off": 12289,
+      "struo": 13128
+    }
+  },
+  "local_runs": [
+    {
+      "label": "helix-term-1-cargo-on",
+      "wall_ms": 2244
+    },
+    {
+      "label": "helix-term-1-cargo-off",
+      "wall_ms": 7481
+    },
+    {
+      "label": "helix-term-1-struo",
+      "wall_ms": 8941,
+      "process_active_ms": 8289,
+      "capture_sum_ms": 348,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 5
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 7610
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 670
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ]
+    },
+    {
+      "label": "helix-core-1-cargo-on",
+      "wall_ms": 3386
+    },
+    {
+      "label": "helix-core-1-cargo-off",
+      "wall_ms": 12289
+    },
+    {
+      "label": "helix-core-1-struo",
+      "wall_ms": 13918,
+      "process_active_ms": 13385,
+      "capture_sum_ms": 506,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1821
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 337
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 512
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 1234
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 375
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 2303
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 8188
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 600
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_tui",
+        "cargo_helix_view",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ]
+    },
+    {
+      "label": "helix-term-2-cargo-on",
+      "wall_ms": 2303
+    },
+    {
+      "label": "helix-term-2-cargo-off",
+      "wall_ms": 6751
+    },
+    {
+      "label": "helix-term-2-struo",
+      "wall_ms": 8430,
+      "process_active_ms": 7810,
+      "capture_sum_ms": 352,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 7212
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 3
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 591
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ]
+    },
+    {
+      "label": "helix-core-2-cargo-on",
+      "wall_ms": 3212
+    },
+    {
+      "label": "helix-core-2-cargo-off",
+      "wall_ms": 12593
+    },
+    {
+      "label": "helix-core-2-struo",
+      "wall_ms": 13128,
+      "process_active_ms": 12575,
+      "capture_sum_ms": 502,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1735
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 332
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 485
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 1213
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 2125
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 425
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 7467
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 622
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ]
+    },
+    {
+      "label": "helix-term-3-cargo-on",
+      "wall_ms": 2321
+    },
+    {
+      "label": "helix-term-3-cargo-off",
+      "wall_ms": 8729
+    },
+    {
+      "label": "helix-term-3-struo",
+      "wall_ms": 8701,
+      "process_active_ms": 8077,
+      "capture_sum_ms": 347,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 3
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 7461
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 3
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 610
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ]
+    },
+    {
+      "label": "helix-core-3-cargo-on",
+      "wall_ms": 3244
+    },
+    {
+      "label": "helix-core-3-cargo-off",
+      "wall_ms": 11804
+    },
+    {
+      "label": "helix-core-3-struo",
+      "wall_ms": 12517,
+      "process_active_ms": 11975,
+      "capture_sum_ms": 522,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1759
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 341
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 567
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 1186
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 1877
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 381
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 7141
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 662
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ]
+    }
+  ],
+  "no_op_ms": {
+    "cargo": 84,
+    "struo": 191
+  },
+  "publication_controls": "Two rounds; warm local artifacts and shared cache reset to the same seed per build; 0/50ms RTT, unlimited bandwidth; read-write versus STRUO_CACHE_READ_ONLY=1; STRUO_CHANGE_TRACKER=0 for both modes because restoring snapshots invalidates daemon watches; copy/startup outside timing. Initial watcher-timeout trials discarded. Project setup remained uncommitted. This is a separate warm-artifact scenario from the main fresh-checkout matrix; transfer amounts and absolute times are not interchangeable.",
+  "publication_runs": [
+    {
+      "label": "helix-term-1-rw0",
+      "wall_ms": 6181,
+      "process_active_ms": 4972,
+      "capture_sum_ms": 280,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4543
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 421
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 73,
+      "counts": {
+        "HEAD 200": 40,
+        "HEAD 404": 8,
+        "PUT 204": 20,
+        "GET 404": 5
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616
+    },
+    {
+      "label": "helix-term-1-ro0",
+      "wall_ms": 6003,
+      "process_active_ms": 4985,
+      "capture_sum_ms": 284,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 3
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4549
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 429
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 5,
+      "counts": {
+        "GET 404": 5
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 0
+    },
+    {
+      "label": "helix-term-1-rw50",
+      "wall_ms": 8902,
+      "process_active_ms": 5038,
+      "capture_sum_ms": 284,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4599
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 431
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 73,
+      "counts": {
+        "HEAD 200": 40,
+        "HEAD 404": 8,
+        "PUT 204": 20,
+        "GET 404": 5
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616
+    },
+    {
+      "label": "helix-term-1-ro50",
+      "wall_ms": 6315,
+      "process_active_ms": 5003,
+      "capture_sum_ms": 281,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4566
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 5
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 428
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 5,
+      "counts": {
+        "GET 404": 5
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 0
+    },
+    {
+      "label": "helix-core-1-rw0",
+      "wall_ms": 8813,
+      "process_active_ms": 7931,
+      "capture_sum_ms": 411,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1071
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 246
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 430
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 854
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 1379
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 300
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4548
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 439
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 171,
+      "counts": {
+        "GET 404": 35,
+        "HEAD 200": 90,
+        "HEAD 404": 11,
+        "PUT 204": 35
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063
+    },
+    {
+      "label": "helix-core-1-ro0",
+      "wall_ms": 8764,
+      "process_active_ms": 7884,
+      "capture_sum_ms": 409,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1106
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 242
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 417
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 861
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 1382
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 296
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4522
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 438
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 35,
+      "counts": {
+        "GET 404": 35
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 0
+    },
+    {
+      "label": "helix-core-1-rw50",
+      "wall_ms": 11008,
+      "process_active_ms": 8679,
+      "capture_sum_ms": 411,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1139
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 291
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 434
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 893
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 1389
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 313
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4606
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 431
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 171,
+      "counts": {
+        "GET 404": 35,
+        "HEAD 200": 90,
+        "HEAD 404": 11,
+        "PUT 204": 35
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063
+    },
+    {
+      "label": "helix-core-1-ro50",
+      "wall_ms": 9843,
+      "process_active_ms": 8416,
+      "capture_sum_ms": 405,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1059
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 220
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 380
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 809
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 1325
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 260
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4572
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 432
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 35,
+      "counts": {
+        "GET 404": 35
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 0
+    },
+    {
+      "label": "helix-term-2-rw0",
+      "wall_ms": 6335,
+      "process_active_ms": 4991,
+      "capture_sum_ms": 279,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 5
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4554
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 428
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 73,
+      "counts": {
+        "HEAD 200": 40,
+        "HEAD 404": 8,
+        "PUT 204": 20,
+        "GET 404": 5
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616
+    },
+    {
+      "label": "helix-term-2-ro0",
+      "wall_ms": 5998,
+      "process_active_ms": 4986,
+      "capture_sum_ms": 283,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 3
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4548
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 431
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 5,
+      "counts": {
+        "GET 404": 5
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 0
+    },
+    {
+      "label": "helix-term-2-rw50",
+      "wall_ms": 8864,
+      "process_active_ms": 4998,
+      "capture_sum_ms": 282,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 3
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4554
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 437
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 73,
+      "counts": {
+        "HEAD 200": 40,
+        "HEAD 404": 8,
+        "PUT 204": 20,
+        "GET 404": 5
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 117059616
+    },
+    {
+      "label": "helix-term-2-ro50",
+      "wall_ms": 6311,
+      "process_active_ms": 5005,
+      "capture_sum_ms": 285,
+      "processes": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "duration_ms": 3
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4557
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "duration_ms": 4
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 441
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 5,
+      "counts": {
+        "GET 404": 5
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 0
+    },
+    {
+      "label": "helix-core-2-rw0",
+      "wall_ms": 8887,
+      "process_active_ms": 8002,
+      "capture_sum_ms": 419,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1072
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 254
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 421
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 887
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 1399
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 298
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4617
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 445
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 171,
+      "counts": {
+        "GET 404": 35,
+        "HEAD 200": 90,
+        "HEAD 404": 11,
+        "PUT 204": 35
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063
+    },
+    {
+      "label": "helix-core-2-ro0",
+      "wall_ms": 9828,
+      "process_active_ms": 8929,
+      "capture_sum_ms": 419,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1294
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 292
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 477
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 925
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 1673
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 370
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 5039
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 441
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 35,
+      "counts": {
+        "GET 404": 35
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 0
+    },
+    {
+      "label": "helix-core-2-rw50",
+      "wall_ms": 11459,
+      "process_active_ms": 9145,
+      "capture_sum_ms": 406,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1150
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 289
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 504
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 890
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 1394
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 315
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4988
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 477
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 171,
+      "counts": {
+        "GET 404": 35,
+        "HEAD 200": 90,
+        "HEAD 404": 11,
+        "PUT 204": 35
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 16999063
+    },
+    {
+      "label": "helix-core-2-ro50",
+      "wall_ms": 9938,
+      "process_active_ms": 8572,
+      "capture_sum_ms": 415,
+      "processes": [
+        {
+          "identifier": "cargo_helix_core:rustc",
+          "duration_ms": 1233
+        },
+        {
+          "identifier": "cargo_helix_vcs:rustc",
+          "duration_ms": 216
+        },
+        {
+          "identifier": "cargo_helix_dap:rustc",
+          "duration_ms": 377
+        },
+        {
+          "identifier": "cargo_helix_lsp:rustc",
+          "duration_ms": 841
+        },
+        {
+          "identifier": "cargo_helix_view:rustc",
+          "duration_ms": 1337
+        },
+        {
+          "identifier": "cargo_helix_tui:rustc",
+          "duration_ms": 260
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "duration_ms": 4549
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "duration_ms": 430
+        }
+      ],
+      "missed_targets": [
+        "cargo_helix_core",
+        "cargo_helix_vcs",
+        "cargo_helix_dap",
+        "cargo_helix_lsp",
+        "cargo_helix_view",
+        "cargo_helix_tui",
+        "cargo_helix_term",
+        "cargo_helix_term_bin_hx"
+      ],
+      "requests": 35,
+      "counts": {
+        "GET 404": 35
+      },
+      "downloaded_bytes": 0,
+      "uploaded_bytes": 0
+    }
+  ],
+  "high_latency": {
+    "fresh": {
+      "requests": 1226,
+      "counts": {
+        "GET 200": 547,
+        "HEAD 200": 679
+      },
+      "downloaded_bytes": 20561701,
+      "uploaded_bytes": 0,
+      "wall_50ms": 10.75,
+      "wall_150ms": 29.97,
+      "rtt_equivalent_stages": 192.2
+    },
+    "edit-helix-term": {
+      "requests": 1586,
+      "counts": {
+        "GET 200": 820,
+        "HEAD 200": 733,
+        "HEAD 404": 8,
+        "PUT 204": 20,
+        "GET 404": 5
+      },
+      "downloaded_bytes": 111455231,
+      "uploaded_bytes": 117059616,
+      "wall_50ms": 23.02,
+      "wall_150ms": 53.32,
+      "rtt_equivalent_stages": 303
+    },
+    "edit-helix-core": {
+      "requests": 1628,
+      "counts": {
+        "GET 200": 791,
+        "HEAD 200": 740,
+        "GET 404": 35,
+        "HEAD 404": 19,
+        "PUT 204": 43
+      },
+      "downloaded_bytes": 96634814,
+      "uploaded_bytes": 178606655,
+      "wall_50ms": 22.67,
+      "wall_150ms": 47.81,
+      "rtt_equivalent_stages": 251.4
+    }
+  },
+  "incremental_state_probe": {
+    "description": "Same final source, rustc command, output directory, and incremental directory path; reuse state from before a comment edit versus delete state before compiling. These are byte-identity differences, not evidence of semantic miscompilation.",
+    "command": "mise exec -- rustc --crate-name verification --crate-type rlib --emit=link,metadata -C incremental=.amp/in/helix-investigation/probe-state --out-dir .amp/in/helix-investigation/probe-out .amp/in/helix-investigation/probe.rs",
+    "warm": {
+      ".rlib": "1f97ae7dd8c91cd6533851c6693a84945bab531b245bf7fac4a8875b4cd43696",
+      ".rmeta": "ac9dc876b0660d67d7953316500ab067db68b9a00ec13ea8270e87b5272a6364"
+    },
+    "empty": {
+      ".rlib": "01b3768a1ca80882d12679bd3062c441e8e75c043dd3c0858a18c836d9907afb",
+      ".rmeta": "641015b633ebf2db313390e0ec5e6e8055ded29f522f3ecafc8b8de14e267c92"
+    }
+  }
+}

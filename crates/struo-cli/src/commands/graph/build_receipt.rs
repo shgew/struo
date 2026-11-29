@@ -92,10 +92,8 @@ pub(super) async fn load(
     if !cfg!(unix) {
         return None;
     }
-    let snapshot = snapshot?;
-    let mut receipt = receipt?;
+    let (snapshot, mut receipt) = (snapshot?, receipt?);
     let changed_environment = changed_environment(&receipt.environment);
-    let changed_host_paths = path_fingerprint::changed(&receipt.host_paths);
     let miss = if receipt.schema != SCHEMA {
         Some("schema")
     } else if receipt.target != target {
@@ -120,6 +118,16 @@ pub(super) async fn load(
         )
     {
         Some("output change")
+    } else {
+        None
+    };
+    let changed_host_paths = if miss.is_none() {
+        path_fingerprint::changed(&receipt.host_paths)
+    } else {
+        Vec::new()
+    };
+    let miss = if miss.is_some() {
+        miss
     } else if !changed_environment.is_empty()
         || receipt.inherited_environment_sha256
             != struo_frontend::analysis::inherited_environment_sha256()
@@ -153,11 +161,10 @@ pub(super) async fn load(
         return None;
     }
     let path = receipt_path(workspace, target, sandbox, configuration_path_suffix);
-    let mut changed = false;
-    if receipt.position != snapshot.position {
+    let mut changed = receipt.position != snapshot.position;
+    if changed {
         receipt.position = snapshot.position.clone();
         receipt.source_digests.clear();
-        changed = true;
     }
     let now = unix_ms(SystemTime::now());
     if marking_due(receipt.actions_marked_unix_ms, now) {

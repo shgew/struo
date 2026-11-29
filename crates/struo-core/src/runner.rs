@@ -395,6 +395,7 @@ pub async fn run_uncached_admitted_leaving_outputs(
     action: &Action,
     workspace_root: &Path,
     cache: &CacheProvider,
+    observer: Option<&dyn ActionOutputObserver>,
     lease: Option<crate::ExecutionPermit>,
 ) -> Result<ActionResult> {
     reject_uncached_observation(action)?;
@@ -411,7 +412,7 @@ pub async fn run_uncached_admitted_leaving_outputs(
         cache,
         false,
         false,
-        None,
+        observer,
         lease,
         crate::remote::CommandFilesystemSetup::default(),
         execute::OutputCapture::Leave,

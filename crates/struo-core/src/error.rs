@@ -89,6 +89,8 @@ pub enum Error {
     FetchResponse { reason: String },
     #[error("fetch response {action} cannot execute in cache-only mode: no complete reusable cached response is available; fetch once with cache_only = false using the same source, trust_identity, and refresh_identity, then retry")]
     FetchResponseCacheOnlyMiss { action: struo_cas::Digest },
+    #[error("invalid download-file action: {reason}")]
+    InvalidDownloadFile { reason: String },
     #[error("download authorization environment variable `{name}` is not set")]
     DownloadAuthorizationMissing { name: String },
     #[error("download checksum mismatch for `{url}`: expected {expected}, got {actual}")]

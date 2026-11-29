@@ -1,0 +1,4 @@
+struo: build library (kotlin_jvm_library) cache miss, exit=0
+outputs: default, jar
+paths:
+  .struo/out/library/library.jar

@@ -45,8 +45,9 @@ These tables are read only from the root manifest:
 | `[infrastructure.execution]` | Chooses the remote execution provider. |
 | `[infrastructure.artifacts]` | Chooses the artifact publication provider. |
 | `[local_cache]` | Caps the local cache on this machine with `max_size`. See below. |
+| `[local_execution_state]` | Opts into managed workspace-local compiler state with an explicit disk budget. |
 
-Package manifests that declare `[modules]`, `[reporting]`, or `[local_cache]`
+Package manifests that declare `[modules]`, `[reporting]`, `[local_cache]`, or `[local_execution_state]`
 are rejected. Keep shared module
 and infrastructure configuration at the workspace root so every package sees
 the same definitions.
@@ -71,6 +72,39 @@ set different values, the cleanup applies the value of the workspace whose
 command started it, so prefer `STRUO_CACHE_MAX_SIZE` when one machine works
 on several workspaces with different needs. See
 [Keep the local cache bounded](/guide/scripted/caching#keep-the-local-cache-bounded).
+
+## Local execution state
+
+Opt in from the root `struo.toml`:
+
+```toml
+[local_execution_state]
+enabled = true
+max_size = "2GiB"
+```
+
+`enabled` defaults to `false`. Enabling local execution state requires an
+explicit positive `max_size`, either a byte count or a size using the same
+units as `[local_cache]`. Missing budgets, zero, invalid sizes and unknown
+fields fail manifest loading. A budget alone does not enable the feature.
+
+Struo retains mutable compiler state within the workspace under `.struo/`.
+This budget is separate from the machine-wide local cache budget. Growth
+estimates and retention cleanup do not provide a hard filesystem quota;
+compiler processes can exceed their estimates before runtime checks intervene.
+
+Stateful actions and targets that depend on their results use workspace-local
+working results, without publishing those results to the shared cache. Pure
+prerequisites remain shareable. Local-state builds wait for a producer to
+finish before releasing its dependents; independent actions still run
+concurrently within the resource pool. Struo refuses unsupported executor,
+sandbox or platform combinations rather than dropping the state contract.
+
+See [Rust and Cargo](/guide/graph/rust#local-incremental-compilation) for the
+initial compiler subset and [Modules](/reference/modules/#local-execution-state)
+for the target-kind declaration contract.
+
+## Reporting privacy
 
 Argument values are hashed by default. To allow names declared in the workspace
 graph to appear as readable values in live run telemetry, opt in explicitly:

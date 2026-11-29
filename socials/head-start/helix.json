@@ -1,0 +1,21 @@
+{
+  "project": "helix",
+  "results": "benchmarks/head-start/helix/results",
+  "logo": "https://raw.githubusercontent.com/helix-editor/helix/1a3fdfda6dfdda4567af6093a6249bb2bb422fc6/logo.svg",
+  "logo_mode": "color",
+  "subtitle": "the hx editor, built straight from its Cargo.toml with no struo config",
+  "names": { "cargo_helix_term": "helix-term", "cargo_helix_term_bin_hx": "hx", "cargo_helix_core": "helix-core", "cargo_helix_view": "helix-view" },
+  "hot_labels": 3,
+  "scenes": [
+    { "scenario": "fresh", "profile": "same-region", "label": "fresh clone, nothing changed" },
+    { "scenario": "edit-helix-term", "profile": "same-region", "label": "fresh clone, one file edited", "edited": { "id": "cargo_helix_term", "name": "helix-term" } },
+    { "scenario": "edit-helix-core", "profile": "same-region", "label": "fresh clone, core edited", "edited": { "id": "cargo_helix_core", "name": "helix-core" } }
+  ],
+  "summary": {
+    "scenario": "fresh",
+    "profile": "same-region",
+    "title": "a fresh clone of helix",
+    "notes": []
+  },
+  "video": { "speed": 4, "hold": 1.6, "hot": 5, "summary": 6, "fps": 30 }
+}

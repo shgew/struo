@@ -116,6 +116,10 @@ pub enum ManifestSchemaError {
     ReportingInPackage,
     #[error("local cache settings are only loaded from the root struo.toml")]
     LocalCacheInPackage,
+    #[error("local execution state settings are only loaded from the root struo.toml")]
+    LocalExecutionStateInPackage,
+    #[error("[local_execution_state] enabled = true requires an explicit positive max_size, such as \"2GiB\"")]
+    LocalExecutionStateBudget,
     #[error("use either [modules] or [rules], not both")]
     ModulesAndRulesBothSet,
     #[error("target name is required")]

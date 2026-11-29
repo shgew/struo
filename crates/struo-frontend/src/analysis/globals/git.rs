@@ -67,6 +67,7 @@ pub(super) fn git_globals(builder: &mut GlobalsBuilder) {
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::GitAcquire {
                 url: url.to_string(),
                 revision: revision.to_ascii_lowercase(),

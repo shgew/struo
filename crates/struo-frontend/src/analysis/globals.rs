@@ -60,6 +60,7 @@ pub fn globals_for_prelude() -> Globals {
         .with(host::host_globals)
         .with(paths::path_globals)
         .with(actions::action_globals)
+        .with(super::local_state::globals)
         .with(file_actions::file_action_globals)
         .with(extract::extract_globals)
         .with(fetch_response::fetch_response_globals)
@@ -741,6 +742,7 @@ mod observation_completeness_tests {
         "download",
         "download_and_extract",
         "evaluate_starlark",
+        "download_file",
         "execution_context",
         "execution_path",
         "expand_actions",
@@ -754,6 +756,8 @@ mod observation_completeness_tests {
         "host_with_lock",
         "json_decode",
         "link_path",
+        "local_execution_state",
+        "local_execution_state_enabled",
         "merge_test_coverage",
         "percent_decode",
         "plist_decode",

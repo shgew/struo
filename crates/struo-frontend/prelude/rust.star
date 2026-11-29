@@ -515,6 +515,20 @@ def _rust_user_flags(ctx):
 def _rust_codegen_flags(ctx):
     return _rust_attr(ctx, "_cargo_profile_flags", []) + _rust_user_flags(ctx)
 
+def _cargo_unit_debug_enabled(ctx):
+    debug = _rust_codegen_flag(_rust_codegen_flags(ctx), "debuginfo")
+    return _rust_attr(ctx, "_cargo_profile_debug", True) or debug not in ("", "0", "none", "false", "n", "no", "off")
+
+def _cargo_implicit_strip_flags(ctx, deps):
+    if _rust_attr(ctx, "_cargo_profile_strip_explicit", True) or _cargo_unit_debug_enabled(ctx):
+        return []
+    if _rust_codegen_flag(_rust_user_flags(ctx), "strip"):
+        return []
+    for dep in deps:
+        if dep.get("cargo_profile_debug", True):
+            return []
+    return ["-Cstrip=debuginfo"]
+
 def _rust_encoded_rustflags(ctx):
     return "\x1f".join(_rust_user_flags(ctx))
 
@@ -1264,7 +1278,7 @@ def _rust_codegen_flag(flags, name):
             elif flag.startswith("--codegen="):
                 option = flag[len("--codegen="):]
             index += 1
-        parts = option.split("=", 1)
+        parts = option.removeprefix("=").strip().split("=", 1)
         if parts[0].replace("_", "-") == name:
             value = parts[1] if len(parts) == 2 else "yes"
     return value
@@ -1548,6 +1562,7 @@ def _rust_build_script(ctx, rustc, identity, target, host_triple, edition, dep_a
     compile_args.extend(_rust_cap_lints(ctx))
     compile_args.extend(dep_args)
     compile_args.extend(linker_args)
+    compile_args.extend(_rust_attr(ctx, "_cargo_build_script_flags", []))
     compile_args.append(script_path)
     compile_argv = (
         [_rust_execution_tool(rustc)] +
@@ -1958,6 +1973,48 @@ def _rust_output_args(crate_type, output):
         return ["--out-dir", output_dir]
     return ["-o", output]
 
+def _rust_local_state(ctx, crate_type, test, materialized_sources, rustc, identity, host_triple, target, args, env, deps, dependency_paths, compatibility_inputs):
+    if not local_execution_state_enabled():
+        return None
+    flags = _rust_codegen_flags(ctx)
+    previous = ""
+    for flag in flags:
+        option = flag if previous in ("-C", "--codegen") else (flag[2:] if flag.startswith("-C") else (flag[len("--codegen="):] if flag.startswith("--codegen=") else ""))
+        if option.removeprefix("=").split("=", 1)[0].strip().replace("_", "-") == "incremental" or flag.startswith("@"):
+            fail(ctx["label"]["id"] + ": unmanaged rustc incremental flags or opaque response files conflict with local execution state; remove -C incremental, -Cincremental, --codegen incremental or --codegen=incremental flags and configure [local_execution_state] instead")
+        previous = flag
+    if test or crate_type not in ("rlib", "bin") or materialized_sources or _rust_attr(ctx, "_cargo_source_root", "") or _rust_attr(ctx, "source", ""):
+        return None
+    if _rust_attr(ctx, "coverage", False) or not _rust_attr(ctx, "_cargo_local_state_supported", True):
+        return None
+    if "release" in _configuration_tokens(ctx, []):
+        return None
+    if _rust_codegen_flag(flags, "opt-level") not in ("", "0") or _rust_codegen_flag(flags, "lto") not in ("", "off", "no", "false", "n", "0"):
+        return None
+    if any([flag.startswith("-Z") for flag in flags]):
+        return None
+    compiler_lib = _parent_dir(_parent_dir(rustc)) + "/lib"
+    compiler = [identity, host_file_sha256(rustc)]
+    for name in host_read_dir(compiler_lib):
+        if name.startswith("librustc_driver") or name.startswith("rustc_driver") or name.startswith("libLLVM") or name.startswith("LLVM"):
+            compiler.append([name, host_file_sha256(compiler_lib + "/" + name)])
+    return local_execution_state(
+        namespace = "rust.incremental.v1",
+        key = [ctx["label"]["id"], crate_type, target or host_triple, _rust_attr(ctx, "_cargo_host_tool", False), "compile"],
+        compatibility = {
+            "compiler": compiler,
+            "host": host_triple,
+            "target": target,
+            "configuration": ctx.get("configuration"),
+            "args": args,
+            "env": env,
+            "dependencies": [[dep.get("label_id"), dep.get("crate_name"), dep.get("package_name"), dep.get("version"), dep.get("source"), dep.get("target"), dep.get("crate_type")] for dep in deps],
+            "dependency_paths": dependency_paths,
+        },
+        estimated_growth_bytes = 256 * 1024 * 1024,
+        compatibility_inputs = compatibility_inputs,
+    )
+
 def _rust_compile(ctx, crate_type, default_root, output_name, test = False, provider_kind = "rust_library"):
     _rust_reject_unsupported_attrs(ctx, _RUST_UNSUPPORTED_COMMON_ATTRS)
     target = _rust_effective_target(ctx, crate_type)
@@ -2014,6 +2071,7 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
     rustc_args.extend(_rust_compile_target_args(target, host_triple))
     rustc_args.extend(_rust_proc_macro_codegen_args(crate_type))
     rustc_args.extend(feature_flags)
+    rustc_args.extend(_cargo_implicit_strip_flags(ctx, deps))
     rustc_args.extend(_rust_codegen_flags(ctx))
     rustc_args.extend(_rust_cap_lints(ctx))
     rustc_args.extend(_rust_builtin_extern_args(crate_type))
@@ -2025,13 +2083,16 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
         rustc_args.extend(_rust_native_dep_link_args(deps))
     rustc_args.extend(linker_script_args)
     rustc_args.append(crate_root)
+    dependency_build_outputs = _rust_dep_build_script_outputs(deps)
+    dependency_build_inputs = _rust_dep_build_script_native_inputs(deps)
+    local_state = _rust_local_state(ctx, crate_type, test, materialized_sources, rustc, identity + linker_identity, host_triple, target, _rust_inline_proc_macro_extern_args(deps, aliases) + rustc_args, compile_env, deps, dep_inputs + dep_search_inputs + build_inputs + linker_script_inputs + dependency_build_outputs + dependency_build_inputs, _unique(([build_stdout] if build_stdout else []) + dependency_build_outputs))
+    if local_state:
+        rustc_args.extend(["-C", "incremental=" + local_state["path"]])
     argv = (
         [_rust_execution_tool(rustc)] +
         _rust_remap_execution_root_args() +
         _rust_response_file_args(ctx, _rust_inline_proc_macro_extern_args(deps, aliases) + rustc_args, "rustc.rsp")
     )
-    dependency_build_outputs = _rust_dep_build_script_outputs(deps)
-    dependency_build_inputs = _rust_dep_build_script_native_inputs(deps)
     wrapped = _rustc_with_build_script_args(ctx, argv, build_stdout, dependency_build_outputs, env = compile_env)
     argv = wrapped[0]
     build_inputs.extend(wrapped[1])
@@ -2057,6 +2118,7 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
         depends_on_prior_actions = False,
         toolchain_identity = identity + linker_identity,
         identifier = _rust_action_identifier(ctx, "rustc"),
+        local_state = local_state,
     )
     own_proc_macro_search = []
     own_proc_macro_extern = []
@@ -2076,6 +2138,7 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
         "target_kind": provider_kind,
         "crate_name": crate_name,
         "crate_type": crate_type,
+        "cargo_profile_debug": _cargo_unit_debug_enabled(ctx),
         "target": target,
         "root": crate_root,
         "out_dir": build_out_dir,
@@ -3034,13 +3097,16 @@ def _cargo_resolved_metadata(ctx, default_vendor_dir = "third_party/rust/vendor"
 
 # Cargo compiles a package a second time for the execution host only when that
 # second build would actually differ: when the requested target is not the
-# host, or when the dependency flags carry a panic strategy that a compiler
-# plugin or build script must not inherit. Emitting a `-host` twin in every
+# host, explicit target flags exclude host tools, or dependency flags carry a
+# panic strategy that a compiler plugin or build script must not inherit.
+# Emitting a `-host` twin in every
 # other case doubles the work and, worse, splits one package into two crate
 # identities, so a build script that mixes a workspace member with a host twin
 # of a shared dependency stops type-checking.
 def _cargo_requires_host_variants(ctx, target, host_triple):
     if target and target != host_triple:
+        return True
+    if target and _cargo_config_rustflags(ctx)["target"]:
         return True
     flags = _rust_attr(ctx, "dep_rustc_flags", [])
     return _rust_strip_panic_flags(flags) != flags
@@ -3065,6 +3131,119 @@ def _cargo_config_document(ctx):
         if content != None:
             return toml_decode(content)
     return {}
+
+def _cargo_flag_list(value):
+    if type(value) == type(""):
+        return value.split()
+    return value or []
+
+def _cargo_cfg_tokens(expression):
+    tokens = []
+    start = 0
+    quoted = False
+    escaped = False
+    for index in range(len(expression)):
+        ch = expression[index]
+        if quoted:
+            if ch == "\"" and not escaped:
+                tokens.append(expression[start:index + 1])
+                start = index + 1
+                quoted = False
+            escaped = ch == "\\" and not escaped
+        elif ch == "\"":
+            quoted = True
+            start = index
+        elif ch in "(),= \t\r\n":
+            if start < index:
+                tokens.append(expression[start:index])
+            if ch in "(),=":
+                tokens.append(ch)
+            start = index + 1
+    if quoted:
+        fail("Unterminated string in Cargo target predicate: " + expression)
+    if start < len(expression):
+        tokens.append(expression[start:])
+    return tokens
+
+def _cargo_cfg_matches(expression, cfg):
+    tokens = _cargo_cfg_tokens(expression)
+    frames = []
+    values = []
+    index = 0
+    for _ in range(len(tokens) + 1):
+        if index >= len(tokens):
+            break
+        token = tokens[index]
+        if index + 1 < len(tokens) and tokens[index + 1] == "(":
+            if token not in ("cfg", "all", "any", "not"):
+                fail("Unsupported Cargo target predicate: " + expression)
+            frames.append((token, values))
+            values = []
+            index += 2
+        elif token == ")":
+            if not frames:
+                fail("Invalid Cargo target predicate: " + expression)
+            op, parent = frames.pop()
+            if op in ("cfg", "not") and len(values) != 1:
+                fail("Invalid Cargo target predicate: " + expression)
+            value = all(values) if op == "all" else any(values) if op == "any" else not values[0] if op == "not" else values[0]
+            values = parent
+            values.append(value)
+            index += 1
+        elif token == ",":
+            index += 1
+        else:
+            if index + 2 < len(tokens) and tokens[index + 1] == "=":
+                value = json_decode(tokens[index + 2])
+                values.append(value in cfg.get(token, []))
+                index += 3
+            else:
+                values.append(token in cfg)
+                index += 1
+    if frames or len(values) != 1:
+        fail("Invalid Cargo target predicate: " + expression)
+    return values[0]
+
+def _cargo_config_rustflags(ctx):
+    document = _cargo_config_document(ctx)
+    encoded = host_env("CARGO_ENCODED_RUSTFLAGS", default = None)
+    plain = host_env("RUSTFLAGS", default = None)
+    if encoded != None:
+        flags = encoded.split("\x1f") if encoded else []
+    elif plain != None:
+        flags = [part.strip() for part in plain.split(" ") if part.strip()]
+    else:
+        tables = document.get("target") or {}
+        build = _cargo_flag_list((document.get("build") or {}).get("rustflags")) + _cargo_flag_list(host_env("CARGO_BUILD_RUSTFLAGS"))
+        target = _rust_target(ctx)
+        flags = []
+        rustc, _, host = _rustc_toolchain(target)
+        triple = target or host
+        target_env = host_env("CARGO_TARGET_" + _ascii_env_key(triple) + "_RUSTFLAGS")
+        if tables or build or target_env:
+            triple_flags = _cargo_flag_list((tables.get(triple) or {}).get("rustflags")) + _cargo_flag_list(target_env)
+            flags = triple_flags or build
+            predicates = sorted([key for key in tables if key.startswith("cfg(") and (tables[key] or {}).get("rustflags")])
+            if predicates:
+                # Cargo probes with the initial flags, then repeats once if
+                # matching cfg tables changed them. Return the probed flags.
+                for turn in range(2):
+                    cfg = {}
+                    for line in host_command([rustc, "--print", "cfg"] + _rust_target_args(target) + flags).split("\n"):
+                        parts = line.split("=", 1)
+                        if line:
+                            cfg.setdefault(parts[0], []).append(json_decode(parts[1]) if len(parts) == 2 else True)
+                    matched = [] + triple_flags
+                    for key in predicates:
+                        if _cargo_cfg_matches(key, cfg):
+                            matched.extend(_cargo_flag_list(tables[key]["rustflags"]))
+                    matched = matched or build
+                    if matched == flags or turn == 1:
+                        break
+                    flags = matched
+    # An explicit target, even the host triple, isolates build tools from
+    # target flags. Without it Cargo applies the same flags to every role.
+    return {"target": flags, "host": [] if _rust_target(ctx) else flags}
 
 # Cargo applies its configuration's `[env]` table to every process it starts,
 # so a repository can pin something like the libtest thread count for its own
@@ -3115,7 +3294,7 @@ def _cargo_merge_profile(base, override):
             merged[key] = value
     return merged
 
-_CARGO_PROFILE_KEYS = ("opt-level", "debug", "debug-assertions", "overflow-checks", "codegen-units", "lto")
+_CARGO_PROFILE_KEYS = ("opt-level", "debug", "debug-assertions", "overflow-checks", "codegen-units", "lto", "strip")
 
 def _cargo_package_profile(profile, name, host, workspace_member, version = ""):
     settings = {}
@@ -3172,6 +3351,9 @@ def _cargo_profile_rustc_flags(settings):
         flags.append("-Coverflow-checks=" + ("on" if overflow_checks else "off"))
     if "codegen-units" in settings:
         flags.append("-Ccodegen-units=" + str(settings["codegen-units"]))
+    if "strip" in settings:
+        strip = settings["strip"]
+        flags.append("-Cstrip=" + ("symbols" if strip == True else "none" if strip == False else strip))
     # Without LTO, Cargo keeps LLVM bitcode out of objects, which roughly
     # halves their size.
     if settings.get("lto", False) in (False, "false"):
@@ -3183,6 +3365,7 @@ def _cargo_shared_attrs(ctx):
         "build_script_tools": _cargo_build_script_tools(ctx),
         "build_script_jobs": _rust_attr(ctx, "build_script_jobs", 4),
         "cargo_config_env": _cargo_config_env(ctx),
+        "rustflags": _cargo_config_rustflags(ctx),
     }
 
 def _cargo_apply_shared_attrs(attrs, shared):
@@ -3192,6 +3375,7 @@ def _cargo_apply_shared_attrs(attrs, shared):
         attrs["build_script_jobs"] = shared["build_script_jobs"]
     if shared["cargo_config_env"]:
         attrs["cargo_config_env"] = shared["cargo_config_env"]
+    attrs["_cargo_build_script_flags"] = shared["rustflags"]["host"]
     return attrs
 
 def _cargo_resolver_target_specs(ctx, specs):
@@ -3201,10 +3385,11 @@ def _cargo_resolver_target_specs(ctx, specs):
     for spec in specs:
         attrs = _cargo_apply_shared_attrs(_cargo_copy_attrs(spec.get("attrs") or {}), shared)
         settings = _cargo_package_profile(profile, attrs.get("package_name") or "", spec.get("kind") == "rust_proc_macro" or spec.get("host_tool"), False, attrs.get("version") or "")
+        _cargo_profile_debug_attrs(attrs, settings)
         profile_flags = _cargo_profile_rustc_flags(settings)
         if profile_flags:
             attrs["_cargo_profile_flags"] = profile_flags
-        attrs["rustc_flags"] = _cargo_spec_rustc_flags(ctx, spec)
+        attrs["rustc_flags"] = shared["rustflags"]["host" if spec.get("kind") == "rust_proc_macro" or spec.get("host_tool") else "target"] + _cargo_spec_rustc_flags(ctx, spec)
         target = {
             "name": spec["name"],
             "kind": spec["kind"],
@@ -4384,10 +4569,20 @@ def _cargo_attach_bin_deps(spec, binary_refs):
     dependencies["bin_deps"] = binary_refs
     spec["dependencies"] = dependencies
 
+def _cargo_profile_debug_attrs(attrs, settings):
+    debug = settings.get("debug", True)
+    key = str(debug).lower() if type(debug) == type(True) else str(debug)
+    attrs["_cargo_profile_debug"] = _CARGO_DEBUGINFO.get(key, key) != "0"
+    attrs["_cargo_profile_strip_explicit"] = "strip" in settings
+
 def _cargo_apply_package_attrs(attrs, package_attrs, profile, package, host):
     for key, value in package_attrs.items():
         attrs[key] = value
-    flags = _cargo_profile_rustc_flags(_cargo_package_profile(profile, package["name"], host, True, package.get("version") or ""))
+    settings = _cargo_package_profile(profile, package["name"], host, True, package.get("version") or "")
+    _cargo_profile_debug_attrs(attrs, settings)
+    if settings.get("lto", False) not in (False, "false", "off"):
+        attrs["_cargo_local_state_supported"] = False
+    flags = _cargo_profile_rustc_flags(settings)
     if flags:
         attrs["_cargo_profile_flags"] = flags
 
@@ -4631,6 +4826,7 @@ def _cargo_workspace_emit(ctx, resolved):
             )
             for spec in specs:
                 _cargo_apply_shared_attrs(spec["attrs"], shared_attrs)
+                spec["attrs"]["rustc_flags"] = spec["attrs"].get("rustc_flags", []) + shared_attrs["rustflags"]["host" if kind == "proc_macro" else "target"]
                 _cargo_apply_package_attrs(spec["attrs"], package_attrs, test_profile if kind == "test" else profile, package, kind == "proc_macro")
                 if kind == "test":
                     _cargo_attach_bin_deps(spec, package_binaries)
@@ -4662,6 +4858,7 @@ def _cargo_workspace_emit(ctx, resolved):
                 )
                 test_spec["name"] = specs[0]["name"] + "_unit_tests"
                 _cargo_apply_shared_attrs(test_spec["attrs"], shared_attrs)
+                test_spec["attrs"]["rustc_flags"] = test_spec["attrs"].get("rustc_flags", []) + shared_attrs["rustflags"]["host" if kind == "proc_macro" else "target"]
                 _cargo_apply_package_attrs(test_spec["attrs"], package_attrs, test_profile, package, False)
                 targets.append(test_spec)
                 test_roots.append(test_spec["name"])
@@ -4728,6 +4925,10 @@ _RUST_COMMON_ATTRS = [
     attr("_affected_mentions", "list<string>", docs = "Resolver-owned globs, relative to the target's package, of files `struo query affected-tests` searches for a changed path that `_affected_srcs` leaves out. A file that mentions the path selects this target's tests. Generated Cargo targets search their package's Rust files.", configurable = False),
     attr("_affected_mentions_exclude", "list<string>", docs = "Resolver-owned globs removed from `_affected_mentions`; a search does not enter a directory one ending in `/**` removes. Generated Cargo targets leave out nested `target` and `node_modules` directories and the crate roots only the package's other targets compile.", configurable = False),
     attr("_cargo_profile_flags", "list<string>", default = "[]", docs = "Resolver-owned rustc flags from the Cargo profile, passed before `rustc_flags` and left out of the build script's `CARGO_ENCODED_RUSTFLAGS`.", configurable = False),
+    attr("_cargo_profile_debug", "bool", default = "true", docs = "Resolver-owned Cargo profile debug state, retained in dependency providers to prevent implicit stripping of requested debug information.", configurable = False),
+    attr("_cargo_profile_strip_explicit", "bool", default = "true", docs = "Resolver-owned presence of an explicit Cargo strip setting. When false, a no-debug unit whose immediate dependencies also disable debug info strips standard-library debug information.", configurable = False),
+    attr("_cargo_build_script_flags", "list<string>", default = "[]", docs = "Resolver-owned Cargo configuration flags for host build-script compilation. Empty with an explicit target; separate from the consuming crate's rustc_flags.", configurable = False),
+    attr("_cargo_local_state_supported", "bool", default = "true", docs = "Resolver-owned eligibility for managed local execution state; false for LTO profiles even when profile flags omit LTO.", configurable = False),
     attr("srcs_exclude", "list<string>", default = "[]", docs = "Package-relative globs removed from `srcs`, `compile_data`, and build-script inputs. Changed paths that match one do not select this target's tests, and select no tests when no other target claims them. Generated Cargo targets exclude the local packages Cargo resolved inside them, their `target` directory, Cargo's configured target directory, and, at the workspace root, `.git`.", configurable = False),
     attr("crate_aliases", "map<string, string>", default = "{}", docs = "Map dependency label, package name, or crate name to the local extern crate name.", configurable = False),
     attr("aliases", "map<string, string>", default = "{}", docs = "Bazel-compatible alias map from dependency label or crate name to local extern crate name.", configurable = False),
@@ -4952,6 +5153,7 @@ rust_mobile_library = target_kind(
 )
 
 rust_binary = target_kind(
+    accepts_ready_dependencies = True,
     docs = "Rust executable compiled with rustc from a main crate and Rust crate deps.",
     attrs = _RUST_COMMON_ATTRS + [
         attr("args", "list<string>", default = "[]", docs = "Arguments passed to the executable during `struo run`, before any arguments supplied on the command line.", configurable = False),

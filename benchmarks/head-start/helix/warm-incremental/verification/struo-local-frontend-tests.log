@@ -1,0 +1,49 @@
+[1m[92m   Compiling[0m struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 9.17s
+[1m[33mwarning[0m: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+[1m[92mnote[0m: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+[1m[92m     Running[0m unittests src/lib.rs (target/debug/deps/struo_frontend-02f8b4af720ccbde)
+
+running 6 tests
+test cache_resolution::tests::defaults_to_local_without_configuration ... ok
+test manifest::tests::local_cache_size_is_root_only_and_accepts_text_or_bytes ... ok
+test analysis::tests::execution_tools_bind_prepared_workers_without_changing_local_actions ... ok
+test analysis::tests::local_state::local_execution_state_cannot_alias_later_file_actions_or_cleanup ... ok
+test analysis::tests::local_state::local_execution_state_capability_reaches_analysis_and_deferred_expansion ... ok
+test analysis::tests::local_state::local_execution_state_paths_are_reserved_without_an_owner_in_this_target ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 445 filtered out; finished in 0.04s
+
+[1m[92m     Running[0m tests/local_execution_state.rs (target/debug/deps/local_execution_state-f28068d534ed35ae)
+
+running 5 tests
+test local_execution_state_configuration_is_explicit_positive_and_root_only ... ok
+test local_execution_state_public_descriptor_round_trips_and_legacy_defaults_survive ... ok
+test local_execution_state_configuration_inputs_are_explicit_and_legacy_defaulted ... ok
+test local_execution_state_family_and_compatibility_have_separate_identities ... ok
+test local_execution_state_rejects_malformed_and_aliased_declarations ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+[1m[92m     Running[0m tests/prelude.rs (target/debug/deps/prelude-7bcd5f5133363869)
+
+running 16 tests
+test prelude_android_debug_signing_declares_local_keystore_action ... ok
+test prelude_android_local_test_declares_test_runner_action ... ok
+test prelude_xcode_expands_local_swift_package_dependencies ... ok
+test prelude_xcode_spm_local_product_uses_path_identity ... ok
+test prelude_xcode_reads_only_referenced_local_swift_packages ... ok
+test prelude_xcode_discovers_products_from_unreferenced_local_swift_packages ... ok
+test native_graphs::local_only_dependencies_do_not_resolve_or_require_a_lockfile ... ok
+test native_graphs::unreferenced_local_products_reuse_the_manifest_cache ... ok
+test prelude_xcode_reconciles_local_package_products_into_native_targets ... ok
+test native_graphs::local_package_closure_is_deduplicated_and_ignores_nested_lockfiles ... ok
+test rust_local_state::rust_local_state_tracks_dynamic_configuration_without_excluding_consumers ... ok
+test prelude_swift_package_example_expands_local_dependency_pin ... ok
+test rust_local_state::rust_local_state_defaults_unchanged_and_response_file_contains_incremental ... ok
+test rust_local_state::rust_local_state_survives_source_and_dependency_content_edits_but_not_configuration ... ok
+test rust_local_state::rust_local_state_excludes_unsupported_variants ... ok
+test rust_local_state::rust_local_state_rejects_all_unmanaged_incremental_spellings ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 661 filtered out; finished in 16.91s
+

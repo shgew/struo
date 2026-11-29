@@ -64,7 +64,8 @@ pub async fn capture_read_only_command(
         std::fs::create_dir_all(&resolved_cwd).map_err(spawn_error)?;
     }
     command.current_dir(resolved_cwd);
-    let mut group = spawn(&mut command, NetworkPolicy::Deny, None, None).map_err(spawn_error)?;
+    let mut group =
+        spawn(&mut command, NetworkPolicy::Deny, None, None, workspace).map_err(spawn_error)?;
     let stdout = group
         .take_stdout()
         .expect("read-only command uses piped stdout");

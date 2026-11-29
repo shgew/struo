@@ -8,12 +8,14 @@ template has its own folder with a `card.html`, one JSON file per card, and an
 | --- | --- |
 | [`release/`](release/AGENTS.md) | Announcing a Struo release and what changed since the last announced one |
 | [`integration/`](integration/AGENTS.md) | Announcing a new infrastructure provider: the Struo mark and the provider's logo, joined |
+| [`head-start/`](head-start/AGENTS.md) | The Head Start benchmark series: an animated card of a known open source project built with its own tool and with Struo |
 
 ## Rendering
 
 ```sh
 socials/render.sh socials/release/2.17.2.json      # -> socials/out/release-2.17.2.png
 socials/render.sh socials/integration/vercel.json  # -> socials/out/integration-vercel.png
+socials/render.sh socials/head-start/helix.json    # -> socials/out/head-start-helix.mp4 and .png
 ```
 
 Cards are 1000×562 CSS pixels rendered at 2x, so 2000×1124 PNGs, X's 16:9

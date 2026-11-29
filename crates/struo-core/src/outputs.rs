@@ -30,6 +30,7 @@ mod legacy_hash;
 mod prefetch;
 mod streams;
 pub(crate) use streams::restore as restore_streams;
+mod reuse;
 mod worker_slots;
 use worker_slots::{WorkerSlot, WorkerSlots};
 
@@ -440,6 +441,22 @@ fn existing_output_matches_digest_owned(
         || digest_raw_file(path, &metadata).is_ok_and(|digest| digest == expected)
 }
 
+/// Digest a regular file using the local output encoding, without storing it.
+/// Symlinks and directory trees have no file digest.
+pub fn digest_output_file(path: &Path) -> Result<Option<Digest>> {
+    let read = || -> std::io::Result<Option<Digest>> {
+        let metadata = std::fs::symlink_metadata(path)?;
+        metadata
+            .is_file()
+            .then(|| digest_file_blob(path, &metadata))
+            .transpose()
+    };
+    read().map_err(|source| Error::ReadOutput {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
 pub(crate) struct PrefetchedOutput {
     pub(crate) rel: String,
     pub(crate) digest: Digest,
@@ -613,7 +630,14 @@ async fn capture_scoped(
         let expected =
             file_blob_len(&metadata).and_then(|size| size.checked_add(header_len as u64));
         let guard = crate::resource_scope::current();
-        let digest = if guard.is_some() || owner.is_some() {
+        let reused = if prefix.is_empty() {
+            reuse::file(&abs, &metadata, cache, remote, owner.clone()).await?
+        } else {
+            None
+        };
+        let digest = if let Some(digest) = reused {
+            digest
+        } else if guard.is_some() || owner.is_some() {
             let prefix = prefix.to_owned();
             let produce = move |mut writer: &mut dyn Write| {
                 #[cfg(test)]
@@ -812,6 +836,10 @@ mod tests {
         std::fs::write(&output_path, b"payload").unwrap();
         std::fs::set_permissions(&output_path, std::fs::Permissions::from_mode(0o640)).unwrap();
 
+        let before_capture = digest_output_file(&output_path).unwrap().unwrap();
+        assert_eq!(digest_output_file(&workspace.join("out")).unwrap(), None);
+        std::os::unix::fs::symlink(&output_path, workspace.join("alias")).unwrap();
+        assert_eq!(digest_output_file(&workspace.join("alias")).unwrap(), None);
         let output = WorkspacePath::try_from("out/data.txt").unwrap();
         let outputs = capture(
             std::slice::from_ref(&output),
@@ -821,6 +849,7 @@ mod tests {
         )
         .await
         .unwrap();
+        assert_eq!(outputs["out/data.txt"], before_capture);
         std::fs::remove_file(&output_path).unwrap();
 
         let result = ActionResult {

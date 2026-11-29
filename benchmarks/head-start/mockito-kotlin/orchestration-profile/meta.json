@@ -1,0 +1,9 @@
+{
+  "date": "2026-11-28T21:37:12.632026+00:00",
+  "binary": "/home/user/struo-debug-build/struo",
+  "sha256": "a612cb7122d756f945af3836e2125c7745d74d5c1e9e824670757cb49c9e60d4",
+  "revision": "29a7a996b29c83cfd4c08b5f2f85c88728640da2",
+  "samples": 5,
+  "change_tracker": false,
+  "trace_warning": "strace perturbs duration; traced runs establish process identities and syscall counts only"
+}

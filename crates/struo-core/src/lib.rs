@@ -30,6 +30,11 @@ mod input_digest;
 mod lint_results;
 mod local;
 pub use local::process_group::wait_bounded_command;
+mod local_state;
+pub use local_state::{
+    inherit_workspace_execution_lease, LocalExecutionState, LocalStateTransaction,
+    WorkspaceExecutionLease,
+};
 #[cfg(target_os = "linux")]
 mod network;
 mod observation;
@@ -38,7 +43,7 @@ mod output_locks;
 pub use output_locks::action_output_lock_paths;
 mod outputs;
 pub use outputs::capture_admitted as capture_outputs_admitted;
-pub use outputs::existing_output_matches_digest;
+pub use outputs::{digest_output_file, existing_output_matches_digest};
 mod path;
 mod plan;
 mod remote;

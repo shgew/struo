@@ -1,0 +1,67 @@
+{
+  "annotations.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 31170
+  },
+  "kotlin-build-tools-api.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 468126
+  },
+  "kotlin-build-tools-cri-impl.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 568963
+  },
+  "kotlin-build-tools-impl.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 3456633
+  },
+  "kotlin-compiler-embeddable.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 58593291
+  },
+  "kotlin-compiler-runner.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 20367
+  },
+  "kotlin-daemon-client.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 265893
+  },
+  "kotlin-daemon-embeddable.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 393410
+  },
+  "kotlin-reflect.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 3038560
+  },
+  "kotlin-script-runtime.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 46533
+  },
+  "kotlin-stdlib.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 1853315
+  },
+  "kotlin-tooling-core.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 89152
+  },
+  "kotlinx-coroutines-core-jvm.jar": {
+    "files": 1,
+    "directories": 0,
+    "bytes": 1548360
+  }
+}

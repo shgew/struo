@@ -617,6 +617,66 @@ async fn download_and_extract_restores_a_cached_archive_directory() {
 }
 
 #[tokio::test]
+async fn download_file_verifies_publishes_and_restores_bytes_without_extraction() {
+    let (tmp, cache) = fresh_cas();
+    let bytes = b"downloaded bytes, not a ZIP\0\xff".to_vec();
+    let url = serve_archive_once(bytes.clone()).await;
+    let checksum = hex::encode(sha2::Sha256::digest(&bytes));
+    let destination = WorkspacePath::try_from("out/download.bin").unwrap();
+    let input_digest = Some(Digest::of_bytes(b"download-file"));
+    let action = Action::DownloadFile {
+        url: url.clone(),
+        sha256: checksum.clone(),
+        destination: destination.clone(),
+        authorization_env: None,
+        input_digest,
+    };
+    let extract = Action::Download {
+        urls: vec![url],
+        integrity: crate::Integrity::new("sha256", &checksum).unwrap(),
+        extract: Some(crate::ExtractFormat::Zip),
+        strip_components: 0,
+        destination,
+        authorization_env: None,
+        input_digest,
+    };
+    assert_ne!(action.digest(), extract.digest());
+    assert_eq!(action.input_digest(), input_digest);
+    let encoded = serde_json::to_value(&action).unwrap();
+    assert_eq!(encoded["kind"], "download_file");
+    assert_eq!(serde_json::from_value::<Action>(encoded).unwrap(), action);
+
+    let output = tmp.path().join("out/download.bin");
+    std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+    std::fs::write(&output, b"old output").unwrap();
+    let runner = Runner::new(cache, tmp.path(), RunOpts::default());
+    let first = runner.run(&action).await.unwrap();
+    assert_eq!(first.cache, CacheState::Miss);
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+
+    std::fs::remove_file(&output).unwrap();
+    let second = runner.run(&action).await.unwrap();
+    assert_eq!(second.cache, CacheState::Hit);
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+
+    let mut wrong_checksum = action.clone();
+    if let Action::DownloadFile { url, sha256, .. } = &mut wrong_checksum {
+        *url = serve_archive_once(bytes.clone()).await;
+        *sha256 = "0".repeat(64);
+    }
+    let error = runner.run(&wrong_checksum).await.unwrap_err();
+    assert!(
+        matches!(error, Error::DownloadChecksumMismatch { .. }),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read_dir(output.parent().unwrap()).unwrap().count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn cache_hit_with_evicted_output_blob_falls_back_to_execution() {
     let (tmp, cas) = fresh_cas();
     let action = Action::WriteFile {

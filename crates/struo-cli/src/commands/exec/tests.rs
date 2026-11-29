@@ -367,7 +367,8 @@ fn rejects_globs_that_match_too_many_files() {
     fs::write(tmp.path().join("scripts/src/two.txt"), "2\n").unwrap();
 
     let script_dir = WorkspacePath::try_from("scripts").unwrap();
-    let err = expand_script_globs_with_limit(tmp.path(), &script_dir, "src/*.txt", 1).unwrap_err();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let err = expand_script_globs_with_limit(&workspace, &script_dir, "src/*.txt", 1).unwrap_err();
 
     assert!(err.to_string().contains("matched more than 1 files"));
 }

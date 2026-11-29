@@ -1,5 +1,7 @@
 #[cfg(unix)]
 mod client;
+#[cfg(unix)]
+mod journal;
 mod protocol;
 #[cfg(unix)]
 mod server;

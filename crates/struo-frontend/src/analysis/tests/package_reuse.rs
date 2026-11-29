@@ -432,40 +432,48 @@ fn cached_discovery_uses_private_keyed_setup_files_without_rewriting_home() {
 
 #[test]
 fn cached_discovery_does_not_publish_output_when_an_input_changes_during_execution() {
-    let temporary = TempDir::new().unwrap();
-    let root = temporary.path();
-    let tool = root.join("metadata");
-    let input = root.join("input");
-    std::fs::write(&input, "original").unwrap();
-    executable(&tool, "#!/bin/sh\nif [ ! -e \"$2/ready\" ]; then\n  printf ready > \"$2/ready\"\n  while [ ! -e \"$2/continue\" ]; do sleep 0.01; done\nfi\ncat \"$1\"\n");
-    let source = format!(
-        "value = host_cached_command([{:?}, {:?}, {:?}], inputs = [{:?}])",
-        tool.display().to_string(),
-        input.display().to_string(),
-        root.display().to_string(),
-        input.display().to_string()
-    );
-    let invoke = || {
-        let (_, result) = with_active_store(store_for(root, ""), || eval_string(&source));
-        result
-    };
-    let first = std::thread::scope(|scope| {
-        let worker = scope.spawn(invoke);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !root.join("ready").exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        std::fs::write(&input, "changed").unwrap();
-        std::fs::write(root.join("continue"), "continue").unwrap();
-        worker.join().unwrap()
-    });
-    std::fs::write(&input, "original").unwrap();
-    assert_eq!(
-        invoke().unwrap(),
-        "original",
-        "persisted the changed input's output under its old digest"
-    );
-    assert!(first.is_err(), "accepted an input changed during execution");
+    for directory in [false, true] {
+        let temporary = TempDir::new().unwrap();
+        let root = temporary.path();
+        let tool = root.join("metadata");
+        let declared = root.join("input");
+        let input = if directory {
+            std::fs::create_dir(&declared).unwrap();
+            declared.join("file")
+        } else {
+            declared.clone()
+        };
+        std::fs::write(&input, "original").unwrap();
+        executable(&tool, "#!/bin/sh\nif [ ! -e \"$2/ready\" ]; then\n  printf ready > \"$2/ready\"\n  while [ ! -e \"$2/continue\" ]; do sleep 0.01; done\nfi\ncat \"$1\"\n");
+        let source = format!(
+            "value = host_cached_command([{:?}, {:?}, {:?}], inputs = [{:?}])",
+            tool.display().to_string(),
+            input.display().to_string(),
+            root.display().to_string(),
+            declared.display().to_string()
+        );
+        let invoke = || {
+            let (_, result) = with_active_store(store_for(root, ""), || eval_string(&source));
+            result
+        };
+        let first = std::thread::scope(|scope| {
+            let worker = scope.spawn(invoke);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !root.join("ready").exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            std::fs::write(&input, "changed").unwrap();
+            std::fs::write(root.join("continue"), "continue").unwrap();
+            worker.join().unwrap()
+        });
+        std::fs::write(&input, "original").unwrap();
+        assert_eq!(
+            invoke().unwrap(),
+            "original",
+            "persisted the changed input's output under its old digest"
+        );
+        assert!(first.is_err(), "accepted an input changed during execution");
+    }
 }
 
 #[test]

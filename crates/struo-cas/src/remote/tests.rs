@@ -206,6 +206,44 @@ async fn evicted_content_makes_a_remote_result_a_miss() {
 }
 
 #[tokio::test]
+async fn output_publication_preserves_deduplication_size_policy_and_read_only() {
+    let bucket = Bucket::new();
+    let root = TempDir::new().unwrap();
+    let writer = client(&root, &bucket, RemoteAccess::ReadWrite);
+    let local = writer.local_tier();
+    let first = local.put_blob(b"first output").await.unwrap();
+    let second = local.put_blob(b"second output").await.unwrap();
+    let large = local.put_blob(&vec![0; 8 * 1024 * 1024 + 1]).await.unwrap();
+    writer
+        .publish_blobs(&[first, second, first, large])
+        .await
+        .unwrap();
+    assert_eq!(bucket.puts().len(), 2);
+    let fresh = TempDir::new().unwrap();
+    let reader = client(&fresh, &bucket, RemoteAccess::ReadOnly);
+    assert_eq!(reader.get_blob(&first).await.unwrap(), b"first output");
+    assert_eq!(reader.get_blob(&second).await.unwrap(), b"second output");
+    assert!(!reader.has_blob(&large).await.unwrap());
+    let private = reader
+        .local_tier()
+        .put_blob(b"private output")
+        .await
+        .unwrap();
+    reader.publish_blobs(&[private]).await.unwrap();
+    assert_eq!(bucket.puts().len(), 2);
+    assert!(bucket.head(&blob_key(&private)).await.unwrap().is_none());
+    bucket
+        .inner
+        .store
+        .delete(&bucket.inner.location(&blob_key(&first)))
+        .await
+        .unwrap();
+    writer.publish_blobs(&[first, second]).await.unwrap();
+    assert_eq!(bucket.puts().len(), 3);
+    assert!(bucket.head(&blob_key(&first)).await.unwrap().is_some());
+}
+
+#[tokio::test]
 async fn content_that_does_not_match_its_key_is_rejected() {
     let bucket = Bucket::new();
     let root = TempDir::new().unwrap();

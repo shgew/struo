@@ -1,0 +1,368 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use super::lease::{lock_file, try_lock};
+use super::records::{self, Record};
+use super::*;
+
+const A: &str = ".struo/local-execution-state/data/a";
+const B: &str = ".struo/local-execution-state/data/b";
+const BUDGET: u64 = 128 * 1024;
+
+async fn setup() -> (
+    tempfile::TempDir,
+    std::sync::Arc<WorkspaceExecutionLease>,
+    LocalExecutionState,
+) {
+    let workspace = tempfile::tempdir().unwrap();
+    let lease = WorkspaceExecutionLease::acquire(workspace.path(), true)
+        .await
+        .unwrap();
+    let state = LocalExecutionState::open(workspace.path(), BUDGET).unwrap();
+    (workspace, lease, state)
+}
+
+#[tokio::test]
+async fn source_independence_compatibility_and_dirty_recovery() {
+    let (workspace, _lease, state) = setup().await;
+    let data = workspace.path().join(A).join("history");
+    let first = state.begin(A, "compiler-one", 100).await.unwrap();
+    first.check_capacity().unwrap();
+    fs::write(&data, "old-source").unwrap();
+    first.commit().await.unwrap();
+    fs::write(workspace.path().join("source"), "new-source").unwrap();
+    let second = state.begin(A, "compiler-one", 100).await.unwrap();
+    assert_eq!(fs::read_to_string(&data).unwrap(), "old-source");
+    second.commit().await.unwrap();
+    let incompatible = state.begin(A, "compiler-two", 0).await.unwrap();
+    assert!(!data.exists());
+    fs::write(&data, "partial").unwrap();
+    drop(incompatible);
+    let recovered = state.begin(A, "compiler-two", 0).await.unwrap();
+    assert!(!data.exists());
+    recovered.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn workspace_copy_and_boot_change_fence_ready_state() {
+    let (workspace, lease, state) = setup().await;
+    let transaction = state.begin(A, "same", 0).await.unwrap();
+    fs::write(workspace.path().join(A).join("history"), "private").unwrap();
+    transaction.commit().await.unwrap();
+    let original_key = state.workspace_key();
+    drop(state);
+    drop(lease);
+    let copy = tempfile::tempdir().unwrap();
+    assert!(Command::new("cp")
+        .arg("-a")
+        .arg(workspace.path().join(".struo"))
+        .arg(copy.path())
+        .status()
+        .unwrap()
+        .success());
+    let _copy_lease = WorkspaceExecutionLease::acquire(copy.path(), true)
+        .await
+        .unwrap();
+    let copied = LocalExecutionState::open(copy.path(), BUDGET).unwrap();
+    assert_ne!(original_key, copied.workspace_key());
+    let transaction = copied.begin(A, "same", 0).await.unwrap();
+    assert!(!copy.path().join(A).join("history").exists());
+    transaction.commit().await.unwrap();
+    let _lease = WorkspaceExecutionLease::acquire(workspace.path(), true)
+        .await
+        .unwrap();
+    let state = LocalExecutionState::open(workspace.path(), BUDGET).unwrap();
+    assert_eq!(original_key, state.workspace_key());
+    let path = workspace
+        .path()
+        .join(".struo/local-execution-state/records/a.json");
+    let mut record: Record = records::read(&path).unwrap();
+    record.boot = "a-previous-boot".into();
+    records::write(&path, &record).unwrap();
+    let transaction = state.begin(A, "same", 0).await.unwrap();
+    assert!(!workspace.path().join(A).join("history").exists());
+    transaction.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn aliases_pins_reservations_eviction_and_actual_overrun() {
+    let (workspace, _lease, state) = setup().await;
+    let a = state.begin(A, "same", 80 * 1024).await.unwrap();
+    assert!(state.clone().begin(A, "same", 0).await.is_err());
+    let other_manager = LocalExecutionState::open(workspace.path(), BUDGET).unwrap();
+    assert!(other_manager.begin(A, "same", 0).await.is_err());
+    assert!(state.begin(B, "same", 80 * 1024).await.is_err());
+    assert!(workspace.path().join(A).is_dir());
+    a.commit().await.unwrap();
+    let b = state.begin(B, "same", 0).await.unwrap();
+    fs::write(workspace.path().join(B).join("large"), vec![0; 90 * 1024]).unwrap();
+    b.commit().await.unwrap();
+    let a = state.begin(A, "same", 80 * 1024).await.unwrap();
+    assert!(!workspace.path().join(B).exists());
+    fs::write(
+        workspace.path().join(A).join("too-large"),
+        vec![0; 150 * 1024],
+    )
+    .unwrap();
+    assert!(a.commit().await.is_err());
+    assert!(!workspace.path().join(A).exists());
+    let record: Record = records::read(
+        &workspace
+            .path()
+            .join(".struo/local-execution-state/records/a.json"),
+    )
+    .unwrap();
+    assert!(!record.ready);
+}
+
+#[tokio::test]
+async fn rejects_unleased_traversal_symlinks_and_oversized_records() {
+    let workspace = tempfile::tempdir().unwrap();
+    assert!(LocalExecutionState::open(workspace.path(), BUDGET).is_err());
+    let shared = WorkspaceExecutionLease::acquire(workspace.path(), false)
+        .await
+        .unwrap();
+    assert!(LocalExecutionState::open(workspace.path(), BUDGET).is_err());
+    drop(shared);
+    let _exclusive = WorkspaceExecutionLease::acquire(workspace.path(), true)
+        .await
+        .unwrap();
+    let state = LocalExecutionState::open(workspace.path(), BUDGET).unwrap();
+    for path in [
+        "/tmp/outside",
+        ".struo/local-execution-state/data/../other",
+        ".struo/local-execution-state/data/a/b",
+    ] {
+        assert!(state.begin(path, "same", 0).await.is_err());
+    }
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), workspace.path().join(A)).unwrap();
+    assert!(state.begin(A, "same", 0).await.is_err());
+    assert!(outside.path().is_dir());
+    fs::remove_file(workspace.path().join(A)).unwrap();
+    fs::write(
+        workspace
+            .path()
+            .join(".struo/local-execution-state/records/a.json"),
+        vec![b'x'; 20000],
+    )
+    .unwrap();
+    let transaction = state.begin(A, "same", 0).await.unwrap();
+    transaction.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn shared_gates_coexist_but_exclusive_wait_is_cancellable() {
+    let workspace = tempfile::tempdir().unwrap();
+    let first = WorkspaceExecutionLease::acquire(workspace.path(), false)
+        .await
+        .unwrap();
+    let second = WorkspaceExecutionLease::acquire(workspace.path(), false)
+        .await
+        .unwrap();
+    assert!(tokio::time::timeout(
+        Duration::from_millis(100),
+        WorkspaceExecutionLease::acquire(workspace.path(), true)
+    )
+    .await
+    .is_err());
+    drop(first);
+    drop(second);
+    let exclusive = WorkspaceExecutionLease::acquire(workspace.path(), true)
+        .await
+        .unwrap();
+    assert!(tokio::time::timeout(
+        Duration::from_millis(100),
+        WorkspaceExecutionLease::acquire(workspace.path(), false)
+    )
+    .await
+    .is_err());
+    drop(exclusive);
+}
+
+#[tokio::test]
+async fn unrelated_exec_does_not_inherit_leases_and_commit_waits_for_writers() {
+    let (workspace, lease, state) = setup().await;
+    let transaction = state.begin(A, "same", 0).await.unwrap();
+    let output = Command::new("/bin/sh")
+        .args(["-c", "ls -l /proc/self/fd"])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("workspace-build.lock"));
+    let mut command = tokio::process::Command::new("/bin/sleep");
+    command.arg("0.3");
+    inherit_workspace_execution_lease(workspace.path(), &mut command).unwrap();
+    let mut writer = command.spawn().unwrap();
+    drop(command);
+    let mut commit = Box::pin(transaction.commit());
+    assert!(tokio::time::timeout(Duration::from_millis(75), &mut commit)
+        .await
+        .is_err());
+    writer.wait().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), commit)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(state);
+    drop(lease);
+}
+
+#[tokio::test]
+async fn independent_families_admit_together_and_cancelled_commit_stays_dirty() {
+    let (workspace, _lease, state) = setup().await;
+    let (a, b) = tokio::join!(state.begin(A, "same", 100), state.begin(B, "same", 100));
+    let a = a.unwrap();
+    let b = b.unwrap();
+    let mut command = tokio::process::Command::new("/bin/sleep");
+    command.arg("10");
+    inherit_workspace_execution_lease(workspace.path(), &mut command).unwrap();
+    let mut writer = command.spawn().unwrap();
+    drop(command);
+    assert!(tokio::time::timeout(Duration::from_millis(50), a.commit())
+        .await
+        .is_err());
+    let record_path = workspace
+        .path()
+        .join(".struo/local-execution-state/records/a.json");
+    assert!(!records::read::<Record>(&record_path).unwrap().ready);
+    writer.kill().await.unwrap();
+    writer.wait().await.unwrap();
+    b.commit().await.unwrap();
+    assert!(!records::read::<Record>(&record_path).unwrap().ready);
+    state
+        .begin(A, "same", 0)
+        .await
+        .unwrap()
+        .commit()
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn writer_owner_subprocess() {
+    let Some(workspace) = std::env::var_os("STRUO_LEASE_TEST_WORKSPACE") else {
+        return;
+    };
+    let workspace = Path::new(&workspace);
+    let _lease = WorkspaceExecutionLease::acquire(workspace, true)
+        .await
+        .unwrap();
+    let state = LocalExecutionState::open(workspace, BUDGET).unwrap();
+    let _transaction = state.begin(A, "same", 0).await.unwrap();
+    // The bounded descendant keeps writing after its CLI and leader die.
+    let script = "(echo $$ > writer-ready; i=0; while [ ! -f stop ] && [ $i -lt 500 ]; do printf x >> .struo/local-execution-state/data/a/history; i=$((i+1)); sleep 0.02; done) & wait";
+    if std::env::var_os("STRUO_LEASE_TEST_DIRECT").is_some() {
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command
+            .args(["-c", script])
+            .current_dir(workspace)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        inherit_workspace_execution_lease(workspace, &mut command).unwrap();
+        let mut child = crate::ActionProcessGroup::spawn(&mut command).unwrap();
+        child.reap().await.unwrap();
+    } else {
+        let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.join("cas")));
+        let argv = vec!["/bin/sh".into(), "-c".into(), script.into()];
+        crate::local::execute_command(
+            crate::local::Invocation {
+                argv: &argv,
+                env: &BTreeMap::new(),
+                cwd: None,
+                timeout_ms: None,
+                redirect: crate::local::Redirect::default(),
+                network: crate::NetworkPolicy::Unrestricted,
+                read_only_workspace: false,
+                outputs: &[],
+                success_exit_codes: &[0],
+                lease: None,
+                trace: None,
+            },
+            workspace,
+            &cache,
+        )
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn sigkill_owner_keeps_gate_and_family_locked_until_orphan_writes_stop() {
+    for direct in [false, true] {
+        let workspace = tempfile::tempdir().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "local_state::tests::writer_owner_subprocess",
+                "--nocapture",
+            ])
+            .env("STRUO_LEASE_TEST_WORKSPACE", workspace.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if direct {
+            command.env("STRUO_LEASE_TEST_DIRECT", "1");
+        }
+        let mut owner = command.spawn().unwrap();
+        let history = workspace.path().join(A).join("history");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while fs::metadata(&history).map_or(0, |m| m.len()) < 2 {
+                assert!(
+                    owner.try_wait().unwrap().is_none(),
+                    "owner exited before writer started"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        owner.kill().unwrap();
+        owner.wait().unwrap();
+        let leader = fs::read_to_string(workspace.path().join("writer-ready")).unwrap();
+        assert!(Command::new("kill")
+            .args(["-9", leader.trim()])
+            .status()
+            .unwrap()
+            .success());
+        let before = fs::metadata(&history).unwrap().len();
+        tokio::time::sleep(Duration::from_millis(125)).await;
+        assert!(
+            fs::metadata(&history).unwrap().len() > before,
+            "orphan must demonstrably keep writing after owner SIGKILL"
+        );
+        for path in [
+            ".struo/locks/workspace-build.lock",
+            ".struo/locks/local-execution-state/a.lock",
+        ] {
+            let file = lock_file(&workspace.path().join(path)).unwrap();
+            assert_eq!(
+                try_lock(&file, true).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+        assert!(tokio::time::timeout(
+            Duration::from_millis(100),
+            WorkspaceExecutionLease::acquire(workspace.path(), true)
+        )
+        .await
+        .is_err());
+        fs::write(workspace.path().join("stop"), "").unwrap();
+        let _lease = tokio::time::timeout(
+            Duration::from_secs(5),
+            WorkspaceExecutionLease::acquire(workspace.path(), true),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let state = LocalExecutionState::open(workspace.path(), BUDGET).unwrap();
+        let transaction = state.begin(A, "same", 0).await.unwrap();
+        assert!(
+            !history.exists(),
+            "recovery discards interrupted state only after writers exit"
+        );
+        transaction.commit().await.unwrap();
+    }
+}

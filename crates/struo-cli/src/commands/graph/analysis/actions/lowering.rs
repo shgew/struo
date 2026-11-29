@@ -83,7 +83,7 @@ fn replace_whole_path(value: &str, path: &str, replacement: &str) -> String {
 
 /// A cacheable action that inherits the parent environment, with that
 /// environment resolved into its declared `env`; `None` for any other action.
-fn with_inherited_env(
+pub(super) fn with_inherited_env(
     workspace: &Path,
     declared: &DeclaredAction,
     sandbox_override: SandboxMode,
@@ -418,6 +418,18 @@ pub(super) fn operation_to_action(
             format,
             input_digest,
         )?,
+        DeclaredActionOperation::DownloadFile {
+            url,
+            sha256,
+            destination,
+            authorization_env,
+        } => Action::DownloadFile {
+            url,
+            sha256,
+            destination: workspace_path(&destination, "download_file destination")?,
+            authorization_env,
+            input_digest: Some(input_digest),
+        },
         DeclaredActionOperation::ExtractArchive {
             source,
             destination,

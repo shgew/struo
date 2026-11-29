@@ -1,0 +1,20 @@
+[1m[92m   Compiling[0m struo-core v0.0.0 (/workspace/amp/repo/crates/struo-core)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 28.21s
+[1m[33mwarning[0m: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+[1m[92mnote[0m: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+[1m[92m     Running[0m unittests src/lib.rs (target/debug/deps/struo_core-643ecfe49e7daf93)
+
+running 10 tests
+test local_state::tests::writer_owner_subprocess ... ok
+test local_state::capacity::tests::low_space_is_actionable_and_never_falls_back ... ok
+test local_state::tests::source_independence_compatibility_and_dirty_recovery ... ok
+test local_state::tests::aliases_pins_reservations_eviction_and_actual_overrun ... ok
+test local_state::tests::rejects_unleased_traversal_symlinks_and_oversized_records ... ok
+test local_state::tests::workspace_copy_and_boot_change_fence_ready_state ... ok
+test local_state::tests::independent_families_admit_together_and_cancelled_commit_stays_dirty ... ok
+test local_state::tests::shared_gates_coexist_but_exclusive_wait_is_cancellable ... ok
+test local_state::tests::unrelated_exec_does_not_inherit_leases_and_commit_waits_for_writers ... ok
+test local_state::tests::sigkill_owner_keeps_gate_and_family_locked_until_orphan_writes_stop ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 814 filtered out; finished in 0.58s
+

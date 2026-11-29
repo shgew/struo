@@ -1,3 +1,4 @@
+mod batch;
 mod compression;
 mod limits;
 mod protocol;

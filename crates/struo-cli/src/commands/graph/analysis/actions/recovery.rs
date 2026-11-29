@@ -157,6 +157,11 @@ pub(in crate::commands::graph::analysis) struct Producers {
 struct ProducersInner {
     snapshot_compressor: Mutex<Option<zstd::zstd_safe::CCtx<'static>>>,
     lock_plans: OnceLock<Arc<LockPlanCache>>,
+    execution_lease: OnceLock<Arc<struo_core::WorkspaceExecutionLease>>,
+    local_state: OnceLock<struo_core::LocalExecutionState>,
+    workspace_targets: Mutex<HashSet<String>>,
+    workspace_outputs: Mutex<HashSet<String>>,
+    state_owners: Mutex<HashMap<String, (String, usize)>>,
     by_output: Mutex<HashMap<(String, Digest), Arc<Producer>>>,
     fingerprints: Mutex<HashMap<(String, Digest), FingerprintEvidence>>,
     /// One repair per producer action, kept after it finishes so its answer
@@ -217,6 +222,11 @@ impl Producers {
             inner: Arc::new(ProducersInner {
                 snapshot_compressor: Mutex::new(None),
                 lock_plans: OnceLock::new(),
+                execution_lease: OnceLock::new(),
+                local_state: OnceLock::new(),
+                workspace_targets: Mutex::new(HashSet::new()),
+                workspace_outputs: Mutex::new(HashSet::new()),
+                state_owners: Mutex::new(HashMap::new()),
                 by_output: Mutex::new(HashMap::new()),
                 fingerprints: Mutex::new(HashMap::new()),
                 repairs: Mutex::new(HashMap::new()),
@@ -241,6 +251,68 @@ impl Producers {
             .execution
             .set(execution)
             .expect("execution is configured before graph work");
+    }
+
+    pub(in crate::commands::graph::analysis) fn set_local_reuse(
+        &self,
+        lease: Arc<struo_core::WorkspaceExecutionLease>,
+        state: Option<struo_core::LocalExecutionState>,
+    ) {
+        let _ = self.inner.execution_lease.set(lease);
+        if let Some(state) = state {
+            let _ = self.inner.local_state.set(state);
+        }
+    }
+
+    pub(in crate::commands::graph::analysis) fn inherit_local_reuse(&self, prior: &Self) {
+        if let Some(lease) = prior.inner.execution_lease.get() {
+            self.set_local_reuse(Arc::clone(lease), prior.local_state().cloned());
+        }
+    }
+
+    pub(in crate::commands::graph::analysis) fn local_state(
+        &self,
+    ) -> Option<&struo_core::LocalExecutionState> {
+        self.inner.local_state.get()
+    }
+
+    pub(in crate::commands::graph::analysis) fn mark_workspace_target(&self, target: &str) {
+        lock(&self.inner.workspace_targets).insert(target.to_string());
+    }
+
+    pub(in crate::commands::graph::analysis) fn workspace_target(&self, target: &str) -> bool {
+        lock(&self.inner.workspace_targets).contains(target)
+    }
+
+    pub(super) fn register_state_owner(
+        &self,
+        path: &str,
+        target: &str,
+        index: usize,
+    ) -> Result<()> {
+        let mut owners = lock(&self.inner.state_owners);
+        let owner = (target.to_owned(), index);
+        anyhow::ensure!(
+            owners.get(path).is_none_or(|prior| prior == &owner),
+            "local_state family is already owned by another action in this invocation"
+        );
+        owners.insert(path.to_owned(), owner);
+        Ok(())
+    }
+
+    pub(in crate::commands::graph::analysis) fn mark_workspace_outputs<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a String>,
+    ) {
+        lock(&self.inner.workspace_outputs).extend(paths.into_iter().cloned());
+    }
+
+    fn workspace_output(&self, path: &str) -> bool {
+        let outputs = lock(&self.inner.workspace_outputs);
+        Path::new(path)
+            .ancestors()
+            .filter_map(Path::to_str)
+            .any(|path| outputs.contains(path))
     }
 
     /// Bound outstanding remote requests by what the execution service
@@ -538,6 +610,10 @@ impl RepairEnv {
 }
 
 impl Repair<'_> {
+    pub(super) fn has_repairs(&self) -> bool {
+        !lock(&self.producers.inner.repairs).is_empty()
+    }
+
     /// Restore `result`, running the producer of any output whose bytes the
     /// cache confirms are gone.
     ///
@@ -601,19 +677,29 @@ impl Repair<'_> {
                     .producers
                     .verify_fingerprints(self.workspace, result, &lease)
                     .await?;
-                if fingerprints.is_empty() {
-                    return restore_outputs(
-                        self.workspace,
-                        self.cache,
-                        result,
-                        self.source_digest_cache,
-                        lease,
-                    )
-                    .await;
-                }
                 let mut restorable = result.clone();
                 for path in fingerprints {
                     restorable.outputs.remove(&path);
+                }
+                if restorable.outputs.is_empty() {
+                    return Ok(());
+                }
+                let mut local = restorable.clone();
+                local
+                    .outputs
+                    .retain(|path, _| self.producers.workspace_output(path));
+                restorable
+                    .outputs
+                    .retain(|path, _| !self.producers.workspace_output(path));
+                if !local.outputs.is_empty() {
+                    restore_outputs(
+                        self.workspace,
+                        &self.cache.local_tier(),
+                        &local,
+                        self.source_digest_cache,
+                        lease.clone(),
+                    )
+                    .await?;
                 }
                 if restorable.outputs.is_empty() {
                     return Ok(());
@@ -753,12 +839,18 @@ impl Repair<'_> {
         .shared()
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn rerun(&self, producer: &Producer, depth: usize) -> Result<()> {
         let digest = producer.action.digest;
         let action = &producer.action.load()?;
         anyhow::ensure!(
             !matches!(action, struo_core::Action::FetchResponse { .. }),
             "retained observation is missing output content; recover the original cache blobs or change refresh_identity to acquire a new observation"
+        );
+        anyhow::ensure!(
+            !self.producers.workspace_target(&producer.target_id),
+            "workspace output for {} was evicted; run the build again to regenerate it under its managed state lease",
+            producer.target_id
         );
         if !producer.inputs.is_empty() {
             self.restore_at(
@@ -807,6 +899,7 @@ impl Repair<'_> {
                         setup.map_or(&[], |setup| setup.create_dirs.as_slice()),
                         setup.map_or(&[], |setup| setup.arg_files.as_slice()),
                         struo_core::OutputCapture::Store,
+                        false,
                     )
                     .await?;
                     if result.exit_code == 0 {

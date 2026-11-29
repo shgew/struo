@@ -1,0 +1,1006 @@
+{
+  "samples_including_seeds": 202,
+  "measured_builds": 200,
+  "all_successful": true,
+  "cells": 10,
+  "observations_per_cell": 20,
+  "matching_source_patch_pairs": 100,
+  "binary_checksum_matches": true,
+  "retained_evidence_checksums_match": true,
+  "nonseed_state_resets": 0,
+  "nonseed_state_evictions": 0,
+  "nonseed_rustc_misses_per_build": {
+    "no-op": 0,
+    "each_edit_scenario": 2
+  },
+  "telemetry": {
+    "seed--0": {
+      "rustc_cache_misses": [
+        "cpufeatures-0.2.17:rustc",
+        "cfg-if-1.0.4:rustc",
+        "tinyvec_macros-0.1.1:rustc",
+        "scopeguard-1.2.0:rustc",
+        "gix-trace-0.1.20:rustc",
+        "unicode-ident-1.0.12:rustc",
+        "same-file-1.0.6:rustc",
+        "stable_deref_trait-1.2.0:rustc",
+        "byteorder-1.5.0:rustc",
+        "smallvec-1.15.2:rustc",
+        "fastrand-2.1.1:rustc",
+        "version_check-0.9.5:rustc",
+        "once_cell-1.21.4:rustc",
+        "lock_api-0.4.14:rustc",
+        "walkdir-2.5.0:rustc",
+        "hash32-0.3.1:rustc",
+        "equivalent-1.0.1:rustc",
+        "memchr-2.7.4:rustc",
+        "itoa-1.0.17:rustc",
+        "foldhash-0.2.0:rustc",
+        "crc32fast-1.5.0:rustc",
+        "allocator-api2-0.2.18:rustc",
+        "bitflags-2.13.0:rustc",
+        "tinyvec-1.8.0:rustc",
+        "rand_core-0.10.0:rustc",
+        "nonempty-0.12.0:rustc",
+        "typenum-1.20.1:rustc",
+        "static_assertions-1.1.0:rustc",
+        "proc-macro2-1.0.95:rustc",
+        "crossbeam-utils-0.8.20:rustc",
+        "hashbrown-0.14.5:rustc",
+        "linux-raw-sys-0.12.1:rustc",
+        "unicode-normalization-0.1.23:rustc",
+        "heapless-0.8.0:rustc",
+        "str_indices-0.4.3:rustc",
+        "fnv-1.0.7:rustc",
+        "find-msvc-tools-0.1.9:rustc",
+        "hashbrown-0.17.1:rustc",
+        "quote-1.0.40:rustc",
+        "kstring-2.0.2:rustc",
+        "crossbeam-epoch-0.9.18:rustc",
+        "libc-0.2.186:rustc",
+        "faster-hex-0.10.0:rustc",
+        "regex-syntax-0.8.11:rustc",
+        "aho-corasick-1.1.3:rustc",
+        "crossbeam-channel-0.5.15:rustc",
+        "shell-words-1.1.0:rustc",
+        "log-0.4.33:rustc",
+        "hybrid-array-0.4.13:rustc",
+        "unicode-bom-2.0.3:rustc",
+        "shlex-2.0.1:rustc",
+        "memmap2-0.9.10:rustc",
+        "arrayvec-0.7.8:rustc",
+        "filetime-0.2.29:rustc",
+        "block-buffer-0.12.1:rustc",
+        "generic-array-0.14.7:rustc",
+        "autocfg-1.3.0:rustc",
+        "const-oid-0.10.2:rustc",
+        "getrandom-0.4.1:rustc",
+        "parking_lot_core-0.9.12:rustc",
+        "ropey-1.6.1:rustc",
+        "crossbeam-deque-0.8.5:rustc",
+        "block-buffer-0.10.4:rustc",
+        "foldhash-0.1.5:rustc",
+        "crypto-common-0.1.6:rustc",
+        "libloading-0.8.7:rustc",
+        "gix-sec-0.14.1:rustc",
+        "parking_lot-0.12.5:rustc",
+        "crypto-common-0.2.2:rustc",
+        "dashmap-6.2.1:rustc",
+        "percent-encoding-2.3.2:rustc",
+        "cc-1.2.65:rustc",
+        "digest-0.10.7:rustc",
+        "cpufeatures-0.3.0:rustc",
+        "clru-0.6.2:rustc",
+        "dunce-1.0.5:rustc",
+        "digest-0.11.3:rustc",
+        "winnow-1.0.0:rustc",
+        "prodash-31.0.0:rustc",
+        "either-1.13.0:rustc",
+        "encoding_rs-0.8.35:rustc",
+        "sha1-0.10.6:rustc",
+        "rustversion-1.0.22:rustc",
+        "futures-core-0.3.32:rustc",
+        "futures-task-0.3.32:rustc",
+        "etcetera-0.11.0:rustc",
+        "num_cpus-1.16.0:rustc",
+        "pin-project-lite-0.2.14:rustc",
+        "arc-swap-1.9.2:rustc",
+        "sha1-checked-0.10.0:rustc",
+        "uluru-3.1.0:rustc",
+        "toml_writer-1.1.1+spec-1.1.0:rustc",
+        "zlib-rs-0.6.3:rustc",
+        "jiff-0.2.27:rustc",
+        "hashbrown-0.15.5:rustc",
+        "slab-0.4.9:rustc",
+        "syn-2.0.101:rustc",
+        "unicode-segmentation-1.13.3:rustc",
+        "which-8.0.4:rustc",
+        "rayon-core-1.12.1:rustc",
+        "toml_parser-1.1.2+spec-1.1.0:rustc",
+        "signal-hook-registry-1.4.2:rustc",
+        "bytes-1.11.1:rustc",
+        "anyhow-1.0.103:rustc",
+        "mio-1.0.2:rustc",
+        "rustix-1.1.4:rustc",
+        "getrandom-0.3.1:rustc",
+        "sha2-0.11.0:rustc",
+        "regex-automata-0.4.14:rustc",
+        "maybe-async-0.2.11:rustc",
+        "thiserror-impl-2.0.18:rustc",
+        "serde_core-1.0.228:rustc",
+        "nucleo-matcher-0.3.1:rustc",
+        "threadpool-1.8.1:rustc",
+        "tempfile-3.27.0:rustc",
+        "num-traits-0.2.19:rustc",
+        "zerocopy-derive-0.8.27:rustc",
+        "ref-cast-impl-1.0.24:rustc",
+        "simdutf8-0.1.5:rustc",
+        "socket2-0.6.0:rustc",
+        "serde_spanned-1.1.1:rustc",
+        "bumpalo-3.19.0:rustc",
+        "regex-1.12.4:rustc",
+        "tokio-macros-2.6.0:rustc",
+        "toml_datetime-1.1.1+spec-1.1.0:rustc",
+        "futures-util-0.3.32:rustc",
+        "bstr-1.12.0:rustc",
+        "thiserror-2.0.18:rustc",
+        "zmij-1.0.2:rustc",
+        "regex-cursor-0.1.5:rustc",
+        "ref-cast-1.0.24:rustc",
+        "sonic-number-0.1.0:rustc",
+        "futures-executor-0.3.32:rustc",
+        "imara-diff-0.2.0:rustc",
+        "cargo_helix_parsec:rustc",
+        "gix-validate-0.11.2:rustc",
+        "gix-utils-0.3.3:rustc",
+        "gix-error-0.2.4:rustc",
+        "gix-packetline-0.21.5:rustc",
+        "slotmap-1.1.1:rustc",
+        "serde_derive-1.0.228:rustc",
+        "gix-imara-diff-0.2.3:rustc",
+        "chrono-0.4.45:rustc",
+        "sonic-simd-0.1.1:rustc",
+        "smartstring-1.0.1:rustc",
+        "gix-path-0.12.1:rustc",
+        "globset-0.4.18:rustc",
+        "gix-date-0.15.5:rustc",
+        "gix-bitmap-0.3.2:rustc",
+        "toml-1.1.2+spec-1.1.0:rustc",
+        "gix-chunk-0.7.2:rustc",
+        "unicode-width-0.1.12:rustc",
+        "gix-quote-0.7.2:rustc",
+        "rayon-1.10.0:rustc",
+        "gix-actor-0.41.1:rustc",
+        "home-0.5.9:rustc",
+        "gix-config-value-0.18.1:rustc",
+        "is-docker-0.2.0:rustc",
+        "gix-features-0.48.1:rustc",
+        "chardetng-1.0.0:rustc",
+        "zerocopy-0.8.27:rustc",
+        "gix-url-0.36.1:rustc",
+        "is-wsl-0.4.0:rustc",
+        "gix-command-0.9.1:rustc",
+        "encoding_rs_io-0.1.7:rustc",
+        "serde_json-1.0.150:rustc",
+        "grep-matcher-0.1.8:rustc",
+        "nucleo-0.5.0:rustc",
+        "cassowary-0.3.0:rustc",
+        "signal-hook-0.3.18:rustc",
+        "gix-hash-0.25.1:rustc",
+        "gix-fs-0.21.2:rustc",
+        "serde-1.0.228:rustc",
+        "gix-glob-0.26.1:rustc",
+        "gix-transport-0.57.2:rustc",
+        "termini-1.0.0:rustc",
+        "tree-house-bindings-0.3.2:rustc",
+        "unicode-general-category-1.1.0:rustc",
+        "gix-hashtable-0.15.2:rustc",
+        "ahash-0.8.12:rustc",
+        "grep-regex-0.1.14:rustc",
+        "grep-searcher-0.1.16:rustc",
+        "unicase-2.7.0:rustc",
+        "signal-hook-0.4.4:rustc",
+        "gix-tempfile-23.0.1:rustc",
+        "gix-commitgraph-0.37.1:rustc",
+        "faststr-0.2.32:rustc",
+        "gix-ignore-0.21.1:rustc",
+        "open-5.3.6:rustc",
+        "ignore-0.4.27:rustc",
+        "gix-attributes-0.33.2:rustc",
+        "gix-lock-23.0.1:rustc",
+        "tree-house-0.4.0:rustc",
+        "termina-0.3.3:rustc",
+        "gix-shallow-0.12.1:rustc",
+        "indexmap-2.14.0:rustc",
+        "gix-pathspec-0.18.1:rustc",
+        "gix-object-0.62.0:rustc",
+        "gix-revwalk-0.33.0:rustc",
+        "gix-revision-0.47.0:rustc",
+        "gix-filter-0.32.0:rustc",
+        "gix-traverse-0.59.0:rustc",
+        "pulldown-cmark-0.13.4:rustc",
+        "gix-refspec-0.43.0:rustc",
+        "gix-pack-0.72.0:rustc",
+        "gix-ref-0.65.0:rustc",
+        "cargo_helix_stdx:rustc",
+        "sonic-rs-0.5.8:rustc",
+        "gix-protocol-0.63.0:rustc",
+        "gix-discover-0.53.0:rustc",
+        "cargo_helix_dap_types:rustc",
+        "gix-index-0.53.0:rustc",
+        "tokio-1.50.0:rustc",
+        "gix-worktree-0.54.0:rustc",
+        "signal-hook-tokio-0.4.0:rustc",
+        "gix-odb-0.82.0:rustc",
+        "gix-config-0.58.0:rustc",
+        "tokio-stream-0.1.18:rustc",
+        "gix-dir-0.27.0:rustc",
+        "gix-submodule-0.32.0:rustc",
+        "gix-diff-0.65.0:rustc",
+        "cargo_helix_loader:rustc",
+        "cargo_helix_event:rustc",
+        "gix-status-0.32.0:rustc",
+        "cargo_helix_core:rustc",
+        "gix-0.85.0:rustc",
+        "cargo_helix_vcs:rustc",
+        "cargo_helix_dap:rustc",
+        "cargo_helix_lsp_types:rustc",
+        "cargo_helix_lsp:rustc",
+        "cargo_helix_view:rustc",
+        "cargo_helix_tui:rustc",
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {
+        "missing_or_invalid_record": 14
+      },
+      "state_evictions": 0
+    },
+    "no-op--1": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--1": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--1": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--1": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--1": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--2": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--2": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--2": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--2": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--2": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--3": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--3": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--3": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--3": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--3": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--4": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--4": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--4": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--4": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--4": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--5": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--5": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--5": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--5": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--5": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--6": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--6": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--6": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--6": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--6": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--7": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--7": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--7": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--7": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--7": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--8": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--8": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--8": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--8": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--8": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--9": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--9": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--9": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--9": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--9": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--10": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--10": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--10": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--10": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--10": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--11": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--11": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--11": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--11": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--11": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--12": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--12": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--12": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--12": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--12": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--13": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--13": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--13": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--13": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--13": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--14": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--14": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--14": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--14": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--14": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--15": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--15": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--15": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--15": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--15": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--16": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--16": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--16": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--16": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--16": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--17": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--17": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--17": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--17": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--17": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--18": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--18": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--18": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--18": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--18": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--19": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--19": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--19": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--19": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--19": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "no-op--20": {
+      "rustc_cache_misses": [],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-0--20": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-0--20": {
+      "rustc_cache_misses": [
+        "cargo_helix_term:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "first-edit-1--20": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    },
+    "sequence-edit-1--20": {
+      "rustc_cache_misses": [
+        "cargo_helix_core:rustc",
+        "cargo_helix_term_bin_hx:rustc"
+      ],
+      "state_reset_reasons": {},
+      "state_evictions": 0
+    }
+  },
+  "limitations": [
+    "rustc misses count compiler actions, not work reused within rustc.",
+    "No-op and edit results use restored snapshots with the watcher disabled.",
+    "Input patches append comments; performance is not a semantic-edit benchmark.",
+    "No inference about time spent specifically in the Starlark interpreter."
+  ]
+}

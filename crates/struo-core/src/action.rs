@@ -376,6 +376,17 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_digest: Option<Digest>,
     },
+    /// Downloads checksum-pinned bytes and atomically publishes them as a file.
+    /// Authentication names an environment variable, never a header value.
+    DownloadFile {
+        url: String,
+        sha256: String,
+        destination: WorkspacePath,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        authorization_env: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
 }
 
 #[allow(
@@ -865,7 +876,8 @@ impl Action {
             | Action::ExtractZip { .. }
             | Action::GitAcquire { .. }
             | Action::FetchResponse { .. }
-            | Action::Download { .. } => &DEFAULT_RESOURCE_REQUEST,
+            | Action::Download { .. }
+            | Action::DownloadFile { .. } => &DEFAULT_RESOURCE_REQUEST,
         }
     }
 
@@ -885,7 +897,8 @@ impl Action {
             | Action::ExtractZip { input_digest, .. }
             | Action::GitAcquire { input_digest, .. }
             | Action::FetchResponse { input_digest, .. }
-            | Action::Download { input_digest, .. } => *input_digest,
+            | Action::Download { input_digest, .. }
+            | Action::DownloadFile { input_digest, .. } => *input_digest,
         }
     }
 }

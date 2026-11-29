@@ -105,6 +105,7 @@ use super::configuration::ResolvedConfiguration;
 /// snapshot so capability execution consumes the same metadata it expanded.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub(super) struct BuildOutcome {
+    pub workspace_local: bool,
     pub provider: SharedProvider,
     pub action_digest: Digest,
     pub input_digest: Option<Digest>,
@@ -316,6 +317,7 @@ impl BuildSession {
             )
             .await;
         }
+        let local_state = struo_frontend::load_local_execution_state(workspace)?;
         let (workspace_targets, loading) = resolved
             .workspace_targets_recorded(workspace)
             .context("loading workspace")?;
@@ -327,6 +329,7 @@ impl BuildSession {
             workspace,
             AnalysisOptions {
                 execution: resolved.execution.clone(),
+                local_execution_state: local_state.is_some(),
                 ..AnalysisOptions::default()
             },
             &target_kinds,
@@ -402,6 +405,7 @@ impl BuildSession {
             key: resolution_key,
             derivation,
         });
+        session.configure_local_reuse(local_state).await?;
         Ok(session)
     }
 
@@ -451,6 +455,7 @@ impl BuildSession {
             None => (graph, None, resolved.loading.clone()),
         };
         loading.validate_current()?;
+        let local_state = struo_frontend::load_local_execution_state(workspace)?;
         let resolved_tools = resolve_graph_tools(workspace, &graph).await?;
         let target_kinds = graph
             .iter()
@@ -458,6 +463,7 @@ impl BuildSession {
             .collect::<BTreeSet<_>>();
         let options = AnalysisOptions {
             execution: resolved.execution.clone(),
+            local_execution_state: local_state.is_some(),
             ..options
         };
         let analyzer = AnalysisEngine::for_target_kinds_recorded(
@@ -490,6 +496,7 @@ impl BuildSession {
         session.tool_paths = Arc::new(resolved_tools.paths);
         session.tool_cache_fingerprint = resolved_tools.fingerprint;
         session.cached_tool_commands = resolved_tools.commands.into();
+        session.configure_local_reuse(local_state).await?;
         if let Some((discovery_outcomes, fingerprints)) = discovery_outcomes {
             session.replay = None;
             session.discovery_memory = resolved.discovery.clone();
@@ -509,6 +516,12 @@ impl BuildSession {
             let mut outcomes = HashMap::new();
             for (id, mut outcome) in discovery_outcomes {
                 outcome.cache_tag = outcome.cache_state.as_str();
+                if outcome.workspace_local {
+                    session.producers.mark_workspace_target(&id);
+                    session
+                        .producers
+                        .mark_workspace_outputs(outcome.result.outputs.keys());
+                }
                 if has_uncached_actions(outcome.cache_state, &outcome.per_action_outcomes) {
                     session.uncached_work.store(true, Ordering::Relaxed);
                 }
@@ -527,6 +540,29 @@ impl BuildSession {
                 .expect("discovery outcomes lock") = outcomes;
         }
         Ok(session)
+    }
+
+    async fn configure_local_reuse(
+        &self,
+        config: Option<struo_frontend::LocalExecutionStateConfig>,
+    ) -> Result<()> {
+        if config.is_some() {
+            anyhow::ensure!(
+                self.sandbox == SandboxMode::Off
+                    && self.producers.execution().is_none_or(|binding| {
+                        struo_core::Executor::from_binding(binding).ok()
+                            == Some(struo_core::Executor::Local)
+                    }),
+                "local_execution_state requires local execution with sandbox off; disable it in struo.toml for other executors"
+            );
+        }
+        let lease =
+            struo_core::WorkspaceExecutionLease::acquire(&self.workspace, config.is_some()).await?;
+        let state = config
+            .map(|config| struo_core::LocalExecutionState::open(&self.workspace, config.max_size))
+            .transpose()?;
+        self.producers.set_local_reuse(lease, state);
+        Ok(())
     }
 
     fn new_with_analyzer(
@@ -640,6 +676,7 @@ impl BuildSession {
         let remote_concurrency = self.producers.remote_concurrency();
         let producers = Producers::default();
         producers.copy_fingerprints_from(&self.producers);
+        producers.inherit_local_reuse(&self.producers);
         self.producers = producers;
         if let Some(execution) = execution {
             self.producers.set_execution(execution);
@@ -1485,16 +1522,22 @@ async fn build_one(
     // dependency outcomes, analysed by the same code against the same
     // configuration. Computed once and used both to look for a recorded
     // outcome and, failing that, for a recorded analysis.
-    let analysis_key = analysis_memo.executable_identity().and_then(|identity| {
-        analyzer.analysis_key(
-            &target,
-            &workspace,
-            &providers,
-            &providers_by_role,
-            "build",
-            identity,
-        )
-    });
+    let analysis_key = analysis_memo
+        .executable_identity()
+        .and_then(|identity| {
+            analyzer.analysis_key(
+                &target,
+                &workspace,
+                &providers,
+                &providers_by_role,
+                "build",
+                identity,
+            )
+        })
+        .map(|key| match producers.local_state() {
+            Some(state) => format!("{key}:workspace:{}", state.workspace_key()),
+            None => key,
+        });
     if let Some(key) = analysis_key
         .as_deref()
         .map(|key| target_outcomes::key(key, &action_digests, &available_inputs))
@@ -1524,8 +1567,17 @@ async fn build_one(
             _ => None,
         };
         if let Some(outcome) = reused {
+            if outcome.workspace_local {
+                producers.mark_workspace_target(&target_id);
+                producers.mark_workspace_outputs(outcome.result.outputs.keys());
+            }
             if target_outcomes.marks_use() {
-                cache
+                let provider = if outcome.workspace_local {
+                    cache.local_tier()
+                } else {
+                    cache.clone()
+                };
+                provider
                     .mark_actions_used(outcome.cache_keys.iter().copied())
                     .await;
             }
@@ -1769,6 +1821,7 @@ mod handoff_tests {
         parent.discovery_outcomes.lock().unwrap().insert(
             "discovered".into(),
             BuildOutcome {
+                workspace_local: true,
                 provider: serde_json::json!({"discovered": ["unpromised-test"]}).into(),
                 action_digest: digest,
                 input_digest: None,
@@ -1796,19 +1849,39 @@ mod handoff_tests {
         let mut child_resolved = resolved.clone();
         child_resolved.discovery = child_configuration.discovery;
         assert_eq!(child_resolved.load_graph(workspace.path()).unwrap(), graph);
-        let child = BuildSession::load_workspace_with_configuration(
+        drop(parent);
+        #[cfg(target_os = "linux")]
+        let gate = struo_core::WorkspaceExecutionLease::acquire(workspace.path(), true)
+            .await
+            .unwrap();
+        let mut child_load = Box::pin(BuildSession::load_workspace_with_configuration(
             workspace.path(),
             &cache,
             SandboxMode::default(),
             &child_resolved,
             &KnownChanges::Unknown,
-        )
-        .await
-        .unwrap()
-        .with_resource_limits(ResourceLimits::new(2, 2 * 1024 * 1024 * 1024));
+        ));
+        #[cfg(target_os = "linux")]
+        {
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(75), &mut child_load)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                !workspace.path().join("metadata.txt").exists(),
+                "handoff restored outputs before acquiring the workspace gate"
+            );
+            drop(gate);
+        }
+        let child = child_load
+            .await
+            .unwrap()
+            .with_resource_limits(ResourceLimits::new(2, 2 * 1024 * 1024 * 1024));
         assert!(child
             .producers
             .has_fingerprint("metadata-dir", directory_digest));
+        assert!(child.producers.workspace_target("discovered"));
         assert_eq!(child.loading, loading);
         assert_eq!(
             std::fs::read(workspace.path().join("metadata.txt")).unwrap(),
