@@ -69,6 +69,78 @@ toolchain hashing or planner evaluation. Neither interval includes a
 compiler process on that no-op. This run does not justify weakening SDK
 fingerprints or either fresh input validation.
 
+### macOS deferred-plan profile, 2026-11-29
+
+The [profile archive](apple-profile-04f309f4.tar.gz) records the initial
+two-round smoke run and a separately sampled no-op on release Struo
+`04f309f4836a599325cc924bf2b306d97687a413` with the same Xcode and fixture.
+The executable scan contained 1,731 occurrences under lexical toolchain
+roots, representing 1,383 unique normalized paths. The two library scans
+each contained 32 such occurrences representing 29 paths. Deduplicating
+only within each plan can remove 354 probes without dropping the first
+observation of any path or weakening nonlexical alias checks.
+
+The sample also shows the shared tree fingerprint walk in target analysis:
+one worker spent 320 of 1,303 samples there and a sibling spent 320 waiting
+on the same lookup. These overlap and are not additive. This is a single
+sampled execution, not a median or a comparison against native SwiftPM.
+
+### Rejected lexical-path deduplication
+
+Both Struo arms are optimized release builds. The baseline is `04f309f4`;
+the candidate adds only per-plan lexical host path deduplication and
+avoids an extra normalization. The [paired archive](apple-dedup-pairs-04f309f4.tar.gz)
+contains the patch, executable checksums, checked outputs, session logs,
+and all 120 timed runs.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo main | 2.871 / 3.188 s | 1.825 / 1.962 s |
+| Deduplication candidate | 2.862 / 3.080 s | 1.844 / 2.004 s |
+| Native SwiftPM | 0.663 / 0.742 s | 0.299 / 0.321 s |
+
+The change passed all 26 Apple module tests on Linux and all three
+explicit-module Shellspec examples on macOS. The edit median moved by
+less than 0.4% and the no-op median regressed by 1%. This candidate was
+not retained in the prelude.
+
+### Argument-remapping trial, before the shared baseline
+
+Only 534 of the 15,772 command arguments in the executable scan referenced
+the scan cache. The candidate skips the replacement loop for the others.
+Both release arms build `04f309f4`, with only the remapping change in the
+candidate. See the [paired evidence](apple-remap-pairs-04f309f4.tar.gz).
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo main | 2.734 / 3.048 s | 1.789 / 2.046 s |
+| Remapping candidate | 2.551 / 2.679 s | 1.563 / 1.625 s |
+| Native SwiftPM | 0.613 / 0.642 s | 0.291 / 0.306 s |
+
+The candidate improves the edit and no-op medians by 6.7% and 12.6%,
+respectively, on this baseline. This run does not measure the later
+shared incremental optimizations. Native remains faster in both cases.
+
+### Argument remapping on the shared baseline
+
+The [shared-baseline evidence](apple-remap-pairs-3944091b.tar.gz) repeats
+the three-arm comparison using optimized builds of
+`3944091b345d977f61d31f628f0a245d58c8977b` with and without the patch.
+It retains all 120 timed runs, three seeds, action session logs, checked
+outputs, and the macOS validation transcript.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo shared baseline | 2.636 / 2.859 s | 1.642 / 1.861 s |
+| Remapping candidate | 2.436 / 2.650 s | 1.428 / 1.597 s |
+| Native SwiftPM | 0.649 / 0.700 s | 0.294 / 0.344 s |
+
+The improved medians are 7.6% and 13.0%, respectively. The planner still
+rewrites every affected argument and rejects unresolved scan artifacts.
+The macOS explicit-module integration suite passed all three examples,
+including header invalidation, cached restore, and native Xcode integration.
+Native SwiftPM remains faster in both phases on this fixture.
+
 ## Exploratory macOS run, 2026-11-29
 
 This run tested an **unshippable** intermediate candidate that skipped all
@@ -106,6 +178,56 @@ run](android-same-second-smoke.tar.gz) stopped when a successful SwiftPM
 build retained return value 18 after the source changed to 19. In the paired
 run, each checkout's edits were at least 1.05 seconds apart, outside the
 timer. This is not a claim about native SwiftPM's invalidation in general.
+
+### Swift Android main remeasure, 2026-11-29
+
+The same harness remeasured release Struo at
+`04f309f4836a599325cc924bf2b306d97687a413` against the pinned native arm.
+The [archive](android-main-04f309f4.tar.gz) contains all 80 timings, the
+two seeds, the artifact checks, and a separate warm no-op process trace.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo main | 0.392 / 0.479 s | 0.227 / 0.278 s |
+| Native SwiftPM | 0.355 / 0.405 s | 0.215 / 0.249 s |
+
+Edit and no-op medians are about 10% and 5% slower, respectively, in this
+run. The traced cache hit still launches `swiftc --version`, `swift sdk list`,
+and `swift sdk configure --show-configuration`; each SDK command launches
+two host compiler target-info probes. The trace is diagnostic only and
+does not contribute any samples. Caching only the Swift launchers would
+not detect changes to installed SDK bundles or their configuration.
+
+The [shared-baseline archive](android-shared-3944091b.tar.gz) pairs the
+same older release binary with an optimized build of
+`3944091b345d977f61d31f628f0a245d58c8977b` and native SwiftPM on the same
+host. Each cell uses 20 checked runs.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo `04f309f4` | 0.328 / 0.347 s | 0.196 / 0.207 s |
+| Struo `3944091b` | 0.317 / 0.339 s | 0.196 / 0.202 s |
+| Native SwiftPM | 0.301 / 0.318 s | 0.168 / 0.189 s |
+
+The shared baseline improved the edit median in this pair, but it made
+no material difference to the no-op median. Both remain slower than
+native, which does not package a separate C++ runtime library.
+
+An [explicit configuration control](android-configured-3944091b.tar.gz)
+sets the existing `swift_sdk`, `sdk`, and `resource_dir` target attributes
+from `swift sdk configure --show-configuration` in a scratch fixture. This
+exercises the default compiler and packaging action without automatic SDK
+discovery; it does not change the default target or Struo binary. The exact
+scratch manifest and all 80 checked samples are in the archive.
+
+| Arm | Warm edit median / p95 | No-op median / p95 |
+| --- | ---: | ---: |
+| Struo with a configured SDK | 0.175 / 0.211 s | 0.051 / 0.057 s |
+| Native SwiftPM | 0.294 / 0.334 s | 0.174 / 0.202 s |
+
+This configured case beats native in both phases. It is not a speedup to
+automatic discovery, which still needs to detect SDK and configuration
+changes, and is not a direct timing pair with the default Struo case above.
 
 ## Swift Android debug diagnostic
 
