@@ -24,13 +24,26 @@ GO_LIST_FIELDS = (
 )
 
 
-def setup(root):
+def setup(root, modern_vendor=False):
     subprocess.run(
         ["git", "clone", "-q", "--no-checkout", REPOSITORY, root], check=True
     )
     subprocess.run(
         ["git", "-C", root, "checkout", "-q", "--detach", REVISION], check=True
     )
+    if modern_vendor:
+        manifest = root / "go.mod"
+        text = manifest.read_text()
+        if text.count("\ngo 1.13\n") != 1:
+            raise ValueError("pinned Go directive did not match")
+        manifest.write_text(text.replace("\ngo 1.13\n", "\ngo 1.14\n"))
+        vendor = root / "vendor" / "modules.txt"
+        lines = vendor.read_text().splitlines(keepends=True)
+        if sum(line.startswith("# ") for line in lines) != 2:
+            raise ValueError("pinned vendor layout did not match")
+        vendor.write_text(
+            "".join(line + "## explicit\n" if line.startswith("# ") else line for line in lines)
+        )
     return (root / "hey.go").read_bytes()
 
 
@@ -43,7 +56,7 @@ def edit(root, original, message):
     return hashlib.sha256(source).hexdigest()
 
 
-def measure(command, root, env, evidence, name, trace=False, native=False):
+def measure(command, root, env, evidence, name, trace=False, native=False, incomplete=False):
     prefix = evidence / name
     state = evidence / "state"
     session_dir = state / "struo" / "logs"
@@ -101,12 +114,26 @@ def measure(command, root, env, evidence, name, trace=False, native=False):
                     if fields["command"] != "__change-tracker":
                         sessions.append(path)
                     break
-    if len(sessions) != (0 if native else 1) or result.returncode:
+    if incomplete:
+        stderr = prefix.with_suffix(".stderr").read_text()
+        status_ok = result.returncode != 0 and any(
+            json.loads(line).get("error", {}).get("code") == "deferred_graph_incomplete"
+            for line in stderr.splitlines()
+            if line.startswith('{"schema":"struo.error.v1"')
+        )
+    else:
+        status_ok = result.returncode == 0
+    expected_sessions = 0 if native else 1
+    valid_sessions = (
+        len(sessions) >= 1 if name.endswith("-settle-test") else len(sessions) == expected_sessions
+    )
+    if not valid_sessions or not status_ok:
         raise RuntimeError(
             f"{name}: exit {result.returncode}, {len(sessions)} session logs; see {prefix}"
         )
-    if sessions:
-        sessions[0].rename(prefix.with_suffix(".log"))
+    for index, session in enumerate(sessions):
+        suffix = ".log" if index == 0 else f"-{index}.log"
+        session.rename(prefix.with_name(prefix.name + suffix))
     return {
         "ns": elapsed,
         "session": sessions[0].stem if sessions else None,
@@ -140,6 +167,10 @@ def main():
     parser.add_argument("--before", required=True, type=Path)
     parser.add_argument("--after", type=Path)
     parser.add_argument(
+        "--deferred", choices=["before", "after"], action="append", default=[],
+        help="settle this binary's seeds; time the read-only stale-graph diagnostic after edits",
+    )
+    parser.add_argument(
         "--native", action="store_true", help="include a native Go control"
     )
     parser.add_argument("--runs", type=int, default=20)
@@ -151,6 +182,8 @@ def main():
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
+    if "after" in args.deferred and not args.after:
+        parser.error("--deferred after requires --after")
     root = args.root.resolve()
     if root.exists():
         parser.error("root must not exist")
@@ -194,6 +227,8 @@ def main():
         "platform": platform.platform(),
         "cpus": len(os.sched_getaffinity(0)),
         "runs": args.runs,
+        "deferred_modes": args.deferred,
+        "fixture_overlay": "go-1.14-explicit-vendor" if args.deferred else None,
         "tracker": env.get("STRUO_CHANGE_TRACKER", "default"),
         "log_level": env["STRUO_LOG"],
         "binaries": {
@@ -211,7 +246,7 @@ def main():
     for mode, binary in modes.items():
         for scenario in ("build", "discovery"):
             workspace = root / f"{mode}-{scenario}"
-            original = setup(workspace)
+            original = setup(workspace, modern_vendor=bool(args.deferred))
             if mode == "native":
                 seed_name = f"{mode}-{scenario}-seed"
                 exec_path = None
@@ -263,10 +298,19 @@ def main():
                 )
                 continue
             base = [binary, "--format", "json"]
-            seed_name = f"{mode}-{scenario}-seed-query"
-            measure([*base, *query], workspace, env, evidence, seed_name)
-            targets = json.loads((evidence / f"{seed_name}.stdout").read_bytes())
-            [target] = [item["id"] for item in targets if item["kind"] == "go_binary"]
+            targets = None
+            target = "go_hey"
+            if scenario == "discovery" or mode not in args.deferred:
+                if mode in args.deferred:
+                    for settle in (["build", "go"], ["test"]):
+                        measure(
+                            [*base, *settle], workspace, env, evidence,
+                            f"{mode}-{scenario}-settle-{settle[0]}",
+                        )
+                seed_name = f"{mode}-{scenario}-seed-query"
+                measure([*base, *query], workspace, env, evidence, seed_name)
+                targets = json.loads((evidence / f"{seed_name}.stdout").read_bytes())
+                [target] = [item["id"] for item in targets if item["kind"] == "go_binary"]
             exec_path = None
             command = [*base, *query]
             if scenario == "build":
@@ -287,7 +331,7 @@ def main():
                 exec_path,
                 targets,
             )
-    if args.after:
+    if args.after and (("before" in args.deferred) == ("after" in args.deferred)):
         for scenario in ("build", "discovery"):
             if workspaces["before", scenario][4] != workspaces["after", scenario][4]:
                 raise RuntimeError(
@@ -330,6 +374,7 @@ def main():
                         name = f"{scenario}-{index:03d}-{mode}" + (
                             "-traced" if trace else ""
                         )
+                        incomplete = mode in args.deferred and scenario == "discovery-edit"
                         row = measure(
                             command,
                             workspace,
@@ -338,11 +383,14 @@ def main():
                             name,
                             trace,
                             native=mode == "native",
+                            incomplete=incomplete,
                         )
                         if executable:
                             row["verified_stderr_line"] = verify(
                                 executable, message if edited else ORIGINAL
                             )
+                        elif incomplete:
+                            row["verified_diagnostic"] = "deferred_graph_incomplete"
                         else:
                             actual = (evidence / f"{name}.stdout").read_bytes()
                             if (

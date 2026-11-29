@@ -179,3 +179,40 @@ discovery and seven on a warm edit. The separate Go resolver rewrite is not in
 either binary. See [metadata](prelude-reuse-baseline/meta.json),
 [summary](prelude-reuse-baseline/summary.json), [samples](prelude-reuse-baseline/samples.jsonl),
 and [raw evidence](prelude-reuse-baseline/evidence.tar.gz).
+
+## Published graph-owned Go resolver baseline
+
+Twenty paired samples per cell from optimized release binaries, before
+`5452b869e25d2c044d6decf466908031d3797c8e` and after
+`667fb3c5a03e3dbc88f11ef3194fa9ccc215561d`. Reproduce with `--deferred after`.
+This option applies the same fixture overlay to all three modes: `go 1.14`
+instead of `go 1.13`, plus `## explicit` on both declared vendor modules. This
+keeps the new version-aware resolver offline without changing source, vendor
+package files, or dependency versions. It settles the deferred discovery graph
+with `struo build go` and `struo test` outside the timed loop. Each successful
+query must match its own seed graph; the two Struo revisions intentionally
+expose different graph records. Every timed build must emit an executable that
+prints the exact expected message for its edit or no-op.
+
+| Scenario | Before median / p95 | Published resolver median / p95 | Native Go median / p95 |
+| --- | ---: | ---: | ---: |
+| Build no-op | 11.8 / 12.1 ms | 60.7 / 61.2 ms | 27.2 / 28.1 ms |
+| Warm executable edit | 411.4 / 422.9 ms | 691.9 / 711.0 ms | 207.7 / 215.5 ms |
+| Unchanged discovery | 152.5 / 157.1 ms | 372.0 / 376.8 ms | 19.5 / 23.0 ms |
+| Read-only query after an edit | 152.6 / 156.0 ms | 335.2 / 337.9 ms (diagnostic) | 19.8 / 21.5 ms |
+
+The published resolver's after-edit query returns the expected structured
+`deferred_graph_incomplete` diagnostic, not a refreshed graph. Its timings
+are not comparable as successful discovery. Refreshing as part of a build is
+included in the warm-edit row. The new resolver launches no Go subprocesses
+in the traced no-op and query cases. Its warm-edit trace launches five package
+list probes and one build, each with a telemetry child. A separate untimed
+`strace -f` of the stale query counted 19,217 calls referencing Go SDK paths
+out of 25,116 calls in the `newfstatat,statx,openat,getdents64` trace, mostly
+under `src` and `test`. This points to SDK observation costs as a profiling
+lead; it does not show how much wall time a safe change would save.
+
+See [metadata](graph-owned-resolver-baseline/meta.json),
+[summary](graph-owned-resolver-baseline/summary.json),
+[samples](graph-owned-resolver-baseline/samples.jsonl), and
+[raw evidence](graph-owned-resolver-baseline/evidence.tar.gz).
