@@ -101,7 +101,7 @@ LOCK
     cat > struo.toml <<'TOML'
 [[target]]
 name = "cargo_dependencies"
-srcs = ["Cargo.toml", "Cargo.lock", "third_party/rust/src/metadata.json", "third_party/rust/src/host-metadata.json"]
+srcs = ["./Cargo.toml", "Cargo.toml", "./Cargo.lock", "crates/*/Cargo.toml", "./third_party/rust/src/metadata.json", "./third_party/rust/src/host-metadata.json"]
 [target.attrs]
 metadata_file = "third_party/rust/src/metadata.json"
 host_metadata_file = "third_party/rust/src/host-metadata.json"
@@ -109,6 +109,10 @@ features = ["alpha", "beta"]
 all_features = true
 no_default_features = true
 TOML
+    printf '# root\r\n' > Cargo.toml
+    mkdir -p third_party/rust/src
+    printf '{}' > third_party/rust/src/metadata.json
+    printf '{}' > third_party/rust/src/host-metadata.json
     REAL_JQ=$(command -v jq)
     export REAL_JQ
     write_stub jq \
@@ -145,6 +149,18 @@ JSON
       '[[ "${@: -1}" == https://github.com/superradcompany/microsandbox/releases/download/v0.7.6/agentd-x86_64 ]] || exit 64' \
       'printf agentd > third_party/rust/vendor/build/agentd.tmp'
 
+    snapshot_inputs_match() {
+      for snapshot in \
+        third_party/rust/src/metadata.json \
+        third_party/rust/src/host-metadata.json \
+        third_party/rust/src/metadata-x86_64-pc-windows-msvc.json \
+        third_party/rust/src/host-metadata-x86_64-pc-windows-msvc.json; do
+        "$REAL_JQ" -be --rawfile lock Cargo.lock \
+          '.struo_snapshot.inputs == {"Cargo.lock": $lock, "Cargo.toml": "# root\r\n", "crates/struo/Cargo.toml": ""}' "$snapshot" > /dev/null || return 1
+      done
+      printf true
+    }
+
     When call prepare_dependencies --target x86_64-pc-windows-msvc
     The status should be success
     The stderr should include 'prepare-rust-graph-deps: fetching'
@@ -152,6 +168,7 @@ JSON
     The path third_party/rust/src/host-metadata.json should be file
     The path third_party/rust/src/metadata-x86_64-pc-windows-msvc.json should be file
     The path third_party/rust/src/host-metadata-x86_64-pc-windows-msvc.json should be file
+    The result of function snapshot_inputs_match should equal true
     The contents of file cargo-args should include 'alpha,beta'
     The contents of file cargo-args should include '--all-features'
     The contents of file cargo-args should include '--no-default-features'

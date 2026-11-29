@@ -51,9 +51,10 @@ dependency = next(t for t in graph['target'] if t['name'] == 'cargo_dependencies
 attrs = dependency['attrs']
 snapshots = [attrs['metadata_file'], attrs['host_metadata_file']]
 patterns = attrs.get('resolver_inputs') or dependency['srcs']
-paths = {p for pattern in patterns for p in glob.glob(pattern, recursive=True)
-         if pathlib.Path(p).is_file() and p not in snapshots}
-print(json.dumps({'inputs': {p: pathlib.Path(p).read_bytes().decode('utf-8') for p in sorted(paths)},
+paths = {pathlib.Path(p) for pattern in patterns for p in glob.glob(pattern, recursive=True)
+         if pathlib.Path(p).is_file()}
+paths.difference_update(pathlib.Path(p) for p in snapshots)
+print(json.dumps({'inputs': {p.as_posix(): p.read_bytes().decode('utf-8') for p in sorted(paths)},
                   'selection': {'features': sorted(set(attrs.get('features', []))),
                                 'all_features': attrs.get('all_features', False),
                                 'no_default_features': attrs.get('no_default_features', False),
