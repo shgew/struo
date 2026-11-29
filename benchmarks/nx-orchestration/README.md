@@ -125,6 +125,21 @@ Rebuilt `e54b6bfe959a1167157bc88d9ef8ddcc71843e7d` with the locked release comma
 
 Five separate daemonless cache-hit traces used `strace --seccomp-bpf -f -ttt -e trace=execve,exit_group -s 160`. The median interval from Struo's exec to Nx graph-process exec was 0.261 s; the subprocess itself took 0.291 s median. These traced intervals are diagnostic, not wall-time results. Untraced Struo session logs put the median invocation-configuration-to-target-analysis interval at 0.607 s across 42 invocations including the seed and traced edit. There was one Nx graph subprocess per traced run. No new adapter candidate was selected: the next investigation needs to isolate the startup and native discovery setup before this subprocess, not bypass Nx's graph validation. See the [daemonless samples and traces](startup-profile/daemonless/) and [watched samples](startup-profile/watched/).
 
+## Selective resolver loading
+
+Rebuilt `1acf1903a3bf8775c3a5dcf4903a24586e94e6af` with `mise exec -- cargo build --release --locked -j 6 -p struo-cli`. This revision includes the embedded Starlark export index and selective built-in resolver loading. The comparison with the previous Struo release is across separate runs and does not isolate either change.
+
+| Mode | Tool | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | --- | ---: | ---: |
+| Daemonless | Struo | 0.570 / 0.606 s | 0.631 / 0.680 s |
+| Daemonless | Nx | 0.321 / 0.352 s | 0.334 / 0.365 s |
+| Own watcher | Struo | 0.127 / 0.131 s | 0.170 / 0.177 s |
+| Own watcher | Nx | 0.229 / 0.248 s | 0.275 / 0.343 s |
+
+20 pairs per phase and mode. Struo lost every daemonless pair (median paired Struo/Nx ratios 1.77 and 1.89 for no-op and edit) and won every own-watcher pair (0.55 and 0.62). The harness verified both task cache outcomes and both output files, with watcher use confirmed for all timed watched builds. The raw [daemonless](selective-resolver/daemonless/) and [own-watcher](selective-resolver/watched/) archives were compared against the originals.
+
+Five separate cache-hit traces using the same command as above put time before the Nx graph process at 0.082 s median, down from 0.261 s. The process still took 0.294 s median, versus 0.291 s previously. Untraced Struo session logs put the median configuration-to-analysis interval at 0.398 s across 42 invocations including the seed and extra traced edit. The startup gap narrowed, but daemonless parity is not reached. Skipping Nx's graph computation would change validation, not just startup cost.
+
 ## Reference behavior
 
 - Nx 22.6.5's [`run-one`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/command-line/run/run-one.ts) requests the project graph. [`createProjectGraphAsync`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/project-graph/project-graph.ts) selects the daemon or computes through the installed plugins and validates workspace files. Reusing its graph snapshot without these checks is not equivalent. Both observed daemonless modes started Nx plugin workers.
