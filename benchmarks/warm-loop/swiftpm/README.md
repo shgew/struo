@@ -241,6 +241,76 @@ for manifest execution. The first two intervals do not isolate individual
 probes. `selective-paired/` retains all rows, including a 13.922 s no-op,
 normalized traces, and the binary and harness hashes.
 
+### Rejected local lowering fusion
+
+The release control was [`d03b6cc5`](https://github.com/tuist/struo/commit/d03b6cc53e5a4b1c0cf15f90bd2d5839017446fa).
+The candidate built the same revision with only `lowering-fusion/production.patch.gz`
+applied. When all selected sources were local, it ran lowering in the
+selection continuation rather than scheduling another deferred expansion.
+Acquired sources retained the existing deferred reads. The run used the
+same toolchain and options as `selective-paired/`.
+
+| Scenario | Control median / p95 | Candidate median / p95 | SwiftPM median / p95 | Paired median change; candidate wins |
+| --- | ---: | ---: | ---: | ---: |
+| Warm no-op | 7.785 / 8.147 s | 7.784 / 8.129 s | 0.290 / 0.298 s | −45 ms; 11/20 |
+| Warm leaf edit | 7.884 / 7.989 s | 7.876 / 8.011 s | 0.426 / 0.435 s | −14 ms; 11/20 |
+| Warm core edit | 8.072 / 8.185 s | 8.026 / 8.187 s | 0.422 / 0.432 s | −29 ms; 13/20 |
+
+P95s are exploratory. Paired change is the median of candidate minus
+control within the same round. All 180 timed commands, nine seeds and 18
+controls passed, including `12 → 49 → 12` for source add and removal in
+each arm. Import-only and acquired-source replay were not tested on macOS.
+The candidate did not materially improve warm times, and both edit p95s
+were slightly slower, so it was removed. `lowering-fusion/` retains the raw
+rows, normalized traces and binary and harness hashes. No cold read-only
+comparison was run.
+
+#### Where the warm no-op spends its time
+
+The 20 uninstrumented release control no-ops ran exactly one uncached
+`swiftpm-manifest` command each. From the session traces, median phase
+times were:
+
+| Phase | Median |
+| --- | ---: |
+| Session start to concrete target analysis, including workspace resolver probes | 2.766 s |
+| Target analysis to confined manifest spawn, including metadata probes and pre-spawn setup | 2.163 s |
+| Confined `swift package dump-package`, spawn to completion | 2.290 s |
+| Manifest completion to settled selection, no external dependencies | 0.002 s |
+| Selection completion to session end, including lowering, cached actions and teardown | 0.549 s |
+| Outside the logged session | 0.007 s |
+
+The phase medians are calculated separately, not from one representative
+run. Three separate process-tree samples on the same release binary and
+warm fixture saw four long, sequential `swift-frontend` processes before
+`dump-package`. They match the Foundation locations and configuration
+captures in the workspace resolver and again in metadata analysis. Their
+summed first-to-last observed lifetimes were 3.98–4.61 s. This is the
+largest measured component, not four manifest evaluations. Inside the
+manifest command, four sequential `xcrun` children alone were visible for
+1.25–1.37 s in total; the manifest compiler/frontend and linker ran late in
+that command. Those estimates come from polling, exclude missed lifetimes,
+and are not additive to the phase table. The sample used `/bin/ps -axww -o
+pid=,ppid=,comm=` with 12 ms sleeps between snapshots, but actual snapshot
+intervals were longer. It cannot isolate Seatbelt startup, short-lived
+manifest execution, or Struo CPU time. `process-samples.txt` retains the
+diagnostic process lifetimes; its perturbed wall times are not benchmark
+samples. Native runs showed no sustained manifest compiler or manifest
+executable in these samples.
+
+Native SwiftPM first tries the llbuild `PackageStructure` target and
+reuses the on-disk build description when the structure and traits still
+match. If SwiftPM needs to load a manifest, it tries its in-process parsed
+cache and SQLite `MANIFEST_CACHE` before compiling and executing a miss.
+The database key includes package identity and location, manifest bytes,
+tools and SwiftPM versions, cacheable environment and manifest flags.
+Neither that key nor the package structure check is a complete record of
+arbitrary files the executable manifest can read. Struo's confined
+original-path command deliberately uses `--manifest-cache none`; copying
+the native key would not preserve Struo's freshness contract. The four
+configuration probes are a distinct optimization target, as long as the
+two fresh observations and their policy checks remain independent.
+
 ### Commands
 
 On the same Xcode version, build each Struo revision from source and copy each
