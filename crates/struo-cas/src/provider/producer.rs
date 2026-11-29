@@ -98,6 +98,26 @@ impl CacheProvider {
         self.mirror_produced(digest).await
     }
 
+    /// Produce and hash on one worker and compress on two zstd workers.
+    /// Supply a guard covering all three reservations; the encoder and its
+    /// workers are destroyed before this guard is released, even on cancellation.
+    pub async fn put_produced_parallel_sized<W, G>(
+        &self,
+        guard: G,
+        expected: u64,
+        produce: W,
+    ) -> Result<Digest>
+    where
+        W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
+        G: Send + 'static,
+    {
+        let digest = self
+            .local()
+            .put_produced_parallel_sized(guard, expected, produce)
+            .await?;
+        self.mirror_produced(digest).await
+    }
+
     async fn mirror_produced(&self, digest: Digest) -> Result<Digest> {
         if let Self::Tuist(cache) = self {
             if cache.local().blob_size(&digest).await? <= STREAM_REMOTE_UPLOAD_LIMIT {

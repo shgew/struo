@@ -1,5 +1,6 @@
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 
+use super::encoder::{Compression, Mode};
 use crate::{blob, Digest};
 
 #[cfg(test)]
@@ -23,7 +24,7 @@ impl Writer {
         raw: std::fs::File,
         mut encoded: std::fs::File,
         expected: Option<u64>,
-        pipelined: bool,
+        mode: Mode,
     ) -> io::Result<Self> {
         encoded.write_all(blob::ZSTD_BLOB_MAGIC)?;
         encoded.write_all(&0_u64.to_le_bytes())?;
@@ -33,10 +34,17 @@ impl Writer {
             blob::ZSTD_LEVEL,
         )?;
         compressor.set_pledged_src_size(expected)?;
-        output.encoded = Some(if pipelined {
-            super::encoder::Compression::pipelined(compressor)?
-        } else {
-            super::encoder::Compression::Inline(compressor)
+        output.encoded = Some(match mode {
+            Mode::Inline => Compression::Inline(compressor),
+            Mode::Pipelined => Compression::pipelined(compressor)?,
+            Mode::Parallel => {
+                if compressor.multithread(2).is_ok() {
+                    compressor.set_parameter(zstd::zstd_safe::CParameter::JobSize(1024 * 1024))?;
+                    Compression::Inline(compressor)
+                } else {
+                    Compression::pipelined(compressor)?
+                }
+            }
         });
         Ok(output)
     }

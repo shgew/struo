@@ -36,7 +36,7 @@ reqwest.workspace = true
 schlussel.workspace = true
 tempfile.workspace = true
 uuid = { workspace = true, features = ["v4"] }
-zstd.workspace = true
+zstd = { workspace = true, features = ["zstdmt"] }
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

@@ -656,9 +656,33 @@ async fn capture_scoped(
                 .as_ref()
                 .and_then(|guard| guard.try_additional_default())
             {
-                cache
-                    .put_produced_pipelined_sized((guard, extra, owner.clone()), expected, produce)
-                    .await?
+                if let Some((size, second)) = expected
+                    .filter(|size| *size >= 8 * 1024 * 1024)
+                    .filter(|_| {
+                        guard
+                            .as_ref()
+                            .is_some_and(|base| base.request().cpu_slots >= 1)
+                    })
+                    .filter(|_| extra.request().memory_bytes >= 32 * 1024 * 1024)
+                    .and_then(|size| extra.try_additional_default().map(|second| (size, second)))
+                {
+                    tracing::trace!(output_bytes = size, "using two CAS compression workers");
+                    cache
+                        .put_produced_parallel_sized(
+                            (guard, extra, second, owner.clone()),
+                            size,
+                            produce,
+                        )
+                        .await?
+                } else {
+                    cache
+                        .put_produced_pipelined_sized(
+                            (guard, extra, owner.clone()),
+                            expected,
+                            produce,
+                        )
+                        .await?
+                }
             } else {
                 cache
                     .put_produced_sized((guard, owner.clone()), expected, produce)

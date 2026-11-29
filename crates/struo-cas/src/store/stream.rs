@@ -24,6 +24,7 @@ mod output;
 mod producer;
 #[path = "stream_window.rs"]
 mod window;
+pub(super) use encoder::Mode;
 pub(super) use producer::produce;
 
 pub(super) fn window_limit_exceeded(error: &Error) -> bool {
@@ -188,7 +189,8 @@ fn encode(
         let captured = decoder.finish().into_inner().finish()?;
         finish(output, Some(captured), deferred_sync)
     } else {
-        let mut output = output::Writer::new(raw, encoded, expected, false)?.with_sha256(sha256);
+        let mut output =
+            output::Writer::new(raw, encoded, expected, Mode::Inline)?.with_sha256(sha256);
         loop {
             let chunk = receiver.blocking_recv().ok_or_else(|| {
                 io::Error::new(io::ErrorKind::UnexpectedEof, "blob stream interrupted")

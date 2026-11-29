@@ -5,6 +5,42 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[tokio::test]
+async fn parallel_compression_preserves_order_and_rejects_incomplete_production() {
+    let temp = tempfile::tempdir().unwrap();
+    let cas = Cas::open(temp.path());
+    let provider = crate::CacheProvider::Local(cas.clone());
+    let permits = Arc::new(tokio::sync::Semaphore::new(3));
+    let mut payload = ZSTD_BLOB_MAGIC.to_vec();
+    for i in 0..13_u8 {
+        payload.extend(std::iter::repeat_n(i, 813_973));
+    }
+    let digest = Digest::of_bytes(&payload);
+    let len = payload.len() as u64;
+    for (fail_at_eof, expected) in [(true, len), (false, len + 1), (false, len)] {
+        let bytes = payload.clone();
+        let guard = permits.clone().acquire_many_owned(3).await.unwrap();
+        let result = provider
+            .put_produced_parallel_sized(guard, expected, move |out| {
+                out.write_all(&bytes)?;
+                if fail_at_eof {
+                    return Err(io::Error::other("producer failed at EOF"));
+                }
+                Ok(())
+            })
+            .await;
+        if fail_at_eof || expected != len {
+            assert!(result.is_err());
+            assert!(!cas.has_blob(&digest).await.unwrap());
+        } else {
+            assert_eq!(result.unwrap(), digest);
+            assert_eq!(cas.get_blob(&digest).await.unwrap(), payload);
+        }
+        assert_eq!(permits.available_permits(), 3);
+        assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
+    }
+}
+
+#[tokio::test]
 async fn produced_raw_compressed_magic_and_empty_blobs_match_streamed_identity() {
     let temp = tempfile::tempdir().unwrap();
     let cas = Cas::open(temp.path());
@@ -184,22 +220,37 @@ async fn publication_failure_cleans_scratch_without_replacing_a_blocking_shard_f
 
 #[tokio::test]
 async fn cancelling_after_actual_writes_retains_worker_guard_and_cleans_scratch() {
+    for workers in [2, 3] {
+        cancel_after_actual_writes(workers).await;
+    }
+}
+
+async fn cancel_after_actual_writes(workers: u32) {
     let temp = tempfile::tempdir().unwrap();
     let cas = Cas::open(temp.path());
-    let resources = Arc::new(tokio::sync::Semaphore::new(2));
-    let guard = Arc::clone(&resources).acquire_many_owned(2).await.unwrap();
+    let resources = Arc::new(tokio::sync::Semaphore::new(workers as usize));
+    let guard = Arc::clone(&resources)
+        .acquire_many_owned(workers)
+        .await
+        .unwrap();
     let (started, ready) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let cache = cas.clone();
+    let length = 9 * 1024 * 1024;
     let task = tokio::spawn(async move {
-        cache
-            .put_produced_pipelined(guard, move |writer| {
-                writer.write_all(&vec![9; 3 * 512 * 1024])?;
-                started.send(()).unwrap();
-                wait.recv_timeout(Duration::from_secs(5)).unwrap();
-                writer.write_all(b"must fail after cancellation")
-            })
-            .await
+        let produce = move |writer: &mut dyn io::Write| {
+            writer.write_all(&vec![9; length - 512 * 1024])?;
+            started.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            writer.write_all(&vec![9; 512 * 1024])
+        };
+        if workers == 3 {
+            cache
+                .put_produced_parallel_sized(guard, length as u64, produce)
+                .await
+        } else {
+            cache.put_produced_pipelined(guard, produce).await
+        }
     });
     tokio::time::timeout(Duration::from_secs(5), ready)
         .await
@@ -218,7 +269,7 @@ async fn cancelling_after_actual_writes_retains_worker_guard_and_cleans_scratch(
     assert!(resources.try_acquire().is_err());
     assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
     release.send(()).unwrap();
-    let permit = tokio::time::timeout(Duration::from_secs(5), resources.acquire_many(2))
+    let permit = tokio::time::timeout(Duration::from_secs(5), resources.acquire_many(workers))
         .await
         .unwrap()
         .unwrap();

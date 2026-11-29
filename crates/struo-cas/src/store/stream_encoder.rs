@@ -6,6 +6,13 @@ use std::thread::JoinHandle;
 pub(super) const PIPELINE_CHUNK: usize = 512 * 1024;
 type Encoder = zstd::stream::write::Encoder<'static, BufWriter<File>>;
 
+#[derive(Clone, Copy)]
+pub(in crate::store) enum Mode {
+    Inline,
+    Pipelined,
+    Parallel,
+}
+
 pub(super) enum Compression {
     Inline(Encoder),
     Pipelined(Worker),

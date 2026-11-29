@@ -31,7 +31,7 @@ impl Cas {
         W: FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send + 'static,
         G: Send + 'static,
     {
-        stream::produce(self, guard, produce, false, expected).await
+        stream::produce(self, guard, produce, stream::Mode::Inline, expected).await
     }
 
     pub(crate) async fn put_produced_pipelined_sized<W, G>(
@@ -44,7 +44,20 @@ impl Cas {
         W: FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send + 'static,
         G: Send + 'static,
     {
-        stream::produce(self, guard, produce, true, expected).await
+        stream::produce(self, guard, produce, stream::Mode::Pipelined, expected).await
+    }
+
+    pub(crate) async fn put_produced_parallel_sized<W, G>(
+        &self,
+        guard: G,
+        expected: u64,
+        produce: W,
+    ) -> Result<Digest>
+    where
+        W: FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send + 'static,
+        G: Send + 'static,
+    {
+        stream::produce(self, guard, produce, stream::Mode::Parallel, Some(expected)).await
     }
 }
 
