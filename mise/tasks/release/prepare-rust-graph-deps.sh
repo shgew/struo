@@ -65,7 +65,7 @@ printf '%s' "${snapshot_context}" > "${temporary_dir}/context.json"
 base_snapshot_files=()
 while IFS= read -r path; do
   base_snapshot_files+=("${path}")
-done < <(jq -r '.snapshots[]' <<<"${snapshot_context}")
+done < <(jq -br '.snapshots[]' <<<"${snapshot_context}")
 snapshot_files=("${base_snapshot_files[@]}")
 if [[ -n "${target}" ]]; then
   for path in "${base_snapshot_files[@]}"; do
@@ -126,14 +126,14 @@ retry_command "cargo vendor" cargo_vendor
 cp -R third_party/libsqlite3-sys third_party/rust/vendor/libsqlite3-sys-0.30.1
 
 metadata_args=(metadata --locked --format-version 1 --filter-platform "${host}")
-features="$(jq -r '.selection.features | join(",")' <<<"${snapshot_context}")"
+features="$(jq -br '.selection.features | join(",")' <<<"${snapshot_context}")"
 if [[ -n "${features}" ]]; then
   metadata_args+=(--features "${features}")
 fi
-if [[ "$(jq -r '.selection.all_features' <<<"${snapshot_context}")" == true ]]; then
+if [[ "$(jq -br '.selection.all_features' <<<"${snapshot_context}")" == true ]]; then
   metadata_args+=(--all-features)
 fi
-if [[ "$(jq -r '.selection.no_default_features' <<<"${snapshot_context}")" == true ]]; then
+if [[ "$(jq -br '.selection.no_default_features' <<<"${snapshot_context}")" == true ]]; then
   metadata_args+=(--no-default-features)
 fi
 
@@ -224,7 +224,7 @@ write_snapshot() {
     }' <<<"${payload}" > "${path}.tmp"
   mv "${path}.tmp" "${path}"
 }
-base_target="$(jq -r '.selection.target' <<<"${snapshot_context}")"
+base_target="$(jq -br '.selection.target' <<<"${snapshot_context}")"
 if [[ -n "${base_target}" ]]; then
   echo "root cargo_dependencies must use the compiler host; explicit targets use --target" >&2
   exit 1
@@ -239,7 +239,7 @@ if [[ -n "${target}" ]]; then
   metadata="${target_metadata}"
 fi
 schlussel_manifest="$(
-  jq -r '
+  jq -br '
     .packages[]
     | select(.name == "schlussel")
     | select(.source | startswith("git+"))
@@ -265,7 +265,7 @@ fi
 # its `OUT_DIR` instead of downloading. The `CI` env var is forwarded
 # through the Rust build-script action so the escape hatch fires.
 microsandbox_version="$(
-  jq -r '
+  jq -br '
     .packages[]
     | select(.name == "microsandbox-filesystem")
     | .version
