@@ -3,7 +3,7 @@
 #[path = "support/javascript_packages.rs"]
 mod javascript_packages;
 
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::process::{Command, Output};
 
 // Mirrors the React Native 0.86 install layout: `react-native` no longer pulls
