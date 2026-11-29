@@ -226,11 +226,11 @@ sys.stdin.buffer.read(1)
 "]);
     let mut process = Process::spawn(&mut command, permit).unwrap();
     let mut pid = None;
-    for value in ["first result", "second result"] {
+    for (index, value) in ["first result", "second result"].into_iter().enumerate() {
         let stage = tempfile::tempdir().unwrap();
         std::fs::create_dir(stage.path().join("root")).unwrap();
         std::fs::create_dir(stage.path().join("scratch")).unwrap();
-        let (next, reply, stage) = process
+        let completed = process
             .exchange(
                 stage,
                 ".",
@@ -241,10 +241,10 @@ sys.stdin.buffer.read(1)
             )
             .await
             .unwrap();
-        process = next;
+        let reply = completed.response();
         assert_eq!(reply.exit_code, 0);
         assert_eq!(
-            std::fs::read_to_string(stage.path().join("root/out")).unwrap(),
+            std::fs::read_to_string(completed.stage().join("root/out")).unwrap(),
             value
         );
         assert_eq!(
@@ -252,10 +252,17 @@ sys.stdin.buffer.read(1)
             &reply.diagnostics
         );
         assert!(futures::poll!(Box::pin(pool.acquire_required(resources.clone()))).is_pending());
+        let stage_path = completed.stage().to_owned();
+        if index == 1 {
+            drop(completed);
+            assert!(!stage_path.exists());
+            assert!(!std::path::Path::new("/proc").join(pid.unwrap()).exists());
+            assert!(futures::poll!(Box::pin(pool.acquire_required(resources))).is_ready());
+            return;
+        }
+        process = completed.finish().unwrap();
+        assert!(!stage_path.exists());
     }
-    process.retire().unwrap();
-    assert!(!std::path::Path::new("/proc").join(pid.unwrap()).exists());
-    assert!(futures::poll!(Box::pin(pool.acquire_required(resources))).is_ready());
 }
 
 #[test]

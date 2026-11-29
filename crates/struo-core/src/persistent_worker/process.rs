@@ -1,5 +1,6 @@
 use std::{
     io,
+    path::Path,
     process::{Command, Stdio},
 };
 
@@ -20,6 +21,51 @@ use crate::{local::process_group::BlockingChild, ResourcePermit, ResourcePool};
 pub struct Process {
     connection: Connection<Join<ChildStdout, ChildStdin>>,
     owned: Option<Owned>,
+}
+
+/// A reply and its still-owned stage. Dropping it retires the worker before
+/// removing the stage and releasing admission. A reply is not a write fence.
+pub struct CompletedRequest {
+    process: Process,
+    response: Response,
+}
+
+impl CompletedRequest {
+    #[must_use]
+    pub fn response(&self) -> &Response {
+        &self.response
+    }
+
+    /// # Panics
+    /// Panics if the internal stage ownership invariant is broken.
+    #[must_use]
+    pub fn stage(&self) -> &Path {
+        self.process
+            .owned
+            .as_ref()
+            .and_then(|owned| owned.stage.as_ref())
+            .expect("completed request owns its stage")
+            .path()
+    }
+
+    /// Remove the stage and return the process for reuse. Only call after
+    /// establishing writer quiescence and completing stage inspection.
+    ///
+    /// # Errors
+    /// Returns an error if cleanup fails, and retires the process.
+    /// # Panics
+    /// Panics if the internal stage ownership invariant is broken.
+    pub fn finish(mut self) -> io::Result<Process> {
+        std::fs::remove_dir_all(self.stage())?;
+        let _ = self
+            .process
+            .owned
+            .as_mut()
+            .and_then(|owned| owned.stage.take())
+            .expect("completed request owns its stage")
+            .keep();
+        Ok(self.process)
+    }
 }
 
 struct Owned {
@@ -99,8 +145,8 @@ impl Process {
     }
 
     /// Exchange one request under its existing deadline. The caller prepares
-    /// `root` and `scratch` inside the stage before submission. Return the stage
-    /// for inspection only, not publication. Cancellation after the first poll
+    /// `root` and `scratch` inside the stage before submission. Keep ownership
+    /// of the stage through inspection. Cancellation after the first poll
     /// retires the process with its stage; before polling, no stage is sent.
     /// The deadline bounds response acceptance, not the wait for teardown.
     ///
@@ -118,7 +164,7 @@ impl Process {
         inputs: &[Input<'_>],
         outputs: &[&str],
         deadline: Instant,
-    ) -> io::Result<(Self, Response, TempDir)> {
+    ) -> io::Result<CompletedRequest> {
         let owned = self.owned.as_mut().expect("live worker owns a process");
         owned.stage = Some(stage);
         let stage = owned.stage.as_ref().expect("stage attached");
@@ -155,10 +201,10 @@ impl Process {
         .await
         .unwrap_or_else(|error| Err(io::Error::new(io::ErrorKind::TimedOut, error)));
         match result {
-            Ok(response) => {
-                let stage = owned.stage.take().expect("stage attached");
-                Ok((self, response, stage))
-            }
+            Ok(response) => Ok(CompletedRequest {
+                process: self,
+                response,
+            }),
             Err(error) => {
                 self.retire()?;
                 Err(error)
