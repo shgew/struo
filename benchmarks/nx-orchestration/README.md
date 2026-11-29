@@ -112,6 +112,19 @@ The Starlark candidate skipped path splitting outside install trees and checked 
 
 20 daemonless pairs per phase, all checking both outputs and both task cache outcomes. The candidate lost 10 no-op and 8 edit pairs to the before binary and all pairs to Nx. Median paired ratios versus the before binary were 1.000 and 0.997, respectively. Adversarial review found no predicate mismatch and identified missing test cases for nested paths and build state outside installs. The expanded checks and the rest of the Nx suite passed (24 Shellspec examples). The patch was not shipped because it did not show a clear end-to-end gain. [Samples](install-state/samples.json), [summary](install-state/summary.json), [binary metadata](install-state/meta.json), and the [verified raw archive](install-state/raw.tar.gz) retain the full run.
 
+## Release startup profile
+
+Rebuilt `e54b6bfe959a1167157bc88d9ef8ddcc71843e7d` with the locked release command above. Each row has 20 paired rounds per phase; both outputs and task cache outcomes were checked, and the harness confirmed watcher use on all timed watched runs.
+
+| Mode | Tool | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | --- | ---: | ---: |
+| Daemonless | Struo | 0.794 / 0.827 s | 0.842 / 0.902 s |
+| Daemonless | Nx | 0.323 / 0.361 s | 0.341 / 0.372 s |
+| Own watcher | Struo | 0.134 / 0.139 s | 0.178 / 0.189 s |
+| Own watcher | Nx | 0.220 / 0.250 s | 0.277 / 0.337 s |
+
+Five separate daemonless cache-hit traces used `strace --seccomp-bpf -f -ttt -e trace=execve,exit_group -s 160`. The median interval from Struo's exec to Nx graph-process exec was 0.261 s; the subprocess itself took 0.291 s median. These traced intervals are diagnostic, not wall-time results. Untraced Struo session logs put the median invocation-configuration-to-target-analysis interval at 0.607 s across 42 invocations including the seed and traced edit. There was one Nx graph subprocess per traced run. No new adapter candidate was selected: the next investigation needs to isolate the startup and native discovery setup before this subprocess, not bypass Nx's graph validation. See the [daemonless samples and traces](startup-profile/daemonless/) and [watched samples](startup-profile/watched/).
+
 ## Reference behavior
 
 - Nx 22.6.5's [`run-one`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/command-line/run/run-one.ts) requests the project graph. [`createProjectGraphAsync`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/project-graph/project-graph.ts) selects the daemon or computes through the installed plugins and validates workspace files. Reusing its graph snapshot without these checks is not equivalent. Both observed daemonless modes started Nx plugin workers.
