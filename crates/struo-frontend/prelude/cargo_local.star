@@ -1,9 +1,20 @@
 _CARGO_CONFIG_PATHS = [".cargo/config", ".cargo/config.toml"]
 
+def _cargo_local_host_path(path):
+    if host_os() != "windows":
+        return path
+    prefix, rooted, segments = _cargo_manifest_metadata_path(path, True)
+    parts = _cargo_manifest_normalize_metadata_parts(segments, rooted)
+    return (prefix + ("/" if rooted else "") + "/".join(parts)).replace("/", "\\")
+
+def _cargo_local_canonical_path(path):
+    path = host_path_canonicalize(_cargo_local_host_path(path))
+    return path.replace("\\", "/") if host_os() == "windows" else path
+
 def _cargo_local_document(ctx, path, documents = None):
     relative = _cargo_owner_relative_path(ctx, path)
     original = (ctx.get("files") or {}).get(relative)
-    text = original if original != None else host_file_read(path)
+    text = original if original != None else host_file_read(_cargo_local_host_path(path))
     if documents != None:
         if path in documents and documents[path] != text:
             fail("Cargo manifest changed during discovery: `" + path + "`")
@@ -13,15 +24,15 @@ def _cargo_local_document(ctx, path, documents = None):
 def _cargo_local_layout_files(root):
     files = []
     for path in ["src/lib.rs", "src/main.rs", "build.rs"] + _CARGO_DEFAULT_READMES:
-        if host_file_exists(root + "/" + path):
+        if host_file_exists(_cargo_local_host_path(root + "/" + path)):
             files.append(path)
     for directory in ["src/bin", "tests", "examples", "benches"]:
         base = root + "/" + directory
-        for name in host_read_dir(base):
+        for name in host_read_dir(_cargo_local_host_path(base)):
             path = directory + "/" + name
-            if name.endswith(".rs") and host_file_exists(root + "/" + path):
+            if name.endswith(".rs") and host_file_exists(_cargo_local_host_path(root + "/" + path)):
                 files.append(path)
-            elif host_file_exists(root + "/" + path + "/main.rs"):
+            elif host_file_exists(_cargo_local_host_path(root + "/" + path + "/main.rs")):
                 files.append(path + "/main.rs")
     return files
 
@@ -42,28 +53,31 @@ def _cargo_local_workspace(ctx, path, document, documents):
         return path, document
     explicit = (document.get("package") or {}).get("workspace")
     if explicit != None:
-        owner = host_path_canonicalize(_cargo_manifest_path(path, explicit))
+        owner = _cargo_local_canonical_path(_cargo_manifest_path(path, explicit))
         workspace = _cargo_local_document(ctx, owner + "/Cargo.toml", documents)
         if "workspace" not in workspace:
             fail("Cargo package.workspace does not name a workspace: `" + owner + "`")
         return owner, workspace
     parent = path
+    prefix = _cargo_manifest_metadata_path(path, True)[0] if host_os() == "windows" else ""
     for _ in range(len(path.split("/")) + 1):
+        if parent.rstrip("/") == prefix:
+            break
         parent = _parent_dir(parent)
         if not parent:
             break
         manifest = parent + "/Cargo.toml"
-        if host_file_exists(manifest):
+        if host_file_exists(_cargo_local_host_path(manifest)):
             workspace = _cargo_local_document(ctx, manifest, documents)
             if "workspace" in workspace:
                 excluded = (workspace["workspace"] or {}).get("exclude", [])
-                if any([_cargo_path_within(path, _cargo_comparison_path(_cargo_manifest_path(parent, entry))) for entry in excluded if not any([character in entry for character in ["*", "?", "["]])]):
+                if any([_cargo_path_within(_cargo_comparison_path(path), _cargo_comparison_path(_cargo_manifest_path(parent, entry))) for entry in excluded if not any([character in entry for character in ["*", "?", "["]])]):
                     return path, document
                 return parent, workspace
     return path, document
 
 def _cargo_local_packages(ctx, manifest, external = False):
-    manifest = host_path_canonicalize(_workspace_absolute(manifest))
+    manifest = _cargo_local_canonical_path(_workspace_absolute(manifest))
     root = _parent_dir(manifest)
     documents = {}
     document = _cargo_local_document(ctx, manifest, documents)
@@ -76,20 +90,20 @@ def _cargo_local_packages(ctx, manifest, external = False):
         fail("Cargo workspace manifest is outside its Struo package")
     for field in ["members", "default-members"]:
         for member in workspace.get(field, []):
-            if not any([character in member for character in ["*", "?", "["]]) and not host_file_exists(_cargo_manifest_path(root, member + "/Cargo.toml")):
+            if not any([character in member for character in ["*", "?", "["]]) and not host_file_exists(_cargo_local_host_path(_cargo_manifest_path(root, member + "/Cargo.toml"))):
                 _diagnostic_fail("cargo.workspace_member", "manifest", "Cargo " + field + " manifest is missing for `" + member + "`", "Point " + field + " at existing workspace packages.")
     members = {}
     if document.get("package") != None:
         members[root] = True
     patterns = [_cargo_local_member_pattern(owner_root, member) for member in workspace.get("members", [])]
     excludes = [_cargo_layout_path_key(owner_root, member + "/Cargo.toml") for member in workspace.get("exclude", [])]
-    excluded = {_parent_dir(host_path_canonicalize(_workspace_absolute(path))): True for path in glob(excludes)}
+    excluded = {_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path))): True for path in glob(excludes)}
     for member in workspace.get("exclude", []):
         if not any([character in member for character in ["*", "?", "["]]):
-            directory = ("/" if root.startswith("/") else "") + _cargo_layout_path_key(root, member)
+            directory = ("//" if root.startswith("//") else ("/" if root.startswith("/") else "")) + _cargo_layout_path_key(root, member)
             excluded[directory.rstrip("/")] = True
     for path in glob(patterns, exclude = excludes):
-        members[_parent_dir(host_path_canonicalize(_workspace_absolute(path)))] = True
+        members[_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path)))] = True
     pending = sorted(members)
     seen = {}
     packages = []
@@ -98,7 +112,7 @@ def _cargo_local_packages(ctx, manifest, external = False):
             defaults = sorted(members) if document.get("package") == None else [root]
             if "default-members" in workspace:
                 default_patterns = [_cargo_local_member_pattern(owner_root, member) for member in workspace["default-members"]]
-                defaults = [_parent_dir(host_path_canonicalize(_workspace_absolute(path))) for path in glob(default_patterns)]
+                defaults = [_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path))) for path in glob(default_patterns)]
                 if any([path not in members for path in defaults]):
                     fail("Cargo default-members must name workspace members")
             package = ctx["label"]["package"]
@@ -120,7 +134,7 @@ def _cargo_local_packages(ctx, manifest, external = False):
         package_root, package_workspace = _cargo_local_workspace(ctx, path, doc, documents)
         files = _cargo_local_layout_files(path)
         inherited_readme = type(doc["package"].get("readme")) == "dict"
-        workspace_files = [name for name in _CARGO_DEFAULT_READMES if host_file_exists(package_root + "/" + name)] if inherited_readme else []
+        workspace_files = [name for name in _CARGO_DEFAULT_READMES if host_file_exists(_cargo_local_host_path(package_root + "/" + name))] if inherited_readme else []
         package = _cargo_manifest_package(doc, path, workspace = package_workspace, workspace_root = package_root, registries = registries, files = files, workspace_files = workspace_files)
         targets = _cargo_manifest_targets(package, doc, files)
         dependencies = []
@@ -133,7 +147,7 @@ def _cargo_local_packages(ctx, manifest, external = False):
                     return None
                 dependencies.append(dict(dependency, source = dependency["source"] if dependency["source"].startswith("git+") else _cargo_registry_source(dependency["source"])))
                 continue
-            source = host_path_canonicalize(dependency["path"])
+            source = _cargo_local_canonical_path(dependency["path"])
             if "workspace" in document and source.startswith(root + "/") and not any([_cargo_path_within(source, directory) for directory in excluded]):
                 members[source] = True
             dependencies.append(dict(dependency, source = "path+" + source))

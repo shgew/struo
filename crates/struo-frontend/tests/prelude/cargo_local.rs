@@ -2,6 +2,146 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn cargo_local_discovers_members_and_excluded_dependencies_with_windows_canonical_paths() {
+    for (workspace, canonical, exclusion) in [
+        ("D:/checkout", r"D:\checkout", "vendor/dep"),
+        ("D:/checkout", r"\\?\D:\checkout", "vendor"),
+        (
+            "//server/share/checkout",
+            r"\\server\share\checkout",
+            "vendor",
+        ),
+        (
+            "//server/share/checkout",
+            r"\\?\UNC\server\share\checkout",
+            "vendor/dep",
+        ),
+        ("D:/checkout.", r"\\?\D:\checkout.", "vendor"),
+    ] {
+        let owner = "fixtures/complex";
+        let root = format!("{workspace}/{owner}");
+        let canonical_root = format!("{}/{owner}", canonical.replace('\\', "/"));
+        let member = format!("members/{}/leaf", "long-member-".repeat(20));
+        let members = if exclusion == "vendor/dep" {
+            "'members/*/leaf','vendor/*'".to_owned()
+        } else {
+            format!("'{member}'")
+        };
+        let documents = json!({
+            format!("{root}/Cargo.toml"): format!("[package]\nname='app'\nversion='1.0.0'\n[workspace]\nmembers=['.',{members}]\ndefault-members=['{member}']\nexclude=['{exclusion}']\n[dependencies]\ndep={{path='vendor/dep'}}\n"),
+            format!("{root}/{member}/Cargo.toml"): "[package]\nname='member'\nversion='1.0.0'\nworkspace='../../..'\n[dependencies]\ndep={path='../../../vendor/dep'}\n",
+            format!("{root}/vendor/dep/Cargo.toml"): "[package]\nname='dep'\nversion='1.0.0'\n[workspace]\n",
+            format!("{root}/src/lib.rs"): "",
+            format!("{root}/src/bin/entry.rs"): "",
+            format!("{root}/src/bin/nested/main.rs"): "",
+        });
+        let source = format!(
+            r#"
+{prelude}
+documents = json_decode({documents:?})
+def workspace_root():
+    return {canonical:?}
+def host_os():
+    return "windows"
+def host_path_canonicalize(path):
+    if "/" in path or not path.startswith({canonical:?}) or any([part in [".", ".."] for part in path.split("\\")]):
+        fail("Windows host canonicalization must preserve the namespace with native separators and no dot segments")
+    path = _cargo_comparison_path(path)
+    return {canonical:?} + path[len({workspace:?}):].replace("/", "\\")
+def checked_host_path(path):
+    if "/" in path or not path.startswith({canonical:?}) or any([part in [".", ".."] for part in path.split("\\")]):
+        fail("Windows host I/O must preserve the canonical namespace with native separators and no dot segments: " + path)
+    return _cargo_comparison_path(path)
+def host_file_read(path):
+    return documents[checked_host_path(path)]
+def host_file_exists(path):
+    return checked_host_path(path) in documents
+def host_read_dir(path):
+    return ["entry.rs", "nested"] if checked_host_path(path) == {root:?} + "/src/bin" else []
+def glob(patterns, exclude = []):
+    result = []
+    for path in documents:
+        relative = path.removeprefix({root:?} + "/")
+        if any([_native_entry_point_matches(relative, pattern) for pattern in patterns]) and not any([_native_entry_point_matches(relative, pattern) for pattern in exclude]):
+            result.append({owner:?} + "/" + relative)
+    return sorted(result)
+ctx = {{"label": {{"id": "cargo", "package": {owner:?}}}, "files": {{}}}}
+local = _cargo_local_packages(ctx, {manifest:?})
+result = _json_encode({{
+    "root": local["root"],
+    "packages": sorted([p["name"] for p in local["packages"]]),
+    "members": sorted([p["name"] for p in local["packages"] if p["workspace_member"]]),
+    "defaults": local["default_members"],
+    "inputs": local["manifest_inputs"],
+    "dependencies": sorted([d["source"] for p in local["packages"] for d in p["dependencies"]]),
+    "targets": sorted([t["name"] for p in local["packages"] for t in p["targets"]]),
+}})
+"#,
+            prelude = all_prelude_source(),
+            documents = documents.to_string(),
+            manifest = format!("{owner}/Cargo.toml"),
+        );
+        let answer = eval_prelude_source_to_repr(source)
+            .unwrap_or_else(|error| panic!("{canonical}: {error}"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
+            json!({
+                "root": canonical_root,
+                "packages": ["app", "dep", "member"],
+                "members": ["app", "member"],
+                "defaults": [format!("{canonical_root}/{member}")],
+                "inputs": [format!("../../{owner}/Cargo.toml"), format!("../../{owner}/{member}/Cargo.toml"), format!("../../{owner}/vendor/dep/Cargo.toml")],
+                "dependencies": [format!("path+{canonical_root}/vendor/dep"), format!("path+{canonical_root}/vendor/dep")],
+                "targets": ["app", "entry", "nested"],
+            }),
+            "{canonical}",
+        );
+    }
+}
+
+#[test]
+fn cargo_local_standalone_windows_packages_stop_at_the_filesystem_root() {
+    for (canonical, root_manifest) in [
+        (r"\\?\D:\checkout", r"\\?\D:\Cargo.toml"),
+        (
+            r"\\?\UNC\server\share\checkout",
+            r"\\?\UNC\server\share\Cargo.toml",
+        ),
+    ] {
+        let answer = eval_prelude_source_to_repr(format!(
+            r#"
+{prelude}
+probes = []
+def workspace_root():
+    return {canonical:?}
+def host_os():
+    return "windows"
+def host_path_canonicalize(path):
+    return path
+def host_file_exists(path):
+    probes.append(path)
+    return False
+def host_file_read(path):
+    fail("Unexpected manifest read: " + path)
+def host_read_dir(path):
+    return []
+def glob(patterns, exclude = []):
+    return []
+ctx = {{"label": {{"id": "cargo", "package": ""}}, "files": {{"Cargo.toml": "[package]\nname='standalone'\nversion='1.0.0'\n"}}}}
+local = _cargo_local_packages(ctx, "Cargo.toml")
+result = _json_encode([local["root"], [p["name"] for p in local["packages"]], {root_manifest:?} in probes])
+"#,
+            prelude = all_prelude_source(),
+        ))
+        .unwrap_or_else(|error| panic!("{canonical}: {error}"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
+            json!([canonical.replace('\\', "/"), ["standalone"], true]),
+        );
+    }
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn cargo_local_independent_workspace_inheritance_matches_native() {
     for (ownership, manifest) in [
