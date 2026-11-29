@@ -60,6 +60,18 @@ Reproduce with the command above, omitting `--candidate`, adding `--watched` in 
 
 These results do not establish daemonless parity. For example, one timed daemonless Struo edit spent 0.531 s from configuration to the start of target analysis, including native graph discovery; that interval alone exceeded native Nx's median wall time. The watcher can avoid re-deriving the graph when it has a validated change window. That does not justify skipping native discovery without a watcher or changing Nx plugin isolation.
 
+## Direct graph transport, rejected
+
+This daemonless diagnostic kept Nx's graph API and plugin isolation but returned the graph via bounded command stdout instead of writing and rereading a workspace file. The candidate was `e84417df1e048c61c70fbbe1fa73551ab85c71fe` with the [recorded patch](graph-stdout/candidate.patch.gz), built with the same release command as above. The before arm reused `8db301785682efc11a4be4225fedcca667336259`, so this run does not isolate the patch from intervening prelude changes.
+
+| Tool | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | ---: | ---: |
+| Struo before | 0.632 / 0.696 s | 0.674 / 0.807 s |
+| Struo candidate | 0.642 / 0.693 s | 0.690 / 1.066 s |
+| Nx | 0.333 / 0.378 s | 0.344 / 0.512 s |
+
+All 20 pairs per phase checked both output files and task cache outcomes. The candidate lost 12 pairs per phase to the before binary and every pair to Nx. Review found that taking the final stdout line breaks on plugin exit logging, and that combining the graph and stdout into one 16 MiB allowance rejects some inputs that fit their previous separate limits. The exit-log case reproduced: the candidate failed to decode the graph and the before binary found the target. The [repro patch](graph-stdout/cleanup-repro.patch.gz) includes the candidate's no-file assertion, which is expected to fail on the before binary. The adapter and test changes were dropped. [Samples](graph-stdout/samples.json), [summary](graph-stdout/summary.json), [metadata](graph-stdout/meta.json) and the [verified raw archive](graph-stdout/raw.tar.gz) retain the run and both repro logs.
+
 ## Reference behavior
 
 - Nx 22.6.5's [`run-one`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/command-line/run/run-one.ts) requests the project graph. [`createProjectGraphAsync`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/project-graph/project-graph.ts) selects the daemon or computes through the installed plugins and validates workspace files. Reusing its graph snapshot without these checks is not equivalent. Both observed daemonless modes started Nx plugin workers.
