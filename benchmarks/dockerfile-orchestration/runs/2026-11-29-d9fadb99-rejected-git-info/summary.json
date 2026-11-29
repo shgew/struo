@@ -1,0 +1,44 @@
+{
+  "edit": {
+    "baseline": {
+      "n": 20,
+      "median_s": 0.20178315800000002,
+      "p95_s": 0.205967593
+    },
+    "candidate": {
+      "n": 20,
+      "median_s": 0.1955522525,
+      "p95_s": 0.20074542
+    },
+    "buildx": {
+      "n": 20,
+      "median_s": 0.057993815500000004,
+      "p95_s": 0.060123011
+    },
+    "candidate_slower_count": {
+      "baseline": 2,
+      "buildx": 20
+    }
+  },
+  "noop": {
+    "baseline": {
+      "n": 20,
+      "median_s": 0.090072531,
+      "p95_s": 0.093579552
+    },
+    "candidate": {
+      "n": 20,
+      "median_s": 0.0913409215,
+      "p95_s": 0.094894116
+    },
+    "buildx": {
+      "n": 20,
+      "median_s": 0.0531050205,
+      "p95_s": 0.055495456
+    },
+    "candidate_slower_count": {
+      "baseline": 11,
+      "buildx": 20
+    }
+  }
+}

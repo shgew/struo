@@ -1,5 +1,27 @@
 # Dockerfile analysis reuse
 
+## Rejected Buildx Git metadata omission
+
+[Same-revision release pairs](runs/2026-11-29-d9fadb99-rejected-git-info/summary.json)
+at `d9fadb99`, with 20 rounds per scenario. Median / exploratory p95 in ms:
+
+| Auto mode | Baseline | Candidate | Native Buildx |
+| --- | ---: | ---: | ---: |
+| Recipe and context edit | 202 / 206 | 196 / 201 | 58 / 60 |
+| No-op | 90 / 94 | 91 / 95 | 53 / 55 |
+
+`BUILDX_GIT_INFO=false` removed all 12 Git subprocesses from the traced edit.
+The candidate lost 2/20 edit pairs and 11/20 no-op pairs to Struo baseline,
+and all pairs to native. All 45 Dockerfile prelude tests passed after the
+change, and the harness verified equal baseline and candidate manifest digests.
+The broader change was rejected: [Buildx v0.30.1](https://github.com/docker/buildx/blob/9e66234aa13328a5e75b75aa5574e1ca6d6d9c01/build/git.go)
+adds VCS data to solve options independently of exported attestations.
+[BuildKit v0.26.3](https://github.com/moby/buildkit/blob/c70e8e666f8f6ee3c0d83b20c338be5aedeaa97a/frontend/dockerfile/builder/build.go)
+forwards solve options to custom frontends, and its history uses the VCS
+source for repository filtering. In contrast, [rules_oci](https://github.com/bazel-contrib/rules_oci/blob/b08db23806ae39a7ca37369f23f814e3a788bdf9/oci/private/image.bzl)
+assembles image configuration from declared inputs. Disabling the probe by
+default would alter behavior even where stock image contents stayed equal.
+
 ## Bounded host-command wait release baseline
 
 [Release `d03b6cc5`](runs/2026-11-29-d03b6cc5-release-baseline/revision),
