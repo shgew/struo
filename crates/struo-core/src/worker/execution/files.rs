@@ -170,6 +170,9 @@ fn append<W: Write>(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::collections::BTreeMap;
+
     use super::*;
 
     #[cfg(unix)]
@@ -217,7 +220,7 @@ mod tests {
                 version: super::super::PROTOCOL_VERSION,
                 environment: String::new(),
                 argv: vec![],
-                env: Default::default(),
+                env: BTreeMap::default(),
                 cwd: Some(cwd.parse().unwrap()),
                 inputs,
                 post_setup_inputs: vec![],
