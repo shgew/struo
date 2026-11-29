@@ -1035,11 +1035,12 @@ def _xcode_read_xcconfig(ctx, path, visited = None):
         include = _xcode_parse_include(line)
         if include != None:
             resolved = include if include.startswith("/") else _xcode_join(base_dir, include)
-            flattened = _xcode_merge_settings(flattened, _xcode_read_xcconfig(ctx, resolved, visited))
+            for key, value in _xcode_read_xcconfig(ctx, resolved, visited).items():
+                _xcode_apply_setting(flattened, key, value)
             continue
         pair = _xcode_parse_setting(line)
         if pair != None:
-            flattened = _xcode_merge_settings(flattened, {pair[0]: pair[1]})
+            _xcode_apply_setting(flattened, pair[0], pair[1])
     return flattened
 
 def _xcode_parse_include(line):
@@ -1171,33 +1172,31 @@ def _xcode_base_config_xcconfig(ctx, objects, config, path_maps):
     return {}
 
 def _xcode_merge_settings(lower, higher):
-    # Overlay higher-priority settings onto lower. List settings keep
-    # `$(inherited)` sem a resolved against the lower value.
-    merged = {}
-    for key, value in lower.items():
-        merged[key] = value
+    merged = dict(lower)
     for key, value in higher.items():
-        if key.split("[", 1)[0] == _XCODE_SWIFT_CONDITIONS:
-            # These tokens can contain quoted whitespace. Don't split them again.
-            merged[key] = tuple(_xcode_resolve_inherited_list(value, merged.get(key)))
-        elif key in _XCODE_LIST_SETTINGS:
-            parts = _xcode_resolve_inherited_list(value, merged.get(key))
-            if key == "OTHER_SWIFT_FLAGS":
-                # Later setting layers and Swift flag lowering tokenize these entries again.
-                parts = [
-                    '"' + part.replace("\\", "\\\\").replace('"', '\\"') + '"'
-                    if part.strip() != part or any([ch in part for ch in [" ", "\t", "\\", '"', "'"]]) else part
-                    for part in parts
-                ]
-            merged[key] = parts
-        elif value == "$(inherited)":
-            merged[key] = merged.get(key, "")
-        elif type(value) == type("") and "$(inherited)" in value:
-            inherited = merged.get(key, "")
-            merged[key] = value.replace("$(inherited)", inherited)
-        else:
-            merged[key] = value
+        _xcode_apply_setting(merged, key, value)
     return merged
+
+def _xcode_apply_setting(settings, key, value):
+    if key.split("[", 1)[0] == _XCODE_SWIFT_CONDITIONS:
+        # These tokens can contain quoted whitespace. Don't split them again.
+        settings[key] = tuple(_xcode_resolve_inherited_list(value, settings.get(key)))
+    elif key in _XCODE_LIST_SETTINGS:
+        parts = _xcode_resolve_inherited_list(value, settings.get(key))
+        if key == "OTHER_SWIFT_FLAGS":
+            # Later setting layers and Swift flag lowering tokenize these entries again.
+            parts = [
+                '"' + part.replace("\\", "\\\\").replace('"', '\\"') + '"'
+                if part.strip() != part or any([ch in part for ch in [" ", "\t", "\\", '"', "'"]]) else part
+                for part in parts
+            ]
+        settings[key] = parts
+    elif value == "$(inherited)":
+        settings[key] = settings.get(key, "")
+    elif type(value) == type("") and "$(inherited)" in value:
+        settings[key] = value.replace("$(inherited)", settings.get(key, ""))
+    else:
+        settings[key] = value
 
 def _xcode_resolve_inherited_list(value, inherited):
     parts = _xcode_setting_to_list(value)

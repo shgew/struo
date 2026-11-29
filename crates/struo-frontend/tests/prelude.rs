@@ -18369,20 +18369,20 @@ def host_file_exists(path):
 
 def host_file_read(path):
     if path == "Base.xcconfig":
-        return "#include \"Shared.xcconfig\"\nPRODUCT_NAME = FromBase\nOTHER_SWIFT_FLAGS = $(inherited) -warnings-as-errors\n#include? \"User.xcconfig\"\n"
+        return "#include \"Shared.xcconfig\"\nPRODUCT_NAME = $(inherited)-Base\nOTHER_SWIFT_FLAGS = $(inherited) -warnings-as-errors\n#include? \"User.xcconfig\"\nFEATURE[sdk=macosx*] = $(inherited)-Base\n"
     if path == "Shared.xcconfig":
-        return "PRODUCT_NAME = FromShared // overridden\nSWIFT_VERSION = 5.9\nOTHER_SWIFT_FLAGS = -D SHARED\n"
+        return "#include \"Base.xcconfig\"\nPRODUCT_NAME = FromShared // extended\nSWIFT_VERSION = 5.9\nOTHER_SWIFT_FLAGS = -D SHARED\nFEATURE[sdk=macosx*] = Shared\n"
     if path == "User.xcconfig":
-        return "OTHER_SWIFT_FLAGS = $(inherited) -no-warnings-as-errors\n"
+        return "OTHER_SWIFT_FLAGS = $(inherited) -no-warnings-as-errors\nFEATURE[sdk=macosx*] = $(inherited)-User\n"
     return ""
 
 flat = _xcode_read_xcconfig({{}}, "Base.xcconfig")
-result = repr([flat.get("PRODUCT_NAME"), flat.get("SWIFT_VERSION"), _xcode_setting_to_list(flat.get("OTHER_SWIFT_FLAGS"))])
+result = repr([list(flat.keys()), flat["PRODUCT_NAME"], flat["SWIFT_VERSION"], _xcode_setting_to_list(flat["OTHER_SWIFT_FLAGS"]), flat["FEATURE[sdk=macosx*]"]])
 "##
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["FromBase", "5.9", ["-D", "SHARED", "-warnings-as-errors", "-no-warnings-as-errors"]]"#
+        r#"[["PRODUCT_NAME", "SWIFT_VERSION", "OTHER_SWIFT_FLAGS", "FEATURE[sdk=macosx*]"], "FromShared-Base", "5.9", ["-D", "SHARED", "-warnings-as-errors", "-no-warnings-as-errors"], "-User-Base"]"#
     );
 }
 
