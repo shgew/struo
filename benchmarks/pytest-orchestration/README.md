@@ -175,3 +175,46 @@ for binary checksums, profiles, raw output, samples, paired ratios, and
 invalidation checks. A separately traced hit on the optimized shared baseline
 still launched four Python-version and four pytest-version subprocesses but
 no test runner. That diagnostic is not part of the timed population.
+
+### Rejected version probe shortcut
+
+Run `python benchmarks/pytest-orchestration/probe_versions.py` in the pinned
+environment to compare 20 subprocess observations per probe. The [raw probe
+diagnostic](results/version-probes.json) records 84.3 ms median for importing
+pytest, 37.4 ms for reading the installed distribution metadata, and 0.9 ms
+for the Python version banner. This is a subprocess diagnostic, not an
+end-to-end comparison. Distribution metadata misses an imported shadow
+module's version and succeeds when the actual import fails. Do not use it as
+the discovery or action identity, and do not persist the actual import under
+an incomplete set of interpreter inputs.
+
+The four imports belong to separate analysis scopes. Sharing compiled
+Starlark alone should not remove them. The two post-run metadata consumers
+are candidates for sharing work within the post-run phase, but must not
+reuse pre-run host observations to authorize an inventory binding.
+
+## Published prelude reuse
+
+The same release harness isolates published commit `3c4f19f5b0def812ce7385141ed6cd619e3b1561`
+against its exact parent, `568ba9ab00f44850843102764e04e85c63143a0e`.
+Use the release build and harness commands above with `--upgrade-cache hit`:
+only compiled Starlark and its metadata changed, so the existing result must
+remain reusable. Seconds are median / exploratory nearest-rank p95, with
+20 observations per cell.
+
+| Scenario | Before | Prelude reuse | Native pytest rerun | Slower pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 3 files, edit | 0.847 / 0.974 | 0.533 / 0.612 | 0.083 / 0.098 | 0/20 |
+| 3 files, hit | 0.767 / 0.837 | 0.451 / 0.499 | 0.083 / 0.097 | 0/20 |
+| 3 files, restore | 0.751 / 0.847 | 0.444 / 0.495 | 0.084 / 0.097 | 0/20 |
+| 2,500 files, edit | 4.216 / 4.953 | 3.906 / 4.357 | 4.065 / 4.535 | 1/20 |
+| 2,500 files, hit | 1.203 / 1.395 | 0.875 / 1.061 | 4.116 / 4.748 | 0/20 |
+| 2,500 files, restore | 1.152 / 1.373 | 0.900 / 1.057 | 4.202 / 4.755 | 0/20 |
+
+The candidate came in below native in the wide edit median and exploratory
+p95, but all three small cells still lagged native. A native rerun is not a
+cache hit or restore. All 360 timed commands passed their controls, and
+collection inventories matched byte for byte. The upgrade and repeat reused
+the exact artifacts, and a declared config edit reran pytest. Separate tests
+on both revisions changed or broke the host import during execution; neither
+variant published a discovery binding. See the [raw prelude reuse evidence](results/prelude-reuse/).
