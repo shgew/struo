@@ -1019,6 +1019,10 @@ def _xcode_split_setting(value):
     return parts
 
 def _xcode_read_xcconfig(ctx, path, visited = None):
+    # An included file can flatten differently depending on its ancestors.
+    cache = ctx.get("_xcconfig_cache") if visited == None else None
+    if cache != None and cache.get("path") == path:
+        return cache["settings"]
     if not path or not host_file_exists(_xcode_abs(path)):
         return {}
     visited = visited or []
@@ -1041,6 +1045,9 @@ def _xcode_read_xcconfig(ctx, path, visited = None):
         pair = _xcode_parse_setting(line)
         if pair != None:
             _xcode_apply_setting(flattened, pair[0], pair[1])
+    if cache != None:
+        cache["path"] = path
+        cache["settings"] = flattened
     return flattened
 
 def _xcode_parse_include(line):
@@ -5573,6 +5580,8 @@ def _xcode_test_host_ref(objects, target, settings, name_map, subs):
 # ---------------------------------------------------------------------------
 
 def _xcode_workspace_resolver(ctx):
+    ctx = dict(ctx)
+    ctx["_xcconfig_cache"] = {}
     # `plutil` may be present off macOS, but only Xcode's `xcrun` supplies the
     # SDK and compiler information this resolver needs. Probe it first so the
     # generic resolver machinery can surface a structured unavailable-tool

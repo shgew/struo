@@ -18531,6 +18531,38 @@ result = repr([list(flat.keys()), flat["PRODUCT_NAME"], flat["SWIFT_VERSION"], _
 }
 
 #[test]
+fn prelude_xcode_reuses_only_top_level_xcconfig_reads_within_a_resolution() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r##"{prelude}
+def workspace_root():
+    return ""
+
+def host_file_exists(path):
+    return path in ["A.xcconfig", "B.xcconfig"]
+
+reads = []
+def host_file_read(path):
+    reads.append(path)
+    if path == "A.xcconfig":
+        return "#include \"B.xcconfig\"\nVALUE = $(inherited)-A\n"
+    return "#include \"A.xcconfig\"\nVALUE = $(inherited)-B\n"
+
+ctx = {{"_xcconfig_cache": {{}}}}
+first = _xcode_read_xcconfig(ctx, "A.xcconfig")
+again = _xcode_read_xcconfig(ctx, "A.xcconfig")
+other_root = _xcode_read_xcconfig(ctx, "B.xcconfig")
+fresh = _xcode_read_xcconfig({{"_xcconfig_cache": {{}}}}, "A.xcconfig")
+result = repr([first["VALUE"], again["VALUE"], other_root["VALUE"], fresh["VALUE"], reads])
+"##
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["-B-A", "-B-A", "-A-B", "-B-A", ["A.xcconfig", "B.xcconfig", "B.xcconfig", "A.xcconfig", "A.xcconfig", "B.xcconfig"]]"#
+    );
+}
+
+#[test]
 fn prelude_xcode_test_host_ref_resolves_host_application() {
     let prelude = xcode_prelude_source();
     // A standard TEST_HOST references the host `.app` through build-setting
