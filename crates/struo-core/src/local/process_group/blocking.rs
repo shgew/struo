@@ -10,6 +10,12 @@ use std::time::{Duration, Instant};
 pub fn wait_bounded_command(command: &mut Command, timeout: Duration) -> io::Result<ExitStatus> {
     let deadline = Instant::now() + timeout;
     let mut child = BlockingChild::spawn(command)?;
+    #[cfg(target_os = "linux")]
+    let mut pidfd = rustix::process::pidfd_open(
+        rustix::process::Pid::from_child(&child.child),
+        rustix::process::PidfdFlags::empty(),
+    )
+    .ok();
     loop {
         if let Some(status) = child.exited()? {
             return Ok(status);
@@ -20,6 +26,21 @@ pub fn wait_bounded_command(command: &mut Command, timeout: Duration) -> io::Res
                 io::ErrorKind::TimedOut,
                 "host command timed out",
             ));
+        }
+        #[cfg(target_os = "linux")]
+        if let (Some(fd), Ok(timeout)) = (&pidfd, rustix::event::Timespec::try_from(remaining)) {
+            use rustix::event::{poll, PollFd, PollFlags};
+
+            // Readiness does not reap the leader. `exited` still kills and
+            // unregisters its group before giving up the reserved PID.
+            // A tracer can delay `waitid` after the fd becomes readable.
+            if !matches!(
+                poll(&mut [PollFd::new(fd, PollFlags::IN)], Some(&timeout)),
+                Ok(0) | Err(rustix::io::Errno::INTR)
+            ) {
+                pidfd = None;
+            }
+            continue;
         }
         std::thread::sleep(remaining.min(Duration::from_millis(10)));
     }

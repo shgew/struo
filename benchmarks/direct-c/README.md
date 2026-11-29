@@ -369,3 +369,66 @@ material additional speedup or justify skipping those checks for wrappers.
 [samples](results/2026-11-29-1acf1903-release/samples.json),
 [summary](results/2026-11-29-1acf1903-release/summary.json), and
 [raw logs and traces](results/2026-11-29-1acf1903-release/raw.tar.gz).
+
+## Linux host-command wait on warm edits
+
+Three separate release runs with expanded logging (no syscall tracing)
+reused the stored C analysis after a semantic edit. The table uses the
+median elapsed time between adjacent log events, in milliseconds. These
+intervals include all work between markers; their sum need not equal the
+median totals of 40.77 ms before and 21.09 ms after.
+
+| Interval | Baseline | Candidate |
+| --- | ---: | ---: |
+| Receipt validation to cached prelude schema hit | 11.59 | 12.07 |
+| Schema hit to target build entry | 5.10 | 5.28 |
+| Target entry to analysis task start | 0.10 | 0.11 |
+| Analysis task start to stored analysis reuse | 21.84 | 1.95 |
+| Analysis reuse to declared-action runner | 0.09 | 0.07 |
+| Runner to first action preparation | 0.30 | 0.30 |
+| First preparation to first action-cache result | 1.44 | 1.21 |
+
+The memo path still reran `cc --version` and `c++ --version`. In a separate
+syscall trace both probes had already exited when the parent's fixed 10 ms
+sleep expired. The candidate changes the generic Linux blocking wait to use
+process descriptor readiness without reaping; group cleanup and the existing
+deadline checks still run. It does not change C toolchain identity, command
+freshness, or input handling. Ninja's [dirtiness scan](https://github.com/ninja-build/ninja/blob/3441b633c2fe2c494e958780ba0f4227b1327634/src/graph.cc#L278-L354)
+uses file metadata and recorded command hashes instead of running a compiler
+identity probe. In [rules_cc's archive rule](https://github.com/bazelbuild/rules_cc/blob/9a290d2aa6c05f12c798918635f34f0f988abb8c/cc/private/rules_impl/cc_static_library.bzl#L54-L96),
+the toolchain and object files are declared inputs. Neither comparison
+justifies assuming that an arbitrary local compiler wrapper's version output
+is stable when its executable is unchanged.
+
+Using the isolated release command above, compare `1acf1903` with
+`eaf0f422` plus the retained candidate patch. Only benchmarks changed
+between those base revisions. The 20 paired rounds per scenario gave these
+end-to-end medians / exploratory nearest-rank p95s in milliseconds:
+
+| Scenario | Baseline | Candidate | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 3.99 / 4.25 | 4.05 / 4.75 | 0.94 / 1.30 |
+| C++ comment edit | 262.84 / 271.64 | 242.76 / 253.74 | 221.15 / 228.77 |
+| C semantic edit | 83.92 / 86.95 | 63.10 / 68.97 | 29.02 / 32.00 |
+
+The candidate won 20 of 20 pairs in each warm-edit lane and 7 of 20 no-op
+pairs. Median paired changes were +0.18, −18.64 and −19.55 ms, respectively.
+All 180 timed builds passed action-count, checksum and executable checks.
+Ninja remains faster in all three lanes, by 34.08 ms on the semantic-edit
+median. The no-op does not enter the changed wait path.
+
+The syscall check saw the original 10 ms sleeps on both compiler probes and
+none on the candidate's normal path. Injecting `ENOSYS` from `pidfd_open`
+restored the old wait without breaking the build. An injected positive
+`ppoll` result while the child was still live switched to the bounded
+fallback instead of polling the same descriptor again. These controls
+were untimed. Fallback covers errno-returning syscall denials, not policies
+that kill the process for making the call. Other platforms keep their
+previous wait path.
+
+[Provenance](results/2026-11-29-linux-host-command-wait/meta.json),
+[samples](results/2026-11-29-linux-host-command-wait/samples.json),
+[summary](results/2026-11-29-linux-host-command-wait/summary.json),
+[candidate patch](results/2026-11-29-linux-host-command-wait/candidate.patch.gz),
+[raw benchmark logs](results/2026-11-29-linux-host-command-wait/raw.tar.gz), and
+[phase and fallback diagnostics](results/2026-11-29-linux-host-command-wait/diagnostics.tar.gz).
