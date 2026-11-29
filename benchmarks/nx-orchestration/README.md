@@ -100,6 +100,18 @@ Rebuilt `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d` with the same locked release 
 
 Current Struo lost all 20 daemonless pairs per phase and won all 20 own-watcher pairs per phase. Median paired Struo/Nx ratios were 2.48 and 2.57 daemonless, and 0.79 and 0.78 watched, for no-op and edit respectively. The daemonless Struo session logs show that the median interval from invocation configuration to target analysis grew from 0.466 s to 0.611 s (including seeds and traced edits, which are excluded from the wall-time table). This interval includes host graph discovery and other work; it does not attribute the increase to Nx or the combined resolver alone. Both output files and both task cache outcomes passed for every measured invocation, and watcher use was confirmed in all timed watched rows. Raw [daemonless](combined-resolver/daemonless/) and [own-watcher](combined-resolver/watched/) runs retain logs, samples, and binary digests.
 
+## Install-state input filtering, rejected
+
+The Starlark candidate skipped path splitting outside install trees and checked only components following `node_modules` inside them. The candidate was built from `3f34329df374151ebbdffdf74d2e2a888f7ccef4` with the [recorded patch](install-state/candidate.patch.gz), using the locked release command above. The before binary was `667fb3c5`, so this comparison does not isolate the patch from intervening shared changes.
+
+| Tool | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | ---: | ---: |
+| Struo before | 0.751 / 0.788 s | 0.792 / 0.829 s |
+| Struo candidate | 0.753 / 0.784 s | 0.784 / 0.823 s |
+| Nx | 0.307 / 0.346 s | 0.321 / 0.346 s |
+
+20 daemonless pairs per phase, all checking both outputs and both task cache outcomes. The candidate lost 10 no-op and 8 edit pairs to the before binary and all pairs to Nx. Median paired ratios versus the before binary were 1.000 and 0.997, respectively. Adversarial review found no predicate mismatch and identified missing test cases for nested paths and build state outside installs. The expanded checks and the rest of the Nx suite passed (24 Shellspec examples). The patch was not shipped because it did not show a clear end-to-end gain. [Samples](install-state/samples.json), [summary](install-state/summary.json), [binary metadata](install-state/meta.json), and the [verified raw archive](install-state/raw.tar.gz) retain the full run.
+
 ## Reference behavior
 
 - Nx 22.6.5's [`run-one`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/command-line/run/run-one.ts) requests the project graph. [`createProjectGraphAsync`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/project-graph/project-graph.ts) selects the daemon or computes through the installed plugins and validates workspace files. Reusing its graph snapshot without these checks is not equivalent. Both observed daemonless modes started Nx plugin workers.
