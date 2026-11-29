@@ -429,9 +429,25 @@ pub(super) async fn capture_uncached_outputs_admitted(
             captured.insert(output.as_str().to_string(), digest);
             continue;
         }
-        let file = capture_step(lease, move || std::fs::File::open(absolute))
-            .await?
-            .with_context(|| format!("opening declared action output `{}`", output.as_str()))?;
+        anyhow::ensure!(
+            metadata.is_file(),
+            "declared output `{}` is not a regular file",
+            output.as_str()
+        );
+        let file = capture_step(lease, move || {
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            }
+            let file = options.open(absolute)?;
+            anyhow::ensure!(file.metadata()?.is_file(), "output is not a regular file");
+            Ok::<_, anyhow::Error>(file)
+        })
+        .await?
+        .with_context(|| format!("opening declared action output `{}`", output.as_str()))?;
         captured.insert(
             output.as_str().to_string(),
             cache.put_stream(tokio::fs::File::from_std(file)).await?,

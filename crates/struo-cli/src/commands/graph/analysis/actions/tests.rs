@@ -577,6 +577,50 @@ async fn append_captured_output_ignores_missing_digest_and_missing_blob() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn uncached_capture_rejects_a_fifo_without_waiting_for_a_writer() {
+    const CHILD: &str = "STRUO_TEST_FIFO_CAPTURE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                concat!(
+                    module_path!(),
+                    "::uncached_capture_rejects_a_fifo_without_waiting_for_a_writer"
+                )
+                .split_once("::")
+                .unwrap()
+                .1,
+            ])
+            .env(CHILD, "1")
+            .kill_on_drop(true);
+        let mut child = command.spawn().unwrap();
+        match tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await {
+            Ok(status) => assert!(status.unwrap().success()),
+            Err(_) => {
+                child.kill().await.unwrap();
+                panic!("capture waited for a FIFO writer");
+            }
+        }
+        return;
+    }
+    let workspace = tempfile::tempdir().unwrap();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+    let fifo = workspace.path().join("report");
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+    let outputs = [WorkspacePath::try_from("report").unwrap()];
+    let error = capture_uncached_outputs(&outputs, workspace.path(), &cache)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("not a regular file"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn uncached_exit_policies_reject_zero_in_every_local_execution_path() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
