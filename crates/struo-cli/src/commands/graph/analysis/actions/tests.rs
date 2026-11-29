@@ -595,13 +595,13 @@ async fn uncached_capture_rejects_a_fifo_without_waiting_for_a_writer() {
             .env(CHILD, "1")
             .kill_on_drop(true);
         let mut child = command.spawn().unwrap();
-        match tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await {
-            Ok(status) => assert!(status.unwrap().success()),
-            Err(_) => {
-                child.kill().await.unwrap();
-                panic!("capture waited for a FIFO writer");
-            }
-        }
+        let Ok(status) =
+            tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await
+        else {
+            child.kill().await.unwrap();
+            panic!("capture waited for a FIFO writer");
+        };
+        assert!(status.unwrap().success());
         return;
     }
     let workspace = tempfile::tempdir().unwrap();
