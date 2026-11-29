@@ -31,6 +31,7 @@ def main():
     for name in ("baseline", "candidate", "zig", "results"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--rounds", type=int, choices=range(1, 100), default=20)
+    parser.add_argument("--candidate-jobs", type=int, choices=range(1, 100))
     parser.add_argument("--no-tracker", action="store_true")
     args = parser.parse_args()
     zig = args.zig.resolve(strict=True)
@@ -66,6 +67,13 @@ def main():
             (workspace / "src").mkdir(parents=True)
             for path in fixture_paths:
                 shutil.copyfile(FIXTURE / path, workspace / path)
+            if mode == "candidate" and args.candidate_jobs is not None:
+                manifest = workspace / "struo.toml"
+                text = manifest.read_text()
+                anchor = 'zig_version = "0.16.0"\n'
+                assert text.count(anchor) == len(TARGETS)
+                manifest.write_text(text.replace(anchor, f'{anchor}zigopt = ["-j{args.candidate_jobs}"]\n'))
+                shutil.copyfile(manifest, results / "candidate-struo.toml")
             home = workspace.parent / "home"
             home.mkdir()
             environments[mode] = dict(

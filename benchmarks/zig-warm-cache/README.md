@@ -333,6 +333,47 @@ module read before schema open and 2.45 ms from open to the cache-hit log.
 The record was 716,211 bytes and there was no executable-content fallback
 read. This separates the intervals without isolating their CPU work.
 
+### Compiler job limit diagnostic
+
+`results/jobs-f084daf9/` uses the same release executable from
+`f084daf9fbf00f8e283e763548dc8e2e5508da36` for both Struo modes. Build it
+with the release command above, pass it in both binary positions, and add
+`--candidate-jobs 1`. Only the candidate manifest adds `zigopt = ["-j1"]`
+to each target. The native command remains `zig build -j3`.
+
+| Scenario | Struo default | Struo `zigopt = ["-j1"]` | Native Zig |
+| --- | ---: | ---: | ---: |
+| No-op | 34.88 / 37.15 ms | 34.76 / 36.12 ms | 15.48 / 17.29 ms |
+| Semantic edit | 441.14 / 452.06 ms | 427.73 / 433.95 ms | 417.58 / 434.31 ms |
+
+Median / exploratory nearest-rank p95, 20 paired rounds. All 123 builds
+passed fixture checks, and corresponding executable hashes matched across
+modes. The opt-in won 20/20 edit pairs against Struo default and 2/20 against
+native, with a median paired gap to native of 8.93 ms. It won 10/20 no-op
+pairs against Struo default and none against native.
+
+The median edit compiler window fell from 403.50 to 389.66 ms. Time outside
+that window was 37.50 vs 38.15 ms. For the default run, the two shared
+schema/graph intervals were 11.21 and 12.96 ms, analysis to first spawn was
+4.07 ms, and last compiler exit to completion was 3.75 ms. The edit logs show
+cache misses, not artifact restores. The miss path still checks for a result
+again after acquiring the action lock to allow a concurrent producer to win.
+
+Native Zig's `std.Build.Step.Compile` passes shared cache roots and
+`--listen=-` to compilation children; the parent `-j3` limits build jobs.
+Struo invokes the compiler directly, with explicit outputs and per-target
+cache roots. The direct invocation resembles rules_zig's `build-exe` action,
+although rules_zig uses toolchain-provided cache roots and declared validation
+inputs. Neither reference justifies changing Struo's cache authority.
+
+The retained `rejected-default.patch` is an **unshipped** proposal, not the
+variant timed above. Its new ShellSpec failed against the unchanged build
+because the compiler invocation had no `-j1`. Adversarial review found that
+injecting the flag would override a configured wrapper's earlier job setting,
+would not cap tool subprocesses, and would remove real compiler/linker
+overlap for large individual targets. The existing opt-in lets projects
+choose the tradeoff without changing compiler or wrapper defaults.
+
 ### Why the receipt candidate was held back
 
 Review found that the candidate validates analysis observations but does not
