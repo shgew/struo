@@ -624,7 +624,7 @@ fn cargo_workspace_rustflags_reach_products_tests_and_encoded_build_environment(
         r#"{}
 def host_env(name, default = ""):
     return default
-def _cargo_resolved_metadata(ctx, default_vendor_dir, materialize_sources):
+def resolved_metadata():
     return {{"metadata": {{"packages": [{{
         "id": "app", "name": "app", "version": "0.1.0", "edition": "2024",
         "manifest_path": "/workspace/Cargo.toml",
@@ -636,9 +636,9 @@ def _cargo_resolved_metadata(ctx, default_vendor_dir, materialize_sources):
     }}], "workspace_members": ["app", "derive"]}}, "specs": [], "split_host": False}}
 ctx = {{"label": {{"package": "", "name": "cargo", "id": "cargo"}}, "attr": {{}},
     "files": {{"Cargo.toml": "[package]\nname='app'\nversion='0.1.0'", ".cargo/config.toml": '[target."cfg(all())"]\nrustflags=["--cfg", "tokio_unstable", "-C", "target-feature=-crt-static"]'}}}}
-targets = _cargo_workspace_resolver(ctx)["targets"]
+targets = _cargo_workspace_emit(ctx, resolved_metadata())["targets"]
 ctx["attr"]["target"] = "x86_64-unknown-linux-gnu"
-explicit_targets = _cargo_workspace_resolver(ctx)["targets"]
+explicit_targets = _cargo_workspace_emit(ctx, resolved_metadata())["targets"]
 result = _json_encode([[[s["kind"], s["attrs"]["rustc_flags"], _rust_encoded_rustflags({{"label": ctx["label"], "attr": s["attrs"]}}), s["attrs"]["_cargo_build_script_flags"]] for s in group] for group in [targets, explicit_targets]])
 "#,
         all_prelude_source()
