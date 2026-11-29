@@ -101,6 +101,41 @@ version-probe pairs on a warm edit. Traces identify subprocesses, not reliable
 wall latencies. Removing one duplicate declaration in Starlark would not remove
 the probes repeated by separate validation passes.
 
+## Failure-report normalization
+
+Run the paired adapter and native controls with the same pinned toolchain:
+
+```sh
+mise exec -- node benchmarks/warm-loop/javascript/failure-prefix.mjs \
+  <baseline-source-revision> <bounded-prefix-source-revision> 20 > samples.jsonl
+```
+
+The harness extracts the embedded adapters from the source revisions and uses
+separate installs and homes. Both adapters must produce byte-identical native
+and normalized reports for the canned inputs. The real runner controls verify
+the failing exit, assertion status, and normalized message prefix. Native
+does not normalize the report or perform the adapter's Jest config read. The
+table measures adapter or native runner invocations, not the full Struo CLI.
+
+| Scenario | Before median / p95 | After median / p95 | Native median / p95 | Paired median delta | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Synthetic, small | 32.8 / 37.0 | 33.0 / 37.8 | | +0.9 | 14/20 |
+| Synthetic, 2.5 MB native report | 57.2 / 64.7 | 40.5 / 44.8 | | −18.0 | 0/20 |
+| Jest, large failure | 267.4 / 298.8 | 268.3 / 293.1 | 210.2 / 222.5 | −3.3 | 9/20 |
+| Vitest, large failure | 294.2 / 324.7 | 293.0 / 313.0 | 272.7 / 286.1 | −0.8 | 7/20 |
+
+Times are in milliseconds. The p95 is exploratory. The large synthetic report
+improved in every pair, but there was no clear real-runner wall-time gain and
+neither adapter reached native latency. The change bounds the temporary array
+to 4,000 Unicode code points, not the memory for the native report or ANSI
+scan. Independent Node 26.10.0 forced-GC probes with 80 failures checked that
+the final prefix retained about the same heap as the old implementation;
+a rejected substring variant retained 24–48 MB more in those probes. These
+are retained-heap checks, not peak RSS measurements.
+
+See all samples, including losses, from the [primary run](results/failure-prefix.jsonl.gz)
+and the [earlier run of the same adapter bytes](results/failure-prefix-initial.jsonl.gz).
+
 ## Upstream contracts
 
 - [Jest schedules tests even with a warm cache](https://github.com/jestjs/jest/blob/202dd8a14777c270607c2416bd5034c3c0abc984/packages/jest-core/src/runJest.ts#L429-L440).
