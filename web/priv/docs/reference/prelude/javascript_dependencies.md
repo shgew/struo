@@ -55,7 +55,8 @@ targets create private dependency contexts and run approved `preinstall`,
 own dependency builds, not unrelated packages or members. Cyclic packages share
 one component and run in stable package-key order; a cycle cannot assume another
 member has already generated its outputs. The final layout consumes completed
-package outputs, including generated files. Component execution is uncached:
+package outputs, including generated files. Components without approved hooks
+reuse content-keyed materialization outputs. Actual hook execution is uncached:
 Node and shell identities alone do not capture arbitrary runtime tools invoked
 by dependency code. Archive acquisition and final layout actions remain
 content-keyed, but no target may skip a required lifecycle execution using an

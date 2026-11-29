@@ -14,7 +14,12 @@ The `javascript_built_packages` provider maps package-context keys to completed
 package roots. Member layouts consume those outputs through their `builds`
 dependency role and include generated files in their content-keyed assembly.
 
-Lifecycle execution is uncached because arbitrary scripts can invoke host tools
+Packages without approved hooks reuse content-keyed materialization results,
+including restoration after generated outputs are removed. Package contents,
+dependency outputs, materialization scripts, authorization, declared environment
+and toolchain identity participate in that key.
+
+Actual lifecycle execution remains uncached because arbitrary scripts can invoke host tools
 outside the declared Node and shell identities. A cached layout cannot skip a
 required lifecycle execution. Root/workspace hooks, implicit node-gyp builds
 and unmodeled native trust policies remain unsupported. Exported links must
