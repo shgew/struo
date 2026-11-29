@@ -1,0 +1,115 @@
+# JavaScript test selection and warm-loop controls
+
+Build two Struo binaries with the same toolchain and profile, one immediately
+before and one immediately after the selection change. Run on idle Linux with
+Node 26.10.0 and npm 11.19.1:
+
+```sh
+BASELINE_REVISION=<source-commit> CANDIDATE_REVISION=<source-commit> \
+  mise exec -- node benchmarks/warm-loop/javascript/run.mjs \
+  /path/to/baseline /path/to/candidate /new/results/directory 20
+```
+
+The lockfile pins Jest 30.5.2, Vitest 4.1.11, and their dependencies. Two Struo
+workspaces and a native workspace have independent installations, homes, and
+caches. The harness seeds each once outside the summaries. It alternates
+adapter pairs and rotates CLI order. Each command gets the same corresponding
+source edit; the harness checks the actual native and normalized case IDs or
+names and statuses after timing. Raw command timings, exit statuses, stdout,
+and stderr are retained, including seeds and slower runs. The p95 is an
+exploratory nearest-rank statistic, not a latency guarantee or parity test.
+
+- **Synthetic adapter:** Times Node startup, argument construction, a canned
+  report copy, normalization, and output write together. The report holds three
+  assertions per selected case, including same-name misses in a second file.
+  This intentionally stresses the membership check; it is not a distribution
+  claim about native runners. The harness verifies byte-identical normalized
+  reports and unchanged native reports. The 4,000-ID case needs Linux's larger
+  process-argument budget. It does not override a production limit.
+- **Filtered runner:** Times the generated adapter against each pinned native
+  runner, not the full Struo command. It selects 22 of 64 distinct test cases
+  in the same file, then checks both reports. Neither adapter benchmark
+  separately times normalization or measures peak RSS.
+- **Whole CLI control:** Runs the full Struo and native test CLI paths with a
+  semantic edit, then repeats with unchanged inputs. Struo uses its local cache,
+  768 MiB budget, two CPU slots, and no change tracker. Native uses its default
+  caches and runs all 64 cases both times. Jest runs in-band, Vitest with one
+  worker. The native command produces the same native JSON but does not create a
+  Struo inventory or normalized report. The Struo controls do not exercise the
+  changed membership check. No remote cache or network shaping is measured.
+
+## Results, 2026-11-29
+
+The before and after executables use the repository's `bootstrap` profile:
+Struo crates are unoptimized, while dependencies are optimized. These figures
+are not a release-build comparison. Times below are median / exploratory p95
+in milliseconds, with 20 samples per cell. A loss is a pair where the candidate
+took longer than the baseline. The paired delta is the median of the individual
+candidate-minus-baseline differences, not the difference of column medians.
+
+| Scenario | Before | After | Native | Paired delta | Losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Synthetic adapter, 64 selected | 37 / 44 | 38 / 45 | | 0 | 10/20 |
+| Synthetic adapter, 4,000 selected | 142 / 158 | 64 / 74 | | −79 | 0/20 |
+| Filtered Jest adapter, 22 selected | 253 / 270 | 256 / 273 | | +1 | 12/20 |
+| Filtered Vitest adapter, 22 selected | 290 / 304 | 289 / 303 | | −2 | 6/20 |
+| Jest edit | 1,463 / 1,548 | 1,483 / 1,572 | 189 / 199 | −1 | 9/20 |
+| Jest unchanged | 1,245 / 1,325 | 1,224 / 1,298 | 185 / 193 | −8 | 9/20 |
+| Vitest edit | 1,457 / 1,553 | 1,448 / 1,542 | 241 / 260 | −8 | 9/20 |
+| Vitest unchanged | 1,209 / 1,296 | 1,197 / 1,359 | 239 / 269 | +1 | 10/20 |
+
+The large synthetic adapter run improved in every pair, with matching output
+bytes. These measurements show no meaningful wall-time gain for the real
+filtered commands at this size. Whole-command Struo remained slower than the
+native CLI in all four measured scenarios. The native `hit` rows in the raw
+files are unchanged-source reruns, not result-cache hits.
+
+All 409 commands completed, including three installs and six seeds. A separate
+pass over the raw stdout verified the exact target cache status on all 160
+measured Struo CLI runs: 80 misses after edits and 80 hits on the repeat.
+[Provenance](results/meta.json), [adapter hashes](results/adapter-sha256.json),
+[summary](results/summary.json), [all samples](results/samples.json), and
+[raw command output](results/commands.jsonl.gz) retain all observations.
+
+### Release diagnostic
+
+A separate three-pair diagnostic used the bundled two-file examples, the same
+Jest, Vitest and Node versions, and an optimized Struo binary. It did not reuse
+the 64-case matrix above. Native and Struo passed the same two cases, including
+the changed assertion on every edit. Struo had the expected edit misses and
+unchanged hits. All 32 calls, including the seed round, are in the
+[raw diagnostic](results/release-control-commands.json.gz). The ad hoc timing
+script failed when printing its summary after all calls and checks; the medians
+below were computed separately from the saved successful calls.
+
+| Scenario | Struo release median, ms | Native median, ms |
+| --- | ---: | ---: |
+| Jest edit | 1,400 | 314 |
+| Jest unchanged | 1,033 | 178 |
+| Vitest edit | 895 | 294 |
+| Vitest unchanged | 586 | 290 |
+
+Three pairs do not support a meaningful p95. Native parity was not observed.
+Release executable SHA-256:
+`17f2cd684accaba8111a22a6ea16dc37192d485cfc9830327e83259027c5d588`.
+The binary contains the same selection hunk, based on public main at
+`99068bf49d6c4085340f8f0ed53f3ef771fad96d`.
+
+The earlier public-main debug process traces for [Jest](results/jest-original-edit.execve.gz)
+and [Vitest](results/vitest-original-edit.execve.gz) each record four Node/runner
+version-probe pairs on a warm edit. Traces identify subprocesses, not reliable
+wall latencies. Removing one duplicate declaration in Starlark would not remove
+the probes repeated by separate validation passes.
+
+## Upstream contracts
+
+- [Jest schedules tests even with a warm cache](https://github.com/jestjs/jest/blob/202dd8a14777c270607c2416bd5034c3c0abc984/packages/jest-core/src/runJest.ts#L429-L440).
+  [HasteMap reads a previous index before crawling](https://github.com/jestjs/jest/blob/202dd8a14777c270607c2416bd5034c3c0abc984/packages/jest-haste-map/src/index.ts#L429-L437)
+  unless the runner uses `--no-cache`. It is not a test-result reuse contract.
+- [Vitest updates results and writes its cache from completed runs](https://github.com/vitest-dev/vitest/blob/9bd8d464e6328c567c2dbcd8fdd977d57a9425c2/packages/vitest/src/node/core.ts#L959-L974).
+  [The cache stores file timing/failure data](https://github.com/vitest-dev/vitest/blob/9bd8d464e6328c567c2dbcd8fdd977d57a9425c2/packages/vitest/src/node/cache/results.ts#L68-L111)
+  rather than bypassing the test execution.
+- [rules_js gathers declared sources and dependencies into runfiles](https://github.com/aspect-build/rules_js/blob/f5f3e319f89b29ebd7bf542d607efe77316cc515/js/private/js_binary.bzl#L819-L845)
+  and [wraps the same implementation as `js_test`](https://github.com/aspect-build/rules_js/blob/f5f3e319f89b29ebd7bf542d607efe77316cc515/js/private/js_binary.bzl#L982-L1005).
+  [Buck2's JavaScript library rule exposes transitive outputs from explicit actions](https://github.com/facebook/buck2/blob/0f967e6b3c0086d8fcfc9a7da2589bc4380d2428/prelude/js/js_library.bzl#L252-L300).
+  Neither is a reason to infer a smaller set of inputs in a live npm workspace.
