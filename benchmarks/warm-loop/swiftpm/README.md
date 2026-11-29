@@ -220,6 +220,27 @@ scenarios. The separately logged fresh manifest action took 2.32–2.36 s
 at the median. Neither interval alone explains the full runtime. The
 `fixed-paired/` directory retains all rows, normalized traces, and hashes.
 
+### Selective resolver startup baseline
+
+Release [`1acf1903`](https://github.com/tuist/struo/commit/1acf1903a3bf8775c3a5dcf4903a24586e94e6af)
+includes the built-in export index and selective resolver loading. The run
+used the same toolchain, fixture, and options as `fixed-paired/`, with 20
+paired observations per warm scenario. Separate runs do not isolate the
+effect of the startup changes.
+
+| Scenario | Struo median / exploratory p95 | SwiftPM median / exploratory p95 |
+| --- | ---: | ---: |
+| Warm no-op | 8.318 / 9.699 s | 0.312 / 0.371 s |
+| Warm leaf semantic edit | 8.584 / 8.788 s | 0.468 / 0.499 s |
+| Warm core semantic edit | 8.305 / 10.262 s | 0.448 / 0.544 s |
+
+All 120 timed commands, six seeds, and twelve controls passed. The no-op
+trace medians were 2.775 s before graph target analysis, 2.346 s from there
+to manifest completion excluding its logged execution time, and 2.569 s
+for manifest execution. The first two intervals do not isolate individual
+probes. `selective-paired/` retains all rows, including a 13.922 s no-op,
+normalized traces, and the binary and harness hashes.
+
 ### Commands
 
 On the same Xcode version, build each Struo revision from source and copy each
