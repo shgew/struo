@@ -269,3 +269,48 @@ wide-stage median gain was under 10 ms, and the new adapter bytes would
 invalidate existing successful test-action cache entries on upgrade. The
 prototype was not shipped or taken to a whole-command release comparison.
 See [reproduction, samples, and candidate patch](results/collect-only-ablation/).
+
+## Rejected post-run metadata deduplication
+
+A traced warm hit with valid discovery launched four `import pytest` version
+probes and did not execute the pytest suite. We tried sharing the fresh
+post-run metadata between manifest construction and fingerprint validation.
+Review found that an equal target definition did not guarantee equivalent
+resolution inputs or establish that the target was directly authored. The
+prototype was rejected without weakening discovery checks. See the
+[trace, red test, and rejected patch](results/post-metadata-rejected/).
+
+## Published startup changes with bound discovery
+
+The optimized release comparison pins `e54b6bfe959a1167157bc88d9ef8ddcc71843e7d`
+and `1acf1903a3bf8775c3a5dcf4903a24586e94e6af`. The range includes the
+embedded export index and selective resolver loading, but does not isolate
+either change. Run the release reproduction with `--wide-files 2500 --pairs 20
+--upgrade-cache hit --require-bound-manifest`. The last flag removes any
+prior manifest before timing and requires every Struo invocation to publish
+a new discovery binding, pytest runner, file sharding and the exact expected
+case IDs. Python and pytest versions are unchanged from the earlier trials.
+
+Seconds, median / exploratory nearest-rank p95:
+
+| Scenario | Before | After | Native pytest rerun | After slower pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 3 files, edit | 0.670 / 0.734 | 0.696 / 0.740 | 0.078 / 0.093 | 12/20 |
+| 3 files, hit | 0.590 / 0.642 | 0.587 / 0.642 | 0.079 / 0.091 | 11/20 |
+| 3 files, restore | 0.617 / 0.645 | 0.595 / 0.644 | 0.079 / 0.091 | 11/20 |
+| 2,500 files, edit | 4.857 / 5.121 | 4.812 / 5.018 | 3.952 / 4.141 | 7/20 |
+| 2,500 files, hit | 1.983 / 2.057 | 1.957 / 2.127 | 3.947 / 4.068 | 6/20 |
+| 2,500 files, restore | 1.932 / 2.047 | 1.955 / 2.106 | 3.951 / 4.081 | 10/20 |
+
+All 360 timed commands and six seeds passed. The adapter collection
+inventories matched byte for byte. The upgrade and repeat retained exact
+artifacts; editing the declared config reran pytest. Small edits and wide
+restores were slower by median, and the wide hit p95 was slower despite a
+lower median. Neither edited suite reached native parity. Native reruns the
+suite even in the hit and restore rows.
+
+The bound-manifest gate rejected `667fb3c5` at seed. All 11 focused pytest
+Shellspec examples passed on `1acf1903`, including host import invalidation,
+relocated batch replay and deferred coverage. A separate, untimed warm-hit
+trace on `1acf1903` still shows four pytest import probes and no suite
+execution. See the [raw samples, manifests, and controls](results/published-startup/).

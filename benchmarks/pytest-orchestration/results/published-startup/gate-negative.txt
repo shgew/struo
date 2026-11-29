@@ -1,0 +1,12 @@
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/pytest-orchestration/run.py", line 286, in <module>
+    main()
+  File "/workspace/amp/repo/benchmarks/pytest-orchestration/run.py", line 248, in main
+    measure(mode, 0, "seed", output / "raw" / size / "seed" / mode)
+  File "/workspace/amp/repo/benchmarks/pytest-orchestration/run.py", line 244, in measure
+    return run_native(*inputs) if mode == "native" else run(
+                                                        ^^^^
+  File "/workspace/amp/repo/benchmarks/pytest-orchestration/run.py", line 104, in run
+    assert manifest.get("discovery_fingerprint") and manifest["runner"] == "pytest", record
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: /workspace/amp/repo/.amp/in/python/selective-negative/raw/small/seed/before

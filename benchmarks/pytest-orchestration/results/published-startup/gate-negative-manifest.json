@@ -1,0 +1,32 @@
+{
+  "schema": "struo.test_manifest.v1",
+  "id": "264ea185b827668fa59b0232d19eeef34e42ea353f9d03c90fc0bbf776cf23b0",
+  "target": "tests",
+  "source": "normalized_results",
+  "listing_supported": false,
+  "case_filtering": "unsupported",
+  "sharding": {
+    "supported": false,
+    "granularity": "target"
+  },
+  "units": [
+    {
+      "id": "tests::tests/group000/test_suite_000.py::test_0_edit_0",
+      "name": "test_0_edit_0",
+      "suite": "tests/group000/test_suite_000.py",
+      "file": "tests/group000/test_suite_000.py"
+    },
+    {
+      "id": "tests::tests/group001/test_suite_001.py::test_1_edit_0",
+      "name": "test_1_edit_0",
+      "suite": "tests/group001/test_suite_001.py",
+      "file": "tests/group001/test_suite_001.py"
+    },
+    {
+      "id": "tests::tests/group002/test_suite_002.py::test_2_edit_0",
+      "name": "test_2_edit_0",
+      "suite": "tests/group002/test_suite_002.py",
+      "file": "tests/group002/test_suite_002.py"
+    }
+  ]
+}

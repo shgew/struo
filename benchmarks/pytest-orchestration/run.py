@@ -21,6 +21,7 @@ VERSIONS = {"pytest": "8.3.5", "iniconfig": "2.1.0", "packaging": "25.0", "plugg
 SIZES = {"small": 3, "wide": 500}
 RESULTS = Path(".struo/out/tests/test/test_results.json")
 ARTIFACTS = (RESULTS, RESULTS.with_name("pytest-results.json"), RESULTS.with_name("pytest.log"))
+MANIFEST = Path(".struo/test-manifests/tests/manifest.json")
 
 
 def dump(path, data):
@@ -62,7 +63,7 @@ PYTHONHASHSEED = "0"
     return files
 
 
-def run(binary, root, home, files, edit, case, record):
+def run(binary, root, home, files, edit, case, record, require_bound_manifest=False):
     state = home / "state"
     logs = state / "struo/logs"
     env = {"PATH": os.defpath, "HOME": str(home), "LANG": "C.UTF-8", "TZ": "UTC",
@@ -74,6 +75,8 @@ def run(binary, root, home, files, edit, case, record):
     if case == "restore":
         for path in ARTIFACTS:
             (root / path).unlink()
+    if require_bound_manifest:
+        (root / MANIFEST).unlink(missing_ok=True)
     started = time.perf_counter_ns()
     result = subprocess.run([binary, "-C", root, "--memory-limit", "512MiB", "--format", "json", "test", "tests"],
                             env=env, capture_output=True)
@@ -94,6 +97,13 @@ def run(binary, root, home, files, edit, case, record):
     expected = {f"{path.as_posix()}::test_{i}_edit_{edit if i == 0 else 0}" for i, path in enumerate(files)}
     actual = {item["runner_metadata"]["nodeid"] for item in results["cases"] if item["status"] == "passed"}
     assert actual == expected and results["summary"]["total"] == len(expected), record
+    if require_bound_manifest:
+        raw_manifest = (root / MANIFEST).read_bytes()
+        (record / "manifest.json").write_bytes(raw_manifest)
+        manifest = json.loads(raw_manifest)
+        assert manifest.get("discovery_fingerprint") and manifest["runner"] == "pytest", record
+        assert manifest["sharding"] == {"supported": True, "granularity": "file"}, record
+        assert {unit["id"] for unit in manifest["units"]} == {f"tests::{node}" for node in expected}, record
     warm = case in ("hit", "restore")
     assert outcome["cache"] == ("hit" if warm else "miss"), record
     events = map(json.loads, session.splitlines())
@@ -196,6 +206,7 @@ def main():
     parser.add_argument("--pairs", type=int, default=20)
     parser.add_argument("--wide-files", type=int, default=SIZES["wide"])
     parser.add_argument("--upgrade-cache", choices=("hit", "miss"), default="miss")
+    parser.add_argument("--require-bound-manifest", action="store_true")
     args = parser.parse_args()
     if args.pairs <= 0 or args.wide_files <= 0 or sys.flags.optimize:
         parser.error("this benchmark requires positive pairs and file counts, and Python assertions enabled")
@@ -208,6 +219,7 @@ def main():
                                "python": sys.version, "packages": VERSIONS, "platform": platform.platform(),
                                "cpu_affinity": sorted(os.sched_getaffinity(0)), "pairs": args.pairs, "sizes": sizes,
                                "upgrade_cache": args.upgrade_cache,
+                               "require_bound_manifest": args.require_bound_manifest,
                                "cgroups": Path("/proc/self/cgroup").read_text().splitlines(),
                                "cpu_quota": {str(path): path.read_text().strip() for path in
                                              map(Path, ("/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpu/cpu.cfs_quota_us",
@@ -229,7 +241,8 @@ def main():
                 homes[mode].mkdir()
             def measure(mode, edit, case, record):
                 inputs = (roots[mode], homes[mode], files, edit, case, record)
-                return run_native(*inputs) if mode == "native" else run(binaries[mode], *inputs)
+                return run_native(*inputs) if mode == "native" else run(
+                    binaries[mode], *inputs, require_bound_manifest=args.require_bound_manifest)
 
             for mode in roots:
                 measure(mode, 0, "seed", output / "raw" / size / "seed" / mode)
