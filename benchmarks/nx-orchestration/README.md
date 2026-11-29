@@ -72,6 +72,20 @@ This daemonless diagnostic kept Nx's graph API and plugin isolation but returned
 
 All 20 pairs per phase checked both output files and task cache outcomes. The candidate lost 12 pairs per phase to the before binary and every pair to Nx. Review found that taking the final stdout line breaks on plugin exit logging, and that combining the graph and stdout into one 16 MiB allowance rejects some inputs that fit their previous separate limits. The exit-log case reproduced: the candidate failed to decode the graph and the before binary found the target. The [repro patch](graph-stdout/cleanup-repro.patch.gz) includes the candidate's no-file assertion, which is expected to fail on the before binary. The adapter and test changes were dropped. [Samples](graph-stdout/samples.json), [summary](graph-stdout/summary.json), [metadata](graph-stdout/meta.json) and the [verified raw archive](graph-stdout/raw.tar.gz) retain the run and both repro logs.
 
+## After immutable prelude reuse
+
+Rebuilt `5452b869e25d2c044d6decf466908031d3797c8e` with `mise exec -- cargo build --release --locked -j 6 -p struo-cli`. It contains `3c4f19f5b0def812ce7385141ed6cd619e3b1561`. Same pinned Nx fixture and 20 paired rounds per phase. The daemonless run also included the earlier `8db30178` binary, so the comparison does not isolate the immutable-prelude commit.
+
+| Mode | Tool | No-op median / exploratory p95 | Semantic edit median / exploratory p95 |
+| --- | --- | ---: | ---: |
+| Daemonless | Earlier Struo | 0.649 / 0.714 s | 0.693 / 0.754 s |
+| Daemonless | Current Struo | 0.643 / 0.683 s | 0.697 / 0.754 s |
+| Daemonless | Nx | 0.345 / 0.390 s | 0.361 / 0.379 s |
+| Own watcher | Current Struo | 0.096 / 0.101 s | 0.145 / 0.155 s |
+| Own watcher | Nx | 0.234 / 0.277 s | 0.290 / 0.311 s |
+
+Current Struo lost all daemonless pairs and won all own-watcher pairs. Median paired Struo/Nx ratios were 1.83 and 1.97 daemonless, and 0.40 and 0.50 watched, for no-op and edit respectively. Both output files and both task cache outcomes were checked; every timed watched sample had watcher evidence. [Daemonless](immutable-prelude/daemonless/) and [own-watcher](immutable-prelude/watched/) retain the raw samples, logs, and binary digests.
+
 ## Reference behavior
 
 - Nx 22.6.5's [`run-one`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/command-line/run/run-one.ts) requests the project graph. [`createProjectGraphAsync`](https://github.com/nrwl/nx/blob/22.6.5/packages/nx/src/project-graph/project-graph.ts) selects the daemon or computes through the installed plugins and validates workspace files. Reusing its graph snapshot without these checks is not equivalent. Both observed daemonless modes started Nx plugin workers.
