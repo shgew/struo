@@ -73,7 +73,7 @@ async fn warm_checkout_does_not_bypass_older_queued_cpu_claim() {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(2, 8192)));
     let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
     let key = Digest::from_bytes([6; 32]);
-    workers.park(key, resident_worker(&pool));
+    workers.park(key, resident_worker(&pool, &workers));
     let gate = pool
         .acquire_required(ResourceRequest::new(1, 128).with_slot("gate", 1))
         .await
@@ -91,10 +91,11 @@ async fn warm_checkout_does_not_bypass_older_queued_cpu_claim() {
 #[tokio::test]
 async fn worker_requires_an_exclusive_reservation() {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
     let permit = pool.try_reserve_memory(2048).unwrap();
-    let result = Process::spawn(Command::new("sleep").arg("600"), permit.clone());
+    let result = Process::spawn(Command::new("sleep").arg("600"), permit.clone(), &workers);
     assert!(matches!(result, Err(error) if error.kind() == ErrorKind::InvalidInput));
-    let worker = Process::spawn(Command::new("sleep").arg("600"), permit).unwrap();
+    let worker = Process::spawn(Command::new("sleep").arg("600"), permit, &workers).unwrap();
     worker.retire().unwrap();
 }
 
@@ -103,7 +104,7 @@ async fn busy_worker_is_not_parked_if_memory_pressure_is_already_waiting() {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
     let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
     let key = Digest::from_bytes([1; 32]);
-    let worker = resident_worker(&pool);
+    let worker = resident_worker(&pool, &workers);
     workers.park(key, worker);
     let worker = workers
         .try_take(key, ResourceRequest::new(1, 1024))
@@ -125,7 +126,7 @@ async fn parked_worker_leaves_cpu_available_and_is_evicted_for_memory() {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
     let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
     let key = Digest::from_bytes([2; 32]);
-    workers.park(key, resident_worker(&pool));
+    workers.park(key, resident_worker(&pool, &workers));
     assert!(workers
         .try_take(Digest::from_bytes([3; 32]), ResourceRequest::new(1, 1024))
         .unwrap()
@@ -164,6 +165,7 @@ async fn shutdown_racing_memory_pressure_reaps_the_parked_child() {
             ])
             .arg(saved.path()),
         pool.try_reserve_memory(2048).unwrap(),
+        &workers,
     )
     .unwrap();
     let pid = tokio::time::timeout(Duration::from_secs(2), async {
@@ -199,10 +201,11 @@ async fn shutdown_racing_memory_pressure_reaps_the_parked_child() {
     assert!(!std::path::Path::new("/proc").join(pid).exists());
 }
 
-fn resident_worker(pool: &Arc<ResourcePool>) -> Process {
+fn resident_worker(pool: &Arc<ResourcePool>, workers: &IdleWorkers) -> Process {
     Process::spawn(
         Command::new("sleep").arg("600"),
         pool.try_reserve_memory(2048).unwrap(),
+        workers,
     )
     .unwrap()
 }
@@ -211,7 +214,7 @@ fn resident_worker(pool: &Arc<ResourcePool>) -> Process {
 async fn one_process_serves_two_private_stages() {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
     let resources = ResourceRequest::new(1, 4096);
-    let permit = pool.acquire_required(resources.clone()).await.unwrap();
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
     let mut command = Command::new("python3");
     command.args(["-c", r"
 import json, os, pathlib, sys
@@ -222,9 +225,11 @@ for _ in range(2):
     response = json.dumps(dict(version=1, request_id=request['request_id'], exit_code=0, diagnostics=str(os.getpid()))).encode()
     sys.stdout.buffer.write(len(response).to_bytes(4, 'big') + response)
     sys.stdout.buffer.flush()
-sys.stdin.buffer.read(1)
 "]);
-    let mut process = Process::spawn(&mut command, permit).unwrap();
+    let mut process = workers
+        .start(&mut command, 2560, ResourceRequest::new(1, 1536))
+        .await
+        .unwrap();
     let mut pid = None;
     for (index, value) in ["first result", "second result"].into_iter().enumerate() {
         let stage = tempfile::tempdir().unwrap();
@@ -254,9 +259,33 @@ sys.stdin.buffer.read(1)
         assert!(futures::poll!(Box::pin(pool.acquire_required(resources.clone()))).is_pending());
         let stage_path = completed.stage().to_owned();
         if index == 1 {
-            drop(completed);
+            let proc = std::path::Path::new("/proc").join(pid.unwrap());
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if std::fs::read_to_string(proc.join("stat")).is_ok_and(|stat| {
+                        stat.rsplit_once(") ")
+                            .is_some_and(|(_, rest)| rest.starts_with("Z "))
+                    }) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let stopped = completed.stop().unwrap();
+            assert!(!proc.exists());
+            assert_eq!(
+                std::fs::read_to_string(stopped.stage().join("root/out")).unwrap(),
+                value
+            );
+            assert!(
+                futures::poll!(Box::pin(pool.acquire_required(ResourceRequest::new(1, 0))))
+                    .is_pending()
+            );
+            assert!(pool.try_reserve_memory(1).is_none());
+            drop(stopped);
             assert!(!stage_path.exists());
-            assert!(!std::path::Path::new("/proc").join(pid.unwrap()).exists());
             assert!(futures::poll!(Box::pin(pool.acquire_required(resources))).is_ready());
             return;
         }
@@ -272,6 +301,7 @@ fn dropping_worker_after_runtime_shutdown_reaps_leader() {
         .build()
         .unwrap();
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
     let (worker, pid) = runtime.block_on(async {
         let saved = tempfile::tempdir().unwrap();
         let mut command = Command::new("/bin/sh");
@@ -286,7 +316,7 @@ fn dropping_worker_after_runtime_shutdown_reaps_leader() {
             .acquire_required(ResourceRequest::new(1, 4096))
             .await
             .unwrap();
-        let worker = Process::spawn(&mut command, permit).unwrap();
+        let worker = Process::spawn(&mut command, permit, &workers).unwrap();
         let pid = tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 if let Ok(pid) = tokio::fs::read_to_string(saved.path().join("pid")).await {
@@ -327,6 +357,7 @@ async fn partial_response_timeout_reaps_before_returning_admission() {
 
 async fn assert_failed_exchange(script: &str, expected: ErrorKind) {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
     let permit = pool
         .acquire_required(ResourceRequest::new(1, 4096))
         .await
@@ -337,7 +368,7 @@ async fn assert_failed_exchange(script: &str, expected: ErrorKind) {
     command.args(["-c", script, "worker"]);
     let saved = tempfile::tempdir().unwrap();
     command.arg(saved.path());
-    let process = Process::spawn(&mut command, permit).unwrap();
+    let process = Process::spawn(&mut command, permit, &workers).unwrap();
     let result = process
         .exchange(
             stage,
@@ -364,10 +395,7 @@ async fn assert_failed_exchange(script: &str, expected: ErrorKind) {
 #[tokio::test]
 async fn cancelled_exchange_keeps_stage_and_admission_until_reap() {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
-    let permit = pool
-        .acquire_required(ResourceRequest::new(1, 4096))
-        .await
-        .unwrap();
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
     let stage = tempfile::tempdir().unwrap();
     let path = stage.path().to_owned();
     let saved = tempfile::tempdir().unwrap();
@@ -379,7 +407,10 @@ async fn cancelled_exchange_keeps_stage_and_admission_until_reap() {
             "worker",
         ])
         .arg(saved.path());
-    let process = Process::spawn(&mut command, permit).unwrap();
+    let process = workers
+        .start(&mut command, 2560, ResourceRequest::new(1, 1536))
+        .await
+        .unwrap();
     let mut request = Box::pin(process.exchange(
         stage,
         ".",

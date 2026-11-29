@@ -17,7 +17,7 @@ mod process;
 #[cfg(target_os = "linux")]
 pub use idle::IdleWorkers;
 #[cfg(target_os = "linux")]
-pub use process::{CompletedRequest, Process};
+pub use process::{CompletedRequest, Process, StoppedRequest};
 
 const VERSION: u32 = 1;
 const REQUEST_BYTES: usize = 8 * 1024 * 1024;

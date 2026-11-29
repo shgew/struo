@@ -50,6 +50,8 @@ pub(crate) struct BlockingChild {
     child: Child,
     #[cfg(unix)]
     group: Option<super::registry::Registration>,
+    #[cfg(unix)]
+    reaped: bool,
 }
 
 impl BlockingChild {
@@ -68,6 +70,7 @@ impl BlockingChild {
             Ok(Self {
                 child,
                 group: Some(group),
+                reaped: false,
             })
         }
         #[cfg(not(unix))]
@@ -86,14 +89,28 @@ impl BlockingChild {
         )
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn stop_and_wait(&mut self) -> io::Result<()> {
+        self.reap().map(|_| ())
+    }
+
+    #[cfg(unix)]
+    fn reap(&mut self) -> io::Result<ExitStatus> {
+        if self.group.is_some() {
+            self.kill();
+            self.group = None;
+        }
+        let status = self.child.wait()?;
+        self.reaped = true;
+        Ok(status)
+    }
+
     fn exited(&mut self) -> io::Result<Option<ExitStatus>> {
         #[cfg(unix)]
         {
             let pid = libc::pid_t::try_from(self.child.id()).expect("child pids fit pid_t");
             if super::sys::has_exited(pid)? {
-                self.kill();
-                self.group = None;
-                return self.child.wait().map(Some);
+                return self.reap().map(Some);
             }
             Ok(None)
         }
@@ -114,12 +131,15 @@ impl BlockingChild {
 
 impl Drop for BlockingChild {
     fn drop(&mut self) {
-        self.kill();
         #[cfg(unix)]
-        {
-            self.group = None;
+        if !self.reaped {
+            let _ = self.reap();
         }
-        let _ = self.child.wait();
+        #[cfg(not(unix))]
+        {
+            self.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 
