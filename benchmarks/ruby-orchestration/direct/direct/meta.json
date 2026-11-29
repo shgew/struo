@@ -1,0 +1,10 @@
+{
+  "base": "667fb3c5a03e3dbc88f11ef3194fa9ccc215561d",
+  "rounds": 20,
+  "ruby": "ruby 4.0.10 (2026-11-19 revision a704b7cd95) +PRISM [x86_64-linux]",
+  "rspec": "RSpec 3.13\n  - rspec-core 3.13.7\n  - rspec-expectations 3.13.6\n  - rspec-mocks 3.13.9\n  - rspec-support 3.13.8",
+  "sha256": {
+    "before": "a9c9eb388f8d8ecc2294a31d5d475a57243fc49d74f793cb749d272410320a63",
+    "after": "6c6503cb1095b610ca474e3f433aaa416dee2370d6fe2b785fea1fb3cbace866"
+  }
+}

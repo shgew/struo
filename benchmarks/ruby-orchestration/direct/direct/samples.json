@@ -1,0 +1,342 @@
+[
+  [
+    {
+      "variant": "native",
+      "seconds": 0.076193531,
+      "peak_rss_kib": 21504
+    },
+    {
+      "variant": "before",
+      "seconds": 1.22185354,
+      "peak_rss_kib": 210352
+    },
+    {
+      "variant": "after",
+      "seconds": 1.192410578,
+      "peak_rss_kib": 211004
+    }
+  ],
+  [
+    {
+      "variant": "after",
+      "seconds": 1.189313205,
+      "peak_rss_kib": 210632
+    },
+    {
+      "variant": "native",
+      "seconds": 0.070789032,
+      "peak_rss_kib": 21604
+    },
+    {
+      "variant": "before",
+      "seconds": 1.324541741,
+      "peak_rss_kib": 205048
+    }
+  ],
+  [
+    {
+      "variant": "before",
+      "seconds": 1.230615382,
+      "peak_rss_kib": 209072
+    },
+    {
+      "variant": "after",
+      "seconds": 1.160652534,
+      "peak_rss_kib": 210064
+    },
+    {
+      "variant": "native",
+      "seconds": 0.068802456,
+      "peak_rss_kib": 21520
+    }
+  ],
+  [
+    {
+      "variant": "native",
+      "seconds": 0.068047998,
+      "peak_rss_kib": 21520
+    },
+    {
+      "variant": "after",
+      "seconds": 1.159912994,
+      "peak_rss_kib": 210880
+    },
+    {
+      "variant": "before",
+      "seconds": 1.196168112,
+      "peak_rss_kib": 209636
+    }
+  ],
+  [
+    {
+      "variant": "before",
+      "seconds": 1.187795442,
+      "peak_rss_kib": 208932
+    },
+    {
+      "variant": "native",
+      "seconds": 0.069719942,
+      "peak_rss_kib": 21660
+    },
+    {
+      "variant": "after",
+      "seconds": 1.160294611,
+      "peak_rss_kib": 210972
+    }
+  ],
+  [
+    {
+      "variant": "after",
+      "seconds": 1.17595935,
+      "peak_rss_kib": 210456
+    },
+    {
+      "variant": "before",
+      "seconds": 1.196819357,
+      "peak_rss_kib": 208724
+    },
+    {
+      "variant": "native",
+      "seconds": 0.074652144,
+      "peak_rss_kib": 21428
+    }
+  ],
+  [
+    {
+      "variant": "native",
+      "seconds": 0.069098553,
+      "peak_rss_kib": 21588
+    },
+    {
+      "variant": "before",
+      "seconds": 1.19439022,
+      "peak_rss_kib": 208792
+    },
+    {
+      "variant": "after",
+      "seconds": 1.171822083,
+      "peak_rss_kib": 210752
+    }
+  ],
+  [
+    {
+      "variant": "after",
+      "seconds": 1.172685125,
+      "peak_rss_kib": 210824
+    },
+    {
+      "variant": "native",
+      "seconds": 0.070051224,
+      "peak_rss_kib": 21520
+    },
+    {
+      "variant": "before",
+      "seconds": 1.195515425,
+      "peak_rss_kib": 208772
+    }
+  ],
+  [
+    {
+      "variant": "before",
+      "seconds": 1.201851768,
+      "peak_rss_kib": 208572
+    },
+    {
+      "variant": "after",
+      "seconds": 1.168531316,
+      "peak_rss_kib": 210436
+    },
+    {
+      "variant": "native",
+      "seconds": 0.072479289,
+      "peak_rss_kib": 21592
+    }
+  ],
+  [
+    {
+      "variant": "native",
+      "seconds": 0.071924306,
+      "peak_rss_kib": 21652
+    },
+    {
+      "variant": "after",
+      "seconds": 1.175460503,
+      "peak_rss_kib": 209992
+    },
+    {
+      "variant": "before",
+      "seconds": 1.211400178,
+      "peak_rss_kib": 209776
+    }
+  ],
+  [
+    {
+      "variant": "before",
+      "seconds": 1.193691756,
+      "peak_rss_kib": 209180
+    },
+    {
+      "variant": "native",
+      "seconds": 0.070065751,
+      "peak_rss_kib": 21440
+    },
+    {
+      "variant": "after",
+      "seconds": 1.175573315,
+      "peak_rss_kib": 210056
+    }
+  ],
+  [
+    {
+      "variant": "after",
+      "seconds": 1.153812995,
+      "peak_rss_kib": 210828
+    },
+    {
+      "variant": "before",
+      "seconds": 1.198047876,
+      "peak_rss_kib": 208888
+    },
+    {
+      "variant": "native",
+      "seconds": 0.06935737,
+      "peak_rss_kib": 21336
+    }
+  ],
+  [
+    {
+      "variant": "native",
+      "seconds": 0.071518453,
+      "peak_rss_kib": 21532
+    },
+    {
+      "variant": "before",
+      "seconds": 1.183477925,
+      "peak_rss_kib": 209800
+    },
+    {
+      "variant": "after",
+      "seconds": 1.157323295,
+      "peak_rss_kib": 211120
+    }
+  ],
+  [
+    {
+      "variant": "after",
+      "seconds": 1.193071251,
+      "peak_rss_kib": 210804
+    },
+    {
+      "variant": "native",
+      "seconds": 0.069860455,
+      "peak_rss_kib": 21344
+    },
+    {
+      "variant": "before",
+      "seconds": 1.216244856,
+      "peak_rss_kib": 208932
+    }
+  ],
+  [
+    {
+      "variant": "before",
+      "seconds": 1.19344347,
+      "peak_rss_kib": 209628
+    },
+    {
+      "variant": "after",
+      "seconds": 1.171714981,
+      "peak_rss_kib": 211068
+    },
+    {
+      "variant": "native",
+      "seconds": 0.070050493,
+      "peak_rss_kib": 21536
+    }
+  ],
+  [
+    {
+      "variant": "native",
+      "seconds": 0.06979359,
+      "peak_rss_kib": 21456
+    },
+    {
+      "variant": "after",
+      "seconds": 1.176335457,
+      "peak_rss_kib": 210900
+    },
+    {
+      "variant": "before",
+      "seconds": 1.205046443,
+      "peak_rss_kib": 208608
+    }
+  ],
+  [
+    {
+      "variant": "before",
+      "seconds": 1.202042626,
+      "peak_rss_kib": 208964
+    },
+    {
+      "variant": "native",
+      "seconds": 0.069438562,
+      "peak_rss_kib": 21644
+    },
+    {
+      "variant": "after",
+      "seconds": 1.176845957,
+      "peak_rss_kib": 209888
+    }
+  ],
+  [
+    {
+      "variant": "after",
+      "seconds": 1.191953519,
+      "peak_rss_kib": 210768
+    },
+    {
+      "variant": "before",
+      "seconds": 1.213707536,
+      "peak_rss_kib": 209600
+    },
+    {
+      "variant": "native",
+      "seconds": 0.070142997,
+      "peak_rss_kib": 21348
+    }
+  ],
+  [
+    {
+      "variant": "native",
+      "seconds": 0.069489609,
+      "peak_rss_kib": 21496
+    },
+    {
+      "variant": "before",
+      "seconds": 1.206225449,
+      "peak_rss_kib": 209088
+    },
+    {
+      "variant": "after",
+      "seconds": 1.181089404,
+      "peak_rss_kib": 210116
+    }
+  ],
+  [
+    {
+      "variant": "after",
+      "seconds": 1.165190686,
+      "peak_rss_kib": 211296
+    },
+    {
+      "variant": "native",
+      "seconds": 0.069971555,
+      "peak_rss_kib": 21504
+    },
+    {
+      "variant": "before",
+      "seconds": 1.196024302,
+      "peak_rss_kib": 209996
+    }
+  ]
+]

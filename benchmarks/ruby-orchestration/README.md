@@ -193,3 +193,32 @@ two revisions; this is not an isolated measurement of prelude reuse. Both
 runs retain all 140 timed arms, including losses. See `lean/shared/` for the
 reviewed patch, pinned binaries and tool versions, samples, validation logs,
 and raw outputs.
+
+### Direct runner and deferred normalization trial
+
+The release baseline at `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d` includes
+both the combined resolver and immutable prelude reuse. Running `run.py`
+with the same baseline binary in both slots and `--compact --include-plans`
+compares Struo's standard and compact profiles on identical example IDs.
+Across 20 runs per arm, the 10,000-example inventory took 343 / 390 ms with
+standard Struo JSON, 320 / 364 ms with compact Struo JSON, and 293 / 337 ms
+with bare native RSpec (median / exploratory p95). The compact median was
+9.5% behind native. See `direct/baseline/` for all observations.
+
+The rejected candidate invoked the configured runner directly and validated
+its compact report in a deferred Starlark action. With both binaries built
+in release mode, `direct.py BEFORE AFTER RESULTS --base 667fb3c5` measured
+the full two-example coverage workflow. The 20 paired runs took 1,200 /
+1,231 ms before and 1,174 / 1,192 ms with the candidate. The native control
+took 70 / 75 ms, but only performs discovery, not two coverage executions
+and result merging. This trial does not establish standalone inventory
+parity or compare equivalent native coverage workflows.
+
+The end-to-end fixture failed on the pinned baseline and passed with the
+candidate. Review blocked shipment: deferred expansion can reopen a report
+replaced by a concurrent invocation after the producer releases its output
+lock. A replacement report could have come from a failed invocation. The
+prototype also needs a regular-file check before capture and a typed, bounded
+read of the successful producer's artifact. The existing adapter remains
+unchanged. See `direct/direct/` for timings and raw output and `direct/trial/`
+for the candidate patch and validation logs.
