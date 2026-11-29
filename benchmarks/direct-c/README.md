@@ -569,3 +569,39 @@ executable checks. Ninja remained faster in all three lanes.
 [summary](results/2026-11-29-root-prelude-lookup/summary.json),
 [candidate patch](results/2026-11-29-root-prelude-lookup/candidate.patch.gz), and
 [raw benchmark logs](results/2026-11-29-root-prelude-lookup/raw.tar.gz).
+
+## Post-lookup release baselines
+
+Both runs used 20 pairs per scenario against pinned Ninja 1.13.2. Values
+are milliseconds, median / exploratory nearest-rank p95. All 360 timed
+builds passed action-count, artifact checksum, and linked executable checks.
+
+| Scenario | `d57cb8ca` | Ninja, same run | `e94dabd3` | Ninja, same run |
+| --- | ---: | ---: | ---: | ---: |
+| No change | 2.90 / 3.40 | 0.78 / 1.20 | 3.61 / 4.45 | 0.88 / 1.06 |
+| C++ comment edit | 209.53 / 211.89 | 196.98 / 204.57 | 220.37 / 224.36 | 205.31 / 213.44 |
+| C semantic edit | 46.07 / 47.84 | 24.61 / 25.71 | 50.70 / 52.58 | 26.38 / 27.08 |
+
+Compare tools within each run. The second run also includes a fresh
+`d57cb8ca` control, whose medians were 3.37, 218.60, and 49.61 ms. The
+revision comparison does not isolate any individual patch.
+
+Three untimed expanded traces on `d57cb8ca` put median semantic-edit
+receipt validation to schema hit at 4.97 ms, schema hit to target entry at
+4.77 ms, and receipt validation to the first action-cache result at 13.69 ms.
+Separate debugger probes put built-in source initialization at 2.99–3.16 ms,
+including 1.78–1.89 ms for index evaluation. Schema-cache loading took
+1.57–1.71 ms in the two cache-hit debugger runs; the first run used a
+different executable and populated its schema cache. These debugger timings
+are diagnostic and are not speedup estimates. No generated-index candidate
+was built: the measured interval does not by itself justify a new format.
+
+[`d57cb8ca` samples](results/2026-11-29-d57cb8ca-release/samples.json),
+[provenance](results/2026-11-29-d57cb8ca-release/meta.json),
+[summary](results/2026-11-29-d57cb8ca-release/summary.json), and
+[raw logs and diagnostics](results/2026-11-29-d57cb8ca-release/raw.tar.gz).
+
+[`e94dabd3` samples](results/2026-11-29-e94dabd3-release/samples.json),
+[provenance](results/2026-11-29-e94dabd3-release/meta.json),
+[summary](results/2026-11-29-e94dabd3-release/summary.json), and
+[raw logs](results/2026-11-29-e94dabd3-release/raw.tar.gz).
