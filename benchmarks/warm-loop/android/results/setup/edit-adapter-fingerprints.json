@@ -1,0 +1,130 @@
+[
+  {
+    "action_digest": "125f03f2a487fd80fad9ba286bfad0c68f7be3f01f9f0b5f2255b7bd1a67fa63",
+    "input_fingerprint": {
+      "schema": "struo.input_fingerprint.v1",
+      "input_digest": "ff3fe43274715ffa0ff289fbd01847d6dd0ce0cda5ed50a4655b084d23a9d3b4",
+      "components": [
+        {
+          "category": "toolchain",
+          "label": "identity",
+          "digest": "868d1973ee06454ca1cf1b14cb41ae4a9820448208620e7796b4f82bd4a837f7"
+        },
+        {
+          "category": "action",
+          "label": "identifier",
+          "digest": "1bd25ed98971b66df6e5ba4ed2d326dc9e3ef8e2ab19bfcda4599a64dd79d4d3"
+        },
+        {
+          "category": "command",
+          "label": "arguments",
+          "digest": "5f6a091bd0ca675399d6469612d78ed8e6f723aff3c112d95daf8be5fc038c04"
+        },
+        {
+          "category": "environment",
+          "label": "variable:ANDROID_HOME",
+          "digest": "b245a7fa6349c31896fa195cdd510e2e66dd1446e4e03c97aecbf75758775b2f"
+        },
+        {
+          "category": "environment",
+          "label": "variable:ANDROID_SDK_ROOT",
+          "digest": "b245a7fa6349c31896fa195cdd510e2e66dd1446e4e03c97aecbf75758775b2f"
+        },
+        {
+          "category": "environment",
+          "label": "variable:JAVA_HOME",
+          "digest": "4ac1c443d9f047dec62edc251bcb91819c50f3a3af10f26e3c5a538c024f9dec"
+        },
+        {
+          "category": "environment",
+          "label": "variable:PATH",
+          "digest": "6498da88170c04a86e28e6424330197b3da12fb6888ef62c25596fb4cba6c1c7"
+        },
+        {
+          "category": "environment",
+          "label": "declared",
+          "digest": "2d10bf90ebdcbba018c016f90afe43872a3d5c96b0042a8bcea4f072898e521b"
+        },
+        {
+          "category": "command",
+          "label": "path-setup",
+          "digest": "5f6fa12c7fb62168b7ac5db09c918fdd71308aabfe1c271a884e7c5cf0323c0f"
+        },
+        {
+          "category": "generated-input",
+          "label": ".struo/out/apps/hello/Hello/java_source_list_tool/StruoAndroidJavaSourceList.java",
+          "digest": "1e25304bc2f563758dedc153a3f9386e3236f608df5a120357f899a869f9e0a7"
+        },
+        {
+          "category": "dependency",
+          "label": "same-target:prior-actions",
+          "digest": "6c32eded3bf59b46d0f511afde5f977be115fac178f99c593dd55f1fef3b55ad"
+        }
+      ]
+    }
+  },
+  {
+    "action_digest": "fbe6cda7d4d32fa0216fe73981ed20c11017c2540aa0541f66e0c661ee194c16",
+    "input_fingerprint": {
+      "schema": "struo.input_fingerprint.v1",
+      "input_digest": "1855e512280a50c578ebab321cd7dd1f3c82f7b041abe732ba30111f6804da4d",
+      "components": [
+        {
+          "category": "toolchain",
+          "label": "identity",
+          "digest": "868d1973ee06454ca1cf1b14cb41ae4a9820448208620e7796b4f82bd4a837f7"
+        },
+        {
+          "category": "action",
+          "label": "identifier",
+          "digest": "1bd25ed98971b66df6e5ba4ed2d326dc9e3ef8e2ab19bfcda4599a64dd79d4d3"
+        },
+        {
+          "category": "command",
+          "label": "arguments",
+          "digest": "5f6a091bd0ca675399d6469612d78ed8e6f723aff3c112d95daf8be5fc038c04"
+        },
+        {
+          "category": "environment",
+          "label": "variable:ANDROID_HOME",
+          "digest": "b245a7fa6349c31896fa195cdd510e2e66dd1446e4e03c97aecbf75758775b2f"
+        },
+        {
+          "category": "environment",
+          "label": "variable:ANDROID_SDK_ROOT",
+          "digest": "b245a7fa6349c31896fa195cdd510e2e66dd1446e4e03c97aecbf75758775b2f"
+        },
+        {
+          "category": "environment",
+          "label": "variable:JAVA_HOME",
+          "digest": "4ac1c443d9f047dec62edc251bcb91819c50f3a3af10f26e3c5a538c024f9dec"
+        },
+        {
+          "category": "environment",
+          "label": "variable:PATH",
+          "digest": "6498da88170c04a86e28e6424330197b3da12fb6888ef62c25596fb4cba6c1c7"
+        },
+        {
+          "category": "environment",
+          "label": "declared",
+          "digest": "2d10bf90ebdcbba018c016f90afe43872a3d5c96b0042a8bcea4f072898e521b"
+        },
+        {
+          "category": "command",
+          "label": "path-setup",
+          "digest": "5f6fa12c7fb62168b7ac5db09c918fdd71308aabfe1c271a884e7c5cf0323c0f"
+        },
+        {
+          "category": "generated-input",
+          "label": ".struo/out/apps/hello/Hello/java_source_list_tool/StruoAndroidJavaSourceList.java",
+          "digest": "1e25304bc2f563758dedc153a3f9386e3236f608df5a120357f899a869f9e0a7"
+        },
+        {
+          "category": "dependency",
+          "label": "same-target:prior-actions",
+          "digest": "72fa144bd66332536d7a6b870431e85b55ad558390830c94c979eb10574e64b1"
+        }
+      ]
+    }
+  }
+]
