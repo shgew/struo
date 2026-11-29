@@ -697,6 +697,55 @@ KOTLIN
     The path "$WORKSPACE/.struo/out/cli_e2e/test/test_results.json" should be file
   End
 
+  It 'invalidates cached ShellSpec results when workspace options appear or change'
+    create_shellspec_test_workspace
+
+    struo test cli_e2e >/dev/null 2>&1
+    printf '%s\n' '--format tap' > "$WORKSPACE/.shellspec"
+    struo test cli_e2e >/dev/null 2>&1
+    cp "$WORKSPACE/.struo/out/cli_e2e/test/shellspec.log" "$WORKSPACE/tap.log"
+    printf '%s\n' '--not-a-shellspec-option' > "$WORKSPACE/.shellspec"
+
+    When call struo test cli_e2e
+    The status should be failure
+    The stderr should include 'cli_e2e'
+    The contents of file "$WORKSPACE/tap.log" should include '1..2'
+    The contents of file "$WORKSPACE/.struo/out/cli_e2e/test/shellspec.log" should include 'not-a-shellspec-option'
+    The contents of file "$WORKSPACE/.struo/out/cli_e2e/test/test_results.json" should include '"status":"failed"'
+  End
+
+  It 'does not cache a ShellSpec result through a linked workspace options file'
+    create_shellspec_test_workspace
+    printf '%s\n' '--format tap' > "$WORKSPACE/.shellspec"
+    local_options=local-options
+    if [ "$(uname -s)" = Linux ]; then local_options=$(printf 'local-options-\377'); fi
+    printf '%s\n' '--format documentation' > "$WORKSPACE/$local_options"
+    cp "$WORKSPACE/$local_options" "$WORKSPACE/.shellspec-local"
+    struo test cli_e2e >/dev/null 2>&1
+    rm "$WORKSPACE/.shellspec-local"
+    ln -s "$local_options" "$WORKSPACE/.shellspec-local"
+    struo test cli_e2e >/dev/null 2>&1
+    cp "$WORKSPACE/.struo/out/cli_e2e/test/shellspec.log" "$WORKSPACE/linked.log"
+    printf '%s\n' '--not-a-shellspec-option' > "$WORKSPACE/$local_options"
+
+    When call struo test cli_e2e
+    The status should be failure
+    The stderr should include 'cli_e2e'
+    The contents of file "$WORKSPACE/linked.log" should include '2 examples, 0 failures'
+    The contents of file "$WORKSPACE/.struo/out/cli_e2e/test/shellspec.log" should include 'not-a-shellspec-option'
+  End
+
+  It 'preserves linked ShellSpec options under the input sandbox'
+    create_shellspec_test_workspace
+    printf '%s\n' '--format tap' > "$WORKSPACE/.shellspec"
+    printf '%s\n' '--not-a-shellspec-option' > "$WORKSPACE/local-options"
+    ln -s local-options "$WORKSPACE/.shellspec-local"
+
+    When call struo test --sandbox inputs cli_e2e
+    The status should be failure
+    The stderr should include 'shellspec_test:cli_e2e (1) failed for cli_e2e with exit code 1'
+  End
+
   It 'runs Rust test targets end to end'
     create_rust_test_workspace
 

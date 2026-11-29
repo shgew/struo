@@ -342,7 +342,15 @@ pub(in crate::analysis) fn validate_observations<'a>(
     }
 }
 
-/// Replay a recorded answer about one host file's size or link destination.
+pub(super) fn host_is_file(path: &str, no_follow: bool) -> bool {
+    if no_follow {
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+    } else {
+        Path::new(path).is_file()
+    }
+}
+
+/// Replay a recorded answer about one host path.
 pub(super) fn file_attribute_holds(observation: &Observation) -> bool {
     match observation {
         Observation::SymlinkTarget { path, target } => match std::fs::read_link(path) {
@@ -351,7 +359,11 @@ pub(super) fn file_attribute_holds(observation: &Observation) -> bool {
         },
         Observation::FileSize { path, bytes } => std::fs::metadata(path)
             .is_ok_and(|metadata| i64::try_from(metadata.len()).ok().as_ref() == Some(bytes)),
-        Observation::FileExists { path, exists } => Path::new(path).is_file() == *exists,
+        Observation::FileExists {
+            path,
+            exists,
+            no_follow,
+        } => host_is_file(path, *no_follow) == *exists,
         Observation::PathExists { path, exists } => Path::new(path).exists() == *exists,
         _ => false,
     }
@@ -605,6 +617,28 @@ mod tests {
 
     fn patterns(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_follow_file_observation_invalidates_after_replacement_with_link() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("options");
+        let actual = root.path().join("actual");
+        std::fs::write(&file, "options").unwrap();
+        std::fs::write(&actual, "options").unwrap();
+        let observe = |no_follow| super::Observation::FileExists {
+            path: file.to_str().unwrap().to_owned(),
+            exists: true,
+            no_follow,
+        };
+        let no_follow = observe(true);
+        assert!(super::file_attribute_holds(&no_follow));
+
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&actual, &file).unwrap();
+        assert!(!super::file_attribute_holds(&no_follow));
+        assert!(super::file_attribute_holds(&observe(false)));
     }
 
     /// The case this exists for. A graph derived from a package manifest gives

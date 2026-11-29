@@ -11,6 +11,13 @@ Declare spec files with `srcs`. The `shellspec` executable defaults to
 supplies declared environment, and `data` names additional input files.
 Use `labels` for test metadata and `timeout_ms` to bound a run.
 
+For non-coverage runs, Struo tracks regular `.shellspec` and `.shellspec-local`
+files at the workspace root as inputs. If either path resolves to something
+other than a regular file at that path, such as a link to an options file,
+Struo stages neither option file automatically and bypasses its action cache
+for that invocation. Declare options needed in an isolated execution
+environment and any files they load in `data`.
+
 The `deps` role accepts `script_action`, `apple_linkable`, `apple_application`,
 and `struo_test_info` providers whose changes should affect the tests.
 

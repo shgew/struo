@@ -810,15 +810,20 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     }
 
     /// Return whether one host path currently exists as a file.
-    fn host_file_exists(path: &str) -> anyhow::Result<bool> {
+    fn host_file_exists(
+        path: &str,
+        #[starlark(require = named)] no_follow: Option<bool>,
+    ) -> anyhow::Result<bool> {
         if !analysis_active() {
             return Ok(false);
         }
         observe_host_path(Path::new(path))?;
-        let exists = Path::new(path).is_file();
+        let no_follow = no_follow.unwrap_or(false);
+        let exists = super::observation::host_is_file(path, no_follow);
         observe(Observation::FileExists {
             path: path.to_string(),
             exists,
+            no_follow,
         });
         Ok(exists)
     }

@@ -454,6 +454,8 @@ pub enum Observation {
     FileExists {
         path: String,
         exists: bool,
+        #[serde(default)]
+        no_follow: bool,
     },
     /// Whether anything is at the path, of any kind. Distinct from
     /// `FileExists`, which asks whether a regular file is.

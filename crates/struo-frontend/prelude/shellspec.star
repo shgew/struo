@@ -14,6 +14,17 @@ def _shellspec_test_impl(ctx):
         inputs.append(src)
     for path in data:
         inputs.append(_package_relative(ctx, path))
+    options = []
+    cacheable = True
+    for path in [".shellspec", ".shellspec-local"]:
+        absolute = workspace_root() + "/" + path
+        if host_file_exists(absolute, no_follow = True):
+            if path not in inputs:
+                options.append(path)
+        elif host_path_exists(absolute):
+            cacheable = False
+    if cacheable:
+        inputs.extend(options)
 
     test_dir = ctx["build_dir"] + "/test"
     results = test_dir + "/test_results.json"
@@ -60,7 +71,7 @@ def _shellspec_test_impl(ctx):
                 "default_attempts": 1,
             },
             "execution": {
-                "cacheable": True,
+                "cacheable": cacheable,
                 "timeout_ms": timeout_ms,
                 "run_from_workspace_root": True,
             },
@@ -109,7 +120,8 @@ exit "$status"
         inputs = inputs,
         outputs = [test_dir, results, log, native_results],
         env = action_env,
-        toolchain_identity = "struo.shellspec_test.v1\x00" + shellspec,
+        cacheable = cacheable,
+        toolchain_identity = "struo.shellspec_test.v2\x00" + shellspec,
         identifier = "shellspec_test:" + ctx["label"]["id"],
     )
     return provider

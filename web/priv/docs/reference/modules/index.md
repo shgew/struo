@@ -2390,8 +2390,9 @@ separate update workflow.
   rejected rather than converted to different paths.
 - `host_file_size(path)` returns the size in bytes of a host file, which a
   deferred planner uses to describe an artifact produced by an earlier action.
-- `host_file_exists(path)` checks whether a host path is currently a
-  file.
+- `host_file_exists(path, no_follow = False)` checks whether a host path is a
+  regular file. Set `no_follow = True` to reject symbolic links at that path.
+  Replay uses the same link-following policy.
 - `host_path_exists(path)` checks whether a host path currently exists,
   including directories and symbolic links. Use it when a resolver probes a
   source tree rather than reads a regular file.
