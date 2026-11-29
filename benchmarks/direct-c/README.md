@@ -514,3 +514,58 @@ fallback is unchanged. The reviewed shortcut has no performance result.
 [summary](results/2026-11-29-a6e7b95c-release/summary.json),
 [raw benchmark logs](results/2026-11-29-a6e7b95c-release/raw.tar.gz), and
 [untimed diagnostics](results/2026-11-29-a6e7b95c-release/diagnostics.tar.gz).
+
+## Release baseline after faster schema-cache keys
+
+Compared optimized releases `a6e7b95c` and `d9fadb99` with pinned Ninja
+1.13.2. Both Struo lanes used deterministic archives. All 180 timed builds
+passed the action-count, checksum and executable checks.
+
+| Scenario | `a6e7b95c` | `d9fadb99` | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 4.30 / 5.36 | 4.39 / 5.22 | 1.00 / 1.22 |
+| C++ comment edit | 251.30 / 262.86 | 248.09 / 262.88 | 226.02 / 239.33 |
+| C semantic edit | 64.16 / 70.67 | 62.60 / 67.95 | 30.43 / 33.88 |
+
+Values are milliseconds, median / exploratory nearest-rank p95, with 20
+samples per cell. The later revision won 7, 11 and 12 of 20 pairs against
+the earlier one. This comparison does not isolate a single change.
+
+In three separate C semantic diagnostics on `d9fadb99`, the median was
+11.19 ms from receipt validation to the cached schema hit and 23.70 ms
+from receipt validation to the first action-cache result. Separate debugger
+entry/return probes put built-in source initialization at 10.10–16.14 ms,
+including 2.38–3.57 ms for the nested index evaluation. Breakpoints perturb
+these timings; the diagnostic locates work, it does not estimate speedup.
+
+[Provenance](results/2026-11-29-d9fadb99-release/meta.json),
+[samples](results/2026-11-29-d9fadb99-release/samples.json),
+[summary](results/2026-11-29-d9fadb99-release/summary.json),
+[raw benchmark logs](results/2026-11-29-d9fadb99-release/raw.tar.gz), and
+[untimed diagnostics](results/2026-11-29-d9fadb99-release/diagnostics.tar.gz).
+
+## Top-level embedded prelude lookup
+
+The candidate checks exact top-level filenames before falling back to a
+recursive lookup. All indexed sources currently live at the top level. This
+avoids repeatedly walking embedded example trees without changing source
+order, validation, or the bytes read. Neither toolchain logic nor watcher
+semantics changed.
+
+| Scenario | `d9fadb99` | Candidate | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 3.55 / 3.75 | 3.64 / 3.78 | 0.85 / 1.03 |
+| C++ comment edit | 224.39 / 227.25 | 220.07 / 222.40 | 204.95 / 207.79 |
+| C semantic edit | 55.79 / 56.99 | 51.20 / 52.38 | 26.51 / 29.10 |
+
+Values are milliseconds, median / exploratory nearest-rank p95, with 20
+samples per cell. The candidate won 20 of 20 pairs in both edit lanes and
+7 of 20 no-op pairs. Median paired changes were +0.05, −4.65, and −4.90 ms
+respectively. All 180 timed builds passed the action-count, checksum, and
+executable checks. Ninja remained faster in all three lanes.
+
+[Provenance](results/2026-11-29-root-prelude-lookup/meta.json),
+[samples](results/2026-11-29-root-prelude-lookup/samples.json),
+[summary](results/2026-11-29-root-prelude-lookup/summary.json),
+[candidate patch](results/2026-11-29-root-prelude-lookup/candidate.patch.gz), and
+[raw benchmark logs](results/2026-11-29-root-prelude-lookup/raw.tar.gz).

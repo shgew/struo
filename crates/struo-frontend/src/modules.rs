@@ -529,7 +529,9 @@ fn valid_identifier(value: &str) -> bool {
 
 fn prelude_source(path: &str) -> &'static str {
     let file = PRELUDE_DIR
-        .get_file(path)
+        .files()
+        .find(|file| file.path().as_os_str() == path)
+        .or_else(|| PRELUDE_DIR.get_file(path))
         .unwrap_or_else(|| panic!("built-in prelude source `{path}` is missing"));
     file.contents_utf8()
         .unwrap_or_else(|| panic!("built-in prelude source `{path}` is not UTF-8"))
