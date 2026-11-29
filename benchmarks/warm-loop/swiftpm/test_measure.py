@@ -76,6 +76,59 @@ class EvidenceTests(unittest.TestCase):
             summary = json.loads((output / "summary.json").read_text())
             self.assertTrue(all(cell["before"]["count"] == 1 for cell in summary.values()))
 
+    def test_stale_membership_outputs_fail_without_losing_paired_samples(self):
+        for stale_on_add in (True, False):
+            with self.subTest(stale_on_add=stale_on_add), TemporaryDirectory() as directory:
+                root = Path(directory)
+                binary = root / "struo"
+                binary.touch()
+                output = root / "evidence"
+                args = ["measure.py", "--before", str(binary), "--after", str(binary),
+                        "--skip-discovery", "--rounds", "1", "--source-membership-controls",
+                        "--output", str(output)]
+                log = root / "session.log"
+                log.touch()
+                retained = []
+
+                def build(_, workspace, env, native):
+                    scenario = workspace.parent.name
+                    mode = workspace.parent.parent.name
+                    executable = workspace / ".struo/out/example/Runner"
+                    executable.parent.mkdir(parents=True, exist_ok=True)
+                    if scenario == "membership":
+                        added = (workspace / "Sources/Runner/Feature.swift").exists()
+                        if mode == "after":
+                            retained.append(tuple((workspace / path).read_bytes()
+                                                  for path in (measure.LEAF, measure.CORE, "Package.swift")))
+                        if mode == "before" and executable.exists() and added == stale_on_add:
+                            return 1, subprocess.CompletedProcess([], 0, b"", b""), [log]
+                        value = 49 if added else 12
+                    else:
+                        core = (workspace / measure.CORE).read_text().split()[-2]
+                        leaf = (workspace / measure.LEAF).read_text().split()[-1][:-1]
+                        value = int(core) + int(leaf)
+                    executable.write_text(f"#!/bin/sh\nprintf '%s\\n' {value}\n")
+                    executable.chmod(0o700)
+                    return 1, subprocess.CompletedProcess([], 0, b"", b""), [log]
+
+                real_check_output = subprocess.check_output
+                with (patch.object(sys, "argv", args), patch("subprocess.check_output", side_effect=lambda argv, **kwargs:
+                      "test" if argv[0] in ("xcrun", "xcodebuild", "sw_vers") else real_check_output(argv, **kwargs)),
+                      patch.object(measure, "run", side_effect=build),
+                      self.assertRaisesRegex(RuntimeError, "source membership controls failed")):
+                    measure.main()
+                summary = json.loads((output / "summary.json").read_text())
+                self.assertEqual(summary["leaf"]["before"]["count"], 1)
+                controls = json.loads((output / "controls.json").read_text())
+                self.assertEqual([controls["after"][name] for name in ("membership_seed", "source_add", "source_remove")],
+                                 ["12", "49", "12"])
+                self.assertEqual(retained, [retained[0]] * 3)
+                failed = [row for line in (output / "controls.jsonl").read_text().splitlines()
+                          if "error" in (row := json.loads(line))]
+                self.assertEqual(len(failed), 1)
+                self.assertEqual(failed[0]["control"], "source_add" if stale_on_add else "source_remove")
+                self.assertIsNone(failed[0]["verified_value"])
+
     def test_failed_revert_with_corrupt_log_retains_status_and_diagnostics(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

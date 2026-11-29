@@ -80,6 +80,8 @@ def main():
     parser.add_argument("--after", type=Path)
     parser.add_argument("--native", action="store_true", help="Include SwiftPM's native build system")
     parser.add_argument("--skip-discovery", action="store_true", help="Skip cold read-only queries")
+    parser.add_argument("--source-membership-controls", action="store_true",
+                        help="Verify source addition and removal in a separate warm worktree")
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--without-tracker", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
@@ -111,9 +113,12 @@ def main():
     scenarios = ("no-op", "leaf", "core")
     if not options.skip_discovery:
         scenarios = ("discovery", *scenarios)
+    worktrees = (*scenarios, "clean")
+    if options.source_membership_controls:
+        worktrees += ("membership",)
     envs = {}
     for mode in binaries:
-        for scenario in (*scenarios, "clean"):
+        for scenario in worktrees:
             base = output / "work" / mode / scenario
             write_fixture(base / "project")
             (base / "home").mkdir()
@@ -134,7 +139,17 @@ def main():
         root = output / "work" / mode / scenario / "project"
         core = 10 + (round_number if scenario == "core" and not seed else 0)
         leaf = 2 + (round_number if scenario == "leaf" and not seed else 0)
-        write_values(root, core, leaf)
+        feature = root / "Sources/Runner/Feature.swift"
+        if control == "membership_seed":
+            (root / LEAF).write_text("import Core\nfunc featureValue<T>(_ value: T) -> Int { 0 }\n"
+                                     "print(coreValue() + 2 + featureValue(1))\n")
+        elif control == "source_add":
+            feature.write_text("func featureValue(_ value: Int) -> Int { 37 }\n")
+        elif control == "source_remove":
+            feature.unlink()
+        else:
+            write_values(root, core, leaf)
+        expected = core + leaf + (37 if control == "source_add" else 0)
         native = mode == "swiftpm"
         discovery = scenario == "discovery"
         state = root / (".build" if native else ".struo")
@@ -153,7 +168,7 @@ def main():
         if control:
             row["control"] = control
         if not discovery:
-            row["expected_value"] = str(core + leaf)
+            row["expected_value"] = str(expected)
         try:
             if len(logs) > 1:
                 command = "query graph-fingerprint" if discovery else "build"
@@ -171,7 +186,7 @@ def main():
             if not native and len(logs) != 1:
                 raise RuntimeError(f"expected one session log, got {logs}")
             if not discovery:
-                row["verified_value"] = verify(root, core + leaf, native)
+                row["verified_value"] = verify(root, expected, native)
             elif native:
                 targets = {target["name"]: target for target in json.loads(result.stdout)["targets"]}
                 if set(targets) != {"Core", "Runner"} or targets["Runner"].get("target_dependencies") != ["Core"]:
@@ -227,7 +242,6 @@ def main():
                for scenario, name in (("leaf", "leaf_revert"), ("core", "core_revert"), ("clean", "clean"))}
         for mode in binaries
     }
-    (output / "controls.json").write_text(json.dumps(controls, indent=2) + "\n")
     summary = {}
     for scenario in scenarios:
         summary[scenario] = {}
@@ -238,6 +252,18 @@ def main():
                                       "nearest_rank_p95_s": samples[math.ceil(0.95 * len(samples)) - 1],
                                       "maximum_s": samples[-1]}
     (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    failures = []
+    if options.source_membership_controls:
+        for mode in binaries:
+            for name in ("membership_seed", "source_add", "source_remove"):
+                try:
+                    controls[mode][name] = measure(mode, "membership", 0, seed=name == "membership_seed", control=name)
+                except (RuntimeError, ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+                    failures.append(f"{mode}/{name}: {error}")
+                    break
+    (output / "controls.json").write_text(json.dumps(controls, indent=2) + "\n")
+    if failures:
+        raise RuntimeError("source membership controls failed:\n" + "\n".join(failures))
 
 
 if __name__ == "__main__":

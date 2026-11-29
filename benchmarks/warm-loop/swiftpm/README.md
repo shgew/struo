@@ -151,6 +151,27 @@ observations and six passing controls. The exact harness for both runs is
 `revert-trial-harness.py.gz`; their metadata records its checksum. Later
 harness revisions improve diagnostics if a control fails.
 
+### Where the legacy edit gap starts
+
+In the `5452b869` arm, all 20 leaf and all 20 core edits explicitly logged
+resolution-cache invalidation; all 20 no-ops reused the derived graph. From
+that invalidation event to the first target-analysis event, the median /
+exploratory p95 was 259 / 277 ms for leaf edits and 261 / 283 ms for core
+edits. These intervals exclude compile actions but do not isolate the manifest
+subprocess from resolver setup, source discovery, or graph lowering.
+
+The legacy resolver admitted source bytes as graph inputs, and its SwiftPM
+metadata command also declared the package files as inputs. The new resolver
+still admits source bytes and evaluates executable manifests fresh; it then
+lowers selected sources separately. Extension-based invalidation or reusing
+legacy manifest command results would be unsafe: a `Package.swift` can read a
+Swift source file to choose a target, and lowering can read Swift sources to
+classify test imports. Any reuse proposed after fresh evaluation should be
+tested with an unchanged manifest that selects a different target on a
+source-content edit, source addition and removal, and a test file switching
+between `XCTest` and `Testing`. The existing semantic edits and clean controls
+measure the warm loop but do not cover those graph-changing edits.
+
 ## Combined resolver: blocked before timing
 
 On Tuist macOS 26.6.2 arm64 with Xcode 26.6 and Swift 6.3.3, a release
@@ -176,6 +197,30 @@ write protection, or fresh manifest evaluation. Validate that on the real
 toolchain before resuming the no-op and semantic edit comparison.
 
 ## Reproduce
+
+### Fixed resolver release baseline
+
+Release [`0aa7a51f`](https://github.com/tuist/struo/commit/0aa7a51fde2ef170a376d99332df41231f13ff4e)
+and native SwiftPM ran on the same Tuist macOS 26.6.2 arm64 sandbox with
+Xcode 26.6, Swift 6.3.3, eight vCPUs, and an explicit canonical macOS SDKROOT.
+The new resolver's cold read-only query does not settle deferred manifest
+actions, so this run uses `--skip-discovery` and reports no cold comparison.
+
+| Scenario | Struo median / exploratory p95 | SwiftPM median / exploratory p95 |
+| --- | ---: | ---: |
+| Warm no-op | 7.901 / 8.247 s | 0.295 / 0.324 s |
+| Warm leaf semantic edit | 8.049 / 8.185 s | 0.439 / 0.448 s |
+| Warm core semantic edit | 8.195 / 8.409 s | 0.431 / 0.466 s |
+
+All 120 timed runs, six seeds, and twelve controls passed, including
+`12 → 49 → 12` when adding and removing one source without editing any
+existing file. Struo lost all 60 timed pairs. The median interval from
+session start to graph target analysis was 2.69–2.73 s across the three
+scenarios. The separately logged fresh manifest action took 2.32–2.36 s
+at the median. Neither interval alone explains the full runtime. The
+`fixed-paired/` directory retains all rows, normalized traces, and hashes.
+
+### Commands
 
 On the same Xcode version, build each Struo revision from source and copy each
 binary outside the checkout before changing revisions. Point `PATH` at real
@@ -212,6 +257,11 @@ No downloads are needed during the measured commands. Use `--without-tracker`
 only as a diagnostic that forces Struo to do more discovery work, not as a
 substitute for the normal warm comparison. Use `--skip-discovery` if a
 revision deliberately does not support cold read-only graph queries.
+Pass `--source-membership-controls` to verify a separate warm worktree
+before, during, and after adding one Swift file. A more specific overload
+in the new file changes the executable's output without changing any
+existing source or manifest. These runs are recorded as controls, not timed
+samples used for the median or p95.
 
 ## Source references
 
