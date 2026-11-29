@@ -129,6 +129,24 @@ not apply to the later shared baseline. See [provenance](results/release-native-
 [summary](results/release-native-20/summary.json), [samples](results/release-native-20/samples.json),
 and [raw output](results/release-native-20/commands.jsonl.gz).
 
+### Published shared release baseline
+
+The same 20-pair command and release build profile were rerun with
+`BASELINE_REVISION=3944091b345d977f61d31f628f0a245d58c8977b`:
+
+| Scenario | Struo release median / p95 | Native median / p95 | Pairs slower than native |
+| --- | ---: | ---: | ---: |
+| Jest edit | 1,214 / 1,232 | 186 / 191 | 20/20 |
+| Jest unchanged | 979 / 995 | 185 / 188 | 20/20 |
+| Vitest edit | 1,205 / 1,224 | 239 / 243 | 20/20 |
+| Vitest unchanged | 947 / 968 | 239 / 242 | 20/20 |
+
+These are separate runs, not randomized pairs between the two Struo revisions.
+The remaining whole-command gap persists in release. The harness repeated the
+same correctness and cache-status checks. See [provenance](results/shared-release-native-20/meta.json),
+[summary](results/shared-release-native-20/summary.json), [samples](results/shared-release-native-20/samples.json),
+and [raw output](results/shared-release-native-20/commands.jsonl.gz).
+
 ## Failure-report normalization
 
 Run the paired adapter and native controls with the same pinned toolchain:
@@ -163,6 +181,10 @@ are retained-heap checks, not peak RSS measurements.
 
 See all samples, including losses, from the [primary run](results/failure-prefix.jsonl.gz)
 and the [earlier run of the same adapter bytes](results/failure-prefix-initial.jsonl.gz).
+The [shared-head rerun](results/failure-prefix-shared.jsonl.gz) confirmed the
+large synthetic win: 50.9 / 53.4 to 36.4 / 39.2 ms, no losses in 20 pairs.
+It also confirmed no clear real-runner gain: Jest 250.3 vs native 199.3 ms,
+Vitest 264.0 vs native 242.2 ms. The small synthetic case lost 15/20 pairs.
 
 ## Upstream contracts
 
