@@ -1,5 +1,10 @@
 # Direct C/C++ archive reuse
 
+**Fixture correction:** The historical full-tree runs below also triggered
+Struo's CMake discovery on warm edits. They are retained for the archive
+experiment, not as direct C versus Ninja timing evidence. Use the isolated
+release run at the end of this report for that comparison.
+
 This measures a mixed `c_library`: the 15 production C translation units
 from zlib 1.3.1 and its C++ iostream adapter, pinned to
 `51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf`. The candidate opts in to
@@ -48,17 +53,18 @@ identical object bytes and different mtimes.
 - [Ninja's output dirtiness implementation](https://github.com/ninja-build/ninja/blob/3441b633c2fe2c494e958780ba0f4227b1327634/src/graph.cc#L278-L354) checks missing outputs, input mtimes, and the recorded command hash. Its [restat path](https://github.com/ninja-build/ninja/blob/3441b633c2fe2c494e958780ba0f4227b1327634/src/build.cc#L918-L947) can prune later work when a command leaves an output mtime unchanged.
 - [Buck2's C++ archive rule](https://github.com/facebook/buck2/blob/0f967e6b3c0086d8fcfc9a7da2589bc4380d2428/prelude/cxx/archive.bzl#L78-L114) uses explicit object arguments and handles determinism differently across archivers. Struo's corresponding reuse is opt-in, so a wrapper, platform tool, or user-selected archiver is not inferred to have that contract.
 
-## Reproduce
+## Reproduce the historical fixture
 
 Build the two Struo revisions with `mise exec -- cargo build --locked --profile
 bootstrap -p struo-cli` and keep separate binary paths. The measured candidate
-is the recorded baseline plus `results/candidate.patch.gz`. From a fresh
-output directory, run:
+is the recorded baseline plus `results/candidate.patch.gz`. Save the
+[original harness](https://github.com/tuist/struo/blob/376ec24ab7fc16f3c53aa312846e3bb628f7e23d/benchmarks/direct-c/paired.py)
+as `/tmp/direct-c-historical.py` and run:
 
 ```sh
 git clone https://github.com/madler/zlib /tmp/struo-zlib
 git -C /tmp/struo-zlib checkout 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
-python3 benchmarks/direct-c/paired.py \
+python3 /tmp/direct-c-historical.py \
   --upstream /tmp/struo-zlib --before /path/to/baseline --before-rev BASE_SHA \
   --after /path/to/candidate --after-rev CANDIDATE_SHA \
   --ninja /path/to/ninja --tracker --pairs 20 --profile --out /tmp/struo-c-results
@@ -69,3 +75,297 @@ and the [summary](results/summary.json). `results/raw.tar.gz` contains all timed
 stdout, stderr, wall times and Struo session logs, plus seeds, standalone
 process traces and the earlier trial results (which used superseded
 policies). `results/verification.tar.gz` contains the regression evidence.
+
+## Pre-shared-baseline control
+
+Both Struo lanes use the same `a4e3a1a34c2bae30c4cf158b851024271012be64`
+binary and enable `deterministic_archive`. This historical control measures
+run-to-run variation without mixing in the first round's archive-policy
+difference. The current harness no longer creates its full-tree fixture.
+
+All 180 timed builds passed, including executable checks, archive hash
+comparisons, and expected action counts. Median / exploratory nearest-rank
+p95 in milliseconds, 20 samples per cell:
+
+| Scenario | Struo A | Struo B | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 5.65 / 7.68 | 5.39 / 7.59 | 0.98 / 1.20 |
+| C++ comment edit | 260.09 / 290.60 | 256.56 / 292.50 | 214.73 / 263.36 |
+| C semantic edit | 230.57 / 266.60 | 236.51 / 269.07 | 28.64 / 34.67 |
+
+Both Struo lanes skipped the archiver on every comment edit and trailed
+Ninja in median and p95 in all three scenarios. Separate `execve` traces
+show no toolchain processes on the no-op, but both `cc --version` and
+`c++ --version` on each warm-edit path, before the one actual compilation.
+The traces identify extra work, not how much wall time removing it would
+save.
+
+[Provenance](results/pre-shared-control/meta.json),
+[samples](results/pre-shared-control/samples.json),
+[summary](results/pre-shared-control/summary.json), and
+[raw logs and traces](results/pre-shared-control/raw.tar.gz).
+
+## Shared-baseline release control
+
+This historical control still used the full zlib checkout. Both Struo lanes
+used the same optimized release binary from
+`3944091b345d977f61d31f628f0a245d58c8977b`, built with
+`mise exec -- cargo build --locked --release -j 5 -p struo-cli`. This is
+historical evidence only, not an invocation of the current isolated harness.
+The pinned [zlib checkout](https://github.com/madler/zlib/tree/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf),
+edit sequence, compiler flags, artifact check, and Ninja 1.13.2 binary are
+unchanged. The orb exposed an x86-64 AMD EPYC host with 16 logical CPUs and
+7.8 GiB visible memory. There was no explicit memory-limit override.
+
+All 180 timed builds passed the existing executable, archive hash, and
+action-count checks. Median / exploratory nearest-rank p95 in milliseconds,
+20 samples per cell:
+
+| Scenario | Release Struo A | Release Struo B | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 3.46 / 3.68 | 3.43 / 3.64 | 0.81 / 0.85 |
+| C++ comment edit | 231.76 / 238.29 | 231.16 / 234.81 | 210.09 / 213.10 |
+| C semantic edit | 198.41 / 203.22 | 199.21 / 201.48 | 26.51 / 26.83 |
+
+All Struo medians and p95s trail Ninja. This is not a paired comparison
+against the older bootstrap run: the revision changed as well as the build
+profile. In the first Struo A semantic-edit sample, 161 ms elapsed from
+the receipt-validation log entry to the first action-cache entry, whereas
+the compile and archive action execution logged 18 ms and 10 ms. That
+interval includes multiple phases. A follow-up process trace showed four
+CMake invocations before the two compiler version probes and compilation.
+This is not an isolated direct C comparison.
+
+[Provenance](results/2026-11-29-3944091b-release-control/meta.json),
+[samples](results/2026-11-29-3944091b-release-control/samples.json),
+[summary](results/2026-11-29-3944091b-release-control/summary.json), and
+[raw logs and traces](results/2026-11-29-3944091b-release-control/raw.tar.gz).
+
+## Isolated direct C release control
+
+Build `e84417df1e048c61c70fbbe1fa73551ab85c71fe` with the same release
+command above. With the pinned zlib checkout and Ninja 1.13.2 available, run:
+
+```sh
+python3 benchmarks/direct-c/paired.py \
+  --upstream /tmp/struo-zlib --ninja /path/to/ninja-1.13.2 \
+  --before /path/to/struo-e84417df --before-rev e84417df1e048c61c70fbbe1fa73551ab85c71fe \
+  --after /path/to/struo-e84417df --after-rev e84417df1e048c61c70fbbe1fa73551ab85c71fe \
+  --before-deterministic-archive --tracker --pairs 20 --profile --out /tmp/struo-c-isolated
+```
+
+The current harness (`fixture = "zlib-direct-sources-v1"`)
+copies only the pinned source and header inputs, not the unrelated native
+project manifests. Neither route changes compiler flags or archive members.
+All 180 timed builds passed their executable, checksum, and action-count
+checks. Nine separate process traces recorded no CMake invocations. The
+trace guard failed on the old full-tree fixture and passed after isolation.
+
+All isolated tables below compare end-to-end builds under different cache
+policies, not overhead for matched actions. Ninja reruns the archive after
+the C++ comment edit; both Struo lanes reuse it by object contents. Ninja's
+archive rule also invokes a shell and `rm`, while Struo runs its archive tool
+directly and performs declared cleanup itself. Published follow-up evidence
+preserves samples and log events with orb-local path prefixes replaced.
+File-probe diagnostics retain only relevant excerpts.
+
+Median / exploratory nearest-rank p95 in milliseconds, 20 samples per cell:
+
+| Scenario | Release Struo A | Release Struo B | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 4.10 / 6.55 | 4.28 / 5.57 | 1.01 / 1.40 |
+| C++ comment edit | 238.85 / 256.62 | 247.39 / 261.22 | 229.63 / 245.10 |
+| C semantic edit | 58.06 / 66.34 | 57.82 / 62.80 | 30.45 / 36.50 |
+
+The semantic edit still has the largest absolute median gap. In the first
+Struo A sample, about 18 ms elapsed between receipt validation and the first
+action-cache event, then compile and archive execution logged 22 ms and
+12 ms. A separate traced edit put the compiler version subprocesses about
+1.3 ms apart, not enough evidence to explain the remaining gap. The old
+161 ms interval is not a direct C bottleneck, and fixture isolation is not
+a Struo runtime speedup. Timing covers warm source edits, not header edit,
+compiler replacement, or semantic revert lanes.
+
+[Provenance](results/2026-11-29-e84417df-isolated-release/meta.json),
+[samples](results/2026-11-29-e84417df-isolated-release/samples.json),
+[summary](results/2026-11-29-e84417df-isolated-release/summary.json),
+[raw logs](results/2026-11-29-e84417df-isolated-release/raw.tar.gz), and
+[diagnostic traces](results/2026-11-29-e84417df-isolated-release/diagnostics.tar.gz).
+
+## Release comparison after shared prelude reuse
+
+The isolated fixture, archive policy, and toolchain are unchanged. Build
+`e84417df1e048c61c70fbbe1fa73551ab85c71fe` and
+`5452b869e25d2c044d6decf466908031d3797c8e` with
+`mise exec -- cargo build --locked --release -j 5 -p struo-cli` and pass their
+separate binaries as `--before` and `--after`, respectively. The latter
+includes immutable built-in prelude reuse. This compares two main revisions,
+not an isolated cherry-pick of the prelude change.
+
+All 180 timed builds passed. Median / exploratory nearest-rank p95 in
+milliseconds, 20 samples per cell:
+
+| Scenario | Prior release | Latest release | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 3.47 / 4.87 | 3.53 / 5.74 | 0.84 / 1.22 |
+| C++ comment edit | 223.70 / 264.52 | 224.61 / 269.89 | 208.32 / 253.98 |
+| C semantic edit | 50.43 / 60.78 | 50.22 / 70.71 | 26.08 / 31.01 |
+
+The paired run shows no clear improvement for direct C. The semantic-edit
+median moved by 0.21 ms, its p95 rose, and the latest median still trails
+Ninja by 24.14 ms. In the first semantic-edit pair, the interval from
+receipt validation to the first action-cache log was about 17 ms on the
+prior binary and 18 ms on the latest. These samples do not isolate the
+cost within that interval or establish a tail-latency regression.
+
+[Provenance](results/2026-11-29-5452b869-prelude-release/meta.json),
+[samples](results/2026-11-29-5452b869-prelude-release/samples.json),
+[summary](results/2026-11-29-5452b869-prelude-release/summary.json), and
+[raw logs and traces](results/2026-11-29-5452b869-prelude-release/raw.tar.gz).
+
+## Release comparison after the combined resolver landed
+
+Repeat the isolated release comparison with `5452b869e25d2c044d6decf466908031d3797c8e`
+and `667fb3c5a03e3dbc88f11ef3194fa9ccc215561d`, using the same build command,
+flags, archive policy, and upstream revision. All 180 timed builds passed.
+Median / exploratory nearest-rank p95 in milliseconds, 20 samples per cell:
+
+| Scenario | Prior release | Combined release | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 3.06 / 3.32 | 3.26 / 3.70 | 0.82 / 1.14 |
+| C++ comment edit | 212.39 / 214.23 | 280.76 / 282.46 | 200.61 / 201.98 |
+| C semantic edit | 49.35 / 49.94 | 118.26 / 119.71 | 26.78 / 27.40 |
+
+Both warm-edit medians rose by about 69 ms. In the first semantic-edit pair,
+receipt validation to the first action-cache event rose from 13 ms to 81 ms,
+while the compile and archive execution logged 28 ms combined on both builds.
+The separate traces show the same compiler probes and build tools with no
+CMake. This comparison brackets many changes on main; it does not identify
+which change added the pre-action time.
+
+A separate file-syscall trace placed receipt validation to the cached
+prelude-schema hit at 8.64 ms before and 58.19 ms after. A repeat with
+allocator stacks located an evaluator allocation in built-in prelude
+initialization. A same-size mapping lived for 44.8 ms in the earlier
+trace; the match is a correlation across runs, not a stack attribution of
+that duration. The combined release eagerly indexes exports by
+parsing all built-in Starlark sources before reading the schema cache,
+even with no project modules. This identifies work in the measured
+interval, not its exact untraced cost or the cause of the whole regression.
+
+[Provenance](results/2026-11-29-667fb3c5-resolver-release/meta.json),
+[samples](results/2026-11-29-667fb3c5-resolver-release/samples.json),
+[summary](results/2026-11-29-667fb3c5-resolver-release/summary.json), and
+[raw logs and traces](results/2026-11-29-667fb3c5-resolver-release/raw.tar.gz).
+See also the [pre-action diagnostic](results/2026-11-29-667fb3c5-resolver-release/pre-action-diagnostic.txt).
+
+## Same-revision lazy export diagnostic
+
+Build `3f34329df374151ebbdffdf74d2e2a888f7ccef4` twice in release mode,
+applying the [retained delta](results/2026-11-29-3f34329d-lazy-exports/delta.patch.gz)
+only to the second build. Both lanes use deterministic archives and the
+isolated fixture. The candidate defers built-in export scanning until
+workspace modules require it. This is the unpublished diagnostic patch, not
+the later integrated implementation. All 180 timed builds passed.
+
+| Scenario | Baseline | Lazy exports | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 3.35 / 3.59 | 3.41 / 3.87 | 0.82 / 1.18 |
+| C++ comment edit | 283.54 / 285.18 | 241.21 / 243.91 | 201.90 / 203.24 |
+| C semantic edit | 119.36 / 120.66 | 77.55 / 78.71 | 26.70 / 27.37 |
+
+Values are median / exploratory nearest-rank p95 in milliseconds, with 20
+samples per cell. Both warm-edit medians fell by about 42 ms, and the
+candidate won all 20 pairs in each warm-edit lane but lost 15 of 20 no-op
+pairs. All three Struo medians still trailed Ninja. The dependency owner
+integrated the shared work separately.
+
+[Provenance](results/2026-11-29-3f34329d-lazy-exports/meta.json),
+[executed harness](results/2026-11-29-3f34329d-lazy-exports/paired.py),
+[samples](results/2026-11-29-3f34329d-lazy-exports/samples.json),
+[summary](results/2026-11-29-3f34329d-lazy-exports/summary.json),
+[raw logs and traces](results/2026-11-29-3f34329d-lazy-exports/raw.tar.gz), and
+[module tests](results/2026-11-29-3f34329d-lazy-exports/tests.log.gz).
+
+## Rejected trial: reuse target-wide compile arguments
+
+Two release binaries from `729b2da01f056ffa62e70bef4f17a757973b9acd`,
+one with the trial patch, used the isolated fixture and the same archive
+policy. The candidate assembled shared compile flags once per target while
+keeping a separate argv and the same declared inputs per translation unit.
+The independently owned lazy export patch was not included in either binary.
+
+Median / exploratory nearest-rank p95 in milliseconds, 20 samples per cell:
+
+| Scenario | Baseline | Shared flags | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 3.29 / 3.48 | 3.29 / 3.60 | 0.79 / 0.91 |
+| C++ comment edit | 281.68 / 283.75 | 281.09 / 283.13 | 200.08 / 201.64 |
+| C semantic edit | 118.63 / 120.50 | 118.32 / 119.66 | 26.31 / 26.88 |
+
+All 180 builds passed the executable, hash, and action-count checks. Review
+found no command expansion, ordering, or identity change. The warm-edit
+medians moved by less than 0.6 ms, and no-op p95 was slightly worse. This
+does not establish a meaningful speedup. The candidate was not shipped.
+
+[Provenance](results/2026-11-29-729b2da0-shared-flags/meta.json),
+[patch](results/2026-11-29-729b2da0-shared-flags/candidate.patch.gz),
+[samples](results/2026-11-29-729b2da0-shared-flags/samples.json),
+[summary](results/2026-11-29-729b2da0-shared-flags/summary.json), and
+[raw traces](results/2026-11-29-729b2da0-shared-flags/raw.tar.gz).
+
+## Release after lazy export indexing landed
+
+Repeat the isolated release comparison with `729b2da01f056ffa62e70bef4f17a757973b9acd`
+and `e54b6bfe959a1167157bc88d9ef8ddcc71843e7d`, which includes the shipped
+lazy export index. All 180 timed builds passed. Median / exploratory
+nearest-rank p95 in milliseconds, 20 samples per cell:
+
+| Scenario | Prior release | Latest measured release | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 4.15 / 5.61 | 4.52 / 4.82 | 1.02 / 1.30 |
+| C++ comment edit | 312.50 / 326.31 | 270.29 / 278.50 | 227.21 / 236.27 |
+| C semantic edit | 129.89 / 136.30 | 84.53 / 89.52 | 31.29 / 35.63 |
+
+In the first semantic-edit pair, receipt validation to the first action-cache
+event fell from 95 ms to 43 ms. Compile and archive execution logged 35 ms
+and 36 ms combined, respectively. This compares main revisions and does not
+attribute the entire improvement to the export index. The later release lost
+13 of 20 no-op pairs (median paired change +0.29 ms), even though its no-op
+p95 was lower. The remaining semantic
+median gap is 53 ms. Changing archive flags cannot address the time before
+the first action-cache event.
+
+[Provenance](results/2026-11-29-e54b6bfe-release/meta.json),
+[samples](results/2026-11-29-e54b6bfe-release/samples.json),
+[summary](results/2026-11-29-e54b6bfe-release/summary.json), and
+[raw traces](results/2026-11-29-e54b6bfe-release/raw.tar.gz).
+
+## Release after prebuilt exports and selective resolver loading
+
+Repeat the isolated release comparison with `e54b6bfe959a1167157bc88d9ef8ddcc71843e7d`
+and `1acf1903a3bf8775c3a5dcf4903a24586e94e6af`. The latter includes the
+embedded export index and selective built-in resolver loading. All 180 timed
+builds passed the executable, checksum and action-count checks, and nine
+separate process traces showed no CMake launches.
+
+| Scenario | Prior release | New release | Ninja |
+| --- | ---: | ---: | ---: |
+| No change | 3.70 / 4.10 | 3.68 / 4.06 | 0.88 / 1.09 |
+| C++ comment edit | 249.56 / 256.92 | 248.74 / 253.12 | 208.14 / 210.38 |
+| C semantic edit | 78.39 / 80.24 | 78.20 / 80.17 | 27.24 / 29.17 |
+
+Values are median / exploratory nearest-rank p95 in milliseconds, with 20
+samples per cell. The new release won 12 no-op pairs, 15 comment-edit pairs
+and 10 semantic-edit pairs out of 20 in each lane. Median paired changes
+were −0.06, −2.17 and −0.11 ms, respectively. Struo still trailed Ninja in
+every lane. In the first semantic-edit pair, receipt validation to the first
+action-cache event was 40.75 ms before and 40.60 ms after; compile and archive
+execution logged 19 and 10 ms on both. The separate traces still show both
+compiler version probes on warm edits. The comparison does not support a
+material additional speedup or justify skipping those checks for wrappers.
+
+[Provenance](results/2026-11-29-1acf1903-release/meta.json),
+[samples](results/2026-11-29-1acf1903-release/samples.json),
+[summary](results/2026-11-29-1acf1903-release/summary.json), and
+[raw logs and traces](results/2026-11-29-1acf1903-release/raw.tar.gz).

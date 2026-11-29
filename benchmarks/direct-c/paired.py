@@ -52,7 +52,12 @@ def write_json(path, value):
 
 
 def setup(upstream, path, home, cc, cxx, ar, deterministic):
-    shutil.copytree(upstream, path, ignore=shutil.ignore_patterns(".git"))
+    srcs = [name + ".c" for name in SOURCES] + [ADAPTER]
+    headers = sorted(p.name for p in upstream.glob("*.h")) + ["contrib/iostream3/zfstream.h"]
+    for source in srcs + headers:
+        destination = path / source
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(upstream / source, destination)
     attrs = {
         "compiler": str(cc), "cxx_compiler": str(cxx),
         "copts": ["-O2", "-g0"], "includes": ["."],
@@ -61,7 +66,6 @@ def setup(upstream, path, home, cc, cxx, ar, deterministic):
     }
     if deterministic:
         attrs["deterministic_archive"] = True
-    srcs = [name + ".c" for name in SOURCES] + [ADAPTER]
     (path / "struo.toml").write_text(
         '[[target]]\nname = "zlib"\nkind = "c_library"\n'
         + f"srcs = {json.dumps(srcs)}\n[target.attrs]\n"
@@ -69,7 +73,6 @@ def setup(upstream, path, home, cc, cxx, ar, deterministic):
     )
     (home / "probe.cc").write_text(PROBE)
     run([cxx, "-I", path, "-c", "probe.cc", "-o", "probe.o"], cwd=home)
-    headers = sorted(p.name for p in path.glob("*.h")) + ["contrib/iostream3/zfstream.h"]
     objects = []
     rules = [
         "rule compile",
@@ -104,6 +107,8 @@ def build(binary, workspace, home, evidence, expected, cxx, tracker, *, native=F
         result = subprocess.run(argv, cwd=workspace, env=env, stdout=stdout, stderr=stderr)
         elapsed = time.perf_counter_ns() - start
     write_json(evidence / "timing.json", {"seconds": elapsed / 1e9, "returncode": result.returncode})
+    if profile and any('cmake", [' in line for line in (evidence / "execve.log").read_text().splitlines()):
+        raise RuntimeError(f"{evidence}: direct C workload unexpectedly started CMake")
     actions = {"compile_misses": 0, "archive_misses": 0}
     if not native:
         session_logs = set(logs.glob("*.log")) - previous_logs
@@ -148,6 +153,7 @@ def main():
     p.add_argument("--after", type=Path)
     p.add_argument("--before-rev", required=True)
     p.add_argument("--after-rev")
+    p.add_argument("--before-deterministic-archive", action="store_true", help="enable archive reuse on the baseline too, when comparing later changes")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--pairs", type=int, default=20)
     p.add_argument("--ninja", type=Path, help="add an equivalent native Ninja graph")
@@ -169,6 +175,9 @@ def main():
         bins["after"] = args.after.resolve()
     if args.ninja:
         bins["ninja"] = args.ninja.resolve()
+    deterministic_modes = {"after"} if args.after else set()
+    if args.before_deterministic_archive:
+        deterministic_modes.add("before")
     cc, cxx, ar = (Path(shutil.which(tool)) for tool in ("cc", "c++", "ar"))
     if "GNU ar" not in output([ar, "--version"]):
         p.error("archive checksum comparisons require deterministic GNU ar")
@@ -184,9 +193,11 @@ def main():
         if digests[0] != digests[1]:
             p.error("ar crs is not deterministic on this host")
     write_json(destination / "meta.json", {
+        "fixture": "zlib-direct-sources-v1",
         "zlib_commit": REVISION, "paired_rounds": args.pairs, "host": platform.platform(),
         "logical_cpus": os.cpu_count(), "date_utc": time.strftime("%FT%TZ", time.gmtime()),
         "tracker_enabled": args.tracker, "trace_perturbs_timing": True,
+        "deterministic_archive_modes": sorted(deterministic_modes),
         "binaries": {mode: {"sha256": sha(binary), "revision": rev} for (mode, binary), rev in zip(bins.items(), [args.before_rev, args.after_rev, output([bins["ninja"], "--version"]) if args.ninja else None])},
         "toolchain": {str(tool): output([tool, "--version"]) for tool in (cc, cxx, ar)},
     })
@@ -201,7 +212,7 @@ def main():
 
         for mode, (workspace, home) in paths.items():
             (home / "run").mkdir(parents=True, mode=0o700)
-            setup(args.upstream, workspace, home, cc, cxx, ar, mode == "after")
+            setup(args.upstream, workspace, home, cc, cxx, ar, mode in deterministic_modes)
             last[mode] = sample(mode, f"{mode}-seed", "data error")
         original = (args.upstream / "zutil.c").read_text()
         if original.count('"data error"') != 1:
@@ -226,7 +237,7 @@ def main():
                         source_sha256 = sha(workspace / "zutil.c")
                     row = sample(mode, f"{i:02}-{scenario}-{mode}", expected)
                     assert row["compile_misses"] == (scenario != "no-op"), (scenario, mode, row)
-                    archive_miss = scenario == "c-semantic" or (scenario == "cpp-comment" and mode != "after")
+                    archive_miss = scenario == "c-semantic" or (scenario == "cpp-comment" and mode not in deterministic_modes)
                     assert row["archive_misses"] == archive_miss, (scenario, mode, row)
                     changed = row["archive_sha256"] != last[mode]["archive_sha256"]
                     assert changed == (scenario == "c-semantic"), (scenario, mode, row)
