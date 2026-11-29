@@ -182,10 +182,11 @@ mod tests {
 
     #[test]
     fn serde_roundtrip_is_hex() {
-        let d = Digest::of_bytes(b"x");
+        let d = Digest::from_bytes([0xab; Digest::LEN]);
         let json = serde_json::to_string(&d).unwrap();
-        assert_eq!(json.len(), 66); // two quotes + 64 hex chars
+        assert_eq!(json, format!("\"{}\"", "ab".repeat(Digest::LEN)));
         let back: Digest = serde_json::from_str(&json).unwrap();
         assert_eq!(back, d);
+        assert!(serde_json::from_str::<Digest>(&json.to_uppercase()).is_err());
     }
 }

@@ -7,9 +7,6 @@ license.workspace = true
 repository.workspace = true
 description = "Portable Struo content digests and action keys"
 
-[lib]
-crate-type = ["rlib", "cdylib"]
-
 [features]
 browser = ["dep:wasm-bindgen"]
 
