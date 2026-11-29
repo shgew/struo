@@ -17,6 +17,15 @@ use tempfile::TempDir;
 #[path = "prelude/text_codecs.rs"]
 mod text_codecs;
 
+#[path = "prelude/xml_codec.rs"]
+mod xml_codec;
+
+#[path = "prelude/git_acquire.rs"]
+mod git_acquire;
+
+#[path = "prelude/fetch_response.rs"]
+mod fetch_response;
+
 #[path = "prelude/swift_package_traits.rs"]
 mod swift_package_traits;
 
@@ -55,6 +64,9 @@ mod cmake_coverage;
 
 #[path = "prelude/zig_coverage.rs"]
 mod zig_coverage;
+
+#[path = "prelude/zig_manifest.rs"]
+mod zig_manifest;
 
 #[path = "prelude/bazel_coverage.rs"]
 mod bazel_coverage;
@@ -107,6 +119,12 @@ mod cargo_paths;
 
 #[path = "prelude/cargo_sources.rs"]
 mod cargo_sources;
+
+#[path = "prelude/go_resolution.rs"]
+mod go_resolution;
+
+#[path = "prelude/go_state.rs"]
+mod go_state;
 
 #[path = "prelude/swift_package_paths.rs"]
 mod swift_package_paths;
@@ -260,11 +278,15 @@ fn react_native_prelude_source() -> String {
 }
 
 fn go_prelude_source() -> String {
-    format!(
-        "{}\n{}",
+    [
         include_str!("../prelude/common.star"),
-        include_str!("../prelude/go.star")
-    )
+        include_str!("../prelude/go.star"),
+        include_str!("../prelude/go_state.star"),
+        include_str!("../prelude/go_resolution.star"),
+        include_str!("../prelude/go_graph.star"),
+        include_str!("../prelude/go_packages.star"),
+    ]
+    .join("\n")
 }
 
 fn xcode_prelude_source() -> String {
@@ -2284,10 +2306,10 @@ fn go_action_paths_remain_workspace_relative_for_nested_modules() {
         r#"{}
 ctx = {{
     "label": {{"package": "apps/hello", "name": "Hello", "id": "apps/hello/Hello"}},
-    "attr": {{}},
+    "attr": {{"_go_toolchain": {{"goroot": "/toolchains/go"}}}},
     "deps": [],
 }}
-module = {{"workspace_file": "apps/hello/go.work"}}
+module = {{"workspace_file": "apps/hello/go.work", "module_cache": ""}}
 result = repr(_go_action_env(ctx, module, ".struo/tmp/analysis/apps/hello/Hello/go-build"))
 "#,
         go_prelude_source()
@@ -2295,9 +2317,12 @@ result = repr(_go_action_env(ctx, module, ".struo/tmp/analysis/apps/hello/Hello/
 
     let out = eval_prelude_source_to_repr(source).unwrap();
 
-    assert!(out
-        .contains("{{struo.execution_root}}/.struo/tmp/analysis/apps/hello/Hello/go-build/cache"));
+    assert!(out.contains("{{struo.execution_root}}/.struo/tmp/go-build-cache"));
+    assert!(out.contains(
+        "{{struo.execution_root}}/.struo/tmp/analysis/apps/hello/Hello/go-build/modules"
+    ));
     assert!(out.contains("{{struo.execution_root}}/apps/hello/go.work"));
+    assert!(out.contains("\"GOROOT\": \"/toolchains/go\""));
     assert!(!out.contains("../"));
 }
 
@@ -2328,6 +2353,9 @@ result = repr(_go_dependencies_resolver(ctx))
 #[test]
 fn go_binary_declares_offline_cross_platform_build_action() {
     let workspace = TempDir::new().unwrap();
+    let installation = workspace.path().join("toolchains/go");
+    std::fs::create_dir_all(installation.join("bin")).unwrap();
+    std::fs::write(installation.join("bin/go"), "fixture driver").unwrap();
     std::fs::create_dir_all(workspace.path().join("cmd/hello")).unwrap();
     std::fs::create_dir_all(workspace.path().join("vendor/example.com/message")).unwrap();
     std::fs::write(
@@ -2385,7 +2413,8 @@ provider = _go_binary_impl(ctx)
 result = repr(provider)
 "#,
         go_prelude_source()
-    );
+    )
+    .replace("/toolchains/go", installation.to_str().unwrap());
     let store = store_for(workspace.path(), "");
 
     let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
@@ -2418,6 +2447,9 @@ result = repr(provider)
 #[test]
 fn go_test_declares_normalized_runner_and_coverage_outputs() {
     let workspace = TempDir::new().unwrap();
+    let installation = workspace.path().join("toolchains/go");
+    std::fs::create_dir_all(installation.join("bin")).unwrap();
+    std::fs::write(installation.join("bin/go"), "fixture driver").unwrap();
     std::fs::create_dir_all(workspace.path().join("greeting")).unwrap();
     std::fs::write(
         workspace.path().join("greeting/greeting_test.go"),
@@ -2466,7 +2498,8 @@ provider = _go_test_impl(ctx)
 result = repr(provider["test_info"])
 "#,
         go_prelude_source()
-    );
+    )
+    .replace("/toolchains/go", installation.to_str().unwrap());
     let store = store_for(workspace.path(), "");
 
     let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));

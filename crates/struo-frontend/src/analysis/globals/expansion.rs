@@ -4,6 +4,11 @@ use anyhow::{anyhow, Context, Result};
 use walkdir::WalkDir;
 
 use super::{observe_absent_link_target, observe_host_path};
+use crate::analysis::store::{observe, Observation};
+
+#[cfg(all(test, unix))]
+#[path = "glob_symlink_tests.rs"]
+mod glob_symlink_tests;
 
 /// Expand `patterns` against `package` and return workspace-relative
 /// file paths.
@@ -66,8 +71,67 @@ pub fn expand_globs_reporting_external_links(
     patterns: &[String],
     excludes: &[String],
 ) -> Result<(Vec<String>, Vec<String>)> {
+    expand_globs_with_policy(workspace_root, package, patterns, excludes, false)
+}
+
+pub(super) fn expand_globs_rejecting_symlinks(
+    workspace_root: &Path,
+    package: &str,
+    patterns: &[String],
+    excludes: &[String],
+) -> Result<Vec<String>> {
+    expand_globs_with_policy(workspace_root, package, patterns, excludes, true)
+        .map(|(matches, _)| matches)
+}
+
+fn expand_globs_with_policy(
+    workspace_root: &Path,
+    package: &str,
+    patterns: &[String],
+    excludes: &[String],
+    reject_symlinks: bool,
+) -> Result<(Vec<String>, Vec<String>)> {
     if patterns.is_empty() {
         return Ok((Vec::new(), Vec::new()));
+    }
+    let runtime_pattern = |pattern: &str| {
+        pattern
+            .strip_prefix("./")
+            .unwrap_or(pattern)
+            .starts_with(".struo/")
+    };
+    if package.is_empty()
+        && patterns.len() > 1
+        && patterns.iter().any(|pattern| runtime_pattern(pattern))
+    {
+        let (runtime, ordinary): (Vec<_>, Vec<_>) = patterns
+            .iter()
+            .cloned()
+            .partition(|pattern| runtime_pattern(pattern));
+        let (mut matches, mut links) = expand_globs_with_policy(
+            workspace_root,
+            package,
+            &ordinary,
+            excludes,
+            reject_symlinks,
+        )?;
+        for pattern in runtime {
+            let (runtime_matches, runtime_links) = expand_globs_with_policy(
+                workspace_root,
+                package,
+                std::slice::from_ref(&pattern),
+                excludes,
+                reject_symlinks,
+            )?;
+            matches.extend(runtime_matches);
+            links.extend(runtime_links);
+        }
+        matches.sort();
+        matches.dedup();
+        suppress_symlink_descendants(workspace_root, &mut matches);
+        links.sort();
+        links.dedup();
+        return Ok((matches, links));
     }
     let package_dir = if package.is_empty() {
         workspace_root.to_path_buf()
@@ -91,6 +155,9 @@ pub fn expand_globs_reporting_external_links(
                 .with_context(|| format!("invalid glob pattern `{pattern}`"))
         })
         .collect::<Result<Vec<_>>>()?;
+    if reject_symlinks {
+        check_glob_prefixes(workspace_root, package, &patterns, &excludes, false)?;
+    }
     let walk_workspace = patterns.iter().any(|pattern| {
         Path::new(pattern.as_str())
             .components()
@@ -106,20 +173,24 @@ pub fn expand_globs_reporting_external_links(
         return Ok((Vec::new(), Vec::new()));
     }
 
-    let mut external_links = Vec::new();
-    let mut out = collect_glob_matches(
+    let (mut out, mut external_links) = collect_glob_matches(
         workspace_root,
         package,
         walk_root.as_path(),
         &patterns,
         &excludes,
         &canonical_workspace,
-        &mut external_links,
+        reject_symlinks,
     )?;
     external_links.sort();
     external_links.dedup();
     out.sort();
     out.dedup();
+    suppress_symlink_descendants(workspace_root, &mut out);
+    Ok((out, external_links))
+}
+
+fn suppress_symlink_descendants(workspace_root: &Path, out: &mut Vec<String>) {
     let symlink_roots = out
         .iter()
         .filter(|path| {
@@ -135,7 +206,6 @@ pub fn expand_globs_reporting_external_links(
                 .is_some_and(|suffix| suffix.starts_with('/'))
         })
     });
-    Ok((out, external_links))
 }
 
 /// Compute the deepest directory under `package_dir` that could contain
@@ -151,7 +221,9 @@ fn narrow_walk_root(package_dir: &Path, patterns: &[glob::Pattern]) -> Option<Pa
             Some(pos) => &raw[..pos],
             None => raw,
         };
-        let dir_str = if literal.is_empty() {
+        let dir_str = if wildcard_pos.is_none() {
+            raw
+        } else if literal.is_empty() {
             return None;
         } else if let Some(stripped) = literal.strip_suffix('/') {
             stripped
@@ -198,11 +270,28 @@ fn collect_glob_matches(
     patterns: &[glob::Pattern],
     excludes: &[glob::Pattern],
     canonical_workspace: &Path,
-    external_links: &mut Vec<String>,
-) -> Result<Vec<String>> {
+    reject_symlinks: bool,
+) -> Result<(Vec<String>, Vec<String>)> {
     let mut out = Vec::new();
+    let mut external_links = Vec::new();
+    let include_runtime = package.is_empty()
+        && patterns
+            .iter()
+            .any(|pattern| pattern.as_str().starts_with(".struo/"));
     let walker = WalkDir::new(walk_root)
         .follow_links(false)
+        .max_depth(
+            if patterns.len() == 1
+                && glob::Pattern::escape(patterns[0].as_str()) == patterns[0].as_str()
+                && !Path::new(patterns[0].as_str())
+                    .components()
+                    .any(|component| component == Component::ParentDir)
+            {
+                0
+            } else {
+                usize::MAX
+            },
+        )
         .into_iter()
         .filter_entry(|entry| {
             if entry.depth() == 0 {
@@ -211,9 +300,10 @@ fn collect_glob_matches(
             let Ok(logical) = entry.path().strip_prefix(workspace_root) else {
                 return true;
             };
-            if logical
-                .components()
-                .any(|component| component.as_os_str() == ".struo")
+            if !include_runtime
+                && logical
+                    .components()
+                    .any(|component| component.as_os_str() == ".struo")
             {
                 return false;
             }
@@ -234,7 +324,7 @@ fn collect_glob_matches(
                 walk_root.display()
             )
         })?;
-        if entry.depth() == 0 {
+        if entry.depth() == 0 && entry.file_type().is_dir() && !entry.path_is_symlink() {
             continue;
         }
         let path = entry.path();
@@ -267,6 +357,9 @@ fn collect_glob_matches(
             symlink_tree && excludes.iter().any(|p| pattern_matches(p, &descendant));
         if is_excluded || excluded_symlink_tree {
             continue;
+        }
+        if reject_symlinks {
+            check_glob_symlink_paths(workspace_root, std::slice::from_ref(&ws_rel), false, true)?;
         }
         // Canonicalizing proves the match cannot reach outside the workspace
         // through a symlink. It fails on a path that resolves to nothing:
@@ -326,7 +419,136 @@ fn collect_glob_matches(
             out.push(ws_rel);
         }
     }
-    Ok(out)
+    Ok((out, external_links))
+}
+
+pub(super) fn observe_glob_symlink_paths(workspace_root: &Path, paths: &[String]) -> Result<()> {
+    check_glob_symlink_paths(workspace_root, paths, true, true)
+}
+
+pub(super) fn observe_glob_symlink_selection(
+    workspace_root: &Path,
+    package: &str,
+    patterns: &[String],
+    excludes: &[String],
+    paths: &[String],
+) -> Result<()> {
+    observe_glob_symlink_paths(workspace_root, paths)?;
+    let patterns = patterns
+        .iter()
+        .map(|pattern| glob::Pattern::new(pattern.strip_prefix("./").unwrap_or(pattern)))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let excludes = excludes
+        .iter()
+        .map(|pattern| glob::Pattern::new(pattern))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    check_glob_prefixes(workspace_root, package, &patterns, &excludes, true)
+}
+
+fn check_glob_prefixes(
+    workspace_root: &Path,
+    package: &str,
+    patterns: &[glob::Pattern],
+    excludes: &[glob::Pattern],
+    record: bool,
+) -> Result<()> {
+    let package_dir = workspace_root.join(package);
+    for pattern in patterns {
+        if Path::new(pattern.as_str()).is_absolute() {
+            continue;
+        }
+        let Some(prefix) = narrow_walk_root(&package_dir, std::slice::from_ref(pattern)) else {
+            continue;
+        };
+        let Ok(relative) = normalize_logical_workspace_path(prefix.strip_prefix(workspace_root)?)
+        else {
+            continue;
+        };
+        if Path::new(&relative)
+            .components()
+            .any(|component| component.as_os_str() == ".struo")
+        {
+            continue;
+        }
+        let package_relative = workspace_path_relative_to_package(package, &relative);
+        let descendant = format!("{package_relative}/__struo_glob_descendant__");
+        let literal = !pattern.as_str().contains(['*', '?', '[']);
+        if excludes.iter().any(|exclude| {
+            exclude.as_str() == pattern.as_str()
+                || literal && pattern_matches(exclude, pattern.as_str())
+                || pattern_matches(exclude, &descendant)
+        }) {
+            continue;
+        }
+        let missing = !prefix.exists();
+        let linked =
+            check_glob_symlink_paths(workspace_root, std::slice::from_ref(&relative), false, true)
+                .is_err();
+        if linked {
+            if missing {
+                check_glob_symlink_paths(
+                    workspace_root,
+                    std::slice::from_ref(&relative),
+                    record,
+                    true,
+                )?;
+            } else {
+                let canonical_workspace = std::fs::canonicalize(workspace_root)?;
+                collect_glob_matches(
+                    workspace_root,
+                    package,
+                    &prefix,
+                    std::slice::from_ref(pattern),
+                    excludes,
+                    &canonical_workspace,
+                    true,
+                )?;
+            }
+        }
+        if record {
+            check_glob_symlink_paths(workspace_root, &[relative], true, false)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_glob_symlink_paths(
+    workspace_root: &Path,
+    paths: &[String],
+    record: bool,
+    reject: bool,
+) -> Result<()> {
+    let mut checked = std::collections::BTreeSet::new();
+    for relative in paths {
+        let mut path = workspace_root.to_path_buf();
+        for component in Path::new(relative).components() {
+            path.push(component);
+            if !checked.insert(path.clone()) {
+                continue;
+            }
+            let _ = observe_host_path(&path);
+            if record {
+                let target = std::fs::read_link(&path);
+                observe(Observation::SymlinkTarget {
+                    path: path.to_string_lossy().into_owned(),
+                    target: target
+                        .as_ref()
+                        .map(|target| target.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                });
+            }
+            if reject
+                && std::fs::symlink_metadata(&path)
+                    .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                return Err(anyhow!(
+                    "glob(symlinks = \"reject\") selected `{relative}` through symlink `{}`",
+                    path.strip_prefix(workspace_root).unwrap_or(&path).display()
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn workspace_path_relative_to_package(package: &str, workspace_path: &str) -> String {

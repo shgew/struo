@@ -272,6 +272,39 @@ fn changed_outputs_do_not_reuse_the_recorded_digest() {
     assert!(!cache.output_matches(workspace.path(), relative, expected));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn changed_directory_outputs_do_not_hash_external_symlink_targets() {
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+    use std::io::Read;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let external = tempfile::NamedTempFile::new().unwrap();
+    let relative = ".struo/out/source";
+    let source = workspace.path().join(relative);
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("data"), "original").unwrap();
+    let expected = struo_cas::Digest::of_bytes(b"retained atomic snapshot");
+    let cache = SourceDigestCache::open(workspace.path());
+    cache.record_output(workspace.path(), relative, expected);
+    std::fs::remove_file(source.join("data")).unwrap();
+    std::os::unix::fs::symlink(external.path(), source.join("data")).unwrap();
+    let descriptor = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(
+        &descriptor,
+        external.path(),
+        WatchFlags::OPEN | WatchFlags::ACCESS,
+    )
+    .unwrap();
+    let mut events = std::fs::File::from(descriptor);
+
+    assert!(!cache.output_matches(workspace.path(), relative, expected));
+    assert_eq!(
+        events.read(&mut [0_u8; 4096]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
 #[test]
 fn removed_outputs_do_not_reuse_watcher_trusted_digests() {
     let workspace = tempfile::tempdir().unwrap();

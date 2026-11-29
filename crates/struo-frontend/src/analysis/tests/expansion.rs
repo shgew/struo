@@ -1,5 +1,27 @@
 use super::*;
 
+#[test]
+fn glob_components_keep_class_separators_and_literal_brackets_together() {
+    run(r#"
+def check():
+    for pattern, expected in [
+        ("[a/b]/*.exs", ["[a/b]", "*.exs"]),
+        ("[!]/]/**/x", ["[!]/]", "**", "x"]),
+        ("[]/]/*.exs", ["[]/]", "*.exs"]),
+        ("[[]/é?.exs", ["[[]", "é?.exs"]),
+        ("/a//b/", ["", "a", "", "b", ""]),
+        ("", [""]),
+    ]:
+        if glob_components(pattern) != expected:
+            fail(pattern)
+check()
+"#)
+    .unwrap();
+    for pattern in ["[", "[]", "[!]"] {
+        assert!(run(&format!("glob_components({pattern:?})")).is_err());
+    }
+}
+
 fn expand(body: &str) -> anyhow::Result<AnalysisResult> {
     let engine = AnalysisEngine::from_source(format!(
         r#"

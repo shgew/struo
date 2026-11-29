@@ -21,7 +21,7 @@ use tokio::io::AsyncWriteExt;
 use crate::cli::{Format, Output};
 use crate::render;
 
-pub(crate) use configuration::Configuration;
+pub(crate) use configuration::{Configuration, DiscoveryAdmission, DiscoveryHandoff};
 
 pub(crate) const MAX_TEST_WORKERS: usize = 256;
 
@@ -95,19 +95,32 @@ async fn execute_validated(
     let workspace_path = workspace.to_path_buf();
     let scheduler_workspace = workspace_path.clone();
     let blocking_plan = plan.clone();
-    let configuration = configuration.snapshot()?;
+    let snapshot = configuration.snapshot()?;
+    let admission = Box::pin(configuration::ScheduleAdmission::prepare(
+        workspace,
+        &plan,
+        requested_workers,
+        sandbox,
+        &resource_limits,
+        &configuration,
+        snapshot.path(),
+        portable.is_some(),
+    ))
+    .await?;
     let schedule = tokio::task::spawn_blocking(move || {
-        executor::execute(
+        let completed = executor::execute(
             &executable,
             &scheduler_workspace,
             &blocking_plan,
             &estimates,
             requested_workers,
             sandbox,
-            &resource_limits,
+            &admission.limits,
             portable.as_ref(),
-            configuration.path(),
-        )
+            snapshot.path(),
+        );
+        drop(admission);
+        completed
     });
     let completed = cancellation::supervise(schedule, reporting)
         .await

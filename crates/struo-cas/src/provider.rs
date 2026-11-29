@@ -6,7 +6,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 
 use crate::remote::{RemoteAccess, RemoteCache, RemoteStore};
 use crate::tuist::{TuistCache, TuistCacheConfig};
-use crate::{ActionResult, Cas, Digest, GcReport, Result, Stats, TransferBudget};
+use crate::{ActionResult, Cas, Digest, Error, GcReport, Result, Stats, TransferBudget};
 
 mod producer;
 
@@ -422,6 +422,38 @@ impl CacheProvider {
             Self::Local(cas) => cas.put_action_result(action, result).await,
             Self::Tuist(cache) => cache.put_action_result(action, result).await,
             Self::Remote(cache) => cache.put_action_result(action, result).await,
+        }
+    }
+
+    /// Read the configured authoritative tier without filtering missing blobs.
+    /// Remote stores must support conditional creation. Tuist's action cache
+    /// lacks that service contract and is rejected rather than using local state.
+    pub async fn retained_action_result(&self, action: &Digest) -> Result<Option<ActionResult>> {
+        match self {
+            Self::Local(cas) => cas.get_action_result(action).await,
+            Self::Remote(cache) => cache.retained_action_result(action).await,
+            Self::Tuist(_) => Err(Self::unsupported_immutable_tuist()),
+        }
+    }
+
+    /// Atomically establish a first result and return the authoritative winner.
+    /// Callers must restore the winner before exposing speculative outputs.
+    pub async fn establish_action_result(
+        &self,
+        action: &Digest,
+        result: &ActionResult,
+    ) -> Result<ActionResult> {
+        match self {
+            Self::Local(cas) => cas.establish_action_result(action, result).await,
+            Self::Remote(cache) => cache.establish_action_result(action, result).await,
+            Self::Tuist(_) => Err(Self::unsupported_immutable_tuist()),
+        }
+    }
+
+    fn unsupported_immutable_tuist() -> Error {
+        Error::InvalidConfig {
+            provider: "tuist",
+            message: "immutable action results require a service-side conditional-create API; REAPI UpdateActionResult cannot establish the first writer".into(),
         }
     }
 

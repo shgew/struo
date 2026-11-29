@@ -72,6 +72,7 @@ impl PortableTestPlan {
     }
 
     pub fn validate(&self, workspace: &Path, graph: &[GraphTarget]) -> Result<()> {
+        super::super::ensure_graph_resolved(graph)?;
         ensure!(
             self.schema == SCHEMA,
             "unsupported portable test plan schema"

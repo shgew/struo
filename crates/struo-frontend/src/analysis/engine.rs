@@ -25,7 +25,11 @@ use super::values::{attr_value_to_starlark, json_to_value, value_to_json};
 use crate::graph::{Diagnostic, GraphTarget, TargetKindSchema};
 use crate::Target;
 
+mod deferred_graph;
 mod expansion;
+mod loading;
+
+pub use deferred_graph::ExpandedGraph;
 
 /// Bump when the meaning of an analysis key or a stored analysis changes in a
 /// way an older record would not notice.
@@ -117,6 +121,8 @@ pub struct AnalysisEngine {
     options: AnalysisOptions,
     configuration: crate::manifest::BuildConfiguration,
     configuration_path_suffix: String,
+    constructor_loading: Option<crate::LoadingInputs>,
+    loading: Option<crate::LoadingInputs>,
 }
 
 impl fmt::Debug for AnalysisEngine {
@@ -164,15 +170,25 @@ impl AnalysisEngine {
     pub(crate) fn resolve_workspace_targets<T>(
         root: &Path,
         options: &AnalysisOptions,
+        configuration: &crate::BuildConfiguration,
+        mut loading: Option<&mut crate::LoadingInputs>,
         observations: &mut AnalysisObservations,
         operation: impl FnOnce(&mut ResolverCallback<'_>) -> Result<T>,
     ) -> Result<T> {
-        let source = crate::modules::combined_module_source_for_workspace(root)?;
+        let source = match loading.as_deref_mut() {
+            Some(loading) => {
+                crate::modules::combined_module_source_for_workspace_recorded(root, loading)?
+            }
+            None => crate::modules::combined_module_source_for_workspace(root)?,
+        };
         resolve_targets_in_starlark(
             &source,
             root,
             &HostCache::default(),
-            &crate::manifest::load_workspace_configuration(root)?,
+            ResolverConfiguration {
+                configuration,
+                loading: loading.as_deref(),
+            },
             options,
             observations,
             operation,
@@ -181,14 +197,18 @@ impl AnalysisEngine {
 
     /// [`for_workspace`](Self::for_workspace) with explicit options.
     pub fn for_workspace_with_options(root: &Path, options: AnalysisOptions) -> Result<Self> {
-        let source = crate::modules::combined_module_source_for_workspace(root)?;
+        let mut loading = crate::LoadingInputs::default();
+        let source =
+            crate::modules::combined_module_source_for_workspace_recorded(root, &mut loading)?;
         let mut engine = Self::from_source_with_path(
             crate::modules::COMBINED_MODULE_PATH,
             source,
             options,
             true,
         )?;
-        engine.configuration = crate::manifest::load_workspace_configuration(root)?;
+        engine.configuration =
+            crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
+        engine.constructor_loading = Some(loading);
         Ok(engine)
     }
 
@@ -204,15 +224,21 @@ impl AnalysisEngine {
         options: AnalysisOptions,
         target_kinds: &BTreeSet<String>,
     ) -> Result<Self> {
-        let source =
-            crate::modules::combined_analysis_module_source_for_workspace(root, target_kinds)?;
+        let mut loading = crate::LoadingInputs::default();
+        let source = crate::modules::combined_analysis_module_source_for_workspace_recorded(
+            root,
+            target_kinds,
+            &mut loading,
+        )?;
         let mut engine = Self::from_source_with_path(
             crate::modules::COMBINED_MODULE_PATH,
             source,
             options,
             true,
         )?;
-        engine.configuration = crate::manifest::load_workspace_configuration(root)?;
+        engine.configuration =
+            crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
+        engine.constructor_loading = Some(loading);
         Ok(engine)
     }
 
@@ -254,6 +280,8 @@ impl AnalysisEngine {
             options,
             configuration: crate::manifest::BuildConfiguration::default(),
             configuration_path_suffix: String::new(),
+            constructor_loading: None,
+            loading: None,
         })
     }
 
@@ -280,6 +308,8 @@ impl AnalysisEngine {
                 root,
                 &self.target_kind_schemas,
                 &self.options,
+                &self.configuration,
+                self.graph_loading_inputs(false)?,
             )
             .map_err(anyhow::Error::new)
         })
@@ -305,14 +335,29 @@ impl AnalysisEngine {
         targets: Vec<Target>,
     ) -> Result<(Vec<GraphTarget>, crate::ResolutionRecord)> {
         super::with_analysis_resources_blocking(Arc::clone(&self.host_cache.resources), || {
-            crate::graph::load_graph_workspace_with_compiled_schemas_and_targets_recorded(
+            crate::graph::load_graph_workspace_with_context(
                 root,
                 &self.target_kind_schemas,
                 targets,
                 &self.options,
+                &self.configuration,
+                self.graph_loading_inputs(true)?,
             )
             .map_err(anyhow::Error::new)
         })
+    }
+
+    /// Trust the caller's assertion that supplied targets came from this snapshot.
+    ///
+    /// Preserve the exact targets/snapshot pairing returned by a recorded loader.
+    /// This setter cannot verify that association: an empty, unrelated, or
+    /// mismatched snapshot does not prove the origin of arbitrary targets.
+    /// Passing `None` clears that assertion. Constructor observations remain
+    /// retained and are reconciled separately.
+    #[must_use]
+    pub fn with_loading_inputs(mut self, loading: Option<crate::LoadingInputs>) -> Self {
+        self.loading = loading;
+        self
     }
 
     #[must_use]
@@ -551,6 +596,7 @@ impl AnalysisEngine {
         dependency_providers: &BTreeMap<String, Vec<P>>,
         capability: &str,
     ) -> Result<AnalysisResult> {
+        self.validate_loading_resource_pool()?;
         let analysis = TargetAnalysis {
             target,
             workspace_root,
@@ -758,11 +804,16 @@ fn analyze_in_starlark<P: ProviderValue>(
     })
 }
 
+struct ResolverConfiguration<'a> {
+    configuration: &'a crate::BuildConfiguration,
+    loading: Option<&'a crate::LoadingInputs>,
+}
+
 fn resolve_targets_in_starlark<T>(
     source: &str,
     workspace_root: &Path,
     host_cache: &HostCache,
-    configuration: &crate::manifest::BuildConfiguration,
+    context: ResolverConfiguration<'_>,
     options: &AnalysisOptions,
     observations: &mut AnalysisObservations,
     operation: impl FnOnce(&mut ResolverCallback<'_>) -> Result<T>,
@@ -796,7 +847,14 @@ fn resolve_targets_in_starlark<T>(
             );
             store.execution.clone_from(&options.execution);
             let (store, result) = with_active_store(store, || -> Result<Option<JsonValue>> {
-                let ctx = build_resolver_ctx(&eval, target, files, configuration);
+                let ctx = build_resolver_ctx(
+                    &eval,
+                    target,
+                    files,
+                    context.configuration,
+                    context.loading,
+                    workspace_root,
+                )?;
                 let graph_data = eval
                     .eval_function(resolver, &[ctx], &[])
                     .map_err(|error| analysis_failure(target, "resolver", &error.to_string()))?;
@@ -976,7 +1034,9 @@ fn build_resolver_ctx<'v>(
     target: &GraphTarget,
     files: &BTreeMap<String, String>,
     configuration: &crate::manifest::BuildConfiguration,
-) -> Value<'v> {
+    loading: Option<&crate::LoadingInputs>,
+    workspace_root: &Path,
+) -> Result<Value<'v>> {
     let heap = eval.heap();
     let label = heap.alloc(AllocDict([
         ("package", heap.alloc(&target.label.package)),
@@ -993,18 +1053,33 @@ fn build_resolver_ctx<'v>(
         .map(|(path, contents)| (path, heap.alloc(contents)));
     let file_values = heap.alloc(AllocDict(file_pairs));
     let configuration = configuration_value(eval, configuration);
-    heap.alloc(AllocDict([
+    let preimages = match loading {
+        Some(loading) => {
+            let preimages = loading.configuration_preimages(workspace_root)?;
+            heap.alloc(AllocDict(preimages.iter().map(|(path, digest)| {
+                (
+                    path,
+                    digest
+                        .as_ref()
+                        .map_or_else(Value::new_none, |digest| heap.alloc(digest)),
+                )
+            })))
+        }
+        None => Value::new_none(),
+    };
+    Ok(heap.alloc(AllocDict([
         ("label", label),
         ("attr", attr),
         ("attrs", attr),
         ("srcs", heap.alloc(AllocList(&target.srcs))),
         ("files", file_values),
         ("configuration", configuration),
+        ("configuration_preimages", preimages),
         (
             "execution",
             super::globals::selected_execution_context(eval),
         ),
-    ]))
+    ])))
 }
 
 fn build_ctx<'v, P: ProviderValue>(

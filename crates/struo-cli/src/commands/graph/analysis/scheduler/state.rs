@@ -146,6 +146,18 @@ impl BuildState {
             }
             providers_by_role.insert(role.clone(), role_providers);
         }
+        for dep_id in target
+            .definition_deps
+            .iter()
+            .filter(|dep_id| reachable.contains(*dep_id))
+        {
+            let (_, action_digest, inputs) = self.read_dependency(dep_id)?;
+            action_digests.push((dep_id.clone(), action_digest));
+            available_inputs.extend(inputs.into_iter().map(|(path, mut input)| {
+                input.same_target = false;
+                (path, input)
+            }));
+        }
         Ok(DependencyInputs {
             providers,
             providers_by_role,

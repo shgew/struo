@@ -20,6 +20,7 @@ mod events;
 pub use struo_presentation::{ActionContext, ActionPackage, ActionPlatform, ActionPresentation};
 mod evidence;
 mod execute;
+pub use execute::OutputCapture;
 mod execution_path;
 pub mod execution_tool;
 mod executor;
@@ -28,8 +29,13 @@ mod fingerprint_store;
 mod input_digest;
 mod lint_results;
 mod local;
+pub use local::process_group::wait_bounded_command;
 #[cfg(target_os = "linux")]
 mod network;
+mod observation;
+pub use observation::{establish_retained_observation, lookup_retained_observation};
+mod output_locks;
+pub use output_locks::action_output_lock_paths;
 mod outputs;
 pub use outputs::existing_output_matches_digest;
 mod path;
@@ -40,6 +46,7 @@ mod resource_scope;
 mod resources;
 mod restore_file;
 mod runner;
+mod source_transaction;
 mod store;
 mod stream;
 mod test_manifest;
@@ -92,6 +99,9 @@ pub use lint_results::{
 #[cfg(unix)]
 pub use local::process_group::signal_action_process_groups;
 pub use local::process_group::GroupChild as ActionProcessGroup;
+pub use local::read_only::capture_read_only_command;
+#[doc(hidden)]
+pub use local::read_only::maybe_run_helper as maybe_run_read_only_helper;
 pub use path::{WorkspacePath, WorkspacePathError};
 pub use plan::{BuiltPlan, NodeInfo, Plan, PlanError, PlanNode, PlanOutcome};
 pub use reproducibility::{
@@ -105,6 +115,10 @@ pub use runner::{
     materialize_outputs, materialize_outputs_admitted, run, run_uncached, run_uncached_admitted,
     run_uncached_admitted_leaving_outputs, run_uncached_contract, run_uncached_observed,
     run_with_cache, run_with_cache_streaming, CacheState, Outcome, RunOpts, Runner,
+};
+pub use source_transaction::{
+    SourceChange, SourceDirectory, SourceProposal, SourceRead, SourceState, SourceTransaction,
+    SourceTransactionError, SourceTransactionResult, SourceUpdate,
 };
 pub use store::WorkspaceStore;
 pub use stream::{ActionOutputObserver, ActionOutputStream};

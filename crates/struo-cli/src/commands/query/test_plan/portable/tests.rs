@@ -12,6 +12,8 @@ fn fixture() -> (tempfile::TempDir, Vec<GraphTarget>, PortableTestPlan) {
     std::fs::write(workspace.path().join("struo.toml"), "").unwrap();
     std::fs::write(workspace.path().join("input"), "discovery input").unwrap();
     let graph = vec![GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package: String::new(),
             name: "tests".into(),

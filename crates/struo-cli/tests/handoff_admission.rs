@@ -1,0 +1,76 @@
+#![cfg(unix)]
+
+use std::process::Command;
+
+const MODULE: &str = r#"
+def _seed(ctx):
+    return {"attrs": {"_default_test_roots": ["ready"]}, "deferred": [defer_graph(key = "ready", after = [], implementation = "discover", promises = {"ready": "catalog"})]}
+
+def discover(ctx):
+    return {"targets": [
+        {"name": "ready", "kind": "catalog", "attrs": {"_default_test_roots": ["first", "second"]}},
+        {"name": "first", "kind": "suite"},
+        {"name": "second", "kind": "suite"},
+    ]}
+
+def _test(ctx):
+    run_action(argv = ["/bin/sh", "-c", "printf ran >> executed"], cacheable = False)
+    return {}
+
+suite = target_kind(capabilities = [capability("test", ["default"])], impl = _test)
+catalog = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)])
+project = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)], resolver = _seed)
+"#;
+
+#[test]
+fn schedule_admission_rejects_before_batches_and_a_fitting_single_worker_runs() {
+    for workers in ["2", "1"] {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("modules")).unwrap();
+        std::fs::write(root.path().join("modules/graph.star"), MODULE).unwrap();
+        std::fs::write(root.path().join("struo.toml"),
+            "[modules]\npaths = [\"modules/*.star\"]\n\n[[target]]\nname = \"app\"\nkind = \"project\"\n").unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+            .arg("-C")
+            .arg(root.path())
+            .args([
+                "--format",
+                "json",
+                "--memory-limit",
+                "1GiB",
+                "--cpu-limit",
+                "2",
+                "test",
+                "--jobs",
+                workers,
+            ])
+            .env("HOME", home.path())
+            .env("XDG_CACHE_HOME", home.path().join("cache"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .env("STRUO_CHANGE_TRACKER", "0")
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env_remove("TUIST_TOKEN")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if workers == "2" {
+            assert!(!output.status.success(), "{stdout}\n{stderr}");
+            assert!(
+                stderr.contains("cannot fit beside retained loading/discovery state"),
+                "{stdout}\n{stderr}"
+            );
+            assert!(!stdout.contains("\"schedule\""), "{stdout}");
+            assert!(!root.path().join("executed").exists());
+        } else {
+            assert!(output.status.success(), "{stdout}\n{stderr}");
+            let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(report["schedule"]["workers"], 1);
+            assert_eq!(
+                std::fs::read_to_string(root.path().join("executed")).unwrap(),
+                "ranran"
+            );
+        }
+    }
+}

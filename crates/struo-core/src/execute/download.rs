@@ -181,7 +181,7 @@ async fn fetch_verified(
         _ => {
             return Err(invalid(
                 "URL must use HTTP, HTTPS, or an absolute file:// path",
-            ))
+            ));
         }
     };
     if digest != request.integrity.hex {
@@ -374,38 +374,44 @@ async fn new_archive(
 }
 
 /// Streaming hash in the algorithm a pin names, finished as lowercase hex.
-enum IntegrityHasher {
+pub(super) enum IntegrityHasher {
     Sha1(sha1::Sha1),
     Sha256(sha2::Sha256),
     Sha384(sha2::Sha384),
     Sha512(sha2::Sha512),
+    Blake3(Box<blake3::Hasher>),
 }
 
 impl IntegrityHasher {
-    fn new(algorithm: IntegrityAlgorithm) -> Self {
+    pub(super) fn new(algorithm: IntegrityAlgorithm) -> Self {
         match algorithm {
             IntegrityAlgorithm::Sha1 => Self::Sha1(sha1::Digest::new()),
             IntegrityAlgorithm::Sha256 => Self::Sha256(sha2::Digest::new()),
             IntegrityAlgorithm::Sha384 => Self::Sha384(sha2::Digest::new()),
             IntegrityAlgorithm::Sha512 => Self::Sha512(sha2::Digest::new()),
+            IntegrityAlgorithm::Blake3 => Self::Blake3(Box::new(blake3::Hasher::new())),
         }
     }
 
-    fn update(&mut self, bytes: &[u8]) {
+    pub(super) fn update(&mut self, bytes: &[u8]) {
         match self {
             Self::Sha1(hasher) => sha1::Digest::update(hasher, bytes),
             Self::Sha256(hasher) => sha2::Digest::update(hasher, bytes),
             Self::Sha384(hasher) => sha2::Digest::update(hasher, bytes),
             Self::Sha512(hasher) => sha2::Digest::update(hasher, bytes),
+            Self::Blake3(hasher) => {
+                hasher.update(bytes);
+            }
         }
     }
 
-    fn finish(self) -> String {
+    pub(super) fn finish(self) -> String {
         match self {
             Self::Sha1(hasher) => hex::encode(&sha1::Digest::finalize(hasher)[..]),
             Self::Sha256(hasher) => hex::encode(&sha2::Digest::finalize(hasher)[..]),
             Self::Sha384(hasher) => hex::encode(&sha2::Digest::finalize(hasher)[..]),
             Self::Sha512(hasher) => hex::encode(&sha2::Digest::finalize(hasher)[..]),
+            Self::Blake3(hasher) => hasher.finalize().to_hex().to_string(),
         }
     }
 }
@@ -853,7 +859,7 @@ fn extract_zip_symlink(
                 return Err(format!(
                     "links to `{}` outside the destination",
                     target.display()
-                ))
+                ));
             }
         }
     }

@@ -446,12 +446,12 @@ def _turbo_inputs(ctx):
     unlinked = []
     for name in _turbo_attr(ctx, "other_packages", []):
         unlinked.extend(["node_modules/" + name, "**/node_modules/" + name])
-    return _unique(
+    return _javascript_stable_inputs(_unique(
         glob(sources, exclude = excluded) +
         _file_globs(_turbo_attr(ctx, "config", _TURBO_CONFIG)) +
         _file_globs(_turbo_attr(ctx, "global_inputs", [])) +
         glob(dependencies, exclude = unlinked),
-    )
+    ))
 
 def _turbo_task_impl(ctx, is_test = False):
     package = _turbo_attr(ctx, "package", "")

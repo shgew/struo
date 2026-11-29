@@ -19,15 +19,19 @@ pub use invocation::{native_invocation, NativeInvocation};
 pub(crate) struct NativeProjectSchema {
     pub(crate) name: String,
     pub(crate) docs: String,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) markers: Vec<String>,
     /// File-name patterns, in the marker segment grammar, that the primary
     /// marker never matches, such as companion files that share its prefix.
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) marker_exclude: Vec<String>,
     /// Seed target name. A `*` stands for the text the primary marker's
     /// wildcard matched, so each matching file seeds its own target.
     pub(crate) target_name: String,
     pub(crate) target_kind: String,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) inputs: Vec<String>,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) exclude: Vec<String>,
     /// Directory names to skip when gathering the project's resolver inputs.
     ///
@@ -37,16 +41,20 @@ pub(crate) struct NativeProjectSchema {
     /// input to the project that vendored it. What belongs here is a directory
     /// that cannot hold an input under any reading: a build output tree, a
     /// version control directory.
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) input_exclude: Vec<String>,
     /// Package-relative globs for files whose contents describe the project's
     /// structure rather than its implementation, such as package manifests and
     /// lockfiles. A graph export copies these and redacts every other file.
     /// Defaults to the markers.
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) manifests: Vec<String>,
     pub(crate) on_match: String,
     pub(crate) max_depth: usize,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) requires_tools: Vec<String>,
     pub(crate) owns_descendants: bool,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) workspace_markers: Vec<String>,
 }
 
@@ -89,7 +97,19 @@ pub(crate) fn native_project_schemas_for_workspace_with_target_kinds(
     root: &Path,
     target_kinds: &[crate::graph::TargetKindSchema],
 ) -> Result<Vec<NativeProjectSchema>> {
-    let source = crate::modules::combined_module_source_for_workspace(root)?;
+    native_project_schemas_for_workspace_with_target_kinds_recorded(
+        root,
+        target_kinds,
+        &mut crate::LoadingInputs::default(),
+    )
+}
+
+pub(crate) fn native_project_schemas_for_workspace_with_target_kinds_recorded(
+    root: &Path,
+    target_kinds: &[crate::graph::TargetKindSchema],
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<NativeProjectSchema>> {
+    let source = crate::modules::combined_module_source_for_workspace_recorded(root, loading)?;
     let native_projects = crate::graph::prelude_exports(&source)
         .native_projects
         .clone()
@@ -126,10 +146,19 @@ fn detect_native_projects(root: &Path) -> Result<Vec<NativeProjectMatch>> {
     Ok(matches)
 }
 
-pub(crate) fn synthesized_workspace_seeds(
+pub(crate) fn discover_recorded_membership(
     root: &Path,
     schemas: &[NativeProjectSchema],
     boundary: &crate::workspace::WorkspaceScan,
+) -> Result<(Vec<NativeProjectMatch>, usize)> {
+    discovery::detect_native_projects_with_schemas(root, schemas, boundary)
+}
+
+pub(crate) fn synthesized_workspace_seeds_recorded(
+    root: &Path,
+    schemas: &[NativeProjectSchema],
+    boundary: &crate::workspace::WorkspaceScan,
+    loading: &mut crate::LoadingInputs,
 ) -> Result<Vec<(NativeProjectMatch, Target)>> {
     let schema_by_name = schemas
         .iter()
@@ -138,7 +167,9 @@ pub(crate) fn synthesized_workspace_seeds(
     let mut targets = Vec::new();
     let mut ids = BTreeMap::<String, String>::new();
     let (matches, _) = discovery::detect_native_projects_with_schemas(root, schemas, boundary)?;
+    loading.record_native_projects(root, boundary, schemas, &matches)?;
     for matched in matches {
+        loading.record_configuration_ancestors(root, &matched.package)?;
         let schema = schema_by_name
             .get(matched.native_project.as_str())
             .ok_or_else(|| Error::Eval {

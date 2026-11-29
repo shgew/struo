@@ -6,6 +6,31 @@ use serde::{Deserialize, Serialize};
 
 use super::store::HOST_COMMAND_OUTPUT_LIMIT;
 
+pub(super) fn input_stamp(path: &Path) -> Result<String> {
+    let metadata = std::fs::metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(super::globals::sha256_hex(&serde_json::to_vec(&(
+            metadata.dev(),
+            metadata.ino(),
+            metadata.mode(),
+            metadata.len(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+        ))?))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(super::globals::sha256_hex(&serde_json::to_vec(&(
+            metadata.len(),
+            metadata.modified()?.duration_since(std::time::UNIX_EPOCH)?,
+        ))?))
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct Stored {
     key: String,

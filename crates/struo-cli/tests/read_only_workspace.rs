@@ -1,0 +1,297 @@
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+use std::process::Command;
+
+#[test]
+fn bind_only_analysis_preserves_traffic_and_inherited_socket_denial() {
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    std::fs::write(root.path().join("sentinel"), "original").unwrap();
+    let script = r#"
+import os, socket, subprocess, sys
+fd = int(sys.argv[1])
+try:
+    info = os.fstat(fd)
+except OSError:
+    pass
+else:
+    assert str(info.st_dev) + ':' + str(info.st_ino) != sys.argv[2], 'inherited listening socket'
+udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+udp.bind(('0.0.0.0', 0))
+tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+tcp.bind(('0.0.0.0', 0))
+actions = [lambda: udp.sendto(b'blocked', ('127.0.0.1', int(sys.argv[3]))), lambda: udp.recvfrom(1, socket.MSG_DONTWAIT), lambda: tcp.connect(('127.0.0.1', int(sys.argv[4]))), lambda: tcp.listen(1)]
+try:
+    local = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+except PermissionError:
+    pass
+else:
+    actions.append(lambda: local.connect(sys.argv[5]))
+for action in actions:
+    try:
+        action()
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('traffic operation succeeded')
+assert open('sentinel').read() == 'original'
+try:
+    open('sentinel', 'w')
+except OSError:
+    pass
+else:
+    raise AssertionError('source mutation succeeded')
+child = subprocess.run(['/bin/sh', '-c', 'printf altered > sentinel'], capture_output=True)
+assert child.returncode != 0, 'child mutation succeeded'
+print('bind-confined', end='')
+"#;
+    let wrapper = r#"
+import os, socket, subprocess, sys
+tcp = socket.socket(); tcp.bind(('127.0.0.1', 0)); tcp.listen(1)
+control = socket.create_connection(tcp.getsockname()); tcp.accept()[0].close(); control.close()
+udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); udp.bind(('127.0.0.1', 0)); udp.settimeout(1)
+udp.sendto(b'control', udp.getsockname()); assert udp.recv(16) == b'control'
+local = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); local.bind(os.path.abspath('peer.sock')); local.listen(1)
+control = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); control.connect(os.path.abspath('peer.sock')); local.accept()[0].close(); control.close()
+info = os.fstat(tcp.fileno())
+env = dict(os.environ, STRUO_TEST_LISTENER_FD=str(tcp.fileno()), STRUO_TEST_LISTENER_ID=str(info.st_dev)+':'+str(info.st_ino), STRUO_TEST_UDP_PORT=str(udp.getsockname()[1]), STRUO_TEST_TCP_PORT=str(tcp.getsockname()[1]), STRUO_TEST_UNIX_PATH=os.path.abspath('peer.sock'))
+result = subprocess.run([sys.argv[1], '--format', 'json', 'build', 'probe'], env=env, pass_fds=(tcp.fileno(),))
+for peer in [tcp, local]:
+    peer.settimeout(0.01)
+    try:
+        peer.accept()
+    except socket.timeout:
+        pass
+    else:
+        raise AssertionError('confined peer connected')
+udp.settimeout(0.01)
+try:
+    udp.recv(16)
+except socket.timeout:
+    pass
+else:
+    raise AssertionError('confined peer sent bytes')
+os.unlink('peer.sock')
+sys.exit(result.returncode)
+"#;
+    std::fs::write(
+        root.path().join("struo.toml"),
+        "[modules]\npaths = [\"probe.star\"]\n[[target]]\nname = \"probe\"\nkind = \"probe\"\n",
+    )
+    .unwrap();
+    for (scheduled, allow_bind) in [(false, false), (false, true), (true, false), (true, true)] {
+        let argv = format!(
+            r#"["/usr/bin/python3", "-c", {}, host_env("STRUO_TEST_LISTENER_FD"), host_env("STRUO_TEST_LISTENER_ID"), host_env("STRUO_TEST_UDP_PORT"), host_env("STRUO_TEST_TCP_PORT"), host_env("STRUO_TEST_UNIX_PATH")]"#,
+            serde_json::to_string(script).unwrap()
+        );
+        let implementation = if scheduled {
+            format!(
+                r#"output = declare_output("metadata")
+    run_action(argv = {argv}, cacheable = False, sandbox = "read-only-workspace", network = "{}", stdout = output, outputs = [output])"#,
+                if allow_bind { "bind-only" } else { "deny" }
+            )
+        } else {
+            format!(
+                r#"result = host_command({argv}, cwd = workspace_root(), read_only_workspace = True, allow_network_bind = {})
+    write_path(path = declare_output("metadata"), content = result)"#,
+                if allow_bind { "True" } else { "False" }
+            )
+        };
+        let module = format!(
+            r#"
+def _run(ctx):
+    {implementation}
+    return {{}}
+probe = target_kind(attrs = [], capabilities = [capability("build", ["default"])], impl = _run)
+"#
+        );
+        std::fs::write(root.path().join("probe.star"), module).unwrap();
+        let output = Command::new("/usr/bin/python3")
+            .args(["-c", wrapper, env!("CARGO_BIN_EXE_struo")])
+            .current_dir(root.path())
+            .env("STRUO_CHANGE_TRACKER", "0")
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("sentinel")).unwrap(),
+            "original"
+        );
+        if cfg!(target_os = "linux") && error.contains("Landlock") {
+            assert!(!output.status.success());
+            continue;
+        }
+        assert_eq!(output.status.success(), allow_bind, "{error}");
+        if allow_bind {
+            assert_eq!(
+                std::fs::read_to_string(root.path().join(".struo/out/probe/metadata")).unwrap(),
+                "bind-confined"
+            );
+        }
+    }
+}
+
+#[test]
+fn analysis_probes_are_confined_before_graph_actions_run() {
+    let temporary = std::env::temp_dir().canonicalize().unwrap();
+    let root = tempfile::tempdir_in(&temporary).unwrap();
+    std::fs::write(root.path().join("sentinel"), "original").unwrap();
+    let script = r#"
+set -eu
+test "$PWD" = "$1"
+test "$(cat "$1/sentinel")" = original
+if printf changed > "$1/sentinel"; then exit 21; fi
+if /bin/sh -c 'printf changed > "$1/sentinel"' sh "$1"; then exit 22; fi
+printf scratch > "$TMPDIR/result"
+printf 'confined|%s' "$TMPDIR"
+"#;
+    let module = format!(
+        r#"
+def _run(ctx):
+    result = host_command(["/bin/sh", "-c", {}, "sh", workspace_root()], env = {{"PATH": "/usr/bin:/bin"}}, cwd = workspace_root(), read_only_workspace = True)
+    write_path(path = declare_output("metadata"), content = result)
+    return {{}}
+probe = target_kind(attrs = [], capabilities = [capability("build", ["default"])], impl = _run)
+"#,
+        serde_json::to_string(script).unwrap()
+    );
+    std::fs::write(root.path().join("probe.star"), &module).unwrap();
+    std::fs::write(
+        root.path().join("struo.toml"),
+        "[modules]\npaths = [\"probe.star\"]\n[[target]]\nname = \"probe\"\nkind = \"probe\"\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+        .current_dir(root.path())
+        .args(["--format", "json", "build", "probe"])
+        .env("STRUO_CHANGE_TRACKER", "0")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("sentinel")).unwrap(),
+        "original"
+    );
+    if output.status.success() {
+        let result =
+            std::fs::read_to_string(root.path().join(".struo/out/probe/metadata")).unwrap();
+        let scratch = result.strip_prefix("confined|").unwrap();
+        assert!(!std::path::Path::new(scratch).exists(), "scratch leaked");
+        for limit in [2, 1] {
+            let probe = module.replace(&serde_json::to_string(script).unwrap(), "\"printf x; printf y >&2\"")
+                .replace("read_only_workspace = True", &format!("read_only_workspace = True, merge_stderr = True, max_output_bytes = {limit}"));
+            std::fs::write(root.path().join("probe.star"), probe).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+                .current_dir(root.path())
+                .args(["--format", "json", "build", "probe"])
+                .env("STRUO_CHANGE_TRACKER", "0")
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.success(),
+                limit == 2,
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            if limit == 2 {
+                assert_eq!(
+                    std::fs::read_to_string(root.path().join(".struo/out/probe/metadata")).unwrap(),
+                    "xy"
+                );
+            } else {
+                assert!(String::from_utf8_lossy(&output.stderr).contains("output exceeds"));
+            }
+        }
+    } else {
+        assert!(
+            cfg!(target_os = "linux") && error.contains("Landlock"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn original_path_probes_cannot_mutate_sources_and_always_get_private_scratch() {
+    let temporary = std::env::temp_dir().canonicalize().unwrap();
+    let root = tempfile::tempdir_in(&temporary).unwrap();
+    let home = tempfile::tempdir_in(&temporary).unwrap();
+    std::fs::write(root.path().join("source"), "original").unwrap();
+    std::os::unix::fs::symlink(root.path().join("source"), root.path().join("alias")).unwrap();
+    let script = r#"
+set -eu
+test "$PWD" = "$1"
+test -z "${READ_ONLY_SECRET-}"
+test "$(cat "$1/source")" = original
+if printf changed > "$1/source"; then exit 21; fi
+if printf changed > "$1/alias"; then exit 22; fi
+if /bin/sh -c 'printf changed > "$1/source"' sh "$1"; then exit 23; fi
+if printf changed > "$1/created"; then exit 24; fi
+printf temporary > "$TMPDIR/probe"
+printf 'metadata|%s' "$TMPDIR"
+"#;
+    let module = format!(
+        r#"
+def _run(ctx):
+    output = declare_output("metadata")
+    run_action(
+        argv = ["/bin/sh", "-c", {}, "sh", ctx["attr"]["root"]],
+        env = {{"PATH": "/usr/bin:/bin"}}, outputs = [output], stdout = output,
+        sandbox = "read-only-workspace", network = "deny", cacheable = False,
+    )
+    return {{}}
+probe = target_kind(attrs = [attr("root", "string", required = True)], capabilities = [capability("build", ["default"])], impl = _run)
+"#,
+        serde_json::to_string(script).unwrap()
+    );
+    std::fs::write(root.path().join("probe.star"), module).unwrap();
+    std::fs::write(
+        root.path().join("struo.toml"),
+        format!(
+            r#"
+[modules]
+paths = ["probe.star"]
+[[target]]
+name = "probe"
+kind = "probe"
+[target.attrs]
+root = {:?}
+"#,
+            root.path().to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    let mut scratches = Vec::new();
+    for _ in 0..2 {
+        let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+            .current_dir(root.path())
+            .args(["--format", "json", "build", "probe"])
+            .env("HOME", home.path())
+            .env("XDG_CACHE_HOME", home.path().join("cache"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env("STRUO_CHANGE_TRACKER", "0")
+            .env("READ_ONLY_SECRET", "must-not-reach-probe")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let metadata =
+            std::fs::read_to_string(root.path().join(".struo/out/probe/metadata")).unwrap();
+        let scratch = metadata
+            .strip_prefix("metadata|")
+            .expect("confined command executed");
+        assert!(
+            !std::path::Path::new(scratch).exists(),
+            "scratch was retained after execution"
+        );
+        scratches.push(scratch.to_owned());
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("source")).unwrap(),
+            "original"
+        );
+        assert!(!root.path().join("created").exists());
+    }
+    assert_ne!(scratches[0], scratches[1], "uncached probe was replayed");
+}

@@ -16,6 +16,36 @@ mise install
 mise exec -- go version
 ```
 
+## Build an existing module without configuration
+
+Struo recognizes every directory with a `go.mod` and derives its graph from
+native module requirements and Go package evaluation, so no `struo.toml` is needed:
+
+```sh
+struo query targets
+struo build go
+struo test
+```
+
+Each package becomes a library or command target, each package with tests a
+test target, and each external module a module target read from `vendor`, a
+local replacement, or an independently cached download authenticated against
+`go.sum`. Module metadata acquisition and minimal version selection run in
+the graph. Once versions settle, a package compiles offline as soon as its
+own source closure is ready, without waiting for unrelated source downloads.
+This path is experimental. Read-only graph replay and affected-test selection
+require a supported native-installation configuration; unsupported or stale
+discovery fails explicitly rather than returning a partial test set.
+See the [`go_workspace` reference](/reference/prelude/go_workspace) for how targets are
+named, how changed files select tests, and the current limitations.
+
+Native `go.work` workspaces share version selection across all `use` modules
+and honor workspace replacements. Both `go mod vendor` and `go work vendor`
+trees build offline without requiring `go.sum` authentication for vendor files.
+
+Declare targets by hand, as below, when a module needs settings that discovery
+does not infer, such as cross-compilation or exported C libraries.
+
 ## Declare targets
 
 ### Declare a module
@@ -168,11 +198,15 @@ record when `android_abi` is set. Other supported build modes are `exe`, `pie`,
 - `struo run` and `struo test` require a binary for the host operating system
   and architecture. Cross-compiled executables can be built but not run.
 - Cross-platform cgo requires destination-compatible `cc` and `c++` commands.
-- Builds never fetch modules. Vendor dependencies with `go mod vendor` or
-  `go work vendor` first.
+- Hand-authored `go_dependencies` targets require a vendor tree produced by
+  `go mod vendor` or `go work vendor`. Automatically discovered modules can
+  resolve metadata and fetch verified sources through graph actions. Vendored
+  discovery still uses native Go. Builds do not update native dependency files;
+  use native Go commands to repair missing sums or stale requirements.
 
 ## Target kinds
 
+- [`go_workspace`](/reference/prelude/go_workspace)
 - [`go_dependencies`](/reference/prelude/go_dependencies)
 - [`go_module`](/reference/prelude/go_module)
 - [`go_source`](/reference/prelude/go_source)

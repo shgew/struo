@@ -243,6 +243,20 @@ impl DeclaredActionsState {
         let cache_state = self
             .aggregate_cache_state
             .unwrap_or(EvidenceCacheState::Hit);
+        let source_digests = self
+            .input_fingerprints
+            .iter()
+            .flat_map(|fingerprint| &fingerprint.components)
+            .filter(|component| component.category == "source")
+            .try_fold(BTreeMap::new(), |mut sources, component| {
+                if sources
+                    .insert(component.label.clone(), component.digest)
+                    .is_some_and(|previous| previous != component.digest)
+                {
+                    return None;
+                }
+                Some(sources)
+            });
         let input_digest = compose_target_input_digest(&self.input_digests);
         let input_fingerprint =
             compose_target_input_fingerprint(input_digest, self.input_fingerprints);
@@ -252,6 +266,7 @@ impl DeclaredActionsState {
             cache_keys: self.action_digests,
             input_digest,
             input_fingerprint,
+            source_digests,
             available_inputs: self.available_inputs,
             outputs: self.outputs,
             cache_tag: cache_state.as_str(),
@@ -388,12 +403,6 @@ pub(super) async fn validate_declared_actions(
                 input_action_digests.push(("same-target:prior-actions".to_string(), digest));
             }
         }
-        materialize_declared_arg_files(workspace, &declared.arg_files).with_context(|| {
-            format!(
-                "writing argument files for action {index} for {}",
-                target.label.id
-            )
-        })?;
         // An isolated contract probe never runs prior actions or dependency
         // targets, so any input those steps would have produced is absent from
         // the workspace. Such an action cannot be hashed or staged here; record
@@ -442,12 +451,29 @@ pub(super) async fn validate_declared_actions(
             .iter()
             .map(|path| workspace_path(path, "create_dirs entry"))
             .collect::<Result<Vec<_>>>()?;
+        let clean_paths = declared
+            .clean_paths
+            .iter()
+            .map(|path| workspace_path(path, "clean_paths entry"))
+            .collect::<Result<Vec<_>>>()?;
+        let inline_files = declared
+            .arg_files
+            .iter()
+            .map(|file| {
+                Ok((
+                    workspace_path(&file.path, "arg_files path")?,
+                    lowering::declared_arg_file_content(file)?,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let report = validate_action_contract_with_options(
             &action,
             workspace,
             cache,
             &ActionContractOptions {
+                clean_paths,
                 create_dirs,
+                inline_files,
                 trace_helper: std::env::current_exe().ok(),
             },
         )
@@ -948,7 +974,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
                     !declared.inherit_parent_env,
                     "provider execution requires an explicitly declared environment"
                 );
-                *inputs = declared_action_inputs(&declared, false)?;
+                *inputs = declared_action_inputs(&declared)?;
                 if declared.depends_on_prior_actions {
                     inputs.extend(
                         available_inputs
@@ -1233,6 +1259,25 @@ async fn resolve_cacheable_declared_action(
     action: &Action,
     declared: &DeclaredAction,
 ) -> Result<(struo_core::Outcome, pending_outputs::Restoration)> {
+    if matches!(action, Action::FetchResponse { .. }) {
+        let resources = context.producers.executors(context.resources)?;
+        context
+            .producers
+            .ensure_memory_admission(context.resources, action.resource_request())?;
+        context.claim_worker().await;
+        let outcome = struo_core::Runner::with_cache(
+            context.cache.clone(),
+            context.workspace,
+            Default::default(),
+        )
+        .with_executor_resources(resources.clone())
+        .run(action)
+        .await?;
+        if let Some(cache) = context.source_digest_cache {
+            cache.record_outputs(&outcome.result, context.workspace);
+        }
+        return Ok((outcome, pending_outputs::Restoration::default()));
+    }
     // clean_paths and create_dirs model the command's own filesystem
     // setup, so they must only run when the command actually executes.
     // A cache hit does not run command setup. Removing a clean_paths entry on
@@ -1246,16 +1291,22 @@ async fn resolve_cacheable_declared_action(
             "fingerprint-only input prevents action-cache reuse");
     }
     if reusable {
-        if let Some(outcome) = probe_cached_action(context, action_digest).await? {
+        if let Some(outcome) = probe_cached_action(context, action).await? {
             context.claim_worker().await;
             return Ok((outcome, pending_outputs::Restoration::default()));
         }
     }
+    action.validate_execution_policy()?;
     // Inputs go on disk before admission: restoring one can mean running its
     // producer again, which needs capacity of its own.
     let restored_outputs = preparation::restore(context, declared).await?;
     let resources = context.producers.executors(context.resources)?;
     let executor = struo_core::Executor::resolve(action)?;
+    if executor.resource_domain() == struo_core::ResourceDomain::Host {
+        context
+            .producers
+            .ensure_memory_admission(context.resources, action.resource_request())?;
+    }
     let outcome = recovery::with_action_lock_and_permit(
         context.workspace,
         action_digest,
@@ -1272,7 +1323,7 @@ async fn resolve_cacheable_declared_action(
             // tried it while this one waited for capacity.
             action.validate_workspace_paths(context.workspace)?;
             if reusable {
-                if let Some(outcome) = probe_cached_action(context, action_digest).await? {
+                if let Some(outcome) = probe_cached_action(context, action).await? {
                     context.claim_worker().await;
                     return Ok(outcome);
                 }
@@ -1300,8 +1351,9 @@ async fn resolve_cacheable_declared_action(
 /// refusals, corruption, and local failures still stop execution.
 async fn probe_cached_action(
     context: &DeclaredActionContext<'_>,
-    action_digest: Digest,
+    action: &Action,
 ) -> Result<Option<struo_core::Outcome>> {
+    let action_digest = action.digest();
     let probe = || {
         format!(
             "probing cache for action {} for {} ({})",
@@ -1441,6 +1493,7 @@ async fn execute_declared_cache_miss(
             &declared.clean_paths,
             &declared.create_dirs,
             &declared.arg_files,
+            struo_core::OutputCapture::Store,
         ),
     )
     .await
@@ -1592,9 +1645,15 @@ async fn run_uncacheable_declared_action(
     action: Action,
     declared: &DeclaredAction,
 ) -> Result<DeclaredActionOutcome> {
+    action.validate_execution_policy()?;
     let action_digest = action.digest();
     let resources = context.producers.executors(context.resources)?;
     let executor = struo_core::Executor::resolve(&action)?;
+    if executor.resource_domain() == struo_core::ResourceDomain::Host {
+        context
+            .producers
+            .ensure_memory_admission(context.resources, action.resource_request())?;
+    }
     let result = recovery::with_action_lock_and_permit(
         context.workspace,
         action_digest,

@@ -67,6 +67,7 @@ impl ResolutionCache {
 
     /// The stored graph, when it was derived from the same question and nothing
     /// it read has moved since.
+    #[cfg(test)]
     pub fn reuse(
         &self,
         analyzer: &AnalysisEngine,
@@ -74,6 +75,17 @@ impl ResolutionCache {
         key: &str,
         changes: &KnownChanges,
     ) -> Option<Vec<GraphTarget>> {
+        self.reuse_recorded(analyzer, workspace, key, changes)
+            .map(|(graph, _)| graph)
+    }
+
+    pub fn reuse_recorded(
+        &self,
+        analyzer: &AnalysisEngine,
+        workspace: &Path,
+        key: &str,
+        changes: &KnownChanges,
+    ) -> Option<(Vec<GraphTarget>, ResolutionRecord)> {
         if !self.enabled {
             return None;
         }
@@ -104,7 +116,7 @@ impl ResolutionCache {
             return None;
         }
         tracing::debug!(targets = stored.graph.len(), "reused the derived graph");
-        Some(stored.graph)
+        Some((stored.graph, stored.record))
     }
 
     /// Remember a derivation against the watcher position it describes.

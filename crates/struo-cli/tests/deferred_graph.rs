@@ -1,0 +1,1372 @@
+#![cfg(unix)]
+
+use std::process::Command;
+
+const MODULE: &str = r#"
+def _resolve(ctx):
+    return {
+        "targets": [
+            {"name": "fast-metadata", "kind": "metadata", "attrs": {"slow": False}},
+            {"name": "slow-metadata", "kind": "metadata", "attrs": {"slow": True}},
+        ],
+        "roots": ["./fast", "./slow"],
+        "deferred": [
+            defer_graph(key = "fast", after = ["./fast-metadata"], implementation = "expand", promises = {"fast": "compiled"}, args = {"name": "fast"}),
+            defer_graph(key = "slow", after = ["./slow-metadata"], implementation = "expand", promises = {"slow": "compiled"}, args = {"name": "slow"}),
+        ],
+    }
+
+def _metadata(ctx):
+    out = declare_output("manifest.txt")
+    if ctx["attr"]["slow"]:
+        run_action(
+            argv = ["/bin/sh", "-c", "i=0; until test -f fast-compiled; do i=$((i+1)); test $i -lt 300 || exit 17; sleep 0.01; done; printf slow > \"$1\"", "sh", out],
+            outputs = [out],
+            cacheable = False,
+        )
+    else:
+        write_path(out, "fast")
+    return {}
+
+def expand(ctx):
+    name = ctx["args"]["name"]
+    return {"targets": [{"name": name, "kind": "compiled", "deps": ctx["after"], "attrs": {"value": name}}]}
+
+def _compile(ctx):
+    out = declare_output("compiled.txt")
+    name = ctx["attr"]["value"]
+    run_action(
+        argv = ["/bin/sh", "-c", "printf '%s' \"$1\" > \"$2\"; touch \"$1-compiled\"", "sh", name, out],
+        outputs = [out],
+    )
+    return {"value": name}
+
+def _root(ctx):
+    out = declare_output("result.txt")
+    write_path(out, ",".join([dep["value"] for dep in ctx["deps"]]))
+    return {}
+
+metadata = target_kind(attrs = [attr("slow", "bool", required = True)], providers = ["metadata"], capabilities = [capability("build", ["default"])], impl = _metadata)
+compiled = target_kind(attrs = [attr("value", "string", required = True)], deps = [dep("deps", ["metadata"])], providers = ["compiled"], capabilities = [capability("build", ["default"])], impl = _compile)
+project = target_kind(deps = [dep("deps", ["compiled"])], capabilities = [capability("build", ["default"])], resolver = _resolve, impl = _root)
+"#;
+
+const CONVERGENCE: &str = r#"
+def _seed(ctx):
+    return {"roots": ["./shared"], "deferred": [defer_graph(key = "discover", after = [], implementation = "converge", promises = {"shared": "product"}, args = {"round": 0})]}
+
+def converge(ctx):
+    if ctx["args"]["round"] == 0:
+        return {
+            "targets": [
+                {"name": "left", "kind": "record", "srcs": ["left.json"], "attrs": {"source": "left.json"}},
+                {"name": "right", "kind": "record", "srcs": ["right.json"], "attrs": {"source": "right.json"}},
+            ],
+            "deferred": [defer_graph(key = "converge", after = ["./right", "./left"], implementation = "converge", promises = {"shared": "product"}, args = {"round": 1}, read = {"./left": ["record.json"], "./right": ["record.json"]})],
+        }
+    features = {}
+    for producer in sorted(ctx["inputs"].keys()):
+        for tree in ctx["inputs"][producer]:
+            if tree["entries"] != ["record.json"]:
+                fail("metadata entries must be output-relative")
+            for feature in json_decode(tree["files"]["record.json"]):
+                features[feature] = True
+    return {"targets": [{"name": "shared", "kind": "product", "deps": ctx["after"], "attrs": {"value": ",".join(sorted(features.keys()))}}]}
+
+def _record(ctx):
+    out = declare_output("record.json")
+    copy_path(ctx["attr"]["source"], out)
+    return {}
+
+def _product(ctx):
+    out = declare_output(ctx["capability"] + ".txt")
+    write_path(out, ctx["attr"]["value"])
+    return {"value": ctx["attr"]["value"]}
+
+def _project(ctx):
+    out = declare_output("result.txt")
+    write_path(out, ctx["deps"][0]["value"])
+    return {}
+
+record = target_kind(attrs = [attr("source", "string", required = True)], providers = ["metadata"], capabilities = [capability("build", ["default"])], impl = _record)
+product = target_kind(attrs = [attr("value", "string", required = True)], deps = [dep("deps", ["metadata"])], providers = ["product"], capabilities = [capability("build", ["default"]), capability("run", ["default"])], impl = _product)
+project = target_kind(deps = [dep("deps", ["product"])], capabilities = [capability("build", ["default"])], resolver = _seed, impl = _project)
+"#;
+
+struct Workspace {
+    root: tempfile::TempDir,
+    home: tempfile::TempDir,
+}
+
+impl Workspace {
+    fn new(module: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("modules")).unwrap();
+        std::fs::write(root.path().join("modules/graph.star"), module).unwrap();
+        std::fs::write(
+            root.path().join("struo.toml"),
+            "[modules]\npaths = [\"modules/*.star\"]\n\n[[target]]\nname = \"app\"\nkind = \"project\"\n",
+        ).unwrap();
+        std::fs::write(root.path().join("left.json"), "[\"gamma\",\"alpha\"]").unwrap();
+        std::fs::write(root.path().join("right.json"), "[\"beta\",\"alpha\"]").unwrap();
+        Self {
+            root,
+            home: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn invoke(&self, args: &[&str]) -> std::process::Output {
+        self.invoke_with_tracking(args, false)
+    }
+
+    fn invoke_with_tracking(&self, args: &[&str], tracking: bool) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_struo"))
+            .arg("-C")
+            .arg(self.root.path())
+            .args(["--format", "json"])
+            .args(args)
+            .env("HOME", self.home.path())
+            .env("XDG_CACHE_HOME", self.home.path().join("cache"))
+            .env("XDG_STATE_HOME", self.home.path().join("state"))
+            .env("STRUO_CHANGE_TRACKER", if tracking { "1" } else { "0" })
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env_remove("TUIST_TOKEN")
+            .output()
+            .unwrap()
+    }
+
+    fn text(&self, path: &str) -> String {
+        std::fs::read_to_string(self.root.path().join(path)).unwrap()
+    }
+}
+
+fn succeeds(output: std::process::Output) {
+    assert!(
+        output.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+#[test]
+fn git_cache_only_reuses_online_graph_acquisition_without_its_origin() {
+    let origin = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(origin.path())
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.test"]);
+    std::fs::write(origin.path().join("data"), "pinned bytes").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "fixture"]);
+    let revision = git(&["rev-parse", "HEAD"]);
+    let module = format!(
+        r#"
+def build(ctx):
+    git_acquire(url = "file://{origin}", revision = "{revision}", destination = declare_output("source"), submodules = "reject", cache_only = ctx["attr"]["cache_only"])
+    return {{}}
+project = target_kind(attrs = [attr("cache_only", "bool", required = True)], capabilities = [capability("build", ["default"])], impl = build)
+"#,
+        origin = origin.path().display()
+    );
+    let workspace = Workspace::new(&module);
+    let manifest = format!(
+        "{}\n[target.attrs]\ncache_only = false\n",
+        workspace.text("struo.toml")
+    );
+    let offline = manifest.replace("cache_only = false", "cache_only = true");
+    std::fs::write(workspace.root.path().join("struo.toml"), &offline).unwrap();
+    let cold = workspace.invoke(&["build", "app"]);
+    assert!(!cold.status.success());
+    assert!(
+        String::from_utf8_lossy(&cold.stderr).contains("cache_only"),
+        "{}",
+        String::from_utf8_lossy(&cold.stderr)
+    );
+    std::fs::write(workspace.root.path().join("struo.toml"), &manifest).unwrap();
+    succeeds(workspace.invoke(&["build", "app"]));
+    origin.close().unwrap();
+    std::fs::remove_dir_all(workspace.root.path().join(".struo")).unwrap();
+    std::fs::write(workspace.root.path().join("struo.toml"), offline).unwrap();
+    succeeds(workspace.invoke(&["build", "app"]));
+    assert_eq!(workspace.text(".struo/out/app/source/data"), "pinned bytes");
+}
+
+#[test]
+fn git_reference_metadata_replays_after_the_origin_and_outputs_are_removed() {
+    let origin = tempfile::tempdir().unwrap();
+    for args in [
+        vec!["init", "--quiet"],
+        vec![
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+        vec!["tag", "v1.2.3"],
+    ] {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(origin.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let module = format!(
+        r#"
+def build(ctx):
+    fetch_response(url = "git+file://{origin}", destination = declare_output("refs"),
+        trust_identity = "local", refresh_identity = "first", max_bytes = 8192,
+        cache_only = ctx["attr"].get("offline", False))
+    return {{}}
+project = target_kind(attrs = [attr("offline", "bool", default = "false")], capabilities = [capability("build", ["default"])], impl = build)
+"#,
+        origin = origin.path().display()
+    );
+    let workspace = Workspace::new(&module);
+    succeeds(workspace.invoke(&["build", "app"]));
+    let body = workspace.text(".struo/out/app/refs/body");
+    assert!(body.contains("\trefs/tags/v1.2.3\n"), "{body}");
+    origin.close().unwrap();
+    std::fs::remove_dir_all(workspace.root.path().join(".struo")).unwrap();
+    let manifest = workspace.text("struo.toml") + "[target.attrs]\noffline = true\n";
+    std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
+    succeeds(workspace.invoke(&["build", "app"]));
+    assert_eq!(workspace.text(".struo/out/app/refs/body"), body);
+}
+
+#[test]
+fn scheduled_action_deadlines_apply_to_cached_and_uncached_commands() {
+    for cacheable in [true, false] {
+        let module = format!(
+            r#"
+def build(ctx):
+    run_action(argv = ["/bin/sh", "-c", "sleep 0.3; printf late > late"],
+        outputs = ["late"], timeout_ms = int(ctx["attr"].get("deadline", "50")), cacheable = {cacheable})
+    return {{}}
+project = target_kind(attrs = [attr("deadline", "string", default = "50")], capabilities = [capability("build", ["default"])], impl = build)
+"#,
+            cacheable = if cacheable { "True" } else { "False" },
+        );
+        let workspace = Workspace::new(&module);
+        let output = workspace.invoke(&["build", "app"]);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let expected = if cacheable {
+            "action exceeded its timeout of 50ms"
+        } else {
+            "declared action timed out after 50ms"
+        };
+        assert!(stderr.contains(expected), "{stderr}");
+        assert!(!workspace.root.path().join("late").exists());
+        if cacheable {
+            let manifest = workspace.text("struo.toml");
+            std::fs::write(
+                workspace.root.path().join("struo.toml"),
+                format!("{manifest}[target.attrs]\ndeadline = '1000'\n"),
+            )
+            .unwrap();
+            succeeds(workspace.invoke(&["build", "app"]));
+            assert_eq!(workspace.text("late"), "late");
+            std::fs::remove_file(workspace.root.path().join("late")).unwrap();
+            std::fs::write(
+                workspace.root.path().join("struo.toml"),
+                format!("{manifest}[target.attrs]\ndeadline = '50'\n"),
+            )
+            .unwrap();
+            let output = workspace.invoke(&["build", "app"]);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+            assert!(!workspace.root.path().join("late").exists());
+        }
+    }
+}
+
+#[test]
+fn inherited_environment_cannot_bypass_cli_input_sandbox_with_setup() {
+    let workspace = Workspace::new(
+        r#"
+def build(ctx):
+    run_action(argv = ["/bin/sh", "-c", "touch executed"], cacheable = False,
+        inherit_parent_env = True, create_dirs = ["scratch"])
+    return {}
+project = target_kind(capabilities = [capability("build", ["default"])], impl = build)
+"#,
+    );
+    for sandbox in ["inputs", "copied-inputs"] {
+        let output = workspace.invoke(&["build", "app", "--sandbox", sandbox]);
+        assert!(
+            !output.status.success(),
+            "inherited environment accepted under {sandbox}"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("inherit_parent_env"));
+        assert!(!workspace.root.path().join("executed").exists());
+        assert!(!workspace.root.path().join("scratch").exists());
+    }
+}
+
+#[test]
+fn contract_validation_keeps_argument_files_and_setup_private() {
+    let workspace = Workspace::new(
+        r#"
+def build(ctx):
+    args = cmd_args(["private"], use_arg_file = {"path": "scratch/args.rsp"})
+    run_action(argv = ["/bin/sh", "-c", "test -d scratch/empty && test ! -e scratch/sentinel && grep -qx private scratch/args.rsp", "sh", args],
+        inputs = ["scratch"], clean_paths = ["scratch"], create_dirs = ["scratch/empty"])
+    run_action(argv = ["/bin/sh", "-c", "true"])
+    return {}
+project = target_kind(capabilities = [capability("build", ["default"])], impl = build)
+"#,
+    );
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("args.rsp"), "original").unwrap();
+    std::fs::write(source.path().join("sentinel"), "host").unwrap();
+    std::os::unix::fs::symlink(source.path(), workspace.root.path().join("scratch")).unwrap();
+    for args in [
+        vec!["query", "validate-actions", "app", "--action", "1"],
+        vec!["query", "validate-actions", "app", "--action", "0"],
+    ] {
+        let output = workspace.invoke(&args);
+        assert_eq!(
+            std::fs::read_to_string(source.path().join("args.rsp")).unwrap(),
+            "original"
+        );
+        assert!(!source.path().join("empty").exists());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+        assert_eq!(report["valid"], true, "{report}");
+        assert_eq!(report["actions"][0]["exit_code"], 0, "{report}");
+    }
+}
+
+#[test]
+fn argument_file_overlays_do_not_mutate_host_sources() {
+    for sandbox in ["inputs", "copied-inputs"] {
+        for (cacheable, intermediate) in [(true, false), (false, false), (false, true)] {
+            for linked in [false, true] {
+                let module = format!(
+                    r#"
+def build(ctx):
+    out = declare_output("result")
+    args = cmd_args(["private"], use_arg_file = {{"path": "scratch/args.rsp"}})
+    run_action(argv = ["/bin/sh", "-c", "cat scratch/args.rsp > \"$1\"", "sh", out, args],
+        inputs = ["scratch"], outputs = [out], clean_paths = ["scratch"], create_dirs = ["scratch"],
+        sandbox = "{sandbox}", cacheable = {cacheable}, intermediate = {intermediate})
+    return {{}}
+project = target_kind(capabilities = [capability("build", ["default"])], impl = build)
+"#,
+                    cacheable = if cacheable { "True" } else { "False" },
+                    intermediate = if intermediate { "True" } else { "False" }
+                );
+                let workspace = Workspace::new(&module);
+                let source = tempfile::tempdir().unwrap();
+                if linked {
+                    std::os::unix::fs::symlink(
+                        source.path(),
+                        workspace.root.path().join("scratch"),
+                    )
+                    .unwrap();
+                } else {
+                    std::fs::create_dir(workspace.root.path().join("scratch")).unwrap();
+                }
+                let host = if linked {
+                    source.path().join("args.rsp")
+                } else {
+                    workspace.root.path().join("scratch/args.rsp")
+                };
+                std::fs::write(&host, "original").unwrap();
+                succeeds(workspace.invoke(&["build", "app"]));
+                assert_eq!(workspace.text(".struo/out/app/result"), "private\n");
+                assert_eq!(std::fs::read_to_string(host).unwrap(), "original");
+            }
+        }
+    }
+}
+
+#[test]
+fn graph_command_setup_stays_inside_input_sandboxes() {
+    for sandbox in ["inputs", "copied-inputs"] {
+        for (cacheable, intermediate) in [(true, false), (false, false), (false, true)] {
+            let module = format!(
+                r#"
+def build(ctx):
+    out = declare_output("result")
+    run_action(argv = ["/bin/sh", "-c", "test -d scratch/empty && test ! -e scratch/sentinel && printf overlay > \"$1\"", "sh", out],
+        inputs = ["scratch"], outputs = [out], clean_paths = ["scratch"], create_dirs = ["scratch/empty"],
+        sandbox = "{sandbox}", cacheable = {cacheable}, intermediate = {intermediate})
+    return {{}}
+project = target_kind(capabilities = [capability("build", ["default"])], impl = build)
+"#,
+                cacheable = if cacheable { "True" } else { "False" },
+                intermediate = if intermediate { "True" } else { "False" }
+            );
+            let workspace = Workspace::new(&module);
+            std::fs::create_dir(workspace.root.path().join("scratch")).unwrap();
+            std::fs::write(workspace.root.path().join("scratch/sentinel"), "host").unwrap();
+            succeeds(workspace.invoke(&["build", "app"]));
+            assert_eq!(workspace.text(".struo/out/app/result"), "overlay");
+            assert_eq!(workspace.text("scratch/sentinel"), "host");
+            assert!(!workspace.root.path().join("scratch/empty").exists());
+        }
+    }
+}
+
+#[test]
+fn a_promised_consumer_compiles_while_an_unrelated_resolution_is_blocked() {
+    let workspace = Workspace::new(MODULE);
+    succeeds(workspace.invoke(&["build", "app"]));
+    assert!(workspace.root.path().join("fast-compiled").is_file());
+    assert!(workspace.root.path().join("slow-compiled").is_file());
+    assert_eq!(workspace.text(".struo/out/app/result.txt"), "fast,slow");
+}
+
+#[test]
+fn recursive_discovery_converges_diamond_requests_before_compilation() {
+    let workspace = Workspace::new(CONVERGENCE);
+    succeeds(workspace.invoke(&["build", "app"]));
+    assert_eq!(
+        workspace.text(".struo/out/shared/build.txt"),
+        "alpha,beta,gamma"
+    );
+    assert_eq!(
+        workspace.text(".struo/out/app/result.txt"),
+        "alpha,beta,gamma"
+    );
+    std::fs::write(workspace.root.path().join("right.json"), "[\"delta\"]").unwrap();
+    succeeds(workspace.invoke(&["build", "app"]));
+    assert_eq!(
+        workspace.text(".struo/out/shared/build.txt"),
+        "alpha,delta,gamma"
+    );
+}
+
+#[test]
+fn a_promised_run_uses_its_concrete_definition_without_building_it_first() {
+    let workspace = Workspace::new(CONVERGENCE);
+    succeeds(workspace.invoke(&["run", "shared"]));
+    assert_eq!(
+        workspace.text(".struo/out/shared/run.txt"),
+        "alpha,beta,gamma"
+    );
+    assert!(!workspace
+        .root
+        .path()
+        .join(".struo/out/shared/build.txt")
+        .exists());
+}
+
+#[test]
+fn an_expansion_must_fulfill_every_typed_promise() {
+    let workspace = Workspace::new(&CONVERGENCE.replace(
+        "\"name\": \"shared\", \"kind\": \"product\"",
+        "\"name\": \"unpromised\", \"kind\": \"product\"",
+    ));
+    let output = workspace.invoke(&["build", "app"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("did not fulfill promised target `shared`"));
+}
+
+#[test]
+fn queries_never_present_unresolved_promises_as_a_complete_graph() {
+    let workspace = Workspace::new(CONVERGENCE);
+    for warm in [false] {
+        for args in [
+            vec!["query", "targets"],
+            vec!["query", "tests"],
+            vec!["query", "affected-tests", "--changed-path", "left.json"],
+            vec!["query", "test-plan"],
+            vec!["query", "MATCH (t:Target) RETURN t.id"],
+        ] {
+            let output = workspace.invoke(&args);
+            assert!(
+                !output.status.success(),
+                "incomplete graph accepted, warm={warm}, args={args:?}: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("deferred graph"),
+                "args={args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+fn targetless_tests_settle_catalogs_before_selecting_discovered_tests() {
+    let module = CONVERGENCE
+        .replace("return {\"roots\": [\"./shared\"],", "return {\"attrs\": {\"_default_test_roots\": [\"shared\"]}, \"roots\": [\"./shared\"],")
+        .replace("\"attrs\": {\"value\": \",\".join(sorted(features.keys()))}", "\"attrs\": {\"value\": \",\".join(sorted(features.keys())), \"_default_test_roots\": [\"unit\"]}")
+        .replace("return {\"targets\": [{\"name\": \"shared\"", "return {\"targets\": [{\"name\": \"unit\", \"kind\": \"suite\", \"srcs\": [\"unit.txt\"]}, {\"name\": \"shared\"")
+        .replace("product = target_kind(attrs = [", "product = target_kind(attrs = [attr(\"_default_test_roots\", \"list<string>\", configurable = False), ")
+        .replace("project = target_kind(deps =", "project = target_kind(attrs = [attr(\"_default_test_roots\", \"list<string>\", configurable = False)], deps =");
+    let workspace = Workspace::new(&format!(
+        "{module}\nsuite = target_kind(capabilities = [capability(\"test\", [\"default\"])])\n"
+    ));
+    std::fs::write(workspace.root.path().join("unit.txt"), "test source").unwrap();
+    succeeds(workspace.invoke(&["test"]));
+    assert!(!workspace
+        .root
+        .path()
+        .join(".struo/out/shared/build.txt")
+        .exists());
+    let output = workspace.invoke(&["query", "affected-tests", "--changed-path", "unit.txt"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("unit"));
+}
+
+#[test]
+fn explicit_tests_preserve_initial_resolution_evidence_for_read_only_replay() {
+    let module = CONVERGENCE.replace(
+        "capability(\"run\", [\"default\"])",
+        "capability(\"run\", [\"default\"]), capability(\"test\", [\"default\"])",
+    ).replace("def _seed(ctx):", "def _seed(ctx):\n    observed = host_file_read(workspace_root() + \"/resolver-input\")");
+    let workspace = Workspace::new(&module);
+    std::fs::write(workspace.root.path().join("resolver-input"), "first").unwrap();
+    succeeds(workspace.invoke(&["test", "shared"]));
+    succeeds(workspace.invoke(&["query", "targets"]));
+    std::fs::write(workspace.root.path().join("resolver-input"), "second").unwrap();
+    assert!(!workspace.invoke(&["query", "targets"]).status.success());
+}
+
+#[test]
+fn extraction_producers_replay_without_restoring_generated_state() {
+    for mode in ["direct", "same-target", "cross-target", "uncached"] {
+        let generated = mode != "direct";
+        let record = if mode == "cross-target" {
+            "    archive = ctx[\"deps\"][0][\"archive\"]\n"
+        } else if generated {
+            "    archive = declare_output(\"metadata.tar\")\n    copy_path(ctx[\"attr\"][\"source\"], archive)\n"
+        } else {
+            "    archive = ctx[\"attr\"][\"source\"]\n"
+        };
+        let mut module = CONVERGENCE
+            .replace(
+                "    out = declare_output(\"record.json\")\n    copy_path(ctx[\"attr\"][\"source\"], out)",
+                &format!("{record}    out = declare_output(\"records\")\n    extract_archive(source = archive, destination = out, format = \"tar\")"),
+            )
+            .replace(
+                "            if tree[\"entries\"] != [\"record.json\"]:\n                fail(\"metadata entries must be output-relative\")",
+                "            if \"record.json\" not in tree[\"files\"]:\n                continue",
+            );
+        if mode == "cross-target" {
+            for name in ["left", "right"] {
+                module = module.replace(
+                    &format!("{{\"name\": \"{name}\", \"kind\": \"record\", \"srcs\": [\"{name}.json\"], \"attrs\": {{\"source\": \"{name}.json\"}}}}"),
+                    &format!("{{\"name\": \"{name}-archive\", \"kind\": \"archive\", \"srcs\": [\"{name}.json\"], \"attrs\": {{\"source\": \"{name}.json\"}}}}, {{\"name\": \"{name}\", \"kind\": \"record\", \"deps\": [\"./{name}-archive\"], \"attrs\": {{\"source\": \"unused\"}}}}"),
+                );
+            }
+            module = module.replace(
+                "record = target_kind(attrs",
+                "record = target_kind(deps = [dep(\"deps\", [\"archive\"])], attrs",
+            );
+            module.push_str(r#"
+def _archive(ctx):
+    out = declare_output("metadata.tar")
+    copy_path(ctx["attr"]["source"], out)
+    return {"archive": out}
+archive = target_kind(attrs = [attr("source", "string", required = True)], providers = ["archive"], capabilities = [capability("build", ["default"])], impl = _archive)
+"#);
+        } else if mode == "uncached" {
+            module = module.replace(
+                "copy_path(ctx[\"attr\"][\"source\"], archive)",
+                "run_action(argv = [\"/bin/cp\", ctx[\"attr\"][\"source\"], archive], inputs = [ctx[\"attr\"][\"source\"]], outputs = [archive], cacheable = False)",
+            );
+        }
+        let workspace = Workspace::new(&module);
+        for (name, content) in [("left.json", "[\"alpha\"]"), ("right.json", "[\"beta\"]")] {
+            let file = std::fs::File::create(workspace.root.path().join(name)).unwrap();
+            let mut archive = tar::Builder::new(file);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            archive
+                .append_data(&mut header, "record.json", content.as_bytes())
+                .unwrap();
+            archive.finish().unwrap();
+        }
+        succeeds(workspace.invoke(&["build", "app"]));
+        assert_eq!(workspace.text(".struo/out/app/result.txt"), "alpha,beta");
+        succeeds(workspace.invoke(&["build", "app"]));
+        std::fs::remove_dir_all(workspace.root.path().join(".struo/out")).unwrap();
+        let output = workspace.invoke(&["query", "target", "shared"]);
+        if mode == "uncached" {
+            assert!(!output.status.success());
+            assert!(!workspace.root.path().join(".struo/out").exists());
+            continue;
+        }
+        succeeds(output);
+        assert!(!workspace.root.path().join(".struo/out").exists());
+        let snapshot_path = workspace.root.path().join(".struo/deferred-graph.json");
+        let snapshot: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+        for missing in [false, true] {
+            let mut incompatible = snapshot.clone();
+            if missing {
+                incompatible["evidence"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("extractions");
+            } else {
+                incompatible["schema"] = "struo.deferred-graph.v2".into();
+            }
+            std::fs::write(&snapshot_path, serde_json::to_vec(&incompatible).unwrap()).unwrap();
+            assert!(!workspace
+                .invoke(&["query", "target", "shared"])
+                .status
+                .success());
+        }
+        std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        if generated {
+            let parent = workspace.root.path().join(".struo/out/left");
+            let archive_parent = if mode == "cross-target" {
+                workspace.root.path().join(".struo/out/left-archive")
+            } else {
+                parent.clone()
+            };
+            let archive = archive_parent.join("metadata.tar");
+            let destination = parent.join("records");
+            std::fs::create_dir_all(&parent).unwrap();
+            std::fs::create_dir_all(&archive_parent).unwrap();
+            std::fs::write(&archive, "untrusted leftover archive").unwrap();
+            std::fs::create_dir(&destination).unwrap();
+            std::fs::write(destination.join("record.json"), "[\"injected\"]").unwrap();
+            let output = workspace.invoke(&["query", "target", "shared"]);
+            assert!(String::from_utf8_lossy(&output.stdout).contains("alpha,beta"));
+            succeeds(output);
+            std::fs::remove_dir_all(&destination).unwrap();
+            for source_link in [false, true] {
+                let alias = if source_link { &archive } else { &destination };
+                if source_link {
+                    std::fs::remove_file(&archive).unwrap();
+                }
+                std::os::unix::fs::symlink(workspace.root.path().join("absent"), alias).unwrap();
+                assert!(!workspace
+                    .invoke(&["query", "target", "shared"])
+                    .status
+                    .success());
+                std::fs::remove_file(alias).unwrap();
+                if source_link {
+                    std::fs::write(&archive, "untrusted leftover archive").unwrap();
+                }
+            }
+            std::fs::hard_link(&archive, &destination).unwrap();
+            assert!(!workspace
+                .invoke(&["query", "target", "shared"])
+                .status
+                .success());
+            std::fs::remove_file(&destination).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&archive).unwrap(),
+                "untrusted leftover archive"
+            );
+        }
+        std::fs::write(
+            workspace.root.path().join("left.json"),
+            "changed upstream source",
+        )
+        .unwrap();
+        assert!(!workspace
+            .invoke(&["query", "target", "shared"])
+            .status
+            .success());
+    }
+}
+
+#[test]
+fn settled_definitions_replay_without_running_metadata_actions() {
+    let module = CONVERGENCE.replace(
+        "capability(\"run\", [\"default\"])",
+        "capability(\"run\", [\"default\"]), capability(\"test\", [\"default\"])",
+    );
+    let workspace = Workspace::new(&module);
+    succeeds(workspace.invoke(&["build", "app"]));
+    std::fs::remove_dir_all(workspace.root.path().join(".struo/out")).unwrap();
+    let queries = [
+        vec!["query", "targets"],
+        vec!["query", "tests"],
+        vec!["query", "affected-tests", "--changed-path", "left.json"],
+        vec!["query", "test-plan"],
+        vec!["query", "MATCH (t:Target) RETURN t.id"],
+        vec!["query", "target", "shared"],
+        vec!["query", "capabilities", "shared"],
+        vec!["query", "graph-fingerprint"],
+    ];
+    for args in &queries {
+        let output = workspace.invoke(args);
+        assert!(
+            output.status.success(),
+            "args={args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("shared"), "args={args:?}: {text}");
+        assert!(
+            !workspace.root.path().join(".struo/out").exists(),
+            "read-only query restored metadata outputs: {args:?}"
+        );
+    }
+    std::fs::write(workspace.root.path().join("left.json"), "[\"changed\"]").unwrap();
+    for args in &queries {
+        let output = workspace.invoke(args);
+        assert!(!output.status.success(), "stale replay accepted: {args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("deferred graph"),
+            "args={args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !workspace.root.path().join(".struo/out").exists(),
+            "read-only query executed stale metadata producers: {args:?}"
+        );
+    }
+}
+
+#[test]
+fn expansion_replay_revalidates_observed_files_and_new_directory_entries() {
+    let module = CONVERGENCE.replace(
+        "    features = {}",
+        "    features = {}\n    for name in host_read_dir(workspace_root() + \"/extras\"):\n        features[host_file_read(workspace_root() + \"/extras/\" + name).strip()] = True",
+    );
+    let workspace = Workspace::new(&module);
+    let extras = workspace.root.path().join("extras");
+    std::fs::create_dir(&extras).unwrap();
+    std::fs::write(extras.join("first"), "delta").unwrap();
+    for expected in [
+        "alpha,beta,delta,gamma",
+        "alpha,beta,delta,gamma",
+        "alpha,beta,epsilon,gamma",
+        "alpha,beta,epsilon,gamma,zeta",
+    ] {
+        if expected.contains("epsilon") {
+            std::fs::write(extras.join("first"), "epsilon").unwrap();
+        }
+        if expected.contains("zeta") {
+            std::fs::write(extras.join("second"), "zeta").unwrap();
+        }
+        succeeds(workspace.invoke(&["build", "app"]));
+        assert_eq!(workspace.text(".struo/out/app/result.txt"), expected);
+    }
+}
+
+#[test]
+fn deferred_reads_reject_symlink_output_roots() {
+    let workspace = Workspace::new(&CONVERGENCE.replace(
+        "copy_path(ctx[\"attr\"][\"source\"], out)",
+        r#"run_action(argv = ["/bin/sh", "-c", "ln -s \"$PWD/$1\" \"$2\"", "sh", ctx["attr"]["source"], out], inputs = [ctx["attr"]["source"]], outputs = [out])"#,
+    ));
+    let output = workspace.invoke(&["build", "app"]);
+    assert!(!output.status.success(), "symlink output was accepted");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("symlink"));
+    assert!(!workspace
+        .root
+        .path()
+        .join(".struo/out/shared/build.txt")
+        .exists());
+}
+
+#[test]
+fn deferred_targets_are_validated_before_they_execute() {
+    let workspace = Workspace::new(&CONVERGENCE.replace(
+        "{\"value\": \",\".join(sorted(features.keys()))}",
+        "{\"value\": \",\".join(sorted(features.keys())), \"unknown\": True}",
+    ));
+    let output = workspace.invoke(&["build", "app"]);
+    assert!(!output.status.success(), "invalid attributes were accepted");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown"));
+    assert!(!workspace
+        .root
+        .path()
+        .join(".struo/out/shared/build.txt")
+        .exists());
+}
+
+#[test]
+fn a_promised_capability_reuses_the_exact_discovery_outcomes() {
+    let workspace = Workspace::new(&CONVERGENCE.replace(
+        "copy_path(ctx[\"attr\"][\"source\"], out)",
+        r#"run_action(argv = ["/bin/sh", "-c", "n=$(cat count-$1 2>/dev/null || printf 0); n=$((n+1)); printf '%s' \"$n\" > count-$1; printf '[\"call-%s\"]' \"$n\" > \"$2\"", "sh", ctx["attr"]["source"], out], outputs = [out], cacheable = False)"#,
+    ));
+    succeeds(workspace.invoke(&["run", "shared"]));
+    assert_eq!(workspace.text("count-left.json"), "1");
+    assert_eq!(workspace.text("count-right.json"), "1");
+    assert_eq!(workspace.text(".struo/out/shared/run.txt"), "call-1");
+}
+
+#[test]
+fn an_unrelated_invalid_target_does_not_block_deferred_builds() {
+    let workspace = Workspace::new(CONVERGENCE);
+    use std::io::Write;
+    std::fs::OpenOptions::new().append(true).open(workspace.root.path().join("struo.toml")).unwrap()
+        .write_all(b"\n[[target]]\nname = \"broken\"\nkind = \"product\"\ndeps = [\"Missing\"]\n[target.attrs]\nvalue = \"unused\"\n").unwrap();
+    succeeds(workspace.invoke(&["build", "app"]));
+    assert_eq!(
+        workspace.text(".struo/out/app/result.txt"),
+        "alpha,beta,gamma"
+    );
+}
+
+#[test]
+fn schema_only_promises_are_resolved_before_fallback_or_filtering() {
+    let module = CONVERGENCE
+        .replace(
+            "\"name\": \"shared\", \"kind\": \"product\"",
+            "\"name\": \"unpromised\", \"kind\": \"product\"",
+        )
+        .replace(", impl = _product", "");
+    for target in ["shared", "app"] {
+        let workspace = Workspace::new(&module);
+        let output = workspace.invoke(&["build", target]);
+        assert!(!output.status.success(), "unfulfilled promise was skipped");
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("did not fulfill promised target `shared`"));
+    }
+}
+
+#[test]
+fn metadata_commands_must_be_actions_not_nested_callback_processes() {
+    let workspace = Workspace::new(&MODULE.replace(
+        "def expand(ctx):",
+        "def expand(ctx):\n    host_command([\"/bin/true\"])",
+    ));
+    let output = workspace.invoke(&["build", "app"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("metadata-producing action"));
+}
+
+#[test]
+fn rediscovery_reuses_a_completed_key_but_rejects_a_conflicting_request() {
+    let module = MODULE.replace(
+        "    name = ctx[\"args\"][\"name\"]\n    return",
+        r#"    name = ctx["args"]["name"]
+    if name == "slow":
+        return {
+            "targets": [{"name": name, "kind": "compiled", "deps": ctx["after"], "attrs": {"value": name}}],
+            "deferred": [defer_graph(key = "fast", after = ["./fast-metadata"], implementation = "expand", promises = {"fast": "compiled"}, args = {"name": "fast"})],
+        }
+    return"#,
+    );
+    let workspace = Workspace::new(&module);
+    succeeds(workspace.invoke(&["build", "app"]));
+    assert_eq!(workspace.text(".struo/out/app/result.txt"), "fast,slow");
+
+    let workspace = Workspace::new(&module.replace(
+        "args = {\"name\": \"fast\"})],",
+        "args = {\"name\": \"changed\"})],",
+    ));
+    let output = workspace.invoke(&["build", "app"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("conflicting expansion key"));
+}
+
+#[test]
+fn completed_requests_survive_definition_resolution_before_execution() {
+    let module = r#"
+def _first():
+    return defer_graph(key = "first", after = [], implementation = "first", promises = {"a": "product"})
+
+def _seed(ctx):
+    return {"roots": ["./a"], "deferred": [_first()]}
+
+def first(ctx):
+    return {
+        "targets": [{"name": "a", "kind": "product", "deps": ["./b"], "attrs": {"value": "a"}}],
+        "deferred": [defer_graph(key = "second", after = [], implementation = "second", promises = {"b": "product"})],
+    }
+
+def second(ctx):
+    return {"targets": [{"name": "b", "kind": "product", "attrs": {"value": "b"}}], "deferred": [_first()]}
+
+def _product(ctx):
+    out = declare_output("result.txt")
+    write_path(out, ctx["attr"]["value"] + "".join([dep["value"] for dep in ctx["deps"]]))
+    return {"value": ctx["attr"]["value"]}
+
+project = target_kind(resolver = _seed)
+product = target_kind(attrs = [attr("value", "string", required = True)], deps = [dep("deps", ["value"])], providers = ["value"], capabilities = [capability("build", ["default"])], impl = _product)
+"#;
+    let workspace = Workspace::new(module);
+    succeeds(workspace.invoke(&["build", "a"]));
+    assert_eq!(workspace.text(".struo/out/a/result.txt"), "ab");
+}
+
+#[test]
+fn rediscovery_reuses_identical_definitions_without_retroactive_provenance() {
+    let module = MODULE.replace(
+        "return {\"targets\": [{\"name\": name, \"kind\": \"compiled\", \"deps\": ctx[\"after\"], \"attrs\": {\"value\": name}}]}",
+        "return {\"targets\": [{\"name\": \"helper\", \"kind\": \"metadata\", \"attrs\": {\"slow\": False}}, {\"name\": name, \"kind\": \"compiled\", \"deps\": ctx[\"after\"], \"attrs\": {\"value\": name}}]}",
+    );
+    let workspace = Workspace::new(&module);
+    succeeds(workspace.invoke(&["build", "app"]));
+    assert_eq!(workspace.text(".struo/out/app/result.txt"), "fast,slow");
+
+    let conflicting = module.replace(
+        "{\"name\": \"helper\", \"kind\": \"metadata\", \"attrs\": {\"slow\": False}}",
+        "{\"name\": \"helper\", \"kind\": \"metadata\", \"attrs\": {\"slow\": name == \"slow\"}}",
+    );
+    let workspace = Workspace::new(&conflicting);
+    let output = workspace.invoke(&["build", "app"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("conflicts with existing target `helper`")
+    );
+}
+
+#[test]
+fn definition_producers_obey_exact_target_visibility() {
+    let module = MODULE
+        .replace(
+            "{\"name\": \"fast-metadata\", \"kind\": \"metadata\", \"attrs\": {\"slow\": False}}",
+            "{\"name\": \"fast-metadata\", \"kind\": \"metadata\", \"visibility\": [\"./fast\"], \"attrs\": {\"slow\": False}}",
+        )
+        .replace(
+            "return {\"targets\": [{\"name\": name, \"kind\": \"compiled\", \"deps\": ctx[\"after\"], \"attrs\": {\"value\": name}}]}",
+            "return {\"targets\": [{\"name\": \"helper\", \"kind\": \"metadata\", \"attrs\": {\"slow\": False}}, {\"name\": name, \"kind\": \"compiled\", \"deps\": ctx[\"after\"], \"attrs\": {\"value\": name}}]}",
+        );
+    let workspace = Workspace::new(&module);
+    let output = workspace.invoke(&["build", "fast"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("target `helper` cannot depend on `fast-metadata`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn metadata_provenance_survives_continuations_without_provider_dependencies() {
+    let module = r#"
+def _seed(ctx):
+    return {
+        "targets": [{"name": "metadata", "kind": "metadata", "srcs": ["left.json"]}],
+        "roots": ["./consumer"],
+        "deferred": [defer_graph(key = "metadata", after = ["./metadata"], implementation = "read_metadata", promises = {"consumer": "product"})],
+    }
+
+def _metadata(ctx):
+    out = declare_output("source.txt")
+    copy_path("left.json", out)
+    return {}
+
+def read_metadata(ctx):
+    return {"deferred": [defer_graph(key = "finish", after = [], implementation = "finish", promises = {"consumer": "product"}, args = {"source": ctx["outputs"]["metadata"][0]})]}
+
+def finish(ctx):
+    source = ctx["args"]["source"]
+    return {"targets": [
+        {"name": "barrier", "kind": "barrier", "attrs": {"source": source}},
+        {"name": "consumer", "kind": "product", "dependencies": {"barrier": ["./barrier"]}, "attrs": {"source": source}},
+    ]}
+
+def _barrier(ctx):
+    out = declare_output("ready")
+    write_path(out, "ready")
+    return {"ready": True}
+
+def _product(ctx):
+    if ctx["deps"] or ctx["deps_by_role"] != {"deps": [], "barrier": [{"ready": True}]}:
+        fail("definition inputs must not become provider dependencies")
+    out = declare_output("result.txt")
+    copy_path(ctx["attr"]["source"], out)
+    return {}
+
+def _root(ctx):
+    return {}
+
+metadata = target_kind(capabilities = [capability("build", ["default"])], impl = _metadata)
+barrier = target_kind(attrs = [attr("source", "string", required = True)], providers = ["barrier"], capabilities = [capability("build", ["default"])], impl = _barrier)
+product = target_kind(attrs = [attr("source", "string", required = True)], deps = [dep("barrier", ["barrier"])], providers = ["artifact"], capabilities = [capability("build", ["default"])], impl = _product)
+project = target_kind(deps = [dep("deps", ["artifact"])], capabilities = [capability("build", ["default"])], resolver = _seed, impl = _root)
+"#;
+    let workspace = Workspace::new(module);
+    for value in ["first", "first", "changed"] {
+        std::fs::write(workspace.root.path().join("left.json"), value).unwrap();
+        let output = workspace.root.path().join(".struo/out/metadata/source.txt");
+        if output.exists() {
+            std::fs::remove_file(output).unwrap();
+        }
+        succeeds(workspace.invoke_with_tracking(&["build", "app"], true));
+        assert_eq!(workspace.text(".struo/out/consumer/result.txt"), value);
+    }
+}
+
+#[test]
+fn scheduled_tests_keep_uncached_discovery_and_ignore_unrelated_promises() {
+    let module = r#"
+def _seed(ctx):
+    return {
+        "attrs": {"_default_test_roots": ["ready"]},
+        "targets": [{"name": "metadata", "kind": "record", "srcs": ["left.json"]}, {"name": "static", "kind": "suite"}],
+        "deferred": [
+            defer_graph(key = "ready", after = ["./metadata"], implementation = "discover", promises = {"ready": "catalog"}),
+            defer_graph(key = "unrelated", after = [], implementation = "unrelated", promises = {"unrelated": "catalog"}),
+        ],
+    }
+
+def discover(ctx):
+    return {"targets": [
+        {"name": "ready", "kind": "catalog", "attrs": {"_default_test_roots": ["unit"]}},
+        {"name": "unit", "kind": "suite", "srcs": ["unit.txt"]},
+    ]}
+
+def unrelated(ctx):
+    fail("unrelated discovery must not run")
+
+def _record(ctx):
+    out = declare_output("record.json")
+    run_action(argv = ["/bin/sh", "-c", "cat left.json > \"$1\"; printf x >> discovery-count", "sh", out], inputs = ["left.json"], outputs = [out], cacheable = False)
+    return {}
+
+record = target_kind(capabilities = [capability("build", ["default"])], impl = _record)
+suite = target_kind(capabilities = [capability("test", ["default"])])
+catalog = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)])
+project = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)], resolver = _seed)
+"#;
+    let workspace = Workspace::new(module);
+    std::fs::write(workspace.root.path().join("unit.txt"), "test source").unwrap();
+    succeeds(workspace.invoke(&["test", "static", "--jobs", "2"]));
+    assert!(!workspace.root.path().join("discovery-count").exists());
+    succeeds(workspace.invoke(&["test", "--jobs", "2"]));
+    assert_eq!(workspace.text("discovery-count"), "x");
+    assert!(!workspace
+        .root
+        .path()
+        .join(".struo/deferred-graph.json")
+        .exists());
+}
+
+#[test]
+fn inherited_metadata_environment_cannot_replay_stale_definitions() {
+    let module = CONVERGENCE.replace(
+        "copy_path(ctx[\"attr\"][\"source\"], out)",
+        r#"run_action(argv = ["/bin/sh", "-c", "printf '[\"%s\"]' \"$FEATURE\" > \"$1\"", "sh", out], outputs = [out], inherit_parent_env = True)"#,
+    );
+    let workspace = Workspace::new(&module);
+    for feature in ["alpha", "beta"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+            .arg("-C")
+            .arg(workspace.root.path())
+            .args(["--format", "json", "build", "app"])
+            .env("FEATURE", feature)
+            .env("HOME", workspace.home.path())
+            .env("XDG_CACHE_HOME", workspace.home.path().join("cache"))
+            .env("XDG_STATE_HOME", workspace.home.path().join("state"))
+            .env("STRUO_CHANGE_TRACKER", "0")
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env_remove("TUIST_TOKEN")
+            .output()
+            .unwrap();
+        succeeds(output);
+        assert_eq!(workspace.text(".struo/out/app/result.txt"), feature);
+        let query = workspace.invoke(&["query", "targets"]);
+        assert!(
+            !query.status.success(),
+            "inherited action environment requires fresh discovery"
+        );
+        assert!(String::from_utf8_lossy(&query.stderr).contains("deferred graph"));
+    }
+}
+
+#[test]
+fn producer_host_commands_cannot_supply_read_only_replay_evidence() {
+    let module = CONVERGENCE.replace(
+        "copy_path(ctx[\"attr\"][\"source\"], out)",
+        "write_path(out, host_command([\"/bin/cat\", workspace_root() + \"/\" + ctx[\"attr\"][\"source\"]]))",
+    );
+    let workspace = Workspace::new(&module);
+    succeeds(workspace.invoke(&["build", "app"]));
+    // Keep the old snapshot: readers must also reject evidence written before the fix.
+    assert!(workspace
+        .root
+        .path()
+        .join(".struo/deferred-graph.json")
+        .is_file());
+    std::fs::write(workspace.root.path().join("left.json"), "[\"changed\"]").unwrap();
+    let output = workspace.invoke(&["query", "targets"]);
+    assert!(
+        !output.status.success(),
+        "stale producer command output replayed"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("deferred graph"));
+    assert_eq!(
+        workspace.text(".struo/out/shared/build.txt"),
+        "alpha,beta,gamma"
+    );
+}
+
+#[test]
+fn settled_replay_requires_original_loading_evidence() {
+    let workspace = Workspace::new(CONVERGENCE);
+    succeeds(workspace.invoke(&["build", "app"]));
+    let path = workspace.root.path().join(".struo/deferred-graph.json");
+    let original = workspace.text(".struo/deferred-graph.json");
+    let mut legacy: serde_json::Value = serde_json::from_str(&original).unwrap();
+    assert!(legacy.as_object_mut().unwrap().remove("loading").is_some());
+    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert!(!workspace.invoke(&["query", "targets"]).status.success());
+    std::fs::write(&path, original).unwrap();
+    let manifest = workspace.text("struo.toml");
+    std::fs::write(
+        workspace.root.path().join("struo.toml"),
+        manifest + "\n# changed loading input\n",
+    )
+    .unwrap();
+    let output = workspace.invoke(&["query", "targets"]);
+    assert!(
+        !output.status.success(),
+        "fresh loading reads replaced original replay evidence"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("deferred graph"));
+}
+
+#[test]
+fn settled_replay_binds_original_resolver_text_and_input_membership() {
+    let workspace = Workspace::new(CONVERGENCE);
+    let manifest = workspace.text("struo.toml") + "srcs = [\"*.native\"]\n";
+    std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
+    let input = workspace.root.path().join("manifest.native");
+    std::fs::write(&input, "original native text").unwrap();
+    succeeds(workspace.invoke(&["build", "app"]));
+    succeeds(workspace.invoke(&["query", "targets"]));
+    for change in ["comment", "membership"] {
+        if change == "comment" {
+            std::fs::write(&input, "original native text\n# comment\n").unwrap();
+        } else {
+            std::fs::write(&input, "original native text").unwrap();
+            std::fs::write(workspace.root.path().join("new.native"), "new input").unwrap();
+        }
+        let output = workspace.invoke(&["query", "targets"]);
+        assert!(
+            !output.status.success(),
+            "stale resolver {change} evidence replayed"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("deferred graph"));
+    }
+}
+
+#[test]
+fn settled_replay_binds_initial_resolver_observations() {
+    let module = CONVERGENCE.replace("def _seed(ctx):", "def _seed(ctx):\n    ignored = host_file_read(workspace_root() + \"/resolver-observation\")");
+    let workspace = Workspace::new(&module);
+    let input = workspace.root.path().join("resolver-observation");
+    std::fs::write(&input, "first").unwrap();
+    succeeds(workspace.invoke(&["build", "app"]));
+    succeeds(workspace.invoke(&["query", "targets"]));
+    std::fs::write(input, "second").unwrap();
+    let output = workspace.invoke(&["query", "targets"]);
+    assert!(
+        !output.status.success(),
+        "initial resolver observations were discarded"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("deferred graph"));
+}
+
+#[test]
+fn nested_default_catalogs_resolve_required_dependencies_only() {
+    let module = r#"
+def _seed(ctx):
+    return {
+        "attrs": {"_default_test_roots": ["catalog"]},
+        "targets": [
+            {"name": "catalog", "kind": "catalog", "deps": ["./helper"], "attrs": {"_default_test_roots": ["unit"]}},
+            {"name": "unit", "kind": "suite"},
+        ],
+        "deferred": [
+            defer_graph(key = "helper", after = [], implementation = "helper", promises = {"helper": "catalog"}),
+            defer_graph(key = "unrelated", after = [], implementation = "unrelated", promises = {"unrelated": "catalog"}),
+        ],
+    }
+
+def helper(ctx):
+    return {"targets": [{"name": "helper", "kind": "catalog"}]}
+
+def unrelated(ctx):
+    fail("unrelated discovery must not run")
+
+suite = target_kind(capabilities = [capability("test", ["default"])])
+catalog = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)], deps = [dep("deps", ["catalog"])], providers = ["catalog"])
+project = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)], resolver = _seed)
+"#;
+    let workspace = Workspace::new(module);
+    succeeds(workspace.invoke(&["test", "--jobs", "2"]));
+}
+
+#[test]
+fn deferred_inputs_reject_a_budget_smaller_than_the_required_reservation() {
+    let workspace = Workspace::new(CONVERGENCE);
+    let output = workspace.invoke(&["--memory-limit", "128MiB", "build", "app"]);
+    assert!(
+        !output.status.success(),
+        "deferred input reservation was clamped"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("memory"));
+}
+
+#[test]
+fn deferred_inputs_distinguish_files_from_same_named_tree_entries() {
+    let module = CONVERGENCE
+        .replace(
+            "copy_path(ctx[\"attr\"][\"source\"], out)",
+            r#"copy_path(ctx["attr"]["source"], out)
+    tree = declare_output("tree")
+    run_action(argv = ["/bin/sh", "-c", "mkdir -p \"$1\"; cp \"$2\" \"$1/record.json\"", "sh", tree, ctx["attr"]["source"]], outputs = [tree])"#,
+        )
+        .replace(
+            "if tree[\"entries\"] != [\"record.json\"]:",
+            r#"expected_kind = "tree" if tree["output"].endswith("/tree") else "file"
+            if tree["kind"] != expected_kind:
+                fail("incorrect output kind")
+            if tree["entries"] != ["record.json"]:"#,
+        );
+    let workspace = Workspace::new(&module);
+    succeeds(workspace.invoke(&["build", "app"]));
+    assert_eq!(
+        workspace.text(".struo/out/shared/build.txt"),
+        "alpha,beta,gamma"
+    );
+}
+
+#[test]
+fn ambiguous_unpromised_selectors_do_not_execute_unrelated_owners() {
+    let module = r#"
+def _seed(ctx):
+    if ctx["label"]["name"] == "other":
+        return {"deferred": [defer_graph(key = "other", after = [], implementation = "unrelated", promises = {"blocked": "product"})]}
+    return {"deferred": [defer_graph(key = "ready", after = [], implementation = "discover", promises = {"ready": "product"})]}
+
+def discover(ctx):
+    return {"targets": [
+        {"name": "ready", "kind": "product"},
+        {"name": "generated-source-v2", "kind": "product"},
+    ]}
+
+def unrelated(ctx):
+    fail("unrelated owner must not run")
+
+def _product(ctx):
+    write_path(declare_output("result.txt"), ctx["label"]["name"])
+    return {}
+
+product = target_kind(capabilities = [capability("build", ["default"])], impl = _product)
+project = target_kind(resolver = _seed)
+"#;
+    let workspace = Workspace::new(module);
+    let manifest =
+        workspace.text("struo.toml") + "\n[[target]]\nname = \"other\"\nkind = \"project\"\n";
+    std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
+    let output = workspace.invoke(&["build", "generated-source-v2"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("no target matches `generated-source-v2`"),
+        "{error}"
+    );
+    assert!(!error.contains("unrelated owner must not run"), "{error}");
+    succeeds(workspace.invoke(&["build", "ready"]));
+    assert!(!workspace
+        .root
+        .path()
+        .join(".struo/deferred-graph.json")
+        .exists());
+}
+
+#[tokio::test]
+async fn scheduled_handoff_rejects_insufficient_usable_memory_without_hanging() {
+    let module = r#"
+def _seed(ctx):
+    return {"attrs": {"_default_test_roots": ["ready"]}, "deferred": [defer_graph(key = "ready", after = [], implementation = "discover", promises = {"ready": "catalog"})]}
+
+def discover(ctx):
+    return {"targets": [
+        {"name": "ready", "kind": "catalog", "attrs": {"_default_test_roots": ["first", "second"]}},
+        {"name": "first", "kind": "suite", "attrs": {"payload": "x" * 1048576}},
+        {"name": "second", "kind": "suite", "attrs": {"payload": "y" * 1048576}},
+    ]}
+
+def _test(ctx):
+    run_action(argv = ["/bin/sh", "-c", "printf ran >> executed"], cacheable = False)
+    return {}
+
+suite = target_kind(attrs = [attr("payload", "string")], capabilities = [capability("test", ["default"])], impl = _test)
+catalog = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)])
+project = target_kind(attrs = [attr("_default_test_roots", "list<string>", configurable = False)], resolver = _seed)
+"#;
+    let workspace = Workspace::new(module);
+    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_struo"))
+        .arg("-C")
+        .arg(workspace.root.path())
+        .args([
+            "--format",
+            "json",
+            "--memory-limit",
+            "1GiB",
+            "--cpu-limit",
+            "2",
+            "test",
+            "--jobs",
+            "2",
+        ])
+        .env("HOME", workspace.home.path())
+        .env("XDG_CACHE_HOME", workspace.home.path().join("cache"))
+        .env("XDG_STATE_HOME", workspace.home.path().join("state"))
+        .env("STRUO_CHANGE_TRACKER", "0")
+        .env("STRUO_CACHE_PROVIDER", "local")
+        .env_remove("TUIST_TOKEN")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let pid = nix::unistd::Pid::from_raw(child.id().unwrap() as i32);
+    let mut wait = Box::pin(child.wait_with_output());
+    let output = match tokio::time::timeout(std::time::Duration::from_secs(30), &mut wait).await {
+        Ok(output) => output.unwrap(),
+        Err(_) => {
+            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGINT);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), &mut wait).await;
+            panic!("scheduled child waited forever behind retained discovery state");
+        }
+    };
+    assert!(!output.status.success());
+    let report = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        report.contains("cannot fit beside retained loading/discovery state"),
+        "{report}"
+    );
+    assert!(!workspace.root.path().join("executed").exists());
+}

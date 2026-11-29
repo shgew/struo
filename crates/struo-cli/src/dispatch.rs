@@ -1,5 +1,9 @@
 mod cache_budget;
 mod cache_retention;
+mod resources;
+
+pub(crate) use resources::pool as resource_pool;
+pub(crate) use resources::test_child_scope;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -39,10 +43,11 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<ExitCode> {
     if let Some(cpu_limit) = cli.cpu_limit {
         resource_limits.cpu_slots = cpu_limit.get();
     }
-    let native = struo_frontend::analysis::with_analysis_resources_blocking(
-        Arc::new(ResourcePool::new(resource_limits.clone())),
-        || crate::native_invocation::prepare(&directory, &mut command),
-    )?;
+    let resources = Arc::new(ResourcePool::new(resource_limits.clone()));
+    let native =
+        struo_frontend::analysis::with_analysis_resources_blocking(resources.clone(), || {
+            crate::native_invocation::prepare(&directory, &mut command)
+        })?;
     let workspace = native
         .as_ref()
         .map_or(&directory, |invocation| &invocation.workspace);
@@ -68,8 +73,10 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<ExitCode> {
             "resolved local resource limits"
         );
         let runs_actions = command_runs_actions(&command);
-        let result = struo_frontend::analysis::with_analysis_resources(
-            Arc::new(ResourcePool::new(resource_limits.clone())),
+        let result = resources::scope(
+            resources,
+            resource_limits.clone(),
+            cache_memory_bytes,
             Box::pin(run_command(
                 workspace,
                 &xdg,
@@ -79,7 +86,7 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<ExitCode> {
                 native.as_ref(),
             )),
         )
-        .await;
+        .await?;
         if runs_actions {
             cache_retention::spawn_if_due(&xdg, workspace, output);
         }
@@ -147,6 +154,9 @@ async fn run_command(
         |config: &[String]| -> Result<commands::graph::ResolvedConfiguration> {
             let mut resolved =
                 commands::graph::resolve_invocation_configuration(workspace, config)?;
+            if let Some(invocation) = native {
+                resolved.loading.merge(&invocation.loading)?;
+            }
             resolved.native_targets = native.map(|invocation| invocation.targets.clone());
             Ok(resolved)
         };
@@ -404,6 +414,7 @@ async fn run_command(
                     configuration.path_suffix == resolved.path_suffix,
                     "test configuration changed since the schedule started"
                 );
+                resolved.discovery = configuration.discovery.clone();
             }
             configuration.path_suffix.clone_from(&resolved.path_suffix);
             if let Some(id) = shard_plan {
@@ -611,12 +622,32 @@ struct TestDispatchArgs {
 }
 
 #[allow(clippy::too_many_lines)]
-async fn dispatch_test(workspace: &Path, xdg: &Xdg, args: TestDispatchArgs) -> Result<ExitCode> {
+async fn dispatch_test(
+    workspace: &Path,
+    xdg: &Xdg,
+    mut args: TestDispatchArgs,
+) -> Result<ExitCode> {
     if let Some(mut invocation) = args.portable {
         if invocation.path.is_relative() {
             invocation.path = std::env::current_dir()?.join(&invocation.path);
         }
-        let graph = args.resolved.load_graph(workspace)?;
+        let cache = crate::cache_provider::resolve(workspace, xdg)?;
+        let (graph, loading, observations) =
+            args.resolved.load_graph_with_observations(workspace)?;
+        args.resolved.loading = loading;
+        args.resolved.resolution_observations = observations;
+        let (graph, handoff) = commands::graph::resolve_definitions(
+            workspace,
+            &cache,
+            graph,
+            args.sandbox,
+            args.resource_limits.clone(),
+            &args.resolved,
+            commands::graph::DefinitionScope::All,
+        )
+        .await?;
+        args.configuration.discovery = handoff.clone();
+        args.resolved.discovery = handoff;
         if args.internal_test_batch {
             return invocation
                 .run_batch(
@@ -682,10 +713,37 @@ async fn dispatch_test(workspace: &Path, xdg: &Xdg, args: TestDispatchArgs) -> R
         ))
         .await;
     }
-    let graph = args
+    let (graph, loading, observations) = args
         .resolved
-        .load_graph(workspace)
+        .load_graph_with_observations(workspace)
         .context("loading graph")?;
+    args.resolved.loading = loading;
+    args.resolved.resolution_observations = observations;
+    let cache = crate::cache_provider::resolve(workspace, xdg)?;
+    let explicit_target = args
+        .target
+        .as_deref()
+        .map(|target| resolve_target_arg(workspace, target))
+        .transpose()?;
+    let scope = if let Some(target) = &explicit_target {
+        commands::graph::DefinitionScope::Explicit(target)
+    } else if args.all || !args.changed_paths.is_empty() {
+        commands::graph::DefinitionScope::All
+    } else {
+        commands::graph::DefinitionScope::Default
+    };
+    let (graph, handoff) = commands::graph::resolve_definitions(
+        workspace,
+        &cache,
+        graph,
+        args.sandbox,
+        args.resource_limits.clone(),
+        &args.resolved,
+        scope,
+    )
+    .await?;
+    args.configuration.discovery = handoff.clone();
+    args.resolved.discovery = handoff;
     let plan = match args.target {
         Some(target) => {
             let target = resolve_target_arg(workspace, &target)?;
@@ -978,6 +1036,16 @@ async fn run_edit_command(
     command: Option<cli::EditCmd>,
 ) -> Result<ExitCode> {
     match command {
+        Some(cli::EditCmd::Sources {
+            file,
+            outputs,
+            check,
+        }) => commands::edit::sources(workspace, output, file, outputs, check)
+            .await
+            .map(|()| ExitCode::SUCCESS),
+        Some(cli::EditCmd::RecoverSources) => commands::edit::recover_sources(workspace, output)
+            .await
+            .map(|()| ExitCode::SUCCESS),
         Some(cli::EditCmd::Triggers { file }) => {
             let value = commands::triggers::edit(workspace, commands::triggers::read_input(file)?)?;
             commands::triggers::write(output, &value).await?;
@@ -1213,15 +1281,16 @@ async fn dispatch_run(workspace: &Path, xdg: &Xdg, args: RunDispatchArgs) -> Res
         resource_limits,
         arguments,
         remote,
-        resolved,
+        mut resolved,
     } = args;
     let resolved_target = resolve_required_target(workspace, target.clone())?;
-    if let Some(graph) = commands::graph::load_graph_for_capability_with_configuration(
+    if let Some((graph, loading)) = commands::graph::load_graph_for_capability_with_configuration(
         workspace,
         &resolved_target,
         "run",
         &resolved,
     )? {
+        resolved.loading = loading;
         if runtime_rpc || runtime_rpc_socket.is_some() {
             anyhow::bail!("--runtime-rpc is only supported for executable script targets");
         }

@@ -221,7 +221,7 @@ def _eslint_impl(ctx):
     executable = _lint_executable(ctx, "eslint", "eslint", ["node_modules/.bin/eslint"])
     node = _lint_executable(ctx, "node", "node")
     paths = _lint_paths(ctx)
-    inputs = _lint_sources(ctx)
+    inputs = _javascript_stable_inputs(_lint_sources(ctx))
     adapter = paths["directory"] + "/eslint-to-sarif.mjs"
     sources = glob(ctx["srcs"])
     argv = [executable, "--format", "json", "--output-file", paths["native"]] + _lint_attr(ctx, "args", []) + sources

@@ -78,6 +78,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recovery_snapshots_retain_distinct_command_deadlines() {
+        let producers = Producers::default();
+        let mut digests = Vec::new();
+        for timeout_ms in [None, Some(50), Some(500)] {
+            let action: Action = serde_json::from_value(serde_json::json!({
+                "kind": "run_command", "argv": ["tool"], "timeout_ms": timeout_ms,
+            }))
+            .unwrap();
+            let digest = action.digest();
+            assert!(!digests.contains(&digest));
+            digests.push(digest);
+            assert_eq!(
+                producers
+                    .store_action(&action, digest)
+                    .unwrap()
+                    .load()
+                    .unwrap(),
+                action
+            );
+        }
+    }
+
+    #[test]
     fn snapshots_remain_independent_after_context_reuse_and_registry_drop() {
         let producers = Producers::default();
         let actions = [0, 1, 131_073, 17].map(|length| Action::WriteFile {

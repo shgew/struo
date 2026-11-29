@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::path::Path;
 
-use super::{stage, DIRECTORY_BLOB_MAGIC, DIRECTORY_BLOB_V1_MAGIC};
+use super::{stage, ATOMIC_DIRECTORY_BLOB_MAGIC, DIRECTORY_BLOB_MAGIC, DIRECTORY_BLOB_V1_MAGIC};
 use crate::{Error, Result};
 
 pub(crate) enum Preparation<R, G> {
@@ -46,11 +46,15 @@ pub(crate) async fn prepare<R: Read + Send + 'static, G: Send + 'static>(
             "directory blob magic",
         )?;
         let version_one = magic == DIRECTORY_BLOB_V1_MAGIC;
-        if !version_one && magic != DIRECTORY_BLOB_MAGIC {
+        let atomic = magic == ATOMIC_DIRECTORY_BLOB_MAGIC;
+        if !version_one && magic != DIRECTORY_BLOB_MAGIC && !atomic {
             return Err(super::invalid_directory(
                 &path,
                 "missing directory blob magic",
             ));
+        }
+        if atomic {
+            prepared.tree.require_atomic(&path)?;
         }
         while let Some(entry) = super::read_streamed_directory_entry(
             &path,

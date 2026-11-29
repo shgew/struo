@@ -32,6 +32,7 @@ fn invocation<'a>(
         timeout_ms,
         redirect: Redirect::default(),
         network,
+        read_only_workspace: false,
         trace: None,
     }
 }
@@ -148,6 +149,30 @@ mod processes {
         assert_all_exit(&observed).await;
         let leader: u32 = observed[1].parse().unwrap();
         assert!(!super::super::process_group::registered(leader));
+    }
+
+    #[tokio::test]
+    async fn action_deadline_includes_output_after_leader_exit() {
+        let (workspace, cache) = setup();
+        let pids = workspace.path().join("pids");
+        let argv = shell(&format!(
+            "sleep 0.6 & echo $! >> {}; exit 0",
+            pids.display()
+        ));
+        let env = BTreeMap::new();
+        let started = Instant::now();
+        let result = execute_command(
+            invocation(&argv, &env, Some(100), NetworkPolicy::Unrestricted),
+            workspace.path(),
+            &cache,
+        )
+        .await;
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_all_exit(&read_pids(&pids, 1).await).await;
+        assert!(
+            matches!(result, Err(Error::Timeout(timeout)) if timeout == Duration::from_millis(100)),
+            "{result:?}"
+        );
     }
 
     #[tokio::test]

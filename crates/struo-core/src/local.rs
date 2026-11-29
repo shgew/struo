@@ -7,6 +7,7 @@
 mod capture;
 pub(crate) mod isolation;
 pub(crate) mod process_group;
+pub(crate) mod read_only;
 mod supervise;
 
 #[cfg(test)]
@@ -52,6 +53,7 @@ pub(crate) struct Invocation<'a> {
     pub timeout_ms: Option<u64>,
     pub redirect: Redirect<'a>,
     pub network: NetworkPolicy,
+    pub read_only_workspace: bool,
     /// Run under the file access trace helper.
     pub trace: Option<&'a crate::access_trace::Wrapper>,
 }
@@ -200,23 +202,78 @@ async fn spawn_and_capture(
         timeout_ms,
         redirect,
         network,
+        read_only_workspace,
         trace,
     } = invocation;
     let argv = resolve_execution_argv(argv, workspace_root);
-    let env = resolve_execution_env(env, workspace_root);
+    let mut env = resolve_execution_env(env, workspace_root);
     let (program, rest) = argv.split_first().ok_or(Error::EmptyArgv)?;
     tracing::Span::current().record("program", tracing::field::display(program));
 
-    let mut command = match trace {
-        Some(helper) => isolation::traced_command(network, helper, program, rest)?,
-        None => isolation::command(network, program, rest)?,
+    let scratch = read_only_workspace
+        .then(|| {
+            let mut builder = tempfile::Builder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(std::fs::Permissions::from_mode(0o700));
+            }
+            builder.tempdir()
+        })
+        .transpose()
+        .map_err(|source| Error::Spawn {
+            program: program.clone(),
+            source,
+        })?;
+    let scratch_path = scratch
+        .as_ref()
+        .map(|scratch| std::fs::canonicalize(scratch.path()))
+        .transpose()
+        .map_err(|source| Error::Spawn {
+            program: program.clone(),
+            source,
+        })?;
+    let mut command = if let Some(scratch) = &scratch_path {
+        if trace.is_some() {
+            return Err(
+                crate::Executor::Local.unsupported("read-only-workspace with access tracing")
+            );
+        }
+        let path = scratch.to_string_lossy().into_owned();
+        env.insert("TMPDIR".into(), path.clone());
+        env.insert("TMP".into(), path.clone());
+        env.insert("TEMP".into(), path.clone());
+        env.entry("HOME".into()).or_insert(path);
+        read_only::command(
+            program,
+            rest,
+            workspace_root,
+            scratch,
+            network,
+            &env,
+            network == NetworkPolicy::BindOnly,
+        )?
+    } else {
+        match trace {
+            Some(helper) => isolation::traced_command(network, helper, program, rest)?,
+            None => isolation::command(network, program, rest)?,
+        }
     };
-    command.env_clear();
-    for (k, v) in &env {
-        command.env(k, v);
+    if !read_only_workspace {
+        command.env_clear();
+        for (k, v) in &env {
+            command.env(k, v);
+        }
     }
     command.stdin(Stdio::null());
-    let (stdout, stderr) = open_redirects(redirect, workspace_root)?;
+    let (stdout, stderr) = open_redirects(
+        if read_only_workspace {
+            Redirect::default()
+        } else {
+            redirect
+        },
+        workspace_root,
+    )?;
     let command_cwd = cwd.map_or_else(
         || workspace_root.to_path_buf(),
         |c| c.resolve(workspace_root),
@@ -239,9 +296,27 @@ async fn spawn_and_capture(
         })?;
     let stdout_pipe = group.take_stdout();
     let stderr_pipe = group.take_stderr();
-    let pipes = capture::capture_pipes(capture, cache, stdout_pipe, stderr_pipe);
-    let (status, (stdout, stderr)) =
+    let pipes = capture::capture_pipes(capture, cache, stdout_pipe, stderr_pipe, redirect);
+    let (status, (mut stdout, mut stderr)) =
         Box::pin(supervise::supervise(group, program, timeout_ms, pipes)).await?;
+    if read_only_workspace {
+        let mut redirected = ActionResult {
+            exit_code: 0,
+            stdout: None,
+            stderr: None,
+            outputs: BTreeMap::new(),
+        };
+        for (destination, digest) in [
+            (redirect.stdout, &mut stdout),
+            (redirect.stderr, &mut stderr),
+        ] {
+            if let (Some(destination), Some(value)) = (destination, *digest) {
+                redirected.outputs.insert(destination.to_string(), value);
+                *digest = None;
+            }
+        }
+        crate::outputs::restore_streams(&redirected, workspace_root, cache).await?;
+    }
     let exit_code = status.code().unwrap_or(-1);
     debug!(
         program = %program,

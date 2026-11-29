@@ -12,7 +12,9 @@ use object_store::azure::MicrosoftAzureBuilder;
 use object_store::gcp::GoogleCloudStorageBuilder;
 use object_store::local::LocalFileSystem;
 use object_store::path::Path as ObjectPath;
-use object_store::{ObjectStore, ObjectStoreExt, ObjectStoreScheme, PutPayload, WriteMultipart};
+use object_store::{
+    ObjectStore, ObjectStoreExt, ObjectStoreScheme, PutMode, PutOptions, PutPayload, WriteMultipart,
+};
 use reqwest::Url;
 use tokio::io::AsyncReadExt;
 use tokio_util::io::StreamReader;
@@ -210,6 +212,29 @@ impl RemoteStore for ObjectStoreRemote {
             .await
             .map(|_| ())
             .map_err(|error| self.error("put", &error))
+    }
+
+    fn supports_conditional_create(&self) -> bool {
+        true
+    }
+
+    async fn create_bytes(&self, key: &str, bytes: Bytes) -> Result<bool> {
+        match self
+            .store
+            .put_opts(
+                &self.location(key),
+                PutPayload::from(bytes),
+                PutOptions {
+                    mode: PutMode::Create,
+                    ..Default::default()
+                },
+            )
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(object_store::Error::AlreadyExists { .. }) => Ok(false),
+            Err(error) => Err(self.error("conditional create", &error)),
+        }
     }
 
     async fn put_file(&self, key: &str, path: &Path, size: u64) -> Result<()> {

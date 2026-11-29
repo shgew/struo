@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 
-use super::expansion::{pattern_matches, walk_package_entries};
+use super::expansion::{
+    expand_globs_rejecting_symlinks, observe_glob_symlink_selection, pattern_matches,
+    walk_package_entries,
+};
 use super::{
     cached_host_tree_digest, expand_globs_with_excludes, file_sha256_hex, host_arch_str,
     host_os_str, inherited_environment_sha256, read_bounded_host_file, sha256_hex,
@@ -114,6 +117,16 @@ pub(super) fn observed_paths_anchored(
         )?;
         Ok((package.to_string(), resolved))
     })?;
+    if kind == "glob_reject_symlinks" {
+        let workspace = with_store(|store| store.expect("active analysis").workspace_root.clone());
+        observe_glob_symlink_selection(
+            &workspace,
+            &package,
+            patterns,
+            excludes,
+            resolved.as_ref(),
+        )?;
+    }
     observe(Observation::Paths {
         expansion: kind.to_string(),
         package,
@@ -137,6 +150,9 @@ pub(super) fn expand_observed_paths(
 ) -> Result<Vec<String>> {
     match kind {
         "glob" => expand_globs_with_excludes(workspace_root, package, patterns, excludes),
+        "glob_reject_symlinks" => {
+            expand_globs_rejecting_symlinks(workspace_root, package, patterns, excludes)
+        }
         "walk_files" | "walk_workspace_files" | "walk_symlinks" => {
             let root = patterns
                 .first()
@@ -360,11 +376,51 @@ pub(super) fn observation_holds(
     unchanged: &UnchangedWorkspace,
 ) -> bool {
     match observation {
+        Observation::FileDigest { path, .. }
+        | Observation::FileMode { path, .. }
+        | Observation::ExecutableAccess { path, .. }
+        | Observation::FileSize { path, .. }
+        | Observation::SymlinkTarget { path, .. }
+        | Observation::TreeDigest { path, .. }
+        | Observation::FileExists { path, .. }
+        | Observation::PathExists { path, .. }
+        | Observation::FileText { path, .. }
+        | Observation::FileContains { path, .. }
+        | Observation::PathMode { path, .. }
+        | Observation::ReadDir { path, .. } => host_cache.observe_path(Path::new(path)),
+        Observation::PathWithin { path, root, .. } => {
+            host_cache.observe_path(Path::new(path));
+            host_cache.observe_path(Path::new(root));
+        }
+        Observation::CanonicalPath { path, resolved } => {
+            host_cache.observe_path(Path::new(path));
+            host_cache.observe_path(Path::new(resolved));
+        }
+        _ => {}
+    }
+    match observation {
         Observation::Platform { arch, os } => arch == host_arch_str() && os == host_os_str(),
         Observation::Env { name, value } => &host_cache.env(name) == value,
         Observation::EnvironmentDigest { sha256 } => &inherited_environment_sha256() == sha256,
         Observation::Which { name, resolved } => {
             host_cache.which(name).ok().as_ref() == Some(resolved)
+        }
+        Observation::PathExecutable {
+            name,
+            cwd,
+            resolved,
+        } => {
+            if !cfg!(unix) {
+                return false;
+            }
+            let actual = crate::analysis::store::which_on_path(name, Some(Path::new(cwd)));
+            if actual.as_ref().is_some_and(|path| path.to_str().is_none()) {
+                return false;
+            }
+            if let Some(path) = &actual {
+                host_cache.observe_path(&Path::new(cwd).join(path));
+            }
+            Path::new(cwd).is_dir() && &actual.map(|path| path.display().to_string()) == resolved
         }
         Observation::Command { .. } => command_observation_holds(host_cache, observation, policy),
         Observation::SymlinkTarget { .. }
@@ -376,12 +432,17 @@ pub(super) fn observation_holds(
             .is_ok_and(|actual| &actual == sha256),
         Observation::FileMode { path, mode } => std::fs::metadata(path)
             .is_ok_and(|metadata| struo_host_tree::host_file_mode(&metadata) == *mode),
+        Observation::ExecutableAccess { path, allowed } => {
+            cfg!(unix) && crate::analysis::store::executable_access(Path::new(path)) == *allowed
+        }
         Observation::TreeDigest { path, sha256 } => {
             let source = Path::new(path);
             source.is_dir()
                 && cached_host_tree_digest(host_cache, workspace_root, source)
                     .is_ok_and(|actual| &actual == sha256)
         }
+        Observation::CanonicalPath { path, resolved } => std::fs::canonicalize(path)
+            .is_ok_and(|actual| actual.to_str() == Some(resolved.as_str())),
         Observation::PathWithin { path, root, within } => {
             let resolved = |value: &str| std::fs::canonicalize(Path::new(value)).ok();
             match (resolved(path), resolved(root)) {
@@ -410,10 +471,19 @@ pub(super) fn observation_holds(
             };
             actual == *found
         }
-        Observation::ReadDir { path, names } => {
-            host_cache.observe_path(Path::new(path));
-            &read_host_dir_names(path) == names
+        Observation::PathMode {
+            path,
+            mode,
+            directory,
+        } => {
+            cfg!(unix)
+                && std::fs::metadata(path).is_ok_and(|metadata| {
+                    (metadata.is_file() || metadata.is_dir())
+                        && metadata.is_dir() == *directory
+                        && struo_host_tree::host_file_mode(&metadata) == *mode
+                })
         }
+        Observation::ReadDir { path, names } => &read_host_dir_names(path) == names,
         Observation::Paths {
             expansion,
             package,
@@ -453,6 +523,7 @@ pub(super) fn observation_holds(
 pub(super) fn path_expansion_kind(kind: &str) -> &'static str {
     match kind {
         "glob" => "glob",
+        "glob_reject_symlinks" => "glob_reject_symlinks",
         "walk_files" => "walk_files",
         "walk_workspace_files" => "walk_workspace_files",
         "walk_symlinks" => "walk_symlinks",

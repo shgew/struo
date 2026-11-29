@@ -18,6 +18,7 @@ const MAX_RESOLVER_FILES_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) struct ExpandedWorkspaceTargets {
     pub(crate) targets: Vec<Target>,
     pub(crate) diagnostics: BTreeMap<String, Vec<crate::Diagnostic>>,
+    pub(crate) deferred: BTreeMap<String, crate::deferred_graph::DeferredExpansion>,
     pub(crate) record: ResolutionRecord,
 }
 
@@ -35,6 +36,8 @@ pub struct ResolutionRecord {
     pub resolvers: Vec<ResolverInputs>,
     /// Everything the resolvers learned from outside the workspace.
     pub observations: crate::analysis::AnalysisObservations,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loading: Option<crate::LoadingInputs>,
 }
 
 /// The workspace files one resolver was given, and the patterns that selected
@@ -59,6 +62,13 @@ impl ResolutionRecord {
     /// what catches a manifest that did not exist last time.
     #[must_use]
     pub fn touched_by(&self, changed: &BTreeSet<String>) -> bool {
+        if self
+            .loading
+            .as_ref()
+            .is_some_and(|loading| loading.validate_current().is_err())
+        {
+            return true;
+        }
         self.resolvers.iter().any(|resolver| {
             let prefix = if resolver.package.is_empty() {
                 String::new()
@@ -87,13 +97,7 @@ impl ResolutionRecord {
     }
 }
 
-#[derive(Debug)]
-enum ResolverOutput {
-    Targets(Vec<ResolvedTargetSpec>),
-    Expanded(ResolvedTargetSet),
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResolvedTargetSet {
     #[serde(default)]
@@ -101,23 +105,25 @@ struct ResolvedTargetSet {
     roots: Option<Vec<String>>,
     #[serde(default)]
     attrs: BTreeMap<String, AttrValue>,
+    #[serde(default)]
+    deferred: Vec<crate::deferred_graph::DeferredGraph>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ResolvedTargetSpec {
-    name: String,
-    kind: String,
+pub(crate) struct ResolvedTargetSpec {
+    pub(crate) name: String,
+    pub(crate) kind: String,
     #[serde(default)]
-    deps: Vec<String>,
+    pub(crate) deps: Vec<String>,
     #[serde(default)]
-    dependencies: BTreeMap<String, Vec<String>>,
+    pub(crate) dependencies: BTreeMap<String, Vec<String>>,
     #[serde(default)]
-    srcs: Vec<String>,
+    pub(crate) srcs: Vec<String>,
     #[serde(default)]
-    visibility: Vec<String>,
+    pub(crate) visibility: Vec<String>,
     #[serde(default)]
-    attrs: BTreeMap<String, AttrValue>,
+    pub(crate) attrs: BTreeMap<String, AttrValue>,
 }
 
 pub(crate) fn expand_workspace_targets(
@@ -125,7 +131,12 @@ pub(crate) fn expand_workspace_targets(
     targets: Vec<Target>,
     schemas: &[TargetKindSchema],
     options: &crate::analysis::AnalysisOptions,
+    configuration: &crate::BuildConfiguration,
+    loading: Option<crate::LoadingInputs>,
 ) -> Result<ExpandedWorkspaceTargets> {
+    if let Some(loading) = &loading {
+        loading.validate_current()?;
+    }
     if targets.len() > MAX_EXPANDED_TARGETS {
         return Err(resolution_error(
             "workspace",
@@ -142,13 +153,26 @@ pub(crate) fn expand_workspace_targets(
         return Ok(ExpandedWorkspaceTargets {
             targets,
             diagnostics: BTreeMap::new(),
-            record: ResolutionRecord::default(),
+            deferred: BTreeMap::new(),
+            record: ResolutionRecord {
+                loading,
+                ..ResolutionRecord::default()
+            },
         });
     }
-    let mut record = ResolutionRecord::default();
+    let mut record = ResolutionRecord {
+        loading,
+        ..ResolutionRecord::default()
+    };
+    let mut resolver_loading = record
+        .loading
+        .as_ref()
+        .map(|_| crate::LoadingInputs::default());
     let mut expanded = AnalysisEngine::resolve_workspace_targets(
         root,
         options,
+        configuration,
+        record.loading.as_mut(),
         &mut record.observations,
         |resolve| {
             Ok(expand_resolver_targets(
@@ -157,6 +181,7 @@ pub(crate) fn expand_workspace_targets(
                 schemas,
                 resolve,
                 &mut record.resolvers,
+                resolver_loading.as_mut(),
             ))
         },
     )
@@ -166,6 +191,13 @@ pub(crate) fn expand_workspace_targets(
     })??;
     expanded.record.resolvers = std::mem::take(&mut record.resolvers);
     expanded.record.observations = std::mem::take(&mut record.observations);
+    if let Some((loading, captured)) = record.loading.as_mut().zip(resolver_loading.as_ref()) {
+        loading.merge(captured)?;
+    }
+    if let Some(loading) = &record.loading {
+        loading.validate_current()?;
+    }
+    expanded.record.loading = record.loading;
     Ok(expanded)
 }
 
@@ -175,6 +207,7 @@ fn expand_resolver_targets<F>(
     schemas: &[TargetKindSchema],
     resolve: &mut F,
     inputs: &mut Vec<ResolverInputs>,
+    mut loading: Option<&mut crate::LoadingInputs>,
 ) -> Result<ExpandedWorkspaceTargets>
 where
     F: FnMut(&GraphTarget, &BTreeMap<String, String>) -> anyhow::Result<Option<serde_json::Value>>
@@ -182,10 +215,11 @@ where
 {
     let mut ids = targets.iter().map(Target::id).collect::<BTreeSet<_>>();
     let mut diagnostics = BTreeMap::<String, Vec<crate::Diagnostic>>::new();
+    let mut deferred = BTreeMap::new();
     let mut index = 0;
     while index < targets.len() {
         let target = targets[index].clone();
-        if target_kind_has_resolver(schemas, &target.kind) {
+        if !deferred.contains_key(&target.id()) && target_kind_has_resolver(schemas, &target.kind) {
             let graph_target = graph_target_from_schema(&target, schemas);
             let owner_diagnostics = validate_resolver_owner(&graph_target, schemas)?;
             if !owner_diagnostics.is_empty() {
@@ -196,7 +230,7 @@ where
                 index += 1;
                 continue;
             }
-            let (files, gathered) = resolver_files_recorded(root, &target)?;
+            let (files, gathered) = resolver_files_recorded(root, &target, loading.as_deref_mut())?;
             inputs.push(gathered);
             let raw = match resolve(&graph_target, &files) {
                 Ok(Some(raw)) => raw,
@@ -215,14 +249,14 @@ where
                     continue;
                 }
             };
-            let output = parse_resolver_output(&target.id(), raw)?;
-            let (specs, roots, attrs) = match output {
-                ResolverOutput::Targets(specs) => (specs, None, BTreeMap::new()),
-                ResolverOutput::Expanded(expanded) => {
-                    (expanded.targets, expanded.roots, expanded.attrs)
-                }
-            };
-            if specs.len() > MAX_EXPANDED_TARGETS - targets.len() {
+            let ResolvedTargetSet {
+                targets: specs,
+                roots,
+                attrs,
+                deferred: requests,
+            } = parse_resolver_output(&target.id(), raw)?;
+            let (promised, expansions) = crate::deferred_graph::lower(&target, requests, schemas)?;
+            if specs.len() + promised.len() > MAX_EXPANDED_TARGETS - targets.len() {
                 return Err(resolution_error(
                     &target.id(),
                     format!(
@@ -233,11 +267,14 @@ where
             let emitted_names = specs
                 .iter()
                 .map(|spec| spec.name.clone())
+                .chain(promised.iter().map(|target| target.name.clone()))
                 .collect::<BTreeSet<_>>();
-            let emitted_ids = specs
+            let mut emitted_ids = specs
                 .into_iter()
                 .map(|spec| resolved_target(&target, spec))
                 .collect::<Result<Vec<_>>>()?;
+            emitted_ids.extend(promised);
+            deferred.extend(expansions);
             for emitted in &emitted_ids {
                 if !ids.insert(emitted.id()) {
                     return Err(resolution_error(
@@ -272,6 +309,7 @@ where
     Ok(ExpandedWorkspaceTargets {
         targets,
         diagnostics,
+        deferred,
         record: ResolutionRecord::default(),
     })
 }
@@ -312,10 +350,13 @@ fn validate_resolver_owner(
     Ok(diagnostics)
 }
 
-fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<ResolverOutput> {
+fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<ResolvedTargetSet> {
     if raw.is_array() {
         serde_json::from_value::<Vec<ResolvedTargetSpec>>(raw)
-            .map(ResolverOutput::Targets)
+            .map(|targets| ResolvedTargetSet {
+                targets,
+                ..ResolvedTargetSet::default()
+            })
             .map_err(|source| {
                 resolution_error(
                     target,
@@ -323,14 +364,12 @@ fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<Resolve
                 )
             })
     } else if raw.is_object() {
-        serde_json::from_value::<ResolvedTargetSet>(raw)
-            .map(ResolverOutput::Expanded)
-            .map_err(|source| {
-                resolution_error(
-                    target,
-                    format!("resolver returned an invalid target set: {source}"),
-                )
-            })
+        serde_json::from_value::<ResolvedTargetSet>(raw).map_err(|source| {
+            resolution_error(
+                target,
+                format!("resolver returned an invalid target set: {source}"),
+            )
+        })
     } else {
         Err(resolution_error(
             target,
@@ -339,7 +378,58 @@ fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<Resolve
     }
 }
 
-fn resolved_target(owner: &Target, spec: ResolvedTargetSpec) -> Result<Target> {
+pub(crate) fn deferred_output(
+    expansion: &crate::deferred_graph::DeferredExpansion,
+    raw: serde_json::Value,
+    schemas: &[TargetKindSchema],
+) -> Result<Vec<GraphTarget>> {
+    let owner = Target {
+        package: expansion.owner.package.clone(),
+        name: expansion.owner.name.clone(),
+        kind: String::new(),
+        deps: Vec::new(),
+        dependency_edges: BTreeMap::new(),
+        srcs: Vec::new(),
+        visibility: Vec::new(),
+        attrs: BTreeMap::new(),
+        typed_attrs: BTreeMap::new(),
+        resolver_input_exclude: Vec::new(),
+    };
+    let set = parse_resolver_output(&owner.id(), raw)?;
+    if set.roots.is_some() || !set.attrs.is_empty() {
+        return Err(resolution_error(
+            &owner.id(),
+            "deferred callbacks cannot change owner roots or attributes",
+        ));
+    }
+    let (promised, mut deferred) = crate::deferred_graph::lower(&owner, set.deferred, schemas)?;
+    if set.targets.len() + promised.len() > MAX_EXPANDED_TARGETS {
+        return Err(resolution_error(
+            &owner.id(),
+            "deferred graph exceeds target limit",
+        ));
+    }
+    let mut targets = set
+        .targets
+        .into_iter()
+        .map(|spec| resolved_target(&owner, spec))
+        .collect::<Result<Vec<_>>>()?;
+    targets.extend(promised);
+    let mut ids = BTreeSet::new();
+    targets.into_iter().map(|target| {
+        if !ids.insert(target.id()) {
+            return Err(resolution_error(&owner.id(), format!("duplicate deferred target `{}`", target.id())));
+        }
+        let mut graph_target = graph_target_from_schema(&target, schemas);
+        graph_target.deferred = deferred.remove(&target.id()).map(Box::new);
+        if graph_target.deferred.is_none() && target_kind_has_resolver(schemas, &target.kind) {
+            return Err(resolution_error(&owner.id(), "deferred callbacks must emit concrete targets or further deferred declarations, not load-time resolvers"));
+        }
+        Ok(graph_target)
+    }).collect()
+}
+
+pub(crate) fn resolved_target(owner: &Target, spec: ResolvedTargetSpec) -> Result<Target> {
     validate_target_name(&spec.name)
         .map_err(|source| resolution_error(&owner.id(), source.to_string()))?;
     if spec.kind.is_empty() {
@@ -412,7 +502,7 @@ fn resolve_root(
 
 #[cfg(test)]
 fn resolver_files(root: &Path, target: &Target) -> Result<BTreeMap<String, String>> {
-    Ok(resolver_files_recorded(root, target)?.0)
+    Ok(resolver_files_recorded(root, target, None)?.0)
 }
 
 /// Read a resolver's declared input files, reporting what selected them.
@@ -420,6 +510,7 @@ fn resolver_files(root: &Path, target: &Target) -> Result<BTreeMap<String, Strin
 fn resolver_files_recorded(
     root: &Path,
     target: &Target,
+    mut loading: Option<&mut crate::LoadingInputs>,
 ) -> Result<(BTreeMap<String, String>, ResolverInputs)> {
     let package_root = root.join(&target.package);
     let canonical_package_root =
@@ -428,6 +519,7 @@ fn resolver_files_recorded(
             source,
         })?;
     let mut files = BTreeMap::new();
+    let mut selected = BTreeSet::new();
     let mut total_bytes = 0_u64;
     let source_patterns = resolver_source_patterns(target)?;
     let excludes = resolver_exclude_patterns(target);
@@ -451,6 +543,10 @@ fn resolver_files_recorded(
         })?;
         for workspace_relative in matches {
             let path = root.join(&workspace_relative);
+            let relative = path.strip_prefix(&package_root).map_err(|_| {
+                resolution_error(&target.id(), "resolver input is outside its owner package")
+            })?;
+            selected.insert(display_path(relative));
             if !path.is_file() {
                 continue;
             }
@@ -511,6 +607,9 @@ fn resolver_files_recorded(
                 path: path.display().to_string(),
                 source,
             })?;
+            if let Some(loading) = loading.as_deref_mut() {
+                loading.record_file(&path, Some(crate::loading::sha256(&bytes)))?;
+            }
             // A resolver source glob can legitimately match binary assets (an
             // image in an asset catalog, a compiled resource). A text resolver
             // cannot use them, so skip rather than failing the whole graph load;
@@ -527,6 +626,14 @@ fn resolver_files_recorded(
         excludes,
         paths: files.keys().cloned().collect(),
     };
+    if let Some(loading) = loading {
+        loading.record_resolver_files(
+            &package_root,
+            &gathered.patterns,
+            &gathered.excludes,
+            selected.into_iter().collect(),
+        )?;
+    }
     Ok((files, gathered))
 }
 
@@ -642,6 +749,233 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(path, contents).unwrap();
+    }
+
+    fn configuration_fixture(root: &Path) -> String {
+        let manifest = r#"[workspace.configuration]
+tokens = ["baseline"]
+[modules]
+paths = ["defs.star"]
+[[target]]
+name = "settings"
+kind = "configured_set"
+[target.attrs]
+choice = "first"
+"#;
+        write(root.join("struo.toml"), manifest);
+        write(
+            root.join("defs.star"),
+            r#"def _resolve(ctx):
+    preimages = ctx["configuration_preimages"]
+    return {"attrs": {
+        "selected": "override" if "override" in ctx["configuration"]["tokens"] else "baseline",
+        "guard": preimages["struo.toml"] if preimages != None else "unknown",
+    }}
+configured_set = target_kind(
+    attrs = [attr("choice", "string"), attr("selected", "string"), attr("guard", "string")],
+    resolver = _resolve,
+)
+"#,
+        );
+        manifest.to_string()
+    }
+
+    #[test]
+    fn constructor_provenance_rejects_compiled_module_aba() {
+        let temp = tempfile::tempdir().unwrap();
+        configuration_fixture(temp.path());
+        let path = temp.path().join("defs.star");
+        let original = std::fs::read_to_string(&path).unwrap();
+        let original = format!(
+            "def _implementation(ctx):\n    return {{\"marker\": \"implementation_A\"}}\n{}",
+            original.replace(
+                "resolver = _resolve,",
+                "impl = _implementation,\n    resolver = _resolve,"
+            )
+        );
+        write(path.clone(), &original);
+        let mut loading = crate::LoadingInputs::default();
+        let configuration =
+            crate::load_workspace_configuration_recorded(temp.path(), &mut loading).unwrap();
+        let targets = crate::load_workspace_with_configuration_recorded(
+            temp.path(),
+            &configuration,
+            &mut loading,
+        )
+        .unwrap();
+        write(
+            path.clone(),
+            &original.replace("implementation_A", "implementation_B"),
+        );
+        let engine = AnalysisEngine::for_target_kinds(
+            temp.path(),
+            Default::default(),
+            &BTreeSet::from(["configured_set".into()]),
+        )
+        .unwrap();
+        assert!(engine.module_source().contains("implementation_B"));
+        write(path, &original);
+        loading.validate_current().unwrap();
+        let error = engine
+            .with_loading_inputs(Some(loading))
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets)
+            .unwrap_err();
+        assert_eq!(
+            crate::analysis::AnalysisFailure::find(&error)
+                .unwrap()
+                .diagnostic
+                .code,
+            "loading_snapshot_changed"
+        );
+    }
+
+    #[test]
+    fn constructor_provenance_rejects_retained_configuration_with_fresh_guards() {
+        for override_configuration in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let manifest = configuration_fixture(temp.path());
+            let mut engine = AnalysisEngine::for_workspace(temp.path()).unwrap();
+            if override_configuration {
+                let baseline = crate::load_workspace_configuration(temp.path()).unwrap();
+                let configuration = baseline.merged_with(&crate::ConfigurationOverrides {
+                    tokens: vec!["invocation_override".into()],
+                    ..Default::default()
+                });
+                engine = engine.with_configuration(configuration, String::new());
+            }
+            write(
+                temp.path().join("struo.toml"),
+                &manifest.replace("baseline", "replacement"),
+            );
+            let error = engine.load_graph_workspace(temp.path()).unwrap_err();
+            assert_eq!(
+                crate::analysis::AnalysisFailure::find(&error)
+                    .unwrap()
+                    .diagnostic
+                    .code,
+                "loading_snapshot_changed"
+            );
+        }
+    }
+
+    #[test]
+    fn constructor_provenance_preserves_overrides_without_authorizing_arbitrary_targets() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = configuration_fixture(temp.path());
+        let baseline = crate::load_workspace_configuration(temp.path()).unwrap();
+        let configuration = baseline.merged_with(&crate::ConfigurationOverrides {
+            tokens: vec!["override".into()],
+            ..Default::default()
+        });
+        let engine = AnalysisEngine::for_workspace(temp.path())
+            .unwrap()
+            .with_configuration(configuration.clone(), String::new());
+        let graph = engine.load_graph_workspace(temp.path()).unwrap();
+        assert_eq!(
+            graph[0].attrs["selected"],
+            AttrValue::String("override".into())
+        );
+        assert_eq!(
+            graph[0].attrs["guard"],
+            AttrValue::String(crate::loading::sha256(manifest.as_bytes()))
+        );
+        let targets =
+            crate::load_workspace_with_configuration(temp.path(), &configuration).unwrap();
+        let (graph, record) = engine
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets)
+            .unwrap();
+        assert_eq!(graph[0].attrs["guard"], AttrValue::String("unknown".into()));
+        assert!(record.loading.is_none());
+    }
+
+    #[test]
+    fn parsed_configuration_cannot_be_rebound_to_later_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = configuration_fixture(temp.path());
+        let mut loading = crate::LoadingInputs::default();
+        let configuration =
+            crate::load_workspace_configuration_recorded(temp.path(), &mut loading).unwrap();
+        let targets = crate::load_workspace_with_configuration_recorded(
+            temp.path(),
+            &configuration,
+            &mut loading,
+        )
+        .unwrap();
+        assert_eq!(
+            targets[0].typed_attrs["choice"],
+            AttrValue::String("first".into())
+        );
+        write(
+            temp.path().join("struo.toml"),
+            &manifest.replace("first", "second"),
+        );
+        let engine = AnalysisEngine::for_workspace(temp.path())
+            .unwrap()
+            .with_configuration(configuration, String::new())
+            .with_loading_inputs(Some(loading.clone()));
+        let error = engine
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets)
+            .unwrap_err();
+        let failure = crate::analysis::AnalysisFailure::find(&error).unwrap();
+        assert_eq!(failure.diagnostic.code, "loading_snapshot_changed");
+        assert_eq!(
+            loading.configuration_preimages(temp.path()).unwrap()["struo.toml"],
+            Some(crate::loading::sha256(manifest.as_bytes()))
+        );
+    }
+
+    #[test]
+    fn effective_configuration_and_parsed_preimages_reach_resolvers() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = configuration_fixture(temp.path());
+        let mut loading = crate::LoadingInputs::default();
+        let baseline =
+            crate::load_workspace_configuration_recorded(temp.path(), &mut loading).unwrap();
+        let configuration = baseline.merged_with(&crate::ConfigurationOverrides {
+            tokens: vec!["override".into()],
+            ..Default::default()
+        });
+        let targets = crate::load_workspace_with_configuration_recorded(
+            temp.path(),
+            &configuration,
+            &mut loading,
+        )
+        .unwrap();
+        let engine = AnalysisEngine::for_workspace(temp.path())
+            .unwrap()
+            .with_configuration(configuration.clone(), String::new())
+            .with_loading_inputs(Some(loading.clone()));
+        let (graph, record) = engine
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets.clone())
+            .unwrap();
+        assert_eq!(
+            graph[0].attrs["selected"],
+            AttrValue::String("override".into())
+        );
+        assert_eq!(
+            graph[0].attrs["guard"],
+            AttrValue::String(crate::loading::sha256(manifest.as_bytes()))
+        );
+        assert_eq!(
+            record
+                .loading
+                .as_ref()
+                .unwrap()
+                .configuration_preimages(temp.path())
+                .unwrap(),
+            loading.configuration_preimages(temp.path()).unwrap()
+        );
+        record.loading.as_ref().unwrap().validate_current().unwrap();
+        let unknown = AnalysisEngine::for_workspace(temp.path())
+            .unwrap()
+            .with_configuration(configuration, String::new())
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets)
+            .unwrap();
+        assert_eq!(
+            unknown.0[0].attrs["guard"],
+            AttrValue::String("unknown".into())
+        );
+        assert!(unknown.1.loading.is_none());
     }
 
     #[test]

@@ -62,6 +62,7 @@ pub(super) fn extract_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,

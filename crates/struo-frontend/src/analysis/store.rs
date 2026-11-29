@@ -74,6 +74,31 @@ pub enum DeclaredActionOperation {
         #[serde(default)]
         strip_components: u32,
     },
+    GitAcquire {
+        url: String,
+        revision: String,
+        destination: String,
+        submodules: String,
+        #[serde(default)]
+        cache_only: bool,
+    },
+    FetchResponse {
+        url: String,
+        destination: String,
+        trust_identity: String,
+        refresh_identity: String,
+        max_bytes: u64,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        request_headers: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        response_headers: Vec<String>,
+        #[serde(default)]
+        allow_not_found: bool,
+        integrity: Option<struo_core::Integrity>,
+        authorization_env: Option<String>,
+        #[serde(default)]
+        cache_only: bool,
+    },
     /// A content-pinned fetch. `urls` and `authorization_env` choose where
     /// the bytes come from, not what they are, so they stay out of the
     /// action's cache key.
@@ -204,6 +229,8 @@ pub struct DeclaredAction {
     /// so the graph record stays a plain declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
     #[serde(
         default = "default_success_exit_codes",
         skip_serializing_if = "is_default_success_exit_codes"
@@ -320,6 +347,11 @@ pub enum Observation {
         name: String,
         resolved: Option<String>,
     },
+    PathExecutable {
+        name: String,
+        cwd: String,
+        resolved: Option<String>,
+    },
     Command {
         argv: Vec<String>,
         env: BTreeMap<String, String>,
@@ -349,10 +381,19 @@ pub enum Observation {
         path: String,
         mode: u32,
     },
+    ExecutableAccess {
+        path: String,
+        allowed: bool,
+    },
     /// The size in bytes of one host file.
     FileSize {
         path: String,
         bytes: i64,
+    },
+    PathMode {
+        path: String,
+        mode: u32,
+        directory: bool,
     },
     /// Where one host path links to, or empty when it is not a link.
     SymlinkTarget {
@@ -372,6 +413,10 @@ pub enum Observation {
     PathExists {
         path: String,
         exists: bool,
+    },
+    CanonicalPath {
+        path: String,
+        resolved: String,
     },
     /// Whether one path resolves to somewhere inside another. Both sides are
     /// resolved through their symlinks, so this is a question about the
@@ -491,6 +536,7 @@ pub struct AnalysisStore {
     /// per target or a replay would revalidate the whole workspace.
     pub observations: AnalysisObservations,
     pub(super) host_cache: HostCache,
+    pub(super) graph_expansion: bool,
 }
 
 impl AnalysisStore {
@@ -515,6 +561,7 @@ impl AnalysisStore {
             actions: Vec::new(),
             observations: AnalysisObservations::default(),
             host_cache,
+            graph_expansion: false,
         }
     }
 }
@@ -896,7 +943,7 @@ impl HostCache {
             return Ok(Some(path.clone()));
         }
         let resolved = self.which.get_or_compute(name.to_string(), || {
-            Ok(which_on_path(name).map(|path| path.display().to_string()))
+            Ok(which_on_path(name, None).map(|path| path.display().to_string()))
         })?;
         // Recorded on every call, not only the first: the resolved path is part
         // of what each target observed, and a memoised answer must still leave
@@ -1131,7 +1178,7 @@ pub(super) fn capture_host_command_output(
     command.stdin(Stdio::null());
     command.stdout(Stdio::from(stdout.try_clone()?));
     command.stderr(Stdio::from(stderr.try_clone()?));
-    let status = command.status()?;
+    let status = struo_core::wait_bounded_command(command, std::time::Duration::from_secs(300))?;
     let stdout = read_host_command_output(stdout, max_output_bytes)?;
     let stderr = read_host_command_output(stderr, max_output_bytes)?;
     Ok((status, stdout, stderr))
@@ -1153,7 +1200,11 @@ fn read_host_command_output(mut file: std::fs::File, max_output_bytes: u64) -> R
     let mut bytes = Vec::with_capacity(
         usize::try_from(len).context("host command output exceeds addressable memory")?,
     );
-    file.read_to_end(&mut bytes)?;
+    file.take(max_output_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_output_bytes {
+        return Err(output_limit_error(max_output_bytes));
+    }
     Ok(bytes)
 }
 
@@ -1185,18 +1236,39 @@ pub(super) fn analysis_active() -> bool {
     ACTIVE_STORE.with(|cell| cell.borrow().is_some())
 }
 
-fn which_on_path(name: &str) -> Option<PathBuf> {
+pub(super) fn which_on_path(name: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
     let candidates = which_candidate_names(name);
     for entry in std::env::split_paths(&paths) {
         for candidate_name in &candidates {
             let candidate = entry.join(candidate_name);
-            if candidate.is_file() {
+            let checked = cwd.map_or_else(|| candidate.clone(), |cwd| cwd.join(&candidate));
+            if executable_access(&checked) {
                 return Some(candidate);
             }
         }
     }
     None
+}
+
+pub(super) fn executable_access(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        rustix::fs::accessat(
+            rustix::fs::CWD,
+            path,
+            rustix::fs::Access::EXEC_OK,
+            rustix::fs::AtFlags::EACCESS,
+        )
+        .is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 pub(super) fn which_candidate_names(name: &str) -> Vec<String> {
@@ -1253,6 +1325,32 @@ mod command_io_tests {
         assert!(status.success());
         assert!(stdout.is_empty());
         assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn host_commands_stop_background_writers_before_returning() {
+        let mut command = Command::new("/bin/sh");
+        command.args([
+            "-c",
+            "(while :; do printf x >&2; sleep 0.01; done) & echo $!",
+        ]);
+        let (_, stdout, _) =
+            capture_host_command_output(&mut command, HOST_COMMAND_OUTPUT_LIMIT).unwrap();
+        let pid = String::from_utf8(stdout).unwrap();
+        let pid = pid.trim();
+        for _ in 0..100 {
+            let status = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .unwrap();
+            let status = String::from_utf8_lossy(&status.stdout);
+            if status.trim().is_empty() || status.trim().starts_with('Z') {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Command::new("kill").args(["-9", pid]).status().unwrap();
+        panic!("host command left a background writer alive");
     }
 }
 

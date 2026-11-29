@@ -10,6 +10,9 @@ use tokio::task::JoinSet;
 use super::{build_one, materialize_cached_outputs, AvailableInput, BuildContext, BuildOutcome};
 use state::BuildState;
 
+mod deferred;
+mod deferred_cache;
+mod deferred_inputs;
 mod ranking;
 mod state;
 
@@ -25,6 +28,8 @@ pub(super) struct BuildScheduler<'a> {
     /// Ready targets beyond this window wait without allocating task state.
     /// Action admission separately bounds processes, memory, and named slots.
     max_in_flight: usize,
+    resolve_only: bool,
+    completed: HashMap<String, BuildOutcome>,
 }
 
 impl<'a> BuildScheduler<'a> {
@@ -45,11 +50,37 @@ impl<'a> BuildScheduler<'a> {
             retained,
             uncached_work,
             max_in_flight,
+            resolve_only: false,
+            completed: HashMap::new(),
         }
     }
 
+    pub(super) fn resolve_only(mut self) -> Self {
+        self.resolve_only = true;
+        self
+    }
+
+    pub(super) fn with_completed(mut self, outcomes: &HashMap<String, BuildOutcome>) -> Self {
+        self.completed = outcomes
+            .iter()
+            .filter(|(id, _)| self.reachable.contains(*id))
+            .map(|(id, outcome)| (id.clone(), outcome.clone()))
+            .collect();
+        self
+    }
+
     pub(super) async fn run(self) -> Result<HashMap<String, BuildOutcome>> {
+        if self.reachable.iter().any(|id| {
+            self.targets
+                .get(id)
+                .is_some_and(|target| target.deferred.is_some())
+        }) {
+            return self.run_deferred().await;
+        }
         let mut state = BuildState::new(self.targets, self.reachable, self.retained)?;
+        for (id, outcome) in &self.completed {
+            state.record_completion(id, outcome.clone())?;
+        }
         let mut running = JoinSet::new();
 
         if let Some(bus) = &self.context.event_bus {
@@ -103,6 +134,9 @@ impl<'a> BuildScheduler<'a> {
             let Some((critical_depth, Reverse(target_id))) = state.ready.pop() else {
                 break;
             };
+            if state.outcomes.contains_key(&target_id) {
+                continue;
+            }
             let target = Arc::clone(
                 self.targets
                     .get(&target_id)

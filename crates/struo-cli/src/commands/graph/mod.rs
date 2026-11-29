@@ -12,6 +12,7 @@ mod build_receipt;
 mod capability;
 mod configuration;
 mod contract;
+mod definitions;
 mod discovery;
 mod lint;
 mod trigger;
@@ -19,6 +20,7 @@ mod verification;
 
 pub(crate) use analysis::prepare_graph_tools;
 pub use contract::{validate_action_contracts, ActionContractValidation};
+pub(crate) use definitions::{resolve_definitions, validate_test_child_admission, DefinitionScope};
 pub(crate) use discovery::test_inventories;
 pub(crate) use trigger::TriggerBatch;
 pub use verification::verify_build;
@@ -236,7 +238,7 @@ pub async fn build(
     bus_events::target_preparing(&bus, target_id);
     session.with_known_changes(changes);
     let session = session;
-    let target = match session.target(target_id) {
+    let target = match session.select_target(target_id).await {
         Ok(target) => target,
         Err(error) => {
             let duration_ms: u64 = started_at
@@ -250,6 +252,7 @@ pub async fn build(
             return Err(error);
         }
     };
+    let target = target.as_ref();
     let (record, deferred) =
         match build_target_deferring(workspace, cache, target, &session, sandbox).await {
             Ok(built) => built,
@@ -396,18 +399,24 @@ pub async fn lint_returning_fails(
     resource_limits: ResourceLimits,
     resolved: &configuration::ResolvedConfiguration,
 ) -> Result<bool> {
-    let graph = resolved.load_graph(workspace).context("loading graph")?;
+    let (graph, loading, observations) = resolved
+        .load_graph_with_observations(workspace)
+        .context("loading graph")?;
+    let mut resolved = resolved.clone();
+    resolved.loading = loading;
+    resolved.resolution_observations = observations;
     let session = analysis::BuildSession::new_with_options_with_configuration(
         workspace,
         cache,
         graph,
         AnalysisOptions::default(),
         sandbox,
-        resolved,
+        &resolved,
     )
     .await?
     .with_resource_limits(resource_limits);
-    let target = session.target(target_id)?;
+    let target = session.select_target(target_id).await?;
+    let target = target.as_ref();
     let capability = ensure_capability(target, "lint")?;
     let outcome = session
         .run_with_analysis_and_provider_validation(target, "lint", validate_lint_provider)
@@ -518,7 +527,12 @@ pub async fn test_with_filters(
     // Every failure below still ends the run on the bus, so subscribers such
     // as the progress file record the outcome before the error returns.
     let result: Result<()> = async {
-        let graph = resolved.load_graph(workspace).context("loading graph")?;
+        let (graph, loading, observations) = resolved
+            .load_graph_with_observations(workspace)
+            .context("loading graph")?;
+        let mut resolved = resolved.clone();
+        resolved.loading = loading;
+        resolved.resolution_observations = observations;
         if !test_filters.is_empty() {
             let local_manifest;
             let manifest = if let Some(manifest) = portable_manifest {
@@ -551,7 +565,7 @@ pub async fn test_with_filters(
                 ..AnalysisOptions::default()
             },
             sandbox,
-            resolved,
+            &resolved,
         )
         .await?
         .with_resource_limits(resource_limits)
@@ -563,7 +577,8 @@ pub async fn test_with_filters(
         // The session suppresses the root's lifecycle, so its scheduler leaves
         // the root out of what it plans; this run executes and completes it.
         bus_events::targets_planned(&bus, 1);
-        let target = session.target(target_id)?;
+        let target = session.select_target(target_id).await?;
+        let target = target.as_ref();
         let test_capability = ensure_capability(target, "test")?;
         if !test_capability.requires_outputs.is_empty()
             && target
@@ -837,7 +852,8 @@ pub async fn run(
     )
     .await?
     .with_resource_limits(resource_limits);
-    let target = session.target(target_id)?;
+    let target = session.select_target(target_id).await?;
+    let target = target.as_ref();
     let run_capability = ensure_capability(target, "run")?;
     if !run_capability.requires_outputs.is_empty()
         && target
@@ -1011,6 +1027,8 @@ mod tests {
 
     fn graph_target(kind: &str, capabilities: &[&str]) -> GraphTarget {
         GraphTarget {
+            deferred: None,
+            definition_deps: Vec::new(),
             label: TargetLabel {
                 package: "apps/ios".to_string(),
                 name: "App".to_string(),

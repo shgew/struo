@@ -19,7 +19,7 @@ pub fn validate_workspace_graph(
     Ok(validate_graph(workspace, graph, &schemas))
 }
 
-fn validate_graph(
+pub(crate) fn validate_graph(
     workspace: &Path,
     graph: &[GraphTarget],
     schemas: &[TargetKindSchema],
@@ -139,6 +139,9 @@ fn validate_target_schemas(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for target in graph {
+        if target.deferred.is_some() {
+            continue;
+        }
         let attrs = match serde_json::to_value(&target.attrs) {
             Ok(serde_json::Value::Object(attrs)) => attrs,
             Ok(_) => unreachable!("target attributes always serialize as an object"),
@@ -193,6 +196,33 @@ fn validate_dependencies(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for target in graph {
+        for dependency in &target.definition_deps {
+            if !targets.contains_key(dependency.as_str()) {
+                diagnostics.push(missing_dependency_diagnostic(
+                    target,
+                    "definition_deps",
+                    dependency,
+                    targets.keys().copied(),
+                ));
+            }
+        }
+        if target.deferred.is_some() {
+            for dependency in target
+                .deps
+                .iter()
+                .chain(target.dependency_edges.values().flatten())
+            {
+                if !targets.contains_key(dependency.as_str()) {
+                    diagnostics.push(missing_dependency_diagnostic(
+                        target,
+                        "deps",
+                        dependency,
+                        targets.keys().copied(),
+                    ));
+                }
+            }
+            continue;
+        }
         let schema = schemas.iter().find(|schema| schema.kind == target.kind);
         // The conventional top-level `deps` field maps to the edge named "deps".
         // When a kind declares its dependency edge under another name and has no
@@ -339,6 +369,9 @@ fn validate_dependency_role(
         if !role_declared && role != "deps" {
             continue;
         }
+        if role_declared && accepted.is_empty() {
+            continue;
+        }
         if accepted.is_empty() {
             diagnostics.push(
                 Diagnostic::new(
@@ -409,6 +442,13 @@ fn validate_visibility(
 
     for consumer in graph {
         validate_visibility_edges(consumer, "deps", &consumer.deps, targets, diagnostics);
+        validate_visibility_edges(
+            consumer,
+            "definition_deps",
+            &consumer.definition_deps,
+            targets,
+            diagnostics,
+        );
         for (role, dependencies) in &consumer.dependency_edges {
             validate_visibility_edges(
                 consumer,
@@ -511,27 +551,26 @@ fn visibility_repair_for(consumer: &GraphTarget) -> String {
 
 fn validate_sources(workspace: &Path, graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
     for target in graph {
-        let package = workspace.join(&target.label.package);
         for source in &target.srcs {
-            let root = if source.starts_with(".struo/") {
-                workspace
+            let package = if source.starts_with(".struo/") {
+                ""
             } else {
-                &package
+                target.label.package.as_str()
             };
-            let pattern = root.join(source);
-            let Some(pattern) = pattern.to_str() else {
-                diagnostics.push(source_diagnostic(
-                    target,
-                    source,
-                    "source pattern is not valid UTF-8",
-                ));
-                continue;
-            };
-            let matches = match glob::glob(pattern) {
-                Ok(paths) => paths.filter_map(Result::ok).any(|path| path.is_file()),
-                Err(error) => {
-                    diagnostics.push(source_diagnostic(target, source, &error.to_string()));
-                    continue;
+            let matches = if glob::Pattern::escape(source) == *source {
+                workspace.join(package).join(source).is_file()
+            } else {
+                match crate::analysis::expand_globs_with_excludes(
+                    workspace,
+                    package,
+                    std::slice::from_ref(source),
+                    &[],
+                ) {
+                    Ok(paths) => paths.iter().any(|path| workspace.join(path).is_file()),
+                    Err(error) => {
+                        diagnostics.push(source_diagnostic(target, source, &format!("{error:#}")));
+                        continue;
+                    }
                 }
             };
             if !matches {
@@ -816,6 +855,50 @@ platform = "macos"
     }
 
     #[test]
+    fn source_validation_uses_analysis_glob_semantics() {
+        let tmp = TempDir::new().unwrap();
+        for directory in [
+            "pkg/a/config",
+            "pkg/b/config",
+            "pkg/c/config",
+            ".struo/a/config",
+        ] {
+            std::fs::create_dir_all(tmp.path().join(directory)).unwrap();
+            std::fs::write(tmp.path().join(directory).join("value.txt"), "source").unwrap();
+        }
+        std::fs::create_dir_all(tmp.path().join(".struo/links")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            "../../pkg/a/config/value.txt",
+            tmp.path().join(".struo/links/value.txt"),
+        )
+        .unwrap();
+        #[cfg(not(unix))]
+        std::fs::write(tmp.path().join(".struo/links/value.txt"), "source").unwrap();
+        std::fs::write(
+            tmp.path().join("pkg/struo.toml"),
+            r#"[[target]]
+name = "Probe"
+kind = "script"
+srcs = ["a/config/value.txt", "[a/b]/config/*.txt", "[d/e]/config/*.txt", ".struo/[a/b]/config/*.txt", ".struo/links/*.txt"]
+[target.attrs]
+script_path = "a/config/value.txt"
+script_runtime = "sh"
+"#,
+        )
+        .unwrap();
+
+        let diagnostics = validate_workspace(tmp.path()).unwrap();
+        let missing = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code == "missing_source")
+            .collect::<Vec<_>>();
+        assert_eq!(missing.len(), 1, "{diagnostics:?}");
+        assert!(missing[0].message.contains("[d/e]/config/*.txt"));
+        assert!(missing[0].message.contains("matches no files"));
+    }
+
+    #[test]
     fn accepts_a_complete_script_graph() {
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("build.sh"), "#!/bin/sh\ntrue\n").unwrap();
@@ -923,6 +1006,48 @@ consumer = target_kind(
             Some("dependencies.plugins")
         );
         assert!(diagnostic.message.contains("plugin_provider"));
+    }
+
+    #[test]
+    fn declared_untyped_dependency_roles_accept_existing_targets() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::create_dir(tmp.path().join("modules")).unwrap();
+        std::fs::write(
+            tmp.path().join("modules/roles.star"),
+            r#"
+plain = target_kind()
+untyped = target_kind(deps = [dep("deps", []), dep("tools", [])])
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.path().join("struo.toml"),
+            r#"
+[modules]
+paths = ["modules/*.star"]
+[[target]]
+name = "input"
+kind = "plain"
+[[target]]
+name = "consumer"
+kind = "untyped"
+deps = ["./input"]
+[target.dependencies]
+tools = ["./input"]
+"#,
+        )
+        .unwrap();
+        assert!(validate_workspace(tmp.path()).unwrap().is_empty());
+        let source = std::fs::read_to_string(tmp.path().join("struo.toml")).unwrap();
+        std::fs::write(
+            tmp.path().join("struo.toml"),
+            source.replace("kind = \"untyped\"", "kind = \"plain\""),
+        )
+        .unwrap();
+        assert!(validate_workspace(tmp.path())
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic.code == "unexpected_dependency"));
     }
 
     #[test]

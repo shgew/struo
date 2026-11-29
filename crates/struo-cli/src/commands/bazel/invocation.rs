@@ -104,6 +104,8 @@ mod tests {
 
     fn target(id: &str, kind: &str, label: &str, capabilities: &[&str]) -> GraphTarget {
         GraphTarget {
+            deferred: None,
+            definition_deps: Vec::new(),
             label: TargetLabel {
                 package: String::new(),
                 name: id.to_string(),

@@ -37,6 +37,7 @@ fn outcome(outputs: &[&str]) -> BuildOutcome {
         action_digest: Digest::of_bytes(b"action"),
         input_digest: None,
         input_fingerprint: None,
+        source_digests: None,
         available_inputs: BTreeMap::new(),
         outputs: outputs.iter().map(|o| (*o).to_string()).collect(),
         cache_tag: "hit",

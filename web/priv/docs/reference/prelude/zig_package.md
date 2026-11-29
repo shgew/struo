@@ -21,6 +21,12 @@ through target and dependency queries.
 | `source_path` | string | no | Local package path recorded by the parent manifest |
 | `lazy` | boolean | no | Whether the package is marked for lazy fetching |
 
+The resolver also declares `_source_files` for complete verified source ownership,
+`_module_names` for lazy alias selection, and `_verified_identity` for compiler
+module identity. A verified package uses its native hash; a contained path
+package uses that hash plus its normalized owner-relative path. An unchecked
+manual vendor tree keeps its physical identity, not its claimed hash.
+
 ## Providers
 
 - `zig_module`
@@ -29,3 +35,8 @@ The provider carries the same direct and transitive module contexts as
 `zig_library`, plus locked package identity and source metadata. It performs no
 network operation and is compiled at the use site by a consuming Zig artifact
 target.
+
+The `sources` dependency role requires acquisition artifacts before this module
+is exposed. The dependency-free `metadata` capability reports source ownership
+for affected-test selection. Complete selection over fetched graphs still
+requires durable deferred graph replay.

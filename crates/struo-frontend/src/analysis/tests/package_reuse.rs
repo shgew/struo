@@ -1,5 +1,6 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 use std::process::Command;
 
 fn executable(path: &Path, source: &str) {
@@ -269,6 +270,258 @@ fn shared_git_reuses_objects_and_preserves_pins_across_workspaces_and_failed_fet
         std::fs::read_to_string(one.join("Package.swift")).unwrap(),
         "uncommitted"
     );
+}
+
+#[test]
+fn cached_discovery_revalidates_warm_inputs_with_a_shared_host_cache() {
+    let temporary = TempDir::new().unwrap();
+    let root = temporary.path();
+    let tool = root.join("metadata");
+    let input = root.join("input");
+    executable(&tool, "#!/bin/sh\ncat \"$1\"\n");
+    std::fs::write(&input, "original").unwrap();
+    let source = format!(
+        "value = host_cached_command([{:?}, {:?}], inputs = [{:?}])",
+        tool.display().to_string(),
+        input.display().to_string(),
+        input.display().to_string()
+    );
+    let (store, result) = with_active_store(store_for(root, ""), || eval_string(&source));
+    assert_eq!(result.unwrap(), "original");
+    std::fs::write(&input, "changed").unwrap();
+    let (store, result) = with_active_store(store, || eval_string(&source));
+    assert_eq!(result.unwrap(), "changed");
+    std::fs::remove_file(input).unwrap();
+    let (_, result) = with_active_store(store, || eval_string(&source));
+    assert!(result.is_err(), "replayed a deleted input");
+}
+
+#[test]
+fn path_executable_lookup_ignores_overrides_and_preserves_relative_candidates() {
+    const CHILD: &str = "STRUO_TEST_PATH_LOOKUP";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = PathBuf::from(root);
+        let cache = HostCache::with_tool_paths(BTreeMap::from([(
+            "probe".into(),
+            "/configured/probe".into(),
+        )]));
+        let store =
+            AnalysisStore::with_host_cache(root.clone(), String::new(), String::new(), cache);
+        let source = format!(
+            "value = host_path_executable(\"probe\", cwd = {:?})",
+            root.display().to_string()
+        );
+        let (store, result) = with_active_store(store, || eval_string(&source));
+        if std::env::var_os("STRUO_TEST_PATH_INVALID").is_some() {
+            assert!(result.is_err(), "returned a lossy executable path");
+            return;
+        }
+        assert_eq!(result.unwrap(), "relative/probe");
+        let engine = AnalysisEngine::new().unwrap();
+        let holds = || {
+            engine.observations_hold(
+                &root,
+                &store.observations,
+                CommandPolicy::Rerun,
+                &UnchangedWorkspace::Unknown,
+            )
+        };
+        assert!(holds());
+        std::fs::remove_file(root.join("relative/probe")).unwrap();
+        assert!(!holds());
+        let (store, result) = with_active_store(store, || eval_string(&source));
+        assert_eq!(
+            result.unwrap(),
+            root.join("absolute/probe").display().to_string()
+        );
+        std::fs::remove_file(root.join("absolute/probe")).unwrap();
+        let (_, result) = with_active_store(store, || eval_string(&source));
+        assert_eq!(result.unwrap(), "probe");
+        std::fs::remove_file(root.join("probe")).unwrap();
+        let (miss, result) = with_active_store(store_for(&root, ""), || eval_string(&source));
+        assert_eq!(result.unwrap(), "");
+        executable(&root.join("absolute/probe"), "#!/bin/sh\nexit 0\n");
+        assert!(!engine.observations_hold(
+            &root,
+            &miss.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown
+        ));
+        let (later, result) = with_active_store(store_for(&root, ""), || eval_string(&source));
+        assert_eq!(
+            result.unwrap(),
+            root.join("absolute/probe").display().to_string()
+        );
+        executable(&root.join("relative/probe"), "#!/bin/sh\nexit 0\n");
+        assert!(!engine.observations_hold(
+            &root,
+            &later.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown
+        ));
+        return;
+    }
+    let temporary = TempDir::new().unwrap();
+    let root = temporary.path();
+    for directory in ["relative", "absolute"] {
+        std::fs::create_dir(root.join(directory)).unwrap();
+        executable(&root.join(directory).join("probe"), "#!/bin/sh\nexit 0\n");
+    }
+    executable(&root.join("probe"), "#!/bin/sh\nexit 0\n");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "analysis::tests::package_reuse::path_executable_lookup_ignores_overrides_and_preserves_relative_candidates", "--nocapture"])
+        .env(CHILD, root)
+        .env("PATH", std::env::join_paths([PathBuf::from("relative"), root.join("absolute"), PathBuf::new()]).unwrap())
+        .current_dir(root.parent().unwrap())
+        .output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    use std::os::unix::ffi::OsStringExt;
+    let invalid = root.join(std::ffi::OsString::from_vec(vec![0xff]));
+    std::fs::create_dir(&invalid).unwrap();
+    executable(&invalid.join("probe"), "#!/bin/sh\nexit 0\n");
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "analysis::tests::package_reuse::path_executable_lookup_ignores_overrides_and_preserves_relative_candidates", "--nocapture"])
+        .env(CHILD, root).env("STRUO_TEST_PATH_INVALID", "1").env("PATH", &invalid)
+        .output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn cached_discovery_uses_private_keyed_setup_files_without_rewriting_home() {
+    let temporary = TempDir::new().unwrap();
+    let root = temporary.path();
+    let tool = root.join("metadata");
+    executable(&tool, "#!/bin/sh\ntest \"$HOME\" = expected-home || exit 21\ncat \"$CONFIG_ROOT/value\"\nprintf '|%s' \"$CONFIG_ROOT\"\n");
+    let invoke = |contents: &str| {
+        let source = format!("value = host_cached_command([{:?}], inputs = [], files = {{\"config/value\": {:?}}}, env = {{\"CONFIG_ROOT\": \"{{{{struo.command_files}}}}/config\", \"HOME\": \"expected-home\"}})", tool.display().to_string(), contents);
+        let (_, result) = with_active_store(store_for(root, ""), || eval_string(&source));
+        result.unwrap()
+    };
+    let first = invoke("first");
+    let (value, private) = first.split_once('|').unwrap();
+    assert_eq!(value, "first");
+    assert!(!Path::new(private).exists(), "private setup leaked");
+    assert_eq!(
+        invoke("first"),
+        first,
+        "random private paths changed the cache key"
+    );
+    let second = invoke("second");
+    assert!(second.starts_with("second|"));
+    assert_ne!(second, first);
+    for path in ["../escape", "/absolute", "", "config/../value"] {
+        let source = format!(
+            "value = host_cached_command([{:?}], inputs = [], files = {{{:?}: \"x\"}})",
+            tool.display().to_string(),
+            path
+        );
+        let (_, result) = with_active_store(store_for(root, ""), || eval_string(&source));
+        assert!(result.is_err(), "accepted private file {path}");
+    }
+}
+
+#[test]
+fn cached_discovery_does_not_publish_output_when_an_input_changes_during_execution() {
+    let temporary = TempDir::new().unwrap();
+    let root = temporary.path();
+    let tool = root.join("metadata");
+    let input = root.join("input");
+    std::fs::write(&input, "original").unwrap();
+    executable(&tool, "#!/bin/sh\nif [ ! -e \"$2/ready\" ]; then\n  printf ready > \"$2/ready\"\n  while [ ! -e \"$2/continue\" ]; do sleep 0.01; done\nfi\ncat \"$1\"\n");
+    let source = format!(
+        "value = host_cached_command([{:?}, {:?}, {:?}], inputs = [{:?}])",
+        tool.display().to_string(),
+        input.display().to_string(),
+        root.display().to_string(),
+        input.display().to_string()
+    );
+    let invoke = || {
+        let (_, result) = with_active_store(store_for(root, ""), || eval_string(&source));
+        result
+    };
+    let first = std::thread::scope(|scope| {
+        let worker = scope.spawn(invoke);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !root.join("ready").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::fs::write(&input, "changed").unwrap();
+        std::fs::write(root.join("continue"), "continue").unwrap();
+        worker.join().unwrap()
+    });
+    std::fs::write(&input, "original").unwrap();
+    assert_eq!(
+        invoke().unwrap(),
+        "original",
+        "persisted the changed input's output under its old digest"
+    );
+    assert!(first.is_err(), "accepted an input changed during execution");
+}
+
+#[test]
+fn cached_discovery_rejects_a_no_longer_executable_program() {
+    let temporary = TempDir::new().unwrap();
+    let root = temporary.path();
+    let tool = root.join("metadata");
+    executable(&tool, "#!/bin/sh\nprintf original\n");
+    let source = format!(
+        "value = host_cached_command([{:?}], inputs = [])",
+        tool.display().to_string()
+    );
+    let (store, result) = with_active_store(store_for(root, ""), || eval_string(&source));
+    assert_eq!(result.unwrap(), "original");
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!AnalysisEngine::from_source("").unwrap().observations_hold(
+        root,
+        &store.observations,
+        CommandPolicy::Rerun,
+        &UnchangedWorkspace::Unknown
+    ));
+    let (_, result) = with_active_store(store_for(root, ""), || eval_string(&source));
+    assert!(
+        result.is_err(),
+        "cached a program that can no longer execute"
+    );
+}
+
+#[test]
+fn cached_discovery_invalidates_explicit_identity_without_changing_command() {
+    let temporary = TempDir::new().unwrap();
+    let root = temporary.path();
+    let tool = root.join("metadata");
+    executable(
+        &tool,
+        "#!/bin/sh\nprintf x >> \"$1/count\"\ncat \"$1/value\"\n",
+    );
+    let invoke = |identity: &str| {
+        let source = format!(
+            "value = host_cached_command([{:?}, {:?}], inputs = [], identity = {:?})",
+            tool.display().to_string(),
+            root.display().to_string(),
+            identity,
+        );
+        let (_, result) = with_active_store(
+            AnalysisStore::new(root.into(), String::new(), String::new()),
+            || eval_string(&source),
+        );
+        result.unwrap()
+    };
+    std::fs::write(root.join("value"), "first").unwrap();
+    assert_eq!(invoke("closure-v1"), "first");
+    std::fs::write(root.join("value"), "second").unwrap();
+    assert_eq!(invoke("closure-v1"), "first");
+    assert_eq!(invoke("closure-v2"), "second");
+    assert_eq!(invoke("closure-v2"), "second");
+    assert_eq!(std::fs::read_to_string(root.join("count")).unwrap(), "xx");
 }
 
 #[test]

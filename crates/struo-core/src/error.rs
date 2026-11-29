@@ -24,7 +24,9 @@ pub enum Error {
     },
     #[error("remote provider `{provider}` is not supported yet")]
     UnsupportedRemoteProvider { provider: String },
-    #[error("executor `{executor}` does not support {requirement}; select an executor that supports this requirement")]
+    #[error(
+        "executor `{executor}` does not support {requirement}; select an executor that supports this requirement"
+    )]
     UnsupportedExecutorRequirement {
         executor: String,
         requirement: &'static str,
@@ -59,7 +61,9 @@ pub enum Error {
     },
     #[error("remote provider `{provider}` returned an error: {message}")]
     RemoteProviderApi { provider: String, message: String },
-    #[error("command exited with code 0, which is excluded by success_exit_codes {accepted:?}; add 0 to success_exit_codes if this exit should count as success")]
+    #[error(
+        "command exited with code 0, which is excluded by success_exit_codes {accepted:?}; add 0 to success_exit_codes if this exit should count as success"
+    )]
     RejectedZeroExitCode {
         accepted: Vec<i32>,
         stdout: Option<struo_cas::Digest>,
@@ -81,6 +85,10 @@ pub enum Error {
     InvalidContractValidation { reason: String },
     #[error("invalid download-and-extract action: {reason}")]
     InvalidDownloadAndExtract { reason: String },
+    #[error("fetch response failed: {reason}")]
+    FetchResponse { reason: String },
+    #[error("fetch response {action} cannot execute in cache-only mode: no complete reusable cached response is available; fetch once with cache_only = false using the same source, trust_identity, and refresh_identity, then retry")]
+    FetchResponseCacheOnlyMiss { action: struo_cas::Digest },
     #[error("download authorization environment variable `{name}` is not set")]
     DownloadAuthorizationMissing { name: String },
     #[error("download checksum mismatch for `{url}`: expected {expected}, got {actual}")]

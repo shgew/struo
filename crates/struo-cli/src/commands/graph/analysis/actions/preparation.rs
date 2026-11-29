@@ -57,8 +57,13 @@ pub(super) async fn setup(
     declared: &DeclaredAction,
     lease: &struo_core::ExecutionPermit,
 ) -> Result<()> {
-    if declared.operation.is_none()
-        && struo_core::Executor::resolve(action)? == struo_core::Executor::Local
+    if matches!(
+        action,
+        struo_core::Action::RunCommand {
+            sandbox: struo_core::SandboxMode::Off,
+            ..
+        }
+    ) && struo_core::Executor::resolve(action)? == struo_core::Executor::Local
     {
         super::prepare_command_setup_admitted(
             context.workspace,
@@ -68,10 +73,30 @@ pub(super) async fn setup(
         )
         .await?;
     }
-    if !matches!(action, struo_core::Action::ExtractArchive { .. }) {
+    if !matches!(
+        action,
+        struo_core::Action::ExtractArchive { .. }
+            | struo_core::Action::RunCommand {
+                sandbox: struo_core::SandboxMode::ReadOnlyWorkspace,
+                ..
+            }
+    ) {
         output_parents(context.workspace, &declared.outputs, lease).await?;
     }
-    write_args(context.workspace, &declared.arg_files, lease).await
+    if !private_arg_files(action)? {
+        write_args(context.workspace, &declared.arg_files, lease).await?;
+    }
+    Ok(())
+}
+
+pub(super) fn private_arg_files(action: &struo_core::Action) -> Result<bool> {
+    Ok(matches!(
+        action,
+        struo_core::Action::RunCommand {
+            sandbox: struo_core::SandboxMode::Inputs | struo_core::SandboxMode::CopiedInputs,
+            ..
+        }
+    ) && struo_core::Executor::resolve(action)? == struo_core::Executor::Local)
 }
 
 pub(super) async fn output_parents(

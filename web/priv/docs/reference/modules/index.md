@@ -7,8 +7,70 @@ turns one target into cacheable actions. Built-in and project target kinds use
 the same public contract, so a project can add a target kind without changing
 Struo itself.
 
+The experimental Go workspace resolver uses typed deferred targets to settle
+native requirements before publishing package actions. Its resolver-owned
+`go_module_metadata` targets acquire one explicitly requested manifest;
+`go_resolved_graph` records the settled mapping. `go_package_probe` evaluates
+files and imports offline against that mapping, and `go_package_dependencies`
+assembles a native-layout module cache for one consumer. These kinds are
+implementation records, not alternatives to declaring `go_workspace` or
+ordinary Go package targets. Metadata/source authentication uses native
+checksums, while version selection stays in Starlark. Incomplete deferred
+catalogs fail graph inspection and test selection instead of omitting targets.
+The seed exposes its ready promise and the `go_` and `go-module-` selectors;
+it does not establish package names through a pre-selection native catalog.
+The post-MVS authenticated package probe assigns the actual package/test names.
+See [`go_workspace`](/reference/prelude/go_workspace) for current limits.
+
+### Go requirement previews
+
+The experimental `go_module_resolution` kind accepts `manifest` (default
+`go.mod`), `workspace_file`, `go`, and `propose_updates` (default `false`).
+With `propose_updates = true`, standalone modules and workspaces emit native
+manifest and checksum copies beneath the settled result's `proposed` output directory.
+Starlark reconciles root requirements with MVS, retaining selected versions as
+explicit roots and marking newly added requirements indirect. It repeats
+metadata acquisition and selection until the proposed requirements settle.
+Existing comments, directives and historical checksum records are preserved.
+
+This is conservative graph reconciliation, not `go mod tidy`, `go get`, or
+`go work sync`. It does not discover new versions or prune unused requirements.
+Workspace members retain only requirements from their own declared dependency
+closure, upgraded to the workspace-selected versions. Unrelated member roots
+are not copied into their manifests. The workspace file and existing member
+checksums are preserved; newly acquired checksums go into `go.work.sum`.
+
+Missing checksums are acquired by exact-version native Go requests, using the
+configured module proxy, checksum database and private-module policy. Existing
+supported checksum pins are always verified. Source archive checksums are
+acquired only for the final selected module versions. Disabling the checksum
+database explicitly retains native Go's trust-on-first-use behavior.
+
+Ordinary resolution still rejects missing checksums and requirements that need
+updating. Preview builds never mutate source files. They also emit
+`transaction.json` next to `proposed`, with original native-input and parsed
+configuration preimages, including explicitly observed absent checksum files.
+Use `struo edit sources --file <transaction.json> --outputs <result-directory>
+--check` to validate without changes. Omit `--check` only to explicitly apply
+the proposal while other source writers are quiescent. Changed inputs reject
+the whole proposal. Publication is recoverable, not a multi-file atomic rename.
+
+The resolver-owned `go_resolved_graph` carries proposed bytes in
+`proposed_files` and original input guards in `source_guards`, alongside
+`resolution` and `_default_test_roots`.
+Generated Go targets carry `_go_toolchain` observations and acquisition targets
+also carry `_go_download_policy`. These resolver-owned maps retain the selected
+driver identity and effective nonsecret verification policy through deferred
+expansion, rather than probing native commands again during action analysis.
+Package probes use `_affected_srcs` to select tests conservatively for module
+manifest changes. Their staging inventory is broader than test ownership;
+generated package targets retain precise source, embed and runtime-data edges.
+
 Built-in analysis loads the target-kind families needed by the graph together
-with their helper dependencies. Shared, ecosystem-neutral utilities remain
+with their helper dependencies. Workspace module identifier references to
+exported built-in helpers also load those helpers' owning families and declared
+dependencies, even when every selected target kind is custom. Names in comments
+and string literals do not select families. Shared, ecosystem-neutral utilities remain
 available across families; toolchain-specific helpers do not need to be loaded
 for unrelated targets. This keeps analysis work proportional to the graph
 without changing the schemas available through discovery.
@@ -144,6 +206,207 @@ optimization and debug information, not the build-script executable's profile.
 
 ## JavaScript workspace builds
 
+`javascript_dependencies` is an experimental frozen-lock dependency reader.
+Declare it next to the workspace's `package.json` and native lockfile:
+
+```toml
+[[target]]
+name = "dependencies"
+kind = "javascript_dependencies"
+```
+
+It reads pnpm lockfile version 9, npm lockfile versions 2/3, Yarn Classic,
+Yarn Berry metadata versions 6/8/10, and Bun text lockfile versions 1/2.
+Set `lockfile` when more than one lockfile is present. The resolver reads
+workspace manifests without network access and emits `javascript_package`
+fetch targets and `javascript_node_modules` layout targets. Use
+`struo query targets` to find the generated IDs. The root layout is
+`node_modules`; member layout IDs encode their directory, for example
+`packages+a.node_modules` for `packages/a`.
+
+Each package fetch verifies its native content pin through `download`.
+pnpm layouts retain peer snapshots in an isolated virtual store; npm and Bun
+retain lockfile install positions. Yarn uses a deterministic hoister rather
+than reproducing every native hoisting choice. Berry requires
+`nodeLinker: node-modules` or `pnpm` and a committed `.yarn/cache`:
+its checksum authenticates Yarn's ZIP, not the registry tarball. Fetches
+share immutable content across workspace members. Each member layout waits
+only on its closure, including linked members and dependencies visible from
+the workspace root. Building `dependencies` waits for every member instead.
+
+The graph path writes relative `.bin` links, not checkout-specific pnpm
+shims, and produces no native installer state files. Existing host-installed
+test, lint, Nx and Turbo inputs omit volatile state inside `node_modules`,
+including `.modules.yaml`, `.pnpm-workspace-state*.json`, `.vite` and `.cache`.
+Host-created `.bin` shims are not rewritten by that filtering.
+
+This path does not update lockfiles yet. A stale lock produces a structured
+diagnostic with a native repair command; the native manager remains the
+lockfile writer. Git/file dependencies, patches, catalogs, lifecycle/native
+builds, private registry authentication, Bun binary locks, PnP, libc
+selection, complex workspace globs and competing Berry peer providers are
+not supported. Use the native installer when those features are required.
+Workspace range checks support numeric versions, caret, tilde, comparators,
+wildcards, hyphen ranges and alternatives; other linked ranges need the
+native resolver. Full native peer resolution and resolution-configuration
+freshness remain experimental limitations.
+
+### JavaScript resolution callbacks
+
+The experimental `javascript_resolve_pnpm(manifests, metadata, lock = None)`
+helper performs a pure Starlark resolution round for pnpm v9. `manifests` maps
+workspace-relative member directories to decoded `package.json` objects; the
+empty key identifies the root. `metadata` maps registry package names to
+decoded registry responses containing `versions` and `dist-tags`. `lock` is
+the previous decoded native lock, when available. The helper does not fetch
+metadata, run a package manager, or write source files.
+
+It returns one of these records:
+
+- `{"status": "metadata", "packages": [...]}` requests missing registry
+  metadata, sorted by package name. It exposes no provisional lock or final
+  consumer targets.
+- `{"status": "conflict", "code": ..., "message": ...}` reports a
+  selection conflict, unsupported policy or bounded-resolution limit.
+- `{"status": "resolved", "lock": ..., "lockfile": ...}` supplies the
+  selected native lock object and deterministic YAML bytes.
+
+The restricted solver handles registry dependencies and npm aliases,
+workspace links, distinct provided-peer contexts, optional reachability,
+compatible prior pins and retained unknown lock fields. Required paths
+upgrade optional-only snapshots. Existing integrity pins cannot silently
+change when a registry response changes. Missing required peers, workspace
+peer providers, nested contextual peer providers, multiple peer names with
+aliased providers, conflicting prior child pins across contexts, overrides,
+patches, catalogs, package extensions and
+unsupported lock settings produce conflicts rather than guessed locks.
+Optional platform packages remain recorded in the portable lock; the
+selected member layout applies the host's platform rules.
+
+`javascript_select_version(metadata, spec, locked = "")` supplies the
+npm-range/pnpm-default selection policy used by that solver: a compatible
+prior pin, then an eligible `latest` tag, then the highest satisfying
+nondeprecated release when one exists. Explicit tags and pnpm's `*` latest
+preference can select a prerelease; ordinary ranges retain npm's prerelease
+exclusion rules. This is not a universal policy for every package manager.
+
+`javascript_resolve_yarn_classic(manifests, metadata, lock = "", active_members = None)`
+provides Yarn Classic's separate selection and native v1 writer. It retains
+compatible descriptor pins and their child ranges, otherwise prefers an eligible
+`latest`, then the highest satisfying version, including deprecated releases.
+Ordinary `*` excludes prereleases. Workspace links use compatible native ranges.
+`active_members` limits the roots whose closures must settle; matching local
+workspaces reached transitively are included without resolving unrelated members.
+The result requests missing metadata, reports a structured conflict, or returns
+settled entries, selected metadata, reached members and native lock bytes.
+Classic aliases with the same archive can retain distinct child dependency
+instances. Their layouts share one fetch when the exact archive URL and
+integrity agree. Different retained acquisition tuples have distinct fetch
+targets, even for the same package version, so independently settled members
+cannot publish conflicting target definitions.
+
+`javascript_resolve_npm(manifests, metadata, lock = None, active_members = None, node_version = "")`
+selects public registry dependencies and writes native package-lock v3 records.
+It retains compatible native positions, archive pins, child ranges and unknown
+fields. New choices stay nested below their requesting package or workspace,
+so independent members cannot compete for a new global hoist position. Native
+Node resolution is preserved; the result is not npm's maximally hoisted tree.
+The helper returns metadata requests, a conflict, or `lock`, `lockfile` and
+reached `members`. `node_version` is required when metadata contains Node
+engine constraints. The graph adapter supplies the observed Node version.
+Selection follows npm's tag, deprecation and engine preferences rather than
+pnpm's or Yarn Classic's preferences. Derived `dev`, `optional` and
+`devOptional` lock flags are omitted instead of retaining stale classifications;
+native installation derives reachability from the recorded dependency edges.
+
+`javascript_resolve_bun(manifests, metadata, lock = None, active_members = None, registries = None)`
+selects public registry dependencies and writes native Bun text lock v1/v2
+tuples. It preserves compatible archive tuples, install positions, workspace
+declarations and unknown lock fields. New choices use nested Node positions;
+the output is not Bun's maximally hoisted tree. `registries` maps the empty
+scope and optional named scopes to registry URLs, so retained empty archive
+URLs keep their native registry meaning. Bun's own tag/deprecation preference
+is separate from npm's engine-aware selection. The result shape matches the
+npm helper. Unsupported contextual peers, bundles, overrides, package extensions, catalogs,
+patches, trusted lifecycle builds, dependency-class collisions and prerelease
+ranges fail explicitly. Exact prereleases and tags are supported.
+
+`javascript_resolve_berry(manifests, metadata, lock = None, active_members = None, registries = None)`
+selects npm/workspace descriptors and retains compatible native locators,
+checksums and unknown entry fields. Alias descriptors consult the remapped
+descriptor's retained resolution. New ranges select the highest compatible
+nondeprecated release, rather than Classic's `latest` preference. The helper
+returns metadata requests, a conflict, or settled `entries`, `archives` and
+reached `members`. A separate per-locator action verifies the registry SRI
+and uses Yarn 4.19.0 only to encode the native ZIP and checksum. Deferred
+finalization validates retained checksums, groups descriptors by locator and
+writes native metadata-version-10 locks. Peers, platform conditions,
+extensions and installation overrides fail explicitly.
+
+The experimental deferred-graph integration connects these helpers to
+`javascript_dependencies` with `resolution = "update"`. Set `lockfile` to
+`"pnpm-lock.yaml"`, `"package-lock.json"`, `"bun.lock"` or `"yarn.lock"` when no lock exists and supply a nonempty
+`metadata_generation`. Each generation identifies an authorized registry
+refresh: reusing it permits cache replay of the same observations, while a
+new value requests fresh metadata. Registry URLs and the generation are
+keyed; this is not an automatic TTL or conditional HTTP refresh policy.
+
+`javascript_registry_metadata` acquires one registry response through
+`fetch_response`, with a 16 MiB bound, an explicit refresh identity and a
+public-registry trust identity. Local caches and shared filesystem object
+stores support the required atomic conditional creation. HTTP and Tuist
+cache providers currently reject registry observations rather than weakening
+their authority. `javascript_runtime_metadata` supplies npm's selected Node
+version through a cacheable, network-denied action. Neither target runs a
+package-manager resolver.
+Exported `javascript_resolve_registry_round` callbacks read only declared
+producer outputs, select versions and contexts in Starlark, and request
+further metadata until each member's relevant closure is settled. A member
+layout retains its metadata provenance through an explicit `resolution`
+dependency role. It does not depend on unrelated members' resolution.
+
+`javascript_lockfile` writes the proposed native lock only under build
+outputs. `js.lockfile` merges the settled member locks deterministically;
+conflicting shared entries fail instead of selecting the first completed
+branch. An unchanged lock retains its original bytes, including comments.
+The merged target also emits `source-proposal.json` with the observed source
+SHA256 or explicit absence, output-relative native lock path and proposed
+raw-byte BLAKE3 digest. Resolver-generated proposals also carry exact raw-byte
+manifest/configuration preimages, observed optional-file absence and shallow
+directory membership used for workspace discovery. `source_guards` carries
+these records through generated lock targets. A directly declared lock target emits this proposal
+when `source` names a package-relative destination; `source_digest` supplies
+its observed SHA256, with an empty string meaning absent. Ordinary builds
+and cache restoration never write source locks. Apply authorized updates
+with `struo edit sources --file PROPOSAL --outputs OUTPUT_ROOT`; `--check`
+validates without mutation. Settled read-only queries and affected-test
+selection replay recorded graph evidence without executing metadata actions.
+Missing or stale evidence returns an incomplete-graph diagnostic instead of
+partial test selections.
+
+Update mode currently supports the restricted pnpm v9, npm v3 and Bun text policies above,
+and Yarn Classic registry dependencies. pnpm updates reject hook files and configured
+hook paths, disabled `autoInstallPeers`, enabled `linkWorkspacePackages` or
+`preferWorkspacePackages`, and other unsupported peer/link settings. The checks
+cover workspace YAML and `.npmrc`; retained locks with nondefault peer settings
+also fail explicitly. INI sections and environment-expanded configuration keys
+are unsupported. Hook-file absence is guarded when publishing a proposed lock.
+npm rejects peer placement, overrides,
+`acceptDependencies`, `devEngines`, bundled packages and unsupported `.npmrc`
+options. It does not convert version 2 locks during updates. Optional platform
+failure removes the optional package's required ancestor chain; a required
+root or workspace edge to that chain still fails. Classic updates reject peers, `resolutions`, flat
+mode, `nohoist`, `installConfig`, Yarn configuration overrides, nonregistry sources
+and lifecycle builds, including the root `prepublish` hook. Retained pins whose
+metadata is unavailable fail explicitly rather than silently upgrade. Unknown
+scalar fields and one-level extension maps are retained; deeper lock extensions
+fail instead of being discarded. Its `.npmrc` accepts only public registry mappings. Platform
+filtering uses selected registry metadata because v1 locks omit OS/CPU conditions.
+Berry updates require `packageManager: "yarn@4.19.0"`, `berry_yarn` pointing to
+that CLI's JavaScript file, a `node-modules` or `pnpm` linker and compression
+level 0. Frozen mode also reads Berry metadata versions 6 and 8 from committed
+native ZIP caches. No native resolver serves as an update-mode fallback.
+
 `javascript_build` consumes exactly one `javascript_dependency_set`. Its
 provider supplies `javascript_root`, the installation tree, and
 `javascript_source_root`, its original workspace-relative package directory
@@ -153,6 +416,9 @@ that installation root, including when the consumer lives in another package.
 and versioned `identity`. The built-in
 `react_native_dependencies` target provides this contract for a locked
 installation, including nested workspace dependencies and lifecycle outputs.
+Generated `javascript_node_modules` targets also provide this contract.
+Depend on the selected member layout, not the full dependency owner, to
+allow unrelated package fetches to overlap the build.
 
 The build copies the complete installation and overlays `srcs` before invoking
 the package manager with `run`, the required `script`, and optional `args`.
@@ -164,6 +430,13 @@ version, and package-manager identity participate in the action cache key.
 The provider's installation remains immutable while scripts run in private
 staging directories. See [React Native](/guide/graph/react-native) for library
 and Expo boundaries.
+For graph-generated layouts, include the linked workspace manifests and
+sources in `srcs`. The provider's `javascript_workspace_bins` lists bin files
+made executable in that private staging directory; original source modes
+remain unchanged. Resolver-owned `_affected_srcs` paths retain native
+manifest/configuration ownership without adding the whole lockfile to each
+fetch key. Lockfile changes conservatively select all member test closures;
+member manifest changes select their reverse dependency closures.
 
 ## Loading Project Modules
 
@@ -217,7 +490,9 @@ discovery.
   `target`, `any`, and nested values used by `select`. Use `any` for
   contract-owned structured data, including nested `map<string, any>` values;
   the contract owner must validate its semantics.
-- `deps`: `dep(...)` declarations that name expected providers.
+- `deps`: `dep(...)` declarations that name expected providers. An explicitly
+  declared role with an empty provider list accepts any existing target.
+  Omitting the role does not grant that permission.
 - `providers`: provider names this target kind can return.
 - `capabilities`: command surfaces this target kind supports, such as
   `build`, `lint`, `run`, `test`, or `metadata`.
@@ -408,12 +683,94 @@ never generate documentation. Zig documentation source archives preserve source
 modification times, so generated-source documentation is not byte-reproducible
 across fresh runs; omit documentation when checking binary reproducibility.
 
+### Zig package discovery
+
+`zig_dependencies` reads pinned `build.zig.zon` entries in Starlark. Its default
+`vendor_dir` is `zig-pkg`; another directory selects the static vendor reader.
+`packages` selects direct aliases, including lazy ones, and defaults to eager
+direct dependencies. Each pinned source has a `zig_package_source` acquisition
+target. A deferred callback reads its verified manifest/build files and emits
+module targets, explicit source-producer edges and further requests.
+
+The acquisition action runs native `zig fetch` for exactly one specified source
+in an isolated project. Its declared output is `fetch/zig-pkg/<hash>`, and the
+action must produce that exact native hash before cache publication. Existing
+native trees are acquisition inputs, not proof of verification. Builds and cache
+restoration never rewrite the source manifest or workspace package store.
+Acquisition uses `copied-inputs` sandboxing so staging symlinks cannot change
+native tree hashing; workspace native-store hints use workspace-relative inputs.
+The compiler's file digest supplies acquisition identity without a host command,
+allowing settled definitions to participate in read-only graph replay.
+
+Generated `zig_package` targets expose complete producer-enumerated sources
+through `_source_files` and their dependency-free `metadata` capability.
+`_verified_identity` carries the verified hash, or that hash plus a normalized
+contained path, separately from physical source paths and producer readiness.
+Unverified manual vendor trees retain physical compiler-module identity.
+`_module_names` preserves public module selection for lazy alias promotion.
+Acquisition identities include source URL and Zig tool identity; mirrors remain
+separate acquisitions but equivalent verified module contexts share Zig types.
+
+Independent build consumers must depend on separate selected package closures
+to avoid waiting for an aggregate containing every direct dependency.
+Each set settles its eager metadata before publishing module edges. Lazy aliases,
+including transitive aliases, become available only when that closure already
+requires the same package identity. Their unused URLs are not acquired or
+validated as new sources. Generated graph targets belong to their dependency set;
+equivalent verified compiler modules still share content identity.
+Read-only queries and affected-test selection require valid settled graph
+evidence, as described in the deferred discovery contract below.
+
+### Zig manifest encoding
+
+The Zig prelude provides `zig_update_manifest(source, edits)` to produce proposed
+`build.zig.zon` text without reading or writing files. `edits` maps dependency
+aliases to field patches, or to `None` to remove an alias. A patch accepts
+`url`, `hash`, `path` and `lazy`; `None` removes an optional field. New URL
+dependencies require a nonempty URL and native hash. The caller must acquire
+and verify the selected source before supplying its hash; this function does
+not resolve URLs or verify content.
+
+Setting `path` removes the old URL and hash. Setting `url` removes the old path.
+An omitted `lazy` flag is preserved. Updating an existing URL entry can insert
+its missing hash, including the case Zig 0.16's `fetch --save` leaves hashless.
+Existing aliases, comments, unknown fields, line endings and unrelated text are
+preserved. Added aliases are quoted Zig identifiers and sorted deterministically.
+
+This is an encoding helper for built-in Zig resolver/update code, not a source
+update command or a helper imported into custom project modules. Its returned
+text must become a declared proposal output. A source transaction must separately
+check the prior digest of the exact original bytes before applying it. Builds
+and cache restoration must never apply the proposal implicitly.
+
+[`zig_dependency_update`](/reference/prelude/zig_dependency_update) selects aliases
+and schedules one uncached `zig_package_probe` per source URL. Each probe runs
+native `zig fetch --save=source` for that source only and emits a scratch native
+manifest containing its URL and hash, including resolved Git commit URLs. A
+deferred callback reads the receipts, verifies explicitly requested hashes,
+applies the native field patches and publishes a `zig_manifest_proposal`.
+The final target exposes `proposed.zon` and `transaction.json`; source publication
+remains a separate explicit operation through `struo edit sources`.
+
+Transaction `reads` bind the original native manifest and exact parsed
+configuration preimages, including required observed absences. Missing
+configuration provenance fails closed. Workspace-local archives are first copied
+to declared outputs; read digests come from the snapshots consumed by Zig.
+Update file URLs reject parent components and decoded backslashes rather than
+normalizing their spelling into a different source. External origins are
+authenticated by the proposed native pin, not workspace read preconditions.
+Ordinary builds reject unpinned URL dependencies only when their source branch
+is selected, allowing an update target to repair the manifest without compiling
+its consumers.
+
 ## Dependency Resolver Contract
 
-A target kind resolver imports an authoritative locked dependency graph. It is
-not a replacement for the ecosystem package manager. Cargo, Mix and Hex, Swift
-Package Manager, Zig, or another native tool continues to own manifest
-semantics, registry behavior, version selection, and lockfile updates.
+A target kind resolver owns ecosystem dependency semantics in Starlark,
+including version selection, source identity and native-compatible lockfile
+encoding. Generic graph actions acquire metadata and immutable sources. A
+native tool may evaluate executable manifests or verify a specified source,
+but must not silently select dependencies for a completed integration. Existing
+native-manager importers are intermediate integrations.
 
 Compiled package outputs must retain compiler-generated resources alongside
 static package resources. Restoring a cached package must restore both, without
@@ -427,6 +784,14 @@ The resolver receives a restricted context:
   spelling for resolver compatibility.
 - `ctx["configuration"]`: normalized target operating system, architecture,
   and ordered selection tokens.
+- `ctx["configuration_preimages"]`: workspace-relative `struo.toml` paths
+  mapped to SHA-256 digests of the exact bytes parsed during loading, or
+  `None` for explicitly observed absence. The entire value is `None` when
+  targets were supplied without recorded loading provenance. A missing key
+  means unknown, not absent. Use these retained preimages for source-update
+  guards; hashing configuration again cannot bind previously parsed attributes.
+  Pass the needed preimages through deferred arguments. Loading fails if
+  repeated reads disagree or recorded configuration/discovery inputs change.
 - `ctx["srcs"]`: declared build source patterns, relative to the owner package
   except for `.struo/` paths, which refer to runtime state at the workspace root.
 - `ctx["files"]`: resolver input files decoded as text, keyed by path relative
@@ -439,11 +804,14 @@ sources out of this text-only context while retaining them in `srcs` for build
 actions. A resolver should consume bounded text such as a manifest, lock file,
 or checked-in graph snapshot.
 
-It may use generic host discovery primitives, including `host_command`, to ask
-the native package manager for locked metadata. It cannot declare actions or
-outputs. Resolution happens while the graph loads, so the returned value must
-be deterministic for the declared files, target attributes, module source, and
-resolver toolchain.
+Initial resolution runs while the graph loads and cannot declare actions or
+outputs. It may evaluate executable manifests through generic host discovery
+primitives, but version selection and lockfile updates remain prelude-owned.
+Return metadata-producing targets and deferred callbacks for network discovery
+and source acquisition instead of delegating selection to a native manager.
+Results must be deterministic for declared files, target attributes, module
+source, configuration and recorded discovery inputs. Source updates are explicit
+transactions, never implicit effects of loading, building or cache restoration.
 
 The compact return form is a list of target records. The detailed form also
 chooses owner roots and adds resolver-owned attributes to the owner:
@@ -544,17 +912,148 @@ A resolver can also return a non-configurable `_display_name` string for the
 owner. Generic run reporting uses it as the user-facing label without knowing
 which target kind produced it. When absent, reporting uses the target label.
 
-Resolvers should preserve the ecosystem's authoritative lockfile and source
-selection. They may invoke the native package manager when a missing lockfile
-must be created or pinned sources must be materialized, and should surface its
-failure without inventing a parallel resolution. Modules may use the
-[PubGrub version-solving algorithm](https://github.com/dart-lang/pub/blob/master/doc/solver.md)
-for an ecosystem that has no authoritative resolver, but it is not the primary
-integration boundary.
+Each ecosystem's Starlark module owns dependency selection, convergence and
+native-compatible lock encoding. Native executables may evaluate executable
+manifests or acquire and verify an explicitly selected source. Manifest
+evaluation must not silently select a different dependency graph. The generic
+runtime does not parse ecosystem manifests or impose one version-selection
+algorithm. Existing importers that delegate solving to native managers are
+intermediate integrations.
 
 See [Ecosystems: Import Locked Third-Party Graphs](/guide/graph/ecosystems#import-locked-third-party-graphs)
 for the shared update, source-materialization, query, and first-party consumer
 workflow.
+
+### Deferred graph discovery (experimental)
+
+Deferred discovery is experimental. Builds persist settled definitions with
+their loading evidence, producer source digests and observed inputs. Read-only
+queries and affected-test selection reuse that graph only while the evidence
+still holds, without running metadata actions or contacting their origins.
+Uncached producers, inherited metadata environments and observed host commands
+cannot provide read-only replay evidence.
+Graph inspection and test selection reject unresolved promises with a
+`deferred_graph_incomplete` diagnostic rather than presenting a partial graph
+as complete. A cold or invalidated graph must first be settled by a build.
+
+A resolver may return `deferred` alongside `targets` and `roots`:
+
+```python
+defer_graph(
+    key = "discover-package",
+    after = ["./package-metadata"],
+    implementation = "expand_package",
+    promises = {"package": "package_library"},
+    args = {"selected_version": "1.2.3"},
+    read = {"./package-metadata": ["manifest.json"]},
+)
+```
+
+The callback must be an exported function. `promises` maps package-local target
+names to known target kinds, preserving their provider contracts while their
+definitions are pending. Only reachable requests execute, after their declared
+producers complete. Independent ready consumers need not wait for unrelated
+metadata producers.
+
+Optional `selectors` maps literal package-local target-name prefixes to typed
+promise names in the same request, for example `{"generated_": "./ready"}`.
+An explicit unknown target with a matching prefix discovers only that anchor's
+convergence chain, then looks up the requested target. The chain must publish
+the target before fulfilling its anchor. Existing exact targets take precedence;
+unclaimed targets fail without trying unrelated owners. Overlapping claims with
+different owners or anchors fail before discovery executes. Queries never run
+discovery. Prefixes and anchors are nonempty single target-name segments;
+optional leading `./` is normalized away. Each request allows 64 mappings,
+1,024 bytes per prefix or anchor, and 16 KiB of mapping text combined. The
+lookup catalog allows 1,024 distinct package/prefix claims.
+
+The callback receives `args`, canonical `after` references, owner `label`,
+`configuration`, `execution`, producer `outputs` and output `digests`.
+`ctx["inputs"][producer]` is a sorted list of output records, each containing
+`output`, `kind` (`"file"` or `"tree"`), sorted `entries`, and `files`.
+The kind distinguishes a standalone file from a tree with a same-named entry.
+Entry names and selected UTF-8 file
+keys are relative to that output root; a single-file output uses its basename.
+`read` globs select file contents, while enumeration includes unselected leaf
+paths. Empty directories are not entries. Producer namespaces prevent equal
+filenames from overwriting each other. Reads reject symlink roots, escaping
+links and selected nonregular files. Limits are 16 MiB per selected file,
+64 MiB of selected contents, 100,000 filesystem entries and 16 MiB of path
+metadata per callback. Enumeration admits paths before queueing them, and
+callback execution reserves memory for input conversion.
+
+A callback returns `{ "targets": [...], "deferred": [...] }`. It cannot change
+owner roots or attributes, declare actions, or run host processes. Return a
+metadata-producing target when more execution is needed. A continuation may
+forward the same typed promises with a new key. Identical completed requests
+reuse their definitions; conflicting same-key requests fail. Each build session
+has a graph budget of 1,024 total expansion requests, counting completed and
+in-flight requests across independent branches and convergence continuations.
+This is not a recursion-depth limit or a per-package allowance. One request may
+fulfill multiple promises. A separate limit permits at most 100,000 graph
+targets. Emitted definitions are validated before publication.
+
+Callback results are memoized against their explicit inputs and observed host
+reads. Reuse revalidates those observations, including file contents and
+directory entries. Persisted graph replay separately validates the complete
+loading and producer evidence. Metadata provenance survives continuation rounds
+even when final targets do not expose metadata producers as provider dependencies.
+
+Convergence belongs in the prelude. Merge all relevant constraints, aliases and
+feature requests before publishing final compilation targets. Key deduplication
+does not solve versions, merge traits, or make provisional backtracking choices
+safe to compile. Ordinary cacheable commands have indefinite keyed reuse;
+`cacheable = False` bypasses it. Use `fetch_response` for explicit metadata
+refresh identities, retained observations and cache-only acquisition. It does
+not perform conditional HTTP revalidation or interpret registry trust policies.
+
+### Explicit source publication
+
+A resolver can produce proposed native lock bytes and a JSON transaction as
+ordinary declared outputs. No special proposal constructor is required. Emit
+the encoded JSON document with `write_path`:
+
+```json
+{
+  "reads": [{"path": "manifest.json", "expected": {"kind": "sha256", "digest": "<raw-byte SHA-256>"}}],
+  "directories": [{"path": "", "entries": ["manifest.json", "native.lock"], "exclude": [".struo"]}],
+  "updates": [{
+    "destination": "native.lock",
+    "expected": {"kind": "sha256", "digest": "<original raw-byte SHA-256>"},
+    "change": {"kind": "output", "path": "proposed.lock", "digest": "<proposed raw-byte BLAKE3>"}
+  }]
+}
+```
+
+Use `expected = {"kind": "absent"}` only for observed absence and
+`change = {"kind": "delete"}` for explicit deletion. Output paths are relative
+to a separately supplied output root. Capture all semantic input guards from
+the same snapshot used for selection. Hash original `ctx["files"]` text with
+`content_digest(text, "sha256")`, before decoding or rewriting it; use retained
+`configuration_preimages` for parsed workspace configuration. A fresh host hash
+cannot establish what an earlier parser consumed. Directory guards contain
+sorted shallow membership, not recursive globs. Declare every traversed
+directory, and exclude runtime state explicitly.
+For permission-sensitive inputs, include `mode` on a present-file read guard,
+captured from the same snapshot with `host_file_mode`. It is the exact POSIX
+permission bits, including special bits, in the range 0 through 4095. Absent-file
+guards cannot carry a mode; differing duplicate guards are rejected. Omission
+keeps the byte-only contract. These guards do not capture ownership or ACLs.
+Directory guards also accept optional `mode`, captured with `host_path_mode`
+from the traversed directory. The same permission-bit bounds and duplicate
+consistency rules apply. Publication checks membership and mode through the
+opened directory, both before staging and before source replacement.
+
+Apply with `struo edit sources --file proposal.json --outputs <output-root>`;
+add `--check` for a read-only preflight. Builds, queries and cache restoration
+never publish source changes implicitly. Publication validates every output and
+preimage before mutation, serializes cooperating writers and retains a durable
+recovery journal. `struo edit recover-sources` recovers interrupted publication
+without overwriting externally changed files. This is recoverable publication,
+not a multi-file atomic rename: readers can observe intermediate states, and
+noncooperating writers must be quiescent during mutation. Symlinks, hard-linked
+destinations, missing parents and cross-filesystem publication fail closed.
+Transactions are limited to 512 KiB of encoded JSON and require Linux or macOS.
 
 ## Tool Requirements
 
@@ -887,7 +1386,17 @@ separate update workflow.
   active analysis. Warnings are not replayed from cached analysis.
 - `workspace_root()` returns the absolute workspace root.
 - `host_which(name)` resolves an executable on `PATH`.
-- `host_command(argv, env = {}, cwd = None, merge_stderr = False, check = True, max_output_bytes = None)`
+- `host_path_executable(name, cwd = None)` searches only the process `PATH`,
+  ignoring configured tool overrides. `name` must be a bare file name. Relative
+  and empty `PATH` entries are checked relative to the absolute `cwd`, defaulting
+  to the workspace root. The first matching candidate is returned lexically,
+  even when relative; the function never skips it to prefer a later absolute
+  path. A miss returns `""`. Only regular files with effective executable access
+  qualify; access-check errors fail closed without a mode-bit fallback. This
+  primitive requires POSIX access checks and UTF-8 candidate paths; unsupported
+  platforms fail evaluation and cannot validate stored observations. Observations re-run
+  this search, including previously missing and newly earlier candidates.
+- `host_command(argv, env = {}, cwd = None, merge_stderr = False, check = True, max_output_bytes = None, read_only_workspace = False, allow_network_bind = False)`
   runs a discovery command and returns standard output. A non-zero exit status
   fails analysis unless `check = False`, which returns the captured output
   for idempotent setup that a later probe verifies. Arguments, environment
@@ -895,26 +1404,64 @@ separate update workflow.
   participate in the command-scoped cache key. When set, `cwd` must be an
   absolute path, normally derived from `workspace_root()`. Standard input is
   closed: discovery must not prompt or consume the caller's input. The
+  command has a five-minute execution deadline. On Unix, remaining members of
+  its process group are killed before output is read, including helpers whose
+  parent has exited. Helpers that create a new session or process group are
+  outside this cleanup boundary; on other platforms only the direct child is
+  supervised. Discovery commands must not launch detached processes. The
   captured output is limited to 16 mebibytes by default. Pass
   `max_output_bytes` to raise that bound for a command whose answer is
   inherently large, such as a build system's dependency-closure action graph;
   the bound applies while capturing each stream and to the merged result,
   and is recorded with the observation so later validation re-runs the
   command under the same limit.
-- `host_cached_command(argv, inputs, env = {}, cwd = None, check = True)` persists successful
+  With `read_only_workspace = True`, the executable must be an absolute path
+  (resolve it with `host_which`). The command reads original host paths but can
+  write only a fresh private scratch directory, with network denied and no
+  unconfined fallback. Only explicitly supplied environment variables are passed;
+  `TMPDIR`, `TMP` and `TEMP` point to scratch, and `HOME` defaults there unless
+  supplied. Scratch is removed after supervised process-group cleanup. Output
+  uses bounded pipes rather than inherited writable files. This mode never
+  memoizes output and marks analysis observations incomplete, so it cannot
+  establish persistent graph or affected-query replay authority. Deferred
+  callbacks still cannot launch host processes.
+  `allow_network_bind = True` requires this confined mode and permits IP socket
+  creation and binding without granting connections, listening or traffic.
+  macOS adds only the Seatbelt bind permission; Linux retains an isolated network
+  namespace and filters traffic and delegation syscalls. The inherited-descriptor
+  sweep remains essential, since a preexisting listening socket can otherwise
+  bypass a bind restriction. This option does not relax source-write confinement,
+  change action policy, or establish replay authority.
+- `host_cached_command(argv, inputs, env = {}, cwd = None, check = True, identity = None, files = {})` persists successful
   discovery output across graph loads. `inputs` is the complete list of absolute
   input file paths; use a recorded walk or glob to track added and removed files.
   The executable contents, input contents, effective working directory, explicit
   environment and a digest of the inherited environment select the answer. The
   working directory defaults to the workspace root; explicit paths must be absolute.
+  An optional opaque `identity` string supplements the persistent cache key for
+  caller-recorded facts such as absent files and directory membership. It does not
+  record observations itself: derive it using observed host reads so graph replay
+  also revalidates those facts. Changing it replaces the same command slot.
   Environment values are not written to the cache. The caller must declare every
   file the command reads and must not use this primitive for commands with side
-  effects. Output is bounded to 16 mebibytes. Failures are never persisted.
+  effects. The same execution deadline and process cleanup apply as for
+  `host_command`. Output is bounded to 16 mebibytes. Failures are never persisted.
   With `check = False`, a non-zero exit returns standard output without saving it.
   That analysis is also ineligible for graph replay, so a temporary failure
   cannot freeze an incomplete graph in the resolution cache.
   Records are replaced atomically and there is one slot per command configuration,
   rather than one slot per source edit.
+  `files` maps canonical relative paths to UTF-8 contents, with at most 4096 files
+  and 16 MiB of combined names and contents. Before a cache miss launches, these
+  files are materialized under a private temporary root. Only explicitly supplied
+  environment values replace `{{struo.command_files}}` with that root; `HOME` is
+  not changed implicitly. Names and contents select the cached answer, not the
+  random root. Setup errors prevent launch, and cleanup follows supervised process
+  completion even on failure. Returned temporary paths are not durable artifacts.
+  This setup does not confine the command or discover its semantic inputs.
+  Executable and input contents are freshly checked before reuse; changed inputs
+  during execution prevent publication. These checks are not an atomic snapshot
+  against concurrent filesystem namespace changes.
 - `host_git_checkout(url, revision, path, cache_root)` acquires a pinned Git
   commit using a shared bare repository under an absolute cache root. `revision`
   must be a full hexadecimal commit ID. `path` is an absolute workspace-local
@@ -952,12 +1499,23 @@ separate update workflow.
 - `host_path_exists(path)` checks whether a host path currently exists,
   including directories and symbolic links. Use it when a resolver probes a
   source tree rather than reads a regular file.
+- `host_path_canonicalize(path)` returns the UTF-8 canonical spelling of an
+  existing absolute host file or directory. Filesystem resolution follows each
+  symbolic link before processing subsequent parent components, rather than
+  normalizing the path lexically. Missing paths and non-UTF-8 results fail.
+  The original and resolved paths are observed, and replay rechecks the result.
 - `host_path_is_within(path, root)` canonicalizes two existing host paths and
   reports whether the first is contained by the second. Symbolic links are
   resolved before the containment check.
 - `host_file_read(path)` reads a host file as
   [Unicode Transformation Format, 8-bit (UTF-8)](https://www.unicode.org/faq/utf_bom.html#UTF8)
   text. Analysis rejects files larger than 16 mebibytes.
+- `host_file_mode(path)` returns the POSIX permission bits of a regular host
+  file, including special bits, and records its mode for replay. Non-Unix hosts
+  and nonregular files fail. It does not capture ownership or ACL contents.
+- `host_path_mode(path)` does the same for a regular file or directory, recording
+  both permission bits and whether the path was a directory. Replacing one type
+  with the other invalidates replay even when permission bits remain unchanged.
 - `host_file_cms_content(path)` reads a host file holding a
   [Cryptographic Message Syntax (CMS)](https://www.rfc-editor.org/rfc/rfc5652)
   `SignedData` message in DER or BER encoding and returns its encapsulated
@@ -969,9 +1527,25 @@ separate update workflow.
   digest as lowercase hexadecimal text.
 - `host_file_contains(path, needle)` checks host file text content and applies
   the same 16 mebibyte file limit.
-- `glob(patterns, exclude = [])` expands patterns under the active package,
+- `glob_matches(pattern, path)` matches a supplied path string without reading
+  the filesystem. It uses the same case-sensitive rules as `glob`: `*` and `?`
+  do not cross path separators, `**` may, and leading dots need no special escape.
+  Invalid patterns fail evaluation. It does not enumerate or observe directories.
+- `glob_components(pattern)` splits a validated glob into path components without
+  reading the filesystem. Separators inside character classes remain part of the
+  class, including classes with a literal leading `]` or a leading `!`. Leading,
+  trailing and repeated separators preserve empty components. Separator rules
+  follow the host platform, matching `glob`.
+- `glob(patterns, exclude = [], symlinks = None)` expands patterns under the active package,
   omits matches selected by package-relative exclude patterns, and returns
-  sorted workspace-relative file paths.
+  sorted workspace-relative file paths. Runtime directories named `.struo` are
+  omitted unless a root-package pattern explicitly starts with `.struo/`;
+  adding that pattern does not widen other patterns. The optional keyword-only
+  `symlinks = "reject"` rejects selected symbolic links and paths whose
+  workspace-relative ancestors are symbolic links, including dangling links
+  that ordinary expansion would omit. Excluded and unmatched links do not fail
+  selection. The policy and ancestor observations participate in memoization
+  and replay validation. Omitting the option preserves ordinary expansion.
 - `walk_files(root, excluded_paths = [], excluded_names = [], include_empty_directories = False)`
   walks a package-relative directory and returns sorted workspace-relative file
   and symbolic-link paths. Exact root-relative exclusions and file names prune
@@ -1094,6 +1668,71 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   is supported only for `tar.gz`. Archive and digest outputs must not overlap
   any source file, source tree, or each other, including through aliases.
   Output files must not be symbolic links.
+- `git_acquire(*, url, revision, destination, submodules, cache_only = False)` declares
+  immutable source acquisition by a full 40- or 64-character hexadecimal commit
+  ID. All arguments are named, and `submodules` must explicitly be `"reject"`.
+  Only anonymous HTTPS and absolute local
+  `file://` URLs are supported; credentials, query strings and fragments are
+  rejected. Local URLs must use canonical serialized URL spelling. Tags,
+  branches and recursive submodules are not resolved by this primitive.
+  The output is a source tree without repository metadata, preserving ordinary
+  executable bits and contained symbolic links. Gitlinks, escaping links,
+  unsupported filesystem entries and ambiguous local repository layouts fail.
+  Local gitfiles, indirect object stores and existing implicit `.git` suffix
+  candidates are unsupported. Destinations cannot overlap source storage or
+  traverse symbolic links. Atomic publication preserves an existing destination
+  on failure; cached restoration applies the same confinement checks. A retained
+  tree can replay after a disjoint local origin has been removed. Host Git
+  configuration and credential helpers are not consulted. Runtime transfer,
+  metadata, entry-count and staging budgets bound acquisition and export.
+  `cache_only = True` permits only cached source restoration. A missing result
+  or evicted tree fails before reading the origin; it does not change action
+  identity. Restore the cached bytes or explicitly allow acquisition to retry.
+- `fetch_response(*, url, destination, trust_identity, refresh_identity, max_bytes, request_headers = {}, response_headers = [], allow_not_found = False, cache_only = False, integrity = None, authorization_env = None)`
+  observes one HTTP(S) or absolute local file URL as a declared output tree.
+  `git+https://` and `git+file://` observe a Git repository's raw reference
+  advertisement, including symbolic references and peeled annotated tags.
+  Struo runs a bounded, noninteractive `git ls-remote --symref` with isolated
+  configuration, disabled helpers, no redirects and no recursive acquisition.
+  Git reference observations reject `allow_not_found`, `integrity` and
+  `authorization_env`; private transports are not supported. The prelude owns
+  reference interpretation and version selection. A changed branch or tag does
+  not change an established observation until `refresh_identity` changes.
+  The URL, nonsecret trust-policy identity, explicit refresh identity and byte
+  bound participate in cache identity. There is no implicit freshness interval.
+  The caller owns trust-policy interpretation and changes the refresh identity
+  to request a new observation. Optional `integrity` pins the response bytes
+  using the same representation as `download`.
+  HTTP(S) requests may declare nonsecret `request_headers`, a dictionary of
+  lowercase header names and text values. `response_headers` selects lowercase
+  response header names to retain; `response.json` then includes `headers`, a
+  dictionary mapping present names to lists of their repeated values in wire
+  order. Missing names are omitted. Both selections participate in action and
+  retained-observation identity. Declarations and retained metadata are bounded
+  to 64 KiB and 128 names or values; names are at most 256 bytes. Common credential
+  headers cannot be declared or retained, and request routing or transport
+  headers cannot be overridden. Callers must never put secrets in custom headers.
+  File and Git sources reject HTTP header options. Protocol interpretation,
+  pagination and trust verification remain the caller's responsibility.
+  The tree contains raw `body` bytes and `response.json` with `version = 1`
+  and `status = "found"`. With `allow_not_found = True`, an HTTP 404 produces
+  `status = "not_found"` and an empty body. Other HTTP errors, redirects,
+  transport failures and integrity mismatches fail rather than becoming absence.
+  Credentials in URLs and fragments are rejected. `authorization_env` names an
+  execution-time authorization header environment variable, never a cache-key
+  credential. Callers must partition private observations by trust identity.
+  Cached observations restore without contacting the origin. `cache_only = True`
+  permits cache restoration but rejects a miss without requesting the source;
+  it does not disable configured remote cache access. Missing output trees are
+  repaired from retained cache data. An existing observation record remains
+  authoritative when its body is unavailable: recover the original blobs or
+  change `refresh_identity` explicitly rather than silently refreshing it.
+  Concurrent acquisitions establish one authoritative result and restore the
+  winning observation before consumers proceed. This requires a cache provider
+  with atomic conditional result creation; unsupported providers fail closed.
+  The guarantee lasts while the observation record is retained. Streaming, staging and runtime
+  byte and deadline budgets bound acquisition. Publication is atomic, and output
+  paths cannot traverse symbolic links or overlap local source storage.
 - `download(*, urls, destination, integrity, extract = None, strip_components = 0, authorization_env = None)`
   fetches content pinned by `integrity` into a declared output. `urls` is an
   ordered list of `http://`, `https://`, or absolute `file://` mirrors; a
@@ -1155,16 +1794,72 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   prefixed data, trailing bytes, inconsistent ZIP64 records and excessive
   metadata are refused. Embedded end records with excessive entry counts may
   also be refused to prevent decoder fallback from bypassing the limits.
-- `toml_decode(src)` and `json_decode(src)` decode data into Starlark
-  values.
+- `toml_decode(src)`, `yaml_decode(src)` and `json_decode(src)` decode data
+  into Starlark values. `json_decode(src, trailing_commas = True)` accepts
+  trailing commas after values, not missing values. With `capture_errors = True`,
+  JSON decoding returns `{"value": decoded, "error": None}` on success and
+  `{"value": None, "error": message}` on a parse error. A successful JSON null
+  has both fields set to None. Without this option parse errors fail evaluation.
+  With `report_duplicates = True`, the result is an envelope with `value` and
+  `duplicates`, plus `error` when error capture is enabled. Each duplicate has
+  `path`, an array of containing object keys and array indices, and `key`, the
+  repeated decoded member name, plus `previous` and `value` for both member
+  values. The decoded result retains normal last-member-wins semantics; the
+  caller decides which objects prohibit duplicates and validates overwritten
+  value types. Reporting accepts at most 16 MiB of source, 32768 duplicate
+  records and 16 MiB of serialized metadata, charged before copying values.
+  Captured parse failures return an empty duplicate list rather than partial metadata.
+  Resource-limit failures always fail evaluation, even with `capture_errors = True`,
+  so a resolver cannot mistake exhausted analysis resources for an invalid candidate.
+  YAML scalar mapping keys become strings; keys that collide after conversion fail.
+- `xml_decode(text, preserve_comments = False)` decodes UTF-8 XML 1.0 into a record with qualified
+  `name`, an `attributes` dictionary, immediate `text`, and ordered `children`.
+  Child text is not included in its parent's text, and mixed-content positions
+  are not retained. With `preserve_comments = True`, each element also has an
+  ordered `comments` list of its immediate comments, sharing the decoded-content
+  budget. Comments outside the root are not retained. Numeric and predefined
+  XML entities and CDATA are supported.
+  Literal line endings normalize to LF; literal attribute whitespace becomes
+  spaces, while numeric references preserve the referenced character.
+  DTDs, external or unknown entities, invalid namespace bindings, XML 1.1 and
+  non-UTF-8 declarations fail. Namespace declarations containing entity
+  references or literal tabs or line endings are not supported.
+  Limits are 4 MiB of source, 64 element levels, 32,768 elements, 128 active
+  namespace bindings, and 2 MiB of decoded text and attribute values combined.
+  Expanded attribute names have a cumulative 16 MiB processing budget, charging
+  namespace URI and local-name bytes before duplicate-name checking.
+- `url_normalize(text)` parses an absolute URL and returns its standard
+  serialization using WHATWG URL semantics. HTTP(S) host case, default ports
+  and dot segments normalize; query ordering, fragments and escaped separators
+  remain URL components, not decoded dependency identities. Non-special schemes
+  follow their own URL rules, so their host case and explicit ports may remain.
+  Relative URLs and invalid hosts or ports fail. With `capture_errors = True`,
+  it returns `{"value": normalized_url, "error": None}` on success or
+  `{"value": None, "error": message}` on a parse error instead of failing.
+  This pure codec does not fetch
+  URLs or apply ecosystem-specific source naming rules.
 - `percent_decode(text)` decodes percent-encoded UTF-8 once. Literal `+`
   characters and malformed percent escapes stay unchanged; invalid decoded
   UTF-8 fails instead of inserting replacement characters.
+- `form_urlencode(pairs)` encodes ordered string pairs as an
+  `application/x-www-form-urlencoded` body, preserving duplicate names.
+  Spaces become `+`; literal plus signs become `%2B`.
+  `form_urldecode(text)` returns ordered two-string lists, preserving duplicate
+  names and empty values. It decodes `+` as a space, preserves malformed
+  percent escapes, skips empty separators, and rejects invalid decoded UTF-8.
+  Set `lossy = True` explicitly to replace invalid decoded UTF-8 with U+FFFD.
 - `unicode_normalize(text, form = "NFC")` normalizes Unicode using `NFC`,
   `NFD`, `NFKC`, or `NFKD`. Other forms fail.
-- `content_digest(text, algorithm)` hashes the text's UTF-8 bytes and returns
+- `unicode_is_xid(text, position = "start")` checks Unicode 17 XID_Start
+  or, with `position = "continue"`, XID_Continue. Supply exactly one Unicode
+  scalar. Empty strings, multiple scalars and other positions fail. Language
+  exceptions, such as allowing an underscore initially, belong in the caller.
+- `content_digest(text, algorithm, input_encoding = "utf8")` hashes the decoded
+  input bytes and returns
   lowercase hexadecimal. Supported algorithms are `sha1`, `sha256`, `sha384`,
-  `sha512`, and `blake3`. This pure function performs no file reads or Unicode
+  `sha512`, and `blake3`. Input encoding is `utf8`, `utf16le` (without a byte
+  order mark), or `hex` (strict hexadecimal byte pairs). Invalid encodings
+  fail. This pure function performs no file reads or Unicode
   normalization. Use `unicode_normalize` first when a format requires it.
 - `plist_decode(src)` decodes an XML property list into Starlark values. Dates
   become RFC 3339 strings and data becomes base64 strings.
@@ -1186,6 +1881,73 @@ observer does not publish a completed action-cache entry for partial work.
 Use these primitives to express resolver commands, source filtering, file
 formats, tool selection, compiler flags, provider conventions, and action
 layout.
+
+### Isolated supplied-source evaluation
+
+`starlark_loads(source)` parses supplied source and returns its literal load
+identifiers in source order, preserving duplicate occurrences. Escapes in string
+literals are decoded by the parser. Comments and strings resembling load
+statements are ignored. This function does not evaluate code, load modules, or
+access files. Invalid syntax fails. Limits are 1 MiB of source and 16,384 load
+occurrences; parsing reserves 64 MiB from the analysis memory budget.
+
+`evaluate_starlark(source, bindings = {...}, exports = [...], modules = {...}, load_aliases = {...},
+preamble = "", module_preamble = "", capture_errors = False, recording = False)`
+evaluates supplied Starlark text without ambient file, process, network or action
+capabilities. Bindings and exported values must be JSON-compatible. Every load
+must be supplied explicitly in `modules`, keyed by its load identifier. Root
+bindings and `preamble` remain root-local; `module_preamble` supplies source-defined
+APIs to loaded modules. Outer functions cannot be injected into this evaluator.
+Optional `load_aliases` maps each source ID to a dictionary from literal load
+identifiers to supplied module IDs. The root source ID is `<source>`; other
+source IDs are keys in `modules`. Lookup is exact, with no path interpretation.
+Aliases preserve canonical module identity and freezing. Unknown source or
+destination IDs fail. There are at most 65 source maps and 16,384 aliases,
+charged to the shared input-conversion budget.
+
+By default, the result maps requested export names to their values. With
+`recording = True`, source code can call `record_intent(value)` and
+`recorded_intents()`; the result becomes `{exports: {...}, records: [...]}`.
+The recording sink belongs to one invocation, including calls from frozen loaded
+functions. With `capture_errors = True`, the result also contains `error`, either
+`None` or a bounded runtime-error string, and retains only exports and records
+created before that error. Parse, load, scope, stack, resource, invalid-recording
+and output-conversion failures remain fatal.
+
+Three capabilities are available only inside the isolated evaluator:
+
+- `opaque_record(fields)` copies a string-keyed field map into a record with
+  readonly named attributes and identity equality. Equal-looking records remain
+  distinct. Nested values follow ordinary Starlark mutability and module-freezing
+  semantics. There are at most 256 fields.
+- `opaque_lookup(values)` copies a string-keyed map into a readonly lookup with
+  indexing, membership and `get(key, default = None)`. It is always truthy and
+  has identity equality, but supports neither iteration nor length queries.
+  Nested values follow ordinary module freezing. There are at most 256 entries,
+  with keys bounded to 1,024 UTF-8 bytes.
+- `invocation_proxy(fields, handler, on_export = None)` adds dynamic member calls to readonly
+  explicit fields. `proxy.name(*args, **kwargs)` calls the source-defined inner
+  `handler("name", args, kwargs)` when `name` is not an explicit field. Loaded
+  frozen handlers are supported; native handlers and outer callable injection
+  are rejected. There are at most 256 explicit fields and 256 combined call
+  arguments; field, member and keyword names are bounded to 1,024 UTF-8 bytes.
+  Optional source-defined `on_export(binding_name)` receives Starlark module-level
+  assignment notifications before each binding is stored. Its return value is
+  ignored. Aliases and repeated assignments notify separately; local variables,
+  container contents and imports do not. Explicit module-level rebinding of an
+  imported proxy does notify. Frozen callbacks remain usable in the current
+  isolated evaluation. The caller owns source identity and canonical-name policy;
+  this notification does not infer either. Export names have the same 1,024-byte
+  bound, and notifications consume the shared invocation budget.
+
+Records, lookups, proxies and bound members cannot be exported or recorded as JSON.
+Extract their JSON-compatible fields or results explicitly. Allocation and calls
+consume the shared invocation budget. Evaluation is bounded to 1 MiB of source,
+64 modules with load depth 32, 256 requested exports, 1 MiB of converted JSON,
+65,536 JSON nodes, JSON depth 64, one million evaluation ticks and 16 MiB of
+accounted evaluator allocation. It reserves 64 MiB from analysis admission and
+fails rather than waiting while enclosing analysis holds resources. These are
+in-process execution limits, not an operating-system sandbox for hostile code.
 
 ## Actions
 
@@ -1228,11 +1990,13 @@ and includes its identity in the action's cache key.
   override earlier directory snapshots during restoration.
 - `clean_paths`: workspace-relative paths to remove before a fresh
   command execution. Cache hits restore outputs without running the
-  command.
+  command. In an input sandbox, cleanup affects only staged copies, never
+  the source workspace. Setup cannot traverse staged symlink ancestors.
 - `create_dirs`: workspace-relative directories to create before a fresh
   command execution. Existing sibling contents are not read, captured or
-  added to the command's inputs or outputs. With Docker provider execution,
-  directory setup applies inside the worker after input staging. It does not
+  added to the command's inputs or outputs. With local input sandboxes or
+  Docker provider execution, directory setup applies inside the worker after
+  input staging. Explicit argument files are restored after cleanup. It does not
   copy coordinator scratch contents as implicit inputs or mutate
   coordinator-only setup paths. Other
   remote adapters currently reject nonempty command directory setup.
@@ -1274,6 +2038,27 @@ and includes its identity in the action's cache key.
   paths and returns structured repairs. On Linux (x86-64 and arm64) and macOS
   it also traces reads and reports each undeclared workspace file the action
   read.
+  `read-only-workspace` instead preserves original absolute paths while denying
+  writes outside fresh private scratch. It requires `cacheable = False`,
+  `network = "deny"` or `network = "bind-only"`, explicit environment, and local execution.
+  `bind-only` permits IP socket creation and binding but not listening, connections
+  or traffic. It is rejected with other sandbox modes and remote execution.
+  Only distinct declared `stdout` and `stderr` outputs under `.struo/out/` are
+  supported: the child receives pipes, and Struo publishes their literal bytes
+  after execution, rejecting symbolic-link ancestors. Input staging, filesystem
+  setup, argument files, intermediate outputs and access auditing cannot be
+  combined with this policy. `TMPDIR`, `TMP` and `TEMP` name private scratch;
+  an omitted `HOME` defaults there. No ambient environment is inherited.
+  Linux requires bubblewrap, Landlock and supported seccomp enforcement;
+  unsupported hosts fail closed. The macOS implementation uses Seatbelt.
+  This policy also denies external IPC that could delegate writes, so tools
+  requiring an external service or unsupported system operations fail rather
+  than falling back to an unconfined command.
+- `timeout_ms`: optional positive integer execution deadline in milliseconds.
+  Applies to both cacheable and uncacheable commands, including output draining.
+  Omit it for no action deadline. It does not bound time waiting for scheduler
+  admission. Cleanup terminates the supervised process group; detached processes
+  and uninterruptible operating-system waits are not a strict wall-clock guarantee.
 - `success_exit_codes`: integer list whose members mean the command completed
   and its declared outputs are valid. Defaults to `[0]`. Use this for tools
   that report valid findings with a nonzero process code. Accepted codes are

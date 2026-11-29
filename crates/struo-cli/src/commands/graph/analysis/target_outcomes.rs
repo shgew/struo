@@ -73,6 +73,8 @@ struct Record {
     action_digest: Digest,
     input_digest: Option<Digest>,
     input_fingerprint: Option<JsonValue>,
+    #[serde(default)]
+    source_digests: Option<BTreeMap<String, Digest>>,
     /// How the outputs the target left available differ from what its
     /// dependencies made available. The key covers the dependencies' paths and
     /// digests, so a record whose key matches is rebuilt from the same base,
@@ -102,6 +104,7 @@ struct RecordRef<'a> {
     action_digest: Digest,
     input_digest: Option<Digest>,
     input_fingerprint: Option<JsonValue>,
+    source_digests: &'a Option<BTreeMap<String, Digest>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     added_inputs: BTreeMap<&'a str, &'a AvailableInput>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -453,6 +456,7 @@ impl TargetOutcomes {
             action_digest: outcome.action_digest,
             input_digest: outcome.input_digest,
             input_fingerprint,
+            source_digests: &outcome.source_digests,
             added_inputs: outcome
                 .available_inputs
                 .iter()
@@ -606,6 +610,7 @@ impl Record {
             action_digest: self.action_digest,
             input_digest: self.input_digest,
             input_fingerprint,
+            source_digests: self.source_digests,
             available_inputs,
             outputs: self.outputs,
             // A reused record means nothing ran, which is a hit however the

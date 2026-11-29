@@ -251,7 +251,8 @@ fn default_selection_uses_only_test_roots_reported_by_the_resolver() {
         ),
     ];
 
-    let report = default_selection_report(&graph, &BTreeSet::from(["cargo_workspace".to_string()]));
+    let report =
+        default_selection_report(&graph, &BTreeSet::from(["cargo_workspace".to_string()])).unwrap();
 
     assert_eq!(report.tests.len(), 1);
     assert_eq!(report.tests[0].id, "first_party_tests");
@@ -365,10 +366,336 @@ fn default_selection_resolves_reported_test_names_inside_the_seed_package() {
     let report = default_selection_report(
         &graph,
         &BTreeSet::from(["swift_package_workspace".to_string()]),
-    );
+    )
+    .unwrap();
 
     assert_eq!(report.tests.len(), 1);
     assert_eq!(report.tests[0].id, "packages/tool/ToolTests");
+}
+
+fn catalog(id: &str, kind: &str, roots: &[&str]) -> GraphTarget {
+    let mut target = target(id, kind, &[], &[], false);
+    target.attrs.insert(
+        "_default_test_roots".to_string(),
+        AttrValue::List(
+            roots
+                .iter()
+                .map(|name| AttrValue::String((*name).to_string()))
+                .collect(),
+        ),
+    );
+    target
+}
+
+fn default_report(graph: &[GraphTarget]) -> Result<TestSelectionReport> {
+    default_selection_report(graph, &BTreeSet::from(["workspace".to_string()]))
+}
+
+fn catalog_failure(graph: &[GraphTarget], code: &str, owner: &str) -> struo_frontend::Diagnostic {
+    let diagnostic = default_report(graph)
+        .unwrap_err()
+        .downcast::<struo_frontend::analysis::AnalysisFailure>()
+        .unwrap()
+        .diagnostic;
+    assert_eq!(diagnostic.code, code);
+    assert_eq!(diagnostic.target.as_deref(), Some(owner));
+    assert_eq!(diagnostic.attribute.as_deref(), Some("_default_test_roots"));
+    assert!(!diagnostic.repairs.is_empty());
+    diagnostic
+}
+
+#[test]
+fn default_catalogs_expand_asymmetric_diamonds_without_widening_scope() {
+    let graph = vec![
+        catalog("seed", "workspace", &["left", "right", "direct", "left"]),
+        catalog("left", "catalog", &["shared"]),
+        catalog("right", "catalog", &["middle", "right_test"]),
+        catalog("middle", "catalog", &["shared", "right_test"]),
+        catalog("shared", "catalog", &["unit", "unit"]),
+        catalog("second_seed", "workspace", &["shared"]),
+        target("unit", "check", &[], &[], true),
+        target("right_test", "check", &[], &[], true),
+        target("direct", "check", &[], &[], true),
+        target("unrelated", "check", &[], &["unit"], true),
+        catalog("unrelated_catalog", "catalog", &["missing"]),
+    ];
+
+    let report = default_report(&graph).unwrap();
+    assert_eq!(
+        report
+            .tests
+            .iter()
+            .map(|test| test.id.as_str())
+            .collect::<Vec<_>>(),
+        ["unit", "right_test", "direct"]
+    );
+    assert_eq!(report.policy.evidence, "resolver_test_roots");
+    assert_eq!(report.policy.safety, "exact");
+    let mut reversed = graph.clone();
+    reversed.reverse();
+    let mut ids = default_report(&reversed)
+        .unwrap()
+        .tests
+        .into_iter()
+        .map(|test| test.id)
+        .collect::<Vec<_>>();
+    ids.sort();
+    assert_eq!(ids, ["direct", "right_test", "unit"]);
+}
+
+#[test]
+fn default_catalog_references_are_relative_to_each_catalog_package() {
+    let graph = vec![
+        catalog("pkg/seed", "workspace", &["nested/catalog"]),
+        catalog(
+            "pkg/nested/catalog",
+            "catalog",
+            &["./tests", "deeper/catalog"],
+        ),
+        catalog("pkg/nested/deeper/catalog", "catalog", &["tests"]),
+        target("pkg/nested/tests", "check", &[], &[], true),
+        target("pkg/nested/deeper/tests", "check", &[], &[], true),
+        target("pkg/tests", "check", &[], &[], true),
+        target("tests", "check", &[], &[], true),
+    ];
+    let report = default_report(&graph).unwrap();
+    assert_eq!(
+        report
+            .tests
+            .iter()
+            .map(|test| test.id.as_str())
+            .collect::<Vec<_>>(),
+        ["pkg/nested/tests", "pkg/nested/deeper/tests"]
+    );
+}
+
+#[test]
+fn explicit_empty_catalogs_do_not_fall_back_to_all_tests() {
+    for graph in [
+        vec![catalog("seed", "workspace", &[])],
+        vec![
+            catalog("seed", "workspace", &["empty"]),
+            catalog("empty", "catalog", &[]),
+        ],
+        vec![catalog("seed", "workspace", &["empty"]), {
+            let mut empty = catalog("empty", "catalog", &[]);
+            empty.capabilities = target("test", "check", &[], &[], true).capabilities;
+            empty
+        }],
+    ] {
+        let mut graph = graph;
+        graph.push(target("unrelated", "check", &[], &[], true));
+        let report = default_report(&graph).unwrap();
+        assert!(report.tests.is_empty());
+        assert_eq!(report.policy.evidence, "resolver_test_roots");
+    }
+}
+
+#[test]
+fn absent_seed_catalog_preserves_legacy_dependency_selection() {
+    let graph = vec![
+        target("seed", "workspace", &[], &["library"], false),
+        target("library", "library", &[], &[], false),
+        target("unit", "check", &[], &["library"], true),
+        target("unrelated", "check", &[], &[], true),
+    ];
+    let report = default_report(&graph).unwrap();
+    assert_eq!(report.tests.len(), 1);
+    assert_eq!(report.tests[0].id, "unit");
+    assert_eq!(report.policy.evidence, "discovered_workspace_roots");
+}
+
+#[test]
+fn explicit_catalog_scope_does_not_include_legacy_seed_dependents() {
+    let graph = vec![
+        catalog("explicit_seed", "workspace", &["unit"]),
+        target("legacy_seed", "workspace", &[], &["library"], false),
+        target("library", "library", &[], &[], false),
+        target("unit", "check", &[], &[], true),
+        target("unrelated", "check", &[], &["library"], true),
+    ];
+    let report = default_report(&graph).unwrap();
+    assert_eq!(report.tests.len(), 1);
+    assert_eq!(report.tests[0].id, "unit");
+}
+
+#[test]
+fn default_catalog_missing_references_report_the_owner_and_resolved_name() {
+    for nested in [false, true] {
+        let mut graph = vec![catalog("pkg/seed", "workspace", &["missing"])];
+        let owner = if nested {
+            graph[0] = catalog("pkg/seed", "workspace", &["catalog"]);
+            graph.push(catalog("pkg/catalog", "catalog", &["missing"]));
+            "pkg/catalog"
+        } else {
+            "pkg/seed"
+        };
+        let diagnostic = catalog_failure(&graph, "missing_default_test_root", owner);
+        assert!(diagnostic.message.contains("pkg/missing"));
+    }
+}
+
+#[test]
+fn default_catalog_cycles_are_not_confused_with_shared_subcatalogs() {
+    for graph in [
+        vec![catalog("seed", "workspace", &["seed"])],
+        vec![
+            catalog("seed", "workspace", &["catalog"]),
+            catalog("catalog", "catalog", &["seed"]),
+        ],
+        vec![
+            catalog("seed", "workspace", &["catalog"]),
+            catalog("catalog", "catalog", &["nested"]),
+            catalog("nested", "catalog", &["catalog"]),
+        ],
+    ] {
+        let owner = graph.last().unwrap().label.id.as_str();
+        let diagnostic = catalog_failure(&graph, "cyclic_default_test_catalog", owner);
+        assert!(diagnostic.message.contains("cycle"));
+    }
+}
+
+#[test]
+fn malformed_default_catalogs_are_rejected_on_seeds_and_nested_catalogs() {
+    for value in [
+        AttrValue::String("unit".to_string()),
+        AttrValue::List(vec![AttrValue::List(vec![])]),
+        AttrValue::List(vec![AttrValue::String(String::new())]),
+        AttrValue::List(vec![AttrValue::String("./".to_string())]),
+    ] {
+        for nested in [false, true] {
+            let mut graph = vec![catalog("seed", "workspace", &["catalog"])];
+            if nested {
+                graph.push(catalog("catalog", "catalog", &[]));
+            }
+            let owner = graph.last_mut().unwrap();
+            owner
+                .attrs
+                .insert("_default_test_roots".to_string(), value.clone());
+            let id = owner.label.id.clone();
+            catalog_failure(&graph, "invalid_default_test_catalog", &id);
+        }
+    }
+}
+
+#[test]
+fn absent_catalog_on_a_non_test_reference_is_not_an_explicit_empty_catalog() {
+    let graph = vec![
+        catalog("seed", "workspace", &["catalog"]),
+        target("catalog", "catalog", &[], &[], false),
+        target("unrelated", "check", &[], &[], true),
+    ];
+    let diagnostic = catalog_failure(&graph, "non_test_default_test_root", "seed");
+    assert!(diagnostic.message.contains("`catalog`"));
+}
+
+fn manifest_catalog_graph() -> Vec<GraphTarget> {
+    let mut seed = catalog("pkg/seed", "workspace", &["nested/catalog"]);
+    seed.srcs.push("Workspace.manifest".to_string());
+    vec![
+        seed,
+        catalog("pkg/nested/catalog", "catalog", &["deeper/catalog", "unit"]),
+        catalog("pkg/nested/deeper/catalog", "catalog", &["unit", "unit"]),
+        target("pkg/nested/unit", "check", &["tests/unit/**"], &[], true),
+        target(
+            "pkg/nested/deeper/unit",
+            "check",
+            &["tests/unit/**"],
+            &[],
+            true,
+        ),
+        target(
+            "pkg/dependency_tests",
+            "check",
+            &["vendor/tests/**"],
+            &[],
+            true,
+        ),
+    ]
+}
+
+fn manifest_selection(graph: &[GraphTarget]) -> Result<TestSelectionReport> {
+    let workspace = TempDir::new().unwrap();
+    selection_report(
+        workspace.path(),
+        graph,
+        &["pkg/Workspace.manifest".to_string()],
+    )
+}
+
+#[test]
+fn manifest_changes_expand_ready_catalogs_to_exact_first_party_tests() {
+    let report = manifest_selection(&manifest_catalog_graph()).unwrap();
+    assert_eq!(
+        report
+            .tests
+            .iter()
+            .map(|test| test.id.as_str())
+            .collect::<Vec<_>>(),
+        ["pkg/nested/unit", "pkg/nested/deeper/unit"]
+    );
+    for test in &report.tests {
+        assert_eq!(
+            test.reasons,
+            ["changed workspace manifest `pkg/Workspace.manifest` of `pkg/seed`"]
+        );
+    }
+    assert!(report.unmatched_paths.is_empty());
+}
+
+#[test]
+fn manifest_changes_respect_explicit_empty_ready_catalogs() {
+    for index in [0, 1] {
+        let mut graph = manifest_catalog_graph();
+        graph[index]
+            .attrs
+            .insert("_default_test_roots".to_string(), AttrValue::List(vec![]));
+        let report = manifest_selection(&graph).unwrap();
+        assert!(report.tests.is_empty());
+        assert!(report.unmatched_paths.is_empty());
+    }
+}
+
+#[test]
+fn manifest_catalog_failures_preserve_structured_diagnostics() {
+    for (value, code, reference) in [
+        (
+            AttrValue::List(vec![AttrValue::String("catalog".to_string())]),
+            "cyclic_default_test_catalog",
+            "pkg/nested/catalog",
+        ),
+        (
+            AttrValue::List(vec![AttrValue::String("missing".to_string())]),
+            "missing_default_test_root",
+            "pkg/nested/missing",
+        ),
+        (
+            AttrValue::String("unit".to_string()),
+            "invalid_default_test_catalog",
+            "pkg/nested/catalog",
+        ),
+        (
+            AttrValue::List(vec![AttrValue::String("not_a_test".to_string())]),
+            "non_test_default_test_root",
+            "pkg/nested/not_a_test",
+        ),
+    ] {
+        let mut graph = manifest_catalog_graph();
+        graph[1]
+            .attrs
+            .insert("_default_test_roots".to_string(), value);
+        graph.push(target("pkg/nested/not_a_test", "library", &[], &[], false));
+        let diagnostic = manifest_selection(&graph)
+            .unwrap_err()
+            .downcast::<struo_frontend::analysis::AnalysisFailure>()
+            .unwrap()
+            .diagnostic;
+        assert_eq!(diagnostic.code, code);
+        assert_eq!(diagnostic.target.as_deref(), Some("pkg/nested/catalog"));
+        assert_eq!(diagnostic.attribute.as_deref(), Some("_default_test_roots"));
+        assert!(!diagnostic.repairs.is_empty());
+        assert!(diagnostic.message.contains(reference));
+    }
 }
 
 #[test]
@@ -474,9 +801,103 @@ fn a_path_another_target_owns_still_selects_the_targets_that_name_it() {
     assert_eq!(selected("docs/guide.md"), ["docs_lint"]);
 }
 
+fn promised(id: &str) -> GraphTarget {
+    let mut target = target(id, "check", &[], &[], true);
+    target.deferred = Some(Box::new(
+        struo_frontend::deferred_graph::DeferredExpansion {
+            owner: target.label.clone(),
+            request: struo_frontend::deferred_graph::DeferredGraph {
+                key: "discover".to_string(),
+                after: Vec::new(),
+                implementation: "expand".to_string(),
+                promises: BTreeMap::from([(id.to_string(), "check".to_string())]),
+                selectors: BTreeMap::new(),
+                args: serde_json::Value::Null,
+                read: BTreeMap::new(),
+            },
+        },
+    ));
+    target
+}
+
+#[test]
+fn scoped_plans_ignore_unrelated_promises_but_whole_graph_selection_rejects_them() {
+    let workspace = TempDir::new().unwrap();
+    let mut seed = catalog("seed", "workspace", &["unit"]);
+    seed.deps.push("unrelated".to_string());
+    let graph = vec![
+        seed,
+        target("unit", "check", &[], &[], true),
+        promised("unrelated"),
+    ];
+    let report = default_report(&graph).unwrap();
+    assert_eq!(report.tests[0].id, "unit");
+    let plan =
+        super::super::plan_from_selection_with_graph(workspace.path(), &graph, report).unwrap();
+    assert_eq!(plan.batches.len(), 1);
+    assert_eq!(
+        super::super::explicit_plan(workspace.path(), &graph, &["unit".to_string()])
+            .unwrap()
+            .batches
+            .len(),
+        1
+    );
+    assert!(super::super::explicit_unit_plan(&graph, "unit", "unit::case").is_ok());
+    assert!(selection_report(workspace.path(), &graph, &[]).is_err());
+    let mut fallback = graph.clone();
+    fallback[0].attrs.clear();
+    assert!(default_report(&fallback).is_err());
+}
+
+#[test]
+fn scoped_plans_reject_unresolved_transitive_dependencies_in_every_role() {
+    let workspace = TempDir::new().unwrap();
+    for role in ["deps", "named", "definition"] {
+        let mut helper = target("helper", "library", &[], &[], false);
+        match role {
+            "deps" => helper.deps.push("pending".to_string()),
+            "named" => {
+                helper
+                    .dependency_edges
+                    .insert("tools".to_string(), vec!["pending".to_string()]);
+            }
+            _ => helper.definition_deps.push("pending".to_string()),
+        }
+        let graph = vec![
+            catalog("seed", "workspace", &["unit"]),
+            target("unit", "check", &[], &["helper"], true),
+            helper,
+            promised("pending"),
+        ];
+        assert!(default_report(&graph).is_err(), "role={role}");
+        assert!(
+            super::super::explicit_plan(workspace.path(), &graph, &["unit".to_string()]).is_err(),
+            "role={role}"
+        );
+        assert!(
+            super::super::explicit_unit_plan(&graph, "unit", "unit::case").is_err(),
+            "role={role}"
+        );
+    }
+}
+
+#[test]
+fn empty_catalogs_still_require_resolved_definition_provenance() {
+    let mut nested = catalog("nested", "catalog", &[]);
+    nested.definition_deps.push("pending".to_string());
+    let graph = vec![
+        catalog("seed", "workspace", &["nested"]),
+        nested,
+        promised("pending"),
+    ];
+    assert!(default_report(&graph).is_err());
+}
+
 fn target(id: &str, kind: &str, srcs: &[&str], deps: &[&str], test: bool) -> GraphTarget {
     let (package, name) = id.rsplit_once('/').unwrap_or(("", id));
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package: package.to_string(),
             name: name.to_string(),

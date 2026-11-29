@@ -9,7 +9,6 @@ use crate::analysis::select_branches;
 use crate::error::Result;
 use crate::manifest::BuildConfiguration;
 use crate::target::{AttrValue, Target};
-use crate::workspace::{load_workspace, load_workspace_with_configuration};
 
 mod prelude_schemas;
 
@@ -45,6 +44,9 @@ pub struct GraphTarget {
     /// Provider-checked dependency ids grouped by target-kind-defined role.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dependency_edges: BTreeMap<String, Vec<String>>,
+    /// Producers required to derive this definition, without provider injection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub definition_deps: Vec<String>,
     /// Source file patterns declared by the target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub srcs: Vec<String>,
@@ -65,14 +67,18 @@ pub struct GraphTarget {
     /// Non-fatal graph loading diagnostics for this target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<Diagnostic>,
+    /// Deferred producer of this target's final definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred: Option<Box<crate::deferred_graph::DeferredExpansion>>,
 }
 
 impl GraphTarget {
-    /// Every dependency id, including the legacy `deps` role and named roles.
+    /// Every dependency id, including provider roles and definition producers.
     pub fn dependency_ids(&self) -> impl Iterator<Item = &String> {
         self.deps
             .iter()
             .chain(self.dependency_edges.values().flatten())
+            .chain(&self.definition_deps)
     }
 }
 
@@ -320,8 +326,20 @@ pub struct DepSchema {
 }
 
 pub fn load_graph_workspace(root: &Path) -> Result<Vec<GraphTarget>> {
-    let schemas = target_kind_schemas_for_workspace(root)?;
-    load_graph_workspace_with_targets_and_schemas(root, load_workspace(root)?, &schemas)
+    let mut loading = crate::LoadingInputs::default();
+    let configuration = crate::load_workspace_configuration_recorded(root, &mut loading)?;
+    let targets =
+        crate::load_workspace_with_configuration_recorded(root, &configuration, &mut loading)?;
+    let schemas = target_kind_schemas_for_workspace_recorded(root, &mut loading)?;
+    Ok(load_graph_workspace_recorded_with_context(
+        root,
+        targets,
+        &schemas,
+        &crate::analysis::AnalysisOptions::default(),
+        &configuration,
+        Some(loading),
+    )?
+    .0)
 }
 
 /// Load the graph using an explicit configuration, layered over the
@@ -331,81 +349,90 @@ pub fn load_graph_workspace_with_configuration(
     root: &Path,
     configuration: &BuildConfiguration,
 ) -> Result<Vec<GraphTarget>> {
-    let schemas = target_kind_schemas_for_workspace(root)?;
-    load_graph_workspace_with_targets_and_schemas(
+    let mut loading = crate::LoadingInputs::default();
+    let targets =
+        crate::load_workspace_with_configuration_recorded(root, configuration, &mut loading)?;
+    let schemas = target_kind_schemas_for_workspace_recorded(root, &mut loading)?;
+    Ok(load_graph_workspace_recorded_with_context(
         root,
-        load_workspace_with_configuration(root, configuration)?,
+        targets,
         &schemas,
-    )
+        &crate::analysis::AnalysisOptions::default(),
+        configuration,
+        Some(loading),
+    )?
+    .0)
 }
 
 pub(crate) fn load_graph_workspace_with_compiled_schemas(
     root: &Path,
     compiled_schemas: &[TargetKindSchema],
     options: &crate::analysis::AnalysisOptions,
+    configuration: &BuildConfiguration,
+    loading: Option<crate::LoadingInputs>,
 ) -> Result<Vec<GraphTarget>> {
-    load_graph_workspace_with_compiled_schemas_and_targets(
+    let mut loading = loading.unwrap_or_default();
+    let targets =
+        crate::load_workspace_with_configuration_recorded(root, configuration, &mut loading)?;
+    Ok(load_graph_workspace_with_context(
         root,
         compiled_schemas,
-        load_workspace(root)?,
-        options,
-    )
-}
-
-pub(crate) fn load_graph_workspace_with_compiled_schemas_and_targets(
-    root: &Path,
-    compiled_schemas: &[TargetKindSchema],
-    targets: Vec<Target>,
-    options: &crate::analysis::AnalysisOptions,
-) -> Result<Vec<GraphTarget>> {
-    Ok(
-        load_graph_workspace_with_compiled_schemas_and_targets_recorded(
-            root,
-            compiled_schemas,
-            targets,
-            options,
-        )?
-        .0,
-    )
-}
-
-pub(crate) fn load_graph_workspace_with_compiled_schemas_and_targets_recorded(
-    root: &Path,
-    compiled_schemas: &[TargetKindSchema],
-    targets: Vec<Target>,
-    options: &crate::analysis::AnalysisOptions,
-) -> Result<(Vec<GraphTarget>, crate::resolution::ResolutionRecord)> {
-    let schemas = target_kind_schemas_for_workspace_from_compiled(root, compiled_schemas)?;
-    load_graph_workspace_recorded(root, targets, &schemas, options)
-}
-
-pub(crate) fn load_graph_workspace_with_targets_and_schemas(
-    root: &Path,
-    targets: Vec<Target>,
-    schemas: &[TargetKindSchema],
-) -> Result<Vec<GraphTarget>> {
-    Ok(load_graph_workspace_recorded(
-        root,
         targets,
-        schemas,
-        &crate::analysis::AnalysisOptions::default(),
+        options,
+        configuration,
+        Some(loading),
     )?
     .0)
 }
 
+pub(crate) fn load_graph_workspace_with_context(
+    root: &Path,
+    compiled_schemas: &[TargetKindSchema],
+    targets: Vec<Target>,
+    options: &crate::analysis::AnalysisOptions,
+    configuration: &BuildConfiguration,
+    mut loading: Option<crate::LoadingInputs>,
+) -> Result<(Vec<GraphTarget>, crate::ResolutionRecord)> {
+    if let Some(loading) = &loading {
+        loading.validate_current()?;
+    }
+    let workspace_schemas = match loading.as_mut() {
+        Some(loading) => workspace_module_target_kind_schemas_recorded(root, loading)?,
+        None => workspace_module_target_kind_schemas(root)?,
+    };
+    let schemas = merge_workspace_schemas(compiled_schemas, workspace_schemas)?;
+    load_graph_workspace_recorded_with_context(
+        root,
+        targets,
+        &schemas,
+        options,
+        configuration,
+        loading,
+    )
+}
+
 /// Load the graph and report what deriving it read, so a caller that can tell
 /// whether any of it moved may skip deriving it next time.
-pub(crate) fn load_graph_workspace_recorded(
+fn load_graph_workspace_recorded_with_context(
     root: &Path,
     targets: Vec<Target>,
     schemas: &[TargetKindSchema],
     options: &crate::analysis::AnalysisOptions,
-) -> Result<(Vec<GraphTarget>, crate::resolution::ResolutionRecord)> {
-    let mut expanded =
-        crate::resolution::expand_workspace_targets(root, targets, schemas, options)?;
+    configuration: &BuildConfiguration,
+    loading: Option<crate::LoadingInputs>,
+) -> Result<(Vec<GraphTarget>, crate::ResolutionRecord)> {
+    let mut expanded = crate::resolution::expand_workspace_targets(
+        root,
+        targets,
+        schemas,
+        options,
+        configuration,
+        loading,
+    )?;
     let record = std::mem::take(&mut expanded.record);
     let mut graph = graph_from_owned_targets_with_schemas(expanded.targets, schemas);
     for target in &mut graph {
+        target.deferred = expanded.deferred.remove(&target.label.id).map(Box::new);
         let Some(diagnostics) = expanded.diagnostics.remove(&target.label.id) else {
             continue;
         };
@@ -464,7 +491,14 @@ pub fn built_in_target_kind_schemas_result() -> Result<Vec<TargetKindSchema>> {
 }
 
 pub fn target_kind_schemas_for_workspace(root: &Path) -> Result<Vec<TargetKindSchema>> {
-    let source = crate::modules::combined_module_source_for_workspace(root)?;
+    target_kind_schemas_for_workspace_recorded(root, &mut crate::LoadingInputs::default())
+}
+
+pub(crate) fn target_kind_schemas_for_workspace_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<TargetKindSchema>> {
+    let source = crate::modules::combined_module_source_for_workspace_recorded(root, loading)?;
     let exports = prelude_exports(&source);
     let mut schemas = exports
         .built_in_target_kinds
@@ -472,18 +506,19 @@ pub fn target_kind_schemas_for_workspace(root: &Path) -> Result<Vec<TargetKindSc
         .unwrap_or(&exports.target_kinds)
         .clone()
         .map_err(|message| prelude_message(crate::modules::BUILT_IN_MODULE_PATH, &message))?;
-    schemas.extend(workspace_module_target_kind_schemas(root)?);
+    schemas.extend(workspace_module_target_kind_schemas_recorded(
+        root, loading,
+    )?);
     validate_unique_target_kinds(&schemas)
         .map_err(|message| prelude_message(crate::modules::COMBINED_MODULE_PATH, &message))?;
     append_script_schema(&mut schemas)?;
     Ok(schemas)
 }
 
-fn target_kind_schemas_for_workspace_from_compiled(
-    root: &Path,
+fn merge_workspace_schemas(
     compiled_schemas: &[TargetKindSchema],
+    workspace_schemas: Vec<TargetKindSchema>,
 ) -> Result<Vec<TargetKindSchema>> {
-    let workspace_schemas = workspace_module_target_kind_schemas(root)?;
     let workspace_kinds = workspace_schemas
         .iter()
         .map(|schema| schema.kind.as_str())
@@ -501,13 +536,19 @@ fn target_kind_schemas_for_workspace_from_compiled(
 }
 
 fn workspace_module_target_kind_schemas(root: &Path) -> Result<Vec<TargetKindSchema>> {
+    workspace_module_target_kind_schemas_recorded(root, &mut crate::LoadingInputs::default())
+}
+
+fn workspace_module_target_kind_schemas_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<TargetKindSchema>> {
     let mut schemas = Vec::new();
-    let common = crate::modules::common_module_source();
-    for module_file in crate::modules::load_module_files(root)? {
+    for module_file in crate::modules::load_module_files_recorded(root, loading)? {
         let source_context = TargetKindSchemaSource::workspace(root, &module_file.display_path);
         schemas.extend(parse_target_kind_schemas_with_context(
             &module_file.display_path,
-            &format!("{common}\n{}", module_file.source),
+            &module_file.source,
             &source_context,
         )?);
     }
@@ -519,10 +560,9 @@ pub fn validate_module_source(
     path: &str,
     source: &str,
 ) -> Result<Vec<TargetKindSchema>> {
-    let common = crate::modules::common_module_source();
     parse_target_kind_schemas_with_context(
         path,
-        &format!("{common}\n{source}"),
+        source,
         &TargetKindSchemaSource::workspace(root, path),
     )
 }
@@ -580,6 +620,8 @@ pub(crate) fn graph_target_from_schema(
     }
     let tools = graph_tools_from_parts(&target.kind, &attrs, schema);
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package: target.package.clone(),
             name: target.name.clone(),
@@ -651,6 +693,8 @@ fn graph_target_from_owned_schema(target: Target, schemas: &[TargetKindSchema]) 
     }
     let tools = graph_tools_from_parts(&kind, &attrs, schema);
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package,
             name,

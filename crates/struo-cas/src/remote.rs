@@ -3,7 +3,9 @@
 //! [`RemoteStore`] is the transport contract: get, head, and put opaque
 //! objects by key. [`RemoteCache`] owns everything else, so every backend
 //! gets the same local-first reads, integrity verification, transfer
-//! budgets, and best-effort publication.
+//! budgets, and best-effort ordinary cache publication. Immutable results
+//! instead read and conditionally establish records in the authoritative remote
+//! tier, propagating publication failures.
 
 use std::fmt;
 use std::path::Path;
@@ -101,6 +103,20 @@ pub trait RemoteStore: Send + Sync + fmt::Debug + 'static {
 
     /// Store `bytes` at `key`.
     async fn put_bytes(&self, key: &str, bytes: Bytes) -> Result<()>;
+
+    /// Whether this store provides atomic create-if-absent with readable winners.
+    fn supports_conditional_create(&self) -> bool {
+        false
+    }
+
+    /// Atomically publish complete bytes only when absent. Returns true for the
+    /// creator, false when an existing readable object won. Never overwrites.
+    async fn create_bytes(&self, _key: &str, _bytes: Bytes) -> Result<bool> {
+        Err(Error::InvalidConfig {
+            provider: self.provider(),
+            message: "immutable action results require atomic conditional creation".into(),
+        })
+    }
 
     /// Store the `size`-byte file at `path` under `key`, streaming it.
     async fn put_file(&self, key: &str, path: &Path, size: u64) -> Result<()>;
@@ -430,6 +446,52 @@ impl RemoteCache {
         Ok(())
     }
 
+    pub(crate) async fn retained_action_result(
+        &self,
+        action: &Digest,
+    ) -> Result<Option<ActionResult>> {
+        self.require_conditional_create()?;
+        self.get_action_result_remote(action).await
+    }
+
+    pub(crate) async fn establish_action_result(
+        &self,
+        action: &Digest,
+        result: &ActionResult,
+    ) -> Result<ActionResult> {
+        self.require_conditional_create()?;
+        if let Some(winner) = self.get_action_result_remote(action).await? {
+            return Ok(winner);
+        }
+        if self.access == RemoteAccess::ReadOnly {
+            return Err(self.error(
+                "establish action result",
+                ErrorKind::Refused,
+                "cannot establish an immutable result in a read-only remote cache".into(),
+            ));
+        }
+        self.publish_action_result_remote(action, result, true)
+            .await?;
+        self.get_action_result_remote(action).await?.ok_or_else(|| {
+            self.error(
+                "establish action result",
+                ErrorKind::Protocol,
+                "conditionally established action result is not readable".into(),
+            )
+        })
+    }
+
+    fn require_conditional_create(&self) -> Result<()> {
+        if self.store.supports_conditional_create() {
+            Ok(())
+        } else {
+            Err(Error::InvalidConfig {
+                provider: self.store.provider(),
+                message: "immutable action results require atomic conditional creation".into(),
+            })
+        }
+    }
+
     async fn get_action_result_remote(&self, action: &Digest) -> Result<Option<ActionResult>> {
         let key = action_key(action);
         let Some(size) = self.head_remote(&key).await? else {
@@ -527,6 +589,16 @@ impl RemoteCache {
     /// Upload every referenced blob, then the record, so a reader never sees
     /// a record before its content.
     async fn put_action_result_remote(&self, action: &Digest, result: &ActionResult) -> Result<()> {
+        self.publish_action_result_remote(action, result, false)
+            .await
+    }
+
+    async fn publish_action_result_remote(
+        &self,
+        action: &Digest,
+        result: &ActionResult,
+        conditional: bool,
+    ) -> Result<()> {
         let mut digests: Vec<Digest> = referenced_blobs(result).copied().collect();
         digests.sort_unstable_by_key(|digest| *digest.as_bytes());
         digests.dedup();
@@ -556,7 +628,14 @@ impl RemoteCache {
         let key = action_key(action);
         self.finish_upload(async move {
             let _owner = (memory, permit);
-            store.put_bytes(&key, Bytes::from(record)).await
+            if conditional {
+                store
+                    .create_bytes(&key, Bytes::from(record))
+                    .await
+                    .map(|_| ())
+            } else {
+                store.put_bytes(&key, Bytes::from(record)).await
+            }
         })
         .await
     }
@@ -756,3 +835,6 @@ mod admission_tests;
 
 #[cfg(test)]
 mod upload_tests;
+
+#[cfg(test)]
+mod establishment_tests;

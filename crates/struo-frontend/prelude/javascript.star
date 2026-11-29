@@ -33,6 +33,22 @@ def _javascript_stage_project(ctx, dependency, files):
             identifier = ctx["label"]["id"] + ":stage:" + relative,
             source_files = _action_source_files([source]),
         )
+    bins = dependency.get("javascript_workspace_bins") or []
+    if bins:
+        node = _javascript_node(ctx)
+        run_action(
+            argv = [node, "-e", '''const fs = require('fs'), path = require('path');
+const root = fs.realpathSync(process.argv[1]);
+for (const file of process.argv.slice(2)) {
+  const target = fs.realpathSync(path.join(root, file));
+  if (!target.startsWith(root + path.sep)) throw Error('Workspace bin escapes staged project: ' + file);
+  fs.chmodSync(target, 0o755);
+}''', execution_path(stage)] + bins,
+            inputs = [stage],
+            outputs = [stage],
+            toolchain_identity = "struo.javascript.workspace-bins.v1\x00" + node + "\x00" + host_command([node, "--version"]).strip(),
+            identifier = ctx["label"]["id"] + ":workspace-bins",
+        )
     return stage
 
 def _javascript_build_impl(ctx):
@@ -50,6 +66,9 @@ def _javascript_build_impl(ctx):
     files = glob(ctx["srcs"])
     stage = _javascript_stage_project(ctx, dependency, files)
     tools = dependency["javascript_tools"]
+    if not tools["executable"]:
+        fail(ctx["label"]["id"] + ": package manager `" + tools["name"] + "` was not found")
+    manager_version = host_command([tools["executable"], "--version"], cwd = workspace_root() + "/" + dependency["javascript_source_root"]).strip()
     node = _javascript_node(ctx)
     node_version = host_command([node, "--version"], cwd = workspace_root() + "/" + ctx["label"]["package"]).strip()
     home = ctx["scratch_dir"] + "/home"
@@ -75,7 +94,7 @@ def _javascript_build_impl(ctx):
         create_dirs = [home],
         cwd = stage + "/" + package_dir,
         env = env,
-        toolchain_identity = tools["identity"] + "\x00build-node\x00" + node + "\x00" + node_version,
+        toolchain_identity = tools["identity"] + "\x00" + manager_version + "\x00build-node\x00" + node + "\x00" + node_version,
         identifier = ctx["label"]["id"] + ":javascript-build",
     )
     return {"label_id": ctx["label"]["id"], "target_kind": "javascript_build", "products": products}
@@ -148,11 +167,11 @@ def _javascript_runner(ctx, runner_type, default):
     fail(ctx["label"]["id"] + ": " + runner_type + " runner was not found; install it in the workspace or make `" + runner_type + "` available on PATH")
 
 def _javascript_discovery_inputs(ctx):
-    return _unique(glob(ctx["srcs"]) + _file_globs(_javascript_attr(ctx, "config", [])) + _file_globs(_javascript_attr(ctx, "data", [])))
+    return _javascript_stable_inputs(_unique(glob(ctx["srcs"]) + _file_globs(_javascript_attr(ctx, "config", [])) + _file_globs(_javascript_attr(ctx, "data", []))))
 
 def _javascript_test_inputs(ctx, runner, runner_is_workspace_input, discovery_inputs):
     runner_inputs = glob([runner]) if runner_is_workspace_input else []
-    return _unique(discovery_inputs + _file_globs(_javascript_attr(ctx, "dependencies", [])) + runner_inputs)
+    return _javascript_stable_inputs(_unique(discovery_inputs + _file_globs(_javascript_attr(ctx, "dependencies", [])) + runner_inputs))
 
 def _javascript_test_adapter():
     return _javascript_coverage_adapter() + '''import { spawnSync } from "node:child_process"

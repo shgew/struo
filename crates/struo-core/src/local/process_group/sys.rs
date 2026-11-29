@@ -88,6 +88,12 @@ impl TerminationSignalsHeld {
     /// so give the child the mask this thread had before the signals were
     /// held. Otherwise the action would start with termination signals held.
     pub(super) fn restore_in_child(&self, command: &mut Command) {
+        self.restore_in_std_child(command.as_std_mut());
+    }
+
+    pub(super) fn restore_in_std_child(&self, command: &mut std::process::Command) {
+        use std::os::unix::process::CommandExt as _;
+
         let previous = self.previous;
         // SAFETY: the closure runs in the child between fork and exec and only
         // calls `pthread_sigmask`, which is async-signal-safe.

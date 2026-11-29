@@ -136,15 +136,11 @@ locations, and content hashes.
 [[target]]
 name = "zig_dependencies"
 kind = "zig_dependencies"
-srcs = [
-  "build.zig.zon",
-  "third_party/zig/**/build.zig.zon",
-]
+srcs = ["build.zig.zon"]
 
 [target.attrs]
 manifest = "build.zig.zon"
-resolver_inputs = ["build.zig.zon", "third_party/zig/**/build.zig.zon"]
-vendor_dir = "third_party/zig"
+packages = ["math"]
 
 [[target]]
 name = "hello"
@@ -156,17 +152,41 @@ deps = ["zig_dependencies"]
 main = "src/main.zig"
 ```
 
-Struo emits one queryable `zig_package` target per package instance. Local path
-dependencies resolve relative to the manifest that declares them. Remote
-packages are expected under the vendor directory, keyed by their Zig content
-hash. Verify them with Zig's native fetch workflow before committing them;
-ordinary builds never fetch or update packages. `zig build --fetch` writes
-packages to `zig-pkg/` in this layout, so `vendor_dir = "zig-pkg"` uses them
-where Zig put them.
+Struo reads the dependency graph and emits one acquisition action per selected
+pinned source. Native Zig acquires and verifies that source in isolation,
+without choosing its dependencies. Struo then reads the verified manifest and
+declares its children. Outputs retain the native `zig-pkg/<hash>` shape beneath
+Struo's output directory, not in the workspace's native store. Existing native
+trees can supply source bytes, but are rehashed before cache publication.
+
+`packages` names the direct aliases this consumer needs, including lazy ones.
+Omit it to select all eager direct dependencies. Separate dependency sets let
+one consumer compile when its own closure is ready while another is still
+being acquired. One set containing every direct dependency still waits for
+all of them. Struo does not execute arbitrary `build.zig` code to discover
+conditional lazy uses.
+
+Local path dependencies resolve relative to their declaring manifest. Paths
+inside a verified package must remain inside its source tree. Set `vendor_dir`
+to another directory to read a manually maintained vendor tree instead.
+
+Graph discovery is experimental. Read-only queries and affected-test selection
+require valid retained definitions and loading evidence. Ordinary builds and cache restoration
+never rewrite `build.zig.zon`. A selected dependency without a hash fails with a
+repair; incorrect fetched content fails verification.
+
+Use [`zig_dependency_update`](/reference/prelude/zig_dependency_update) to propose
+native URL, hash, path and lazy changes without compiling consumers. Struo selects
+each source, acquires its native hash and writes `proposed.zon` and a separate
+`transaction.json`. Review these outputs before explicit source publication.
+Local archive URLs support `file:relative/archive.tar.gz` and
+`file:///absolute/archive.tar.gz`, including percent-encoded paths. Update archive
+URLs containing `..` or decoded backslashes are rejected to avoid selecting
+different bytes through path normalization. Ordinary path dependencies are unaffected.
 
 A package's public module is the one its `build.zig` exports with `addModule`
-under the dependency alias or package name; add the packages' `build.zig`
-files to `resolver_inputs` so Struo can read them. Without one, the module is
+under the dependency alias or package name. Fetched build files come from
+verified outputs; add local build files to `resolver_inputs`. Without one, the module is
 `src/root.zig`. Use `module_paths` when a package exposes another module:
 
 ```toml
@@ -177,13 +197,16 @@ special_package = "third_party/zig/special/source/main.zig"
 Use `package_paths` to map an alias or content hash to a different source
 directory when an existing vendoring layout cannot change.
 
-Inspect the imported packages, then build and run the consumer:
+Build and run the consumer:
 
 ```sh
-struo query targets --kind zig_package
 struo build hello
 struo run hello
 ```
+
+Build the required dependency sets before querying a remotely discovered graph.
+Queries and affected-test selection never acquire missing packages; a cold or
+stale graph reports that discovery is incomplete.
 
 The bundled dependency starter imports a locked `math` package and prints its
 answer, `42`.

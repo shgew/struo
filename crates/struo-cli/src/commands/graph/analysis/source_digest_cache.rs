@@ -440,7 +440,7 @@ impl SourceDigestCache {
                         || described.fingerprint.unsettled.is_some(),
                 )
             });
-        if matches || !unsettled {
+        if matches || !unsettled || described.tree.is_some() {
             return matches;
         }
         // Outputs are recorded the moment they are written, so their

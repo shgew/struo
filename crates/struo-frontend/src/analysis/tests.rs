@@ -25,6 +25,8 @@ mod package_reuse;
 mod producer_history;
 #[path = "tests/provider_materialization.rs"]
 mod provider_materialization;
+#[path = "tests/read_only_workspace.rs"]
+mod read_only_workspace;
 
 fn run(source: &str) -> starlark::Result<()> {
     Module::with_temp_heap(|module| {
@@ -249,6 +251,54 @@ fn replay_validation_retains_the_first_stale_answer_and_rejects_incomplete_ledge
 }
 
 #[test]
+fn replayed_host_reads_remain_visible_to_build_receipts() {
+    let workspace = TempDir::new().unwrap();
+    let external = TempDir::new().unwrap();
+    let path = external.path().join("answer");
+    std::fs::write(&path, "present").unwrap();
+    for expression in [
+        "host_file_read({path})",
+        "host_file_size({path})",
+        "host_file_exists({path})",
+        "host_path_exists({path})",
+        "host_file_sha256({path})",
+        "host_file_contains({path}, 'sent')",
+        "host_path_is_within({path}, {root})",
+    ] {
+        let source = format!(
+            "value = repr({})",
+            expression
+                .replace(
+                    "{path}",
+                    &serde_json::to_string(path.to_str().unwrap()).unwrap()
+                )
+                .replace(
+                    "{root}",
+                    &serde_json::to_string(external.path().to_str().unwrap()).unwrap()
+                )
+        );
+        let (store, _) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_string(&source).unwrap()
+        });
+        let engine = AnalysisEngine::from_source("").unwrap();
+        assert!(engine.observed_host_paths().is_empty());
+        assert!(engine.observations_hold(
+            workspace.path(),
+            &store.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        ));
+        assert!(
+            engine.observed_host_paths().contains(&path),
+            "replay omitted host path for {expression}"
+        );
+        if expression.contains("is_within") {
+            assert!(engine.observed_host_paths().contains(external.path()));
+        }
+    }
+}
+
+#[test]
 fn inherited_environment_invalidates_observations() {
     if let Some(path) = std::env::var_os("STRUO_ENV_OBSERVATION_PATH") {
         let path = std::path::PathBuf::from(path);
@@ -326,6 +376,77 @@ fn host_file_contains_matches_binary_host_files() {
 }
 
 #[test]
+#[cfg(unix)]
+fn host_file_mode_revalidates_permissions_without_a_content_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("metadata");
+    std::fs::write(&path, "unchanged").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let (store, value) = with_active_store(store_for(root.path(), ""), || {
+        eval_string(&format!(
+            "value = str(host_file_mode({:?}))",
+            path.to_str().unwrap()
+        ))
+    });
+    assert_eq!(value.unwrap(), "416");
+    let holds = || {
+        AnalysisEngine::from_source("").unwrap().observations_hold(
+            root.path(),
+            &store.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        )
+    };
+    assert!(holds());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(!holds());
+    assert_eq!(std::fs::read(path).unwrap(), b"unchanged");
+}
+
+#[test]
+#[cfg(unix)]
+fn host_path_mode_revalidates_directory_permissions_and_type() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("directory");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let (store, value) = with_active_store(store_for(root.path(), ""), || {
+        eval_string(&format!(
+            "value = str(host_path_mode({:?}))",
+            path.to_str().unwrap()
+        ))
+    });
+    assert_eq!(value.unwrap(), "488");
+    let holds = || {
+        AnalysisEngine::from_source("").unwrap().observations_hold(
+            root.path(),
+            &store.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        )
+    };
+    assert!(holds());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!holds());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, "file").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(
+        !holds(),
+        "replayed a directory mode after replacement by a file"
+    );
+    let (_, value) = with_active_store(store_for(root.path(), ""), || {
+        eval_string(&format!(
+            "value = str(host_path_mode({:?}))",
+            path.to_str().unwrap()
+        ))
+    });
+    assert_eq!(value.unwrap(), "488");
+}
+
+#[test]
 fn host_file_read_returns_host_file_text() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("metadata.tsv");
@@ -374,6 +495,94 @@ fn host_path_is_within_resolves_symbolic_links() {
         let store = store_for(workspace.path(), "pkg");
         let (_, within) = with_active_store(store, || eval_bool(&source).unwrap());
         assert_eq!(within, expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn host_path_canonicalize_uses_filesystem_order_and_revalidates_aliases() {
+    let workspace = TempDir::new().unwrap();
+    let external = TempDir::new().unwrap();
+    for branch in ["a", "b"] {
+        std::fs::create_dir_all(external.path().join(branch).join("nested")).unwrap();
+        std::fs::write(external.path().join(branch).join("manifest"), "same bytes").unwrap();
+    }
+    let link = workspace.path().join("alias");
+    std::os::unix::fs::symlink(external.path().join("a/nested"), &link).unwrap();
+    let path = link.join("../manifest");
+    let source = format!(
+        "value = host_path_canonicalize({:?})",
+        path.to_str().unwrap()
+    );
+    let (store, value) =
+        with_active_store(store_for(workspace.path(), ""), || eval_string(&source));
+    assert_eq!(
+        value.unwrap(),
+        external
+            .path()
+            .join("a/manifest")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    let observations = store.observations.clone();
+    let engine = AnalysisEngine::from_source("").unwrap();
+    assert!(engine.observations_hold(
+        workspace.path(),
+        &observations,
+        CommandPolicy::Rerun,
+        &UnchangedWorkspace::Unknown
+    ));
+    assert!(engine.observed_host_paths().contains(&path));
+    let (_, same) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_string(&format!(
+            "value = host_path_canonicalize({:?})",
+            external.path().join("a/manifest").to_str().unwrap()
+        ))
+    });
+    assert_eq!(
+        same.unwrap(),
+        external
+            .path()
+            .join("a/manifest")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    let (_, directory) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_string(&format!(
+            "value = host_path_canonicalize({:?})",
+            link.join("..").to_str().unwrap()
+        ))
+    });
+    assert_eq!(
+        directory.unwrap(),
+        external
+            .path()
+            .join("a")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(external.path().join("b/nested"), &link).unwrap();
+    assert!(!engine.observations_hold(
+        workspace.path(),
+        &observations,
+        CommandPolicy::Rerun,
+        &UnchangedWorkspace::Unknown
+    ));
+    for invalid in [
+        "relative",
+        workspace.path().join("missing").to_str().unwrap(),
+    ] {
+        let (_, result) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_string(&format!("value = host_path_canonicalize({invalid:?})"))
+        });
+        assert!(result.is_err());
     }
 }
 
@@ -569,6 +778,25 @@ fn action_source_files_reject_unsafe_and_nonportable_paths() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("source_files"));
+}
+
+#[test]
+fn run_action_rejects_nonpositive_deadlines_and_retains_positive_values() {
+    let tmp = TempDir::new().unwrap();
+    for value in ["0", "-1"] {
+        let (store, error) = with_active_store(store_for(tmp.path(), "p"), || {
+            run(&format!(
+                "run_action(argv = ['tool'], timeout_ms = {value})"
+            ))
+            .unwrap_err()
+        });
+        assert!(format!("{error:?}").contains("timeout_ms must be a positive integer"));
+        assert!(store.actions.is_empty());
+    }
+    let (store, ()) = with_active_store(store_for(tmp.path(), "p"), || {
+        run("run_action(argv = ['tool'], timeout_ms = 1)").unwrap();
+    });
+    assert_eq!(store.actions[0].timeout_ms, Some(1));
 }
 
 #[test]
@@ -1758,6 +1986,34 @@ fn write_bytes_rejects_out_of_range_integers() {
 }
 
 #[test]
+fn glob_matches_preserves_expansion_separator_case_and_dot_rules() {
+    for (pattern, path, expected) in [
+        ("*.exs", "mix.exs", "True"),
+        ("*.exs", "tools/helper.exs", "False"),
+        ("apps/*/config/*.exs", "apps/foo/config/dev.exs", "True"),
+        (
+            "apps/*/config/*.exs",
+            "apps/foo/vendor/current/dev.exs",
+            "False",
+        ),
+        (
+            "apps/**/config/*.exs",
+            "apps/foo/nested/config/dev.exs",
+            "True",
+        ),
+        ("[ab]?.exs", "a1.exs", "True"),
+        ("*.exs", ".hidden.exs", "True"),
+        ("*.exs", "mix.EXS", "False"),
+    ] {
+        assert_eq!(
+            eval_string(&format!("value = str(glob_matches({pattern:?}, {path:?}))")).unwrap(),
+            expected,
+        );
+    }
+    assert!(run("glob_matches('[', 'x')").is_err());
+}
+
+#[test]
 fn glob_expands_against_active_package_directory() {
     let tmp = TempDir::new().unwrap();
     let pkg = tmp.path().join("apps/ios/AppCore/Sources");
@@ -2225,6 +2481,8 @@ fn walk_files_preserves_symlinks_without_resolving_their_targets() {
 fn target(kind: &str) -> GraphTarget {
     use crate::graph::{Capability, TargetLabel};
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package: "apps/ios".to_string(),
             name: "Sample".to_string(),

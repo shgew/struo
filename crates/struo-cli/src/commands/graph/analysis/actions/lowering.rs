@@ -54,12 +54,28 @@ pub(super) fn prepare_declared_action_with_inputs(
     source_digest_cache: Option<&SourceDigestCache>,
     sandbox_override: SandboxMode,
 ) -> Result<PreparedDeclaredAction> {
-    let inherited;
-    let declared = if declared.cacheable && declared.inherit_parent_env {
+    if declared.inherit_parent_env {
         anyhow::ensure!(
             effective_sandbox(declared.sandbox.as_deref(), sandbox_override)? == SandboxMode::Off,
             "inherit_parent_env requires sandbox = \"off\""
         );
+        anyhow::ensure!(
+            !effective_network(declared.network.as_deref())?.is_denied(),
+            "inherit_parent_env cannot be combined with network = \"deny\" or \"bind-only\""
+        );
+    }
+    if effective_sandbox(declared.sandbox.as_deref(), sandbox_override)?
+        == SandboxMode::ReadOnlyWorkspace
+    {
+        anyhow::ensure!(
+            declared.operation.is_none() && !declared.cacheable && !declared.inherit_parent_env
+                && !declared.intermediate && declared.clean_paths.is_empty()
+                && declared.create_dirs.is_empty() && declared.arg_files.is_empty(),
+            "read-only-workspace requires an uncached local command without setup, inherited environment, or intermediate outputs"
+        );
+    }
+    let inherited;
+    let declared = if declared.cacheable && declared.inherit_parent_env {
         let mut effective = declared.clone();
         effective.env = env::vars_os()
             .map(|(key, value)| {
@@ -97,7 +113,7 @@ pub(super) fn prepare_declared_action_with_inputs(
         source_digest_cache,
     )?;
     let input_digest = input_fingerprint.input_digest;
-    let inputs = declared_action_inputs(declared, true)?;
+    let inputs = declared_action_inputs(declared)?;
     let outputs = declared
         .outputs
         .iter()
@@ -136,7 +152,7 @@ pub(super) fn prepare_declared_action_with_inputs(
             resources: declared.resources.clone(),
             sandbox: effective_sandbox(declared.sandbox.as_deref(), sandbox_override)?,
             network: effective_network(declared.network.as_deref())?,
-            timeout_ms: None,
+            timeout_ms: declared.timeout_ms,
             success_exit_codes: declared.success_exit_codes.clone(),
             remote: None,
         },
@@ -348,6 +364,46 @@ pub(super) fn operation_to_action(
             strip_components,
             input_digest: Some(input_digest),
         },
+        DeclaredActionOperation::GitAcquire {
+            url,
+            revision,
+            destination,
+            submodules,
+            cache_only,
+        } => Action::GitAcquire {
+            url,
+            revision,
+            destination: workspace_path(&destination, "git_acquire destination")?,
+            submodules,
+            cache_only,
+            input_digest: Some(input_digest),
+        },
+        DeclaredActionOperation::FetchResponse {
+            url,
+            destination,
+            trust_identity,
+            refresh_identity,
+            max_bytes,
+            request_headers,
+            response_headers,
+            allow_not_found,
+            integrity,
+            authorization_env,
+            cache_only,
+        } => Action::FetchResponse {
+            url,
+            destination: workspace_path(&destination, "fetch_response destination")?,
+            trust_identity,
+            refresh_identity,
+            max_bytes,
+            request_headers,
+            response_headers,
+            allow_not_found,
+            integrity,
+            authorization_env,
+            cache_only,
+            input_digest: Some(input_digest),
+        },
         DeclaredActionOperation::Download {
             urls,
             integrity,
@@ -438,10 +494,7 @@ pub(super) fn missing_declared_inputs(workspace: &Path, declared: &DeclaredActio
         .collect()
 }
 
-pub(super) fn declared_action_inputs(
-    declared: &DeclaredAction,
-    include_setup: bool,
-) -> Result<Vec<WorkspacePath>> {
+pub(super) fn declared_action_inputs(declared: &DeclaredAction) -> Result<Vec<WorkspacePath>> {
     let mut inputs = declared
         .inputs
         .iter()
@@ -449,13 +502,6 @@ pub(super) fn declared_action_inputs(
         .collect::<Result<Vec<_>>>()?;
     for arg_file in &declared.arg_files {
         inputs.push(workspace_path(&arg_file.path, "run_action arg file")?);
-    }
-    for path in &declared.create_dirs {
-        // Native input sandboxes stage private directories. Providers receive
-        // setup separately instead of inheriting mutable scratch contents.
-        if include_setup && (path == ".struo/tmp" || path.starts_with(".struo/tmp/")) {
-            inputs.push(workspace_path(path, "run_action create_dirs entry")?);
-        }
     }
     inputs.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     inputs.dedup_by(|a, b| a.as_str() == b.as_str());
@@ -473,6 +519,19 @@ pub(super) fn effective_sandbox(
             .with_context(|| format!("parsing sandbox policy `{raw}`"))?,
         None => SandboxMode::Off,
     };
+    anyhow::ensure!(
+        !matches!(
+            (declared, sandbox_override),
+            (
+                SandboxMode::ReadOnlyWorkspace,
+                SandboxMode::Inputs | SandboxMode::CopiedInputs
+            ) | (
+                SandboxMode::Inputs | SandboxMode::CopiedInputs,
+                SandboxMode::ReadOnlyWorkspace
+            )
+        ),
+        "read-only-workspace cannot be combined with input staging"
+    );
     Ok(declared.stronger(sandbox_override))
 }
 
@@ -707,6 +766,18 @@ pub(super) fn push_declared_action_metadata(
             urls.clear();
             *authorization_env = None;
         }
+        if let DeclaredActionOperation::FetchResponse {
+            authorization_env,
+            cache_only,
+            ..
+        } = &mut keyed
+        {
+            *authorization_env = None;
+            *cache_only = false;
+        }
+        if let DeclaredActionOperation::GitAcquire { cache_only, .. } = &mut keyed {
+            *cache_only = false;
+        }
         let encoded =
             serde_json::to_vec(&keyed).context("serializing declared action operation")?;
         builder.push_bytes_component("command", "operation", &encoded);
@@ -781,4 +852,47 @@ pub(super) fn canonical_action_value(value: &str, workspace: &Path) -> String {
         return value.to_owned();
     }
     value.replace(workspace.as_ref(), "{{struo.execution_root}}")
+}
+
+#[cfg(test)]
+mod git_tests {
+    use super::*;
+
+    #[test]
+    fn git_acquire_lowers_with_repository_keyed_fingerprints() {
+        let workspace = tempfile::tempdir().unwrap();
+        let declared = |url: &str, revision: &str| -> DeclaredAction {
+            serde_json::from_value(serde_json::json!({
+                "operation": {
+                    "kind": "git_acquire", "url": url, "revision": revision,
+                    "destination": "out/source", "submodules": "reject"
+                },
+                "outputs": ["out/source"]
+            }))
+            .unwrap()
+        };
+        let prepare = |declared: &DeclaredAction| {
+            declared_to_action(
+                workspace.path(),
+                declared,
+                Digest::of_bytes(b"module"),
+                &[],
+                SandboxMode::Off,
+            )
+            .unwrap()
+        };
+        let pin = "ab".repeat(20);
+        let base = prepare(&declared("https://example.test/source", &pin));
+        assert!(
+            matches!(base, Action::GitAcquire { ref submodules, .. } if submodules == "reject")
+        );
+        for other in [
+            prepare(&declared("https://example.test/other", &pin)),
+            prepare(&declared("file:///local/source", &pin)),
+            prepare(&declared("https://example.test/source", &"cd".repeat(20))),
+        ] {
+            assert_ne!(base.input_digest(), other.input_digest());
+            assert_ne!(base.digest(), other.digest());
+        }
+    }
 }

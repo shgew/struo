@@ -394,3 +394,97 @@ fn existing_root_symlinks_do_not_mutate_their_targets() {
         .is_symlink());
     assert_clean(temp.path());
 }
+
+#[test]
+fn atomic_directory_restore_preserves_existing_tree_on_truncation() {
+    let temp = tempfile::tempdir().unwrap();
+    let destination = temp.path().join("output");
+    std::fs::create_dir(&destination).unwrap();
+    std::fs::write(destination.join("keep"), b"previous complete tree").unwrap();
+    let mut bytes = blob(false, &[("new", 1, 0o644, b"replacement")]);
+    bytes[..super::super::ATOMIC_DIRECTORY_BLOB_MAGIC.len()]
+        .copy_from_slice(super::super::ATOMIC_DIRECTORY_BLOB_MAGIC);
+    bytes.pop();
+    assert!(
+        restore_directory_blob_from_reader("output", &destination, Cursor::new(bytes)).is_err()
+    );
+    assert_eq!(
+        std::fs::read(destination.join("keep")).unwrap(),
+        b"previous complete tree"
+    );
+    assert!(!destination.join("new").exists());
+    assert_clean(temp.path());
+}
+
+#[test]
+fn atomic_directory_restore_keeps_old_open_root_and_publishes_complete_replacement() {
+    let temp = tempfile::tempdir().unwrap();
+    let destination = temp.path().join("output");
+    std::fs::create_dir(&destination).unwrap();
+    std::fs::write(destination.join("old"), b"old bytes").unwrap();
+    let old_root = std::fs::File::open(&destination).unwrap();
+    let mut bytes = blob(false, &[("new", 1, 0o644, b"new bytes")]);
+    bytes[..super::super::ATOMIC_DIRECTORY_BLOB_MAGIC.len()]
+        .copy_from_slice(super::super::ATOMIC_DIRECTORY_BLOB_MAGIC);
+    restore_directory_blob_from_reader("output", &destination, Cursor::new(bytes)).unwrap();
+    let old = rustix::fs::openat(
+        &old_root,
+        "new",
+        rustix::fs::OFlags::RDONLY,
+        rustix::fs::Mode::empty(),
+    );
+    assert!(
+        old.is_err(),
+        "the existing root inode must never receive replacement entries"
+    );
+    assert_eq!(
+        std::fs::read(destination.join("new")).unwrap(),
+        b"new bytes"
+    );
+    assert!(!destination.join("old").exists());
+    assert_clean(temp.path());
+}
+
+#[test]
+fn legacy_directory_restore_rejects_symlink_parents_for_absent_and_existing_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    let external = temp.path().join("external");
+    std::fs::create_dir(&external).unwrap();
+    std::fs::write(external.join("victim"), b"external sentinel").unwrap();
+    let target = external.to_str().unwrap();
+    for existing in [false, true] {
+        for kind in [1, 2] {
+            let destination = temp.path().join(format!("output-{existing}-{kind}"));
+            if existing {
+                std::fs::create_dir(&destination).unwrap();
+                std::fs::write(destination.join("previous"), b"previous").unwrap();
+            }
+            let leaf = if kind == 1 {
+                "link/victim"
+            } else {
+                "link/escaped-link"
+            };
+            let bytes = blob(
+                false,
+                &[
+                    ("link", 3, 0, target.as_bytes()),
+                    (leaf, kind, 0o644, b"must not escape"),
+                ],
+            );
+            assert!(
+                restore_directory_blob_from_reader("output", &destination, Cursor::new(bytes))
+                    .is_err()
+            );
+            assert_eq!(
+                std::fs::read(external.join("victim")).unwrap(),
+                b"external sentinel"
+            );
+            assert!(!std::fs::symlink_metadata(external.join("victim"))
+                .unwrap()
+                .file_type()
+                .is_symlink());
+            assert!(std::fs::symlink_metadata(external.join("escaped-link")).is_err());
+            assert_clean(temp.path());
+        }
+    }
+}

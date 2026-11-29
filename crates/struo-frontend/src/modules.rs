@@ -24,12 +24,15 @@ static PRELUDE_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/prelude");
 static BUILT_IN_MODULE_SOURCE: LazyLock<String> = LazyLock::new(load_built_in_module_source);
 static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(load_prelude_index);
 
+mod builtin_exports;
+
 struct PreludeIndex {
     sources: Vec<String>,
     dependencies: BTreeMap<String, Vec<String>>,
     #[cfg(test)]
     target_kinds: BTreeMap<String, Vec<String>>,
     source_by_target_kind: BTreeMap<String, String>,
+    source_by_export: BTreeMap<String, String>,
 }
 
 pub(crate) fn built_in_module_source() -> &'static str {
@@ -56,22 +59,48 @@ pub(crate) fn common_module_source() -> &'static str {
 }
 
 pub(crate) fn combined_module_source_for_workspace(root: &Path) -> Result<Cow<'static, str>> {
-    let module_files = load_module_files(root)?;
+    combined_module_source_for_workspace_recorded(root, &mut crate::LoadingInputs::default())
+}
+
+pub(crate) fn combined_module_source_for_workspace_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Cow<'static, str>> {
+    let module_files = load_module_files_recorded(root, loading)?;
     Ok(combine_module_sources(
         built_in_module_source(),
         &module_files,
     ))
 }
 
-pub(crate) fn combined_analysis_module_source_for_workspace(
+pub(crate) fn combined_analysis_module_source_for_workspace_recorded(
     root: &Path,
     required_target_kinds: &BTreeSet<String>,
+    loading: &mut crate::LoadingInputs,
 ) -> Result<String> {
-    let module_files = load_module_files(root)?;
-    let mut source = built_in_analysis_module_source(required_target_kinds);
+    let module_files = load_module_files_recorded(root, loading)?;
+    let mut required = required_target_kinds.clone();
+    for module_file in &module_files {
+        required.extend(builtin_exports::references(
+            &module_file.display_path,
+            &module_file.source,
+        )?);
+    }
+    let mut source = built_in_analysis_module_source(&required);
     source.reserve_exact(module_source_suffix_len(&module_files));
     append_module_sources(&mut source, &module_files);
     Ok(source)
+}
+
+pub(crate) fn module_schema_context(
+    path: &str,
+    source: &str,
+) -> Result<(String, BTreeSet<String>)> {
+    let references = builtin_exports::references(path, source)?;
+    Ok((
+        built_in_analysis_module_source(&references),
+        builtin_exports::definitions(path, source),
+    ))
 }
 
 pub(crate) fn combine_module_sources<'a>(
@@ -131,7 +160,14 @@ pub(crate) struct ModuleFile {
 }
 
 pub(crate) fn load_module_files(root: &Path) -> Result<Vec<ModuleFile>> {
-    let patterns = load_module_path_patterns(root)?;
+    load_module_files_recorded(root, &mut crate::LoadingInputs::default())
+}
+
+pub(crate) fn load_module_files_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<ModuleFile>> {
+    let patterns = load_module_path_patterns_recorded(root, loading)?;
     let canonical_root = std::fs::canonicalize(root).map_err(|source| Error::Read {
         path: root.display().to_string(),
         source,
@@ -166,13 +202,23 @@ pub(crate) fn load_module_files(root: &Path) -> Result<Vec<ModuleFile>> {
         }
     }
 
+    loading.record_modules(root, files.keys())?;
     let module_files = files
         .into_iter()
         .map(|(display_path, path)| {
-            let source = std::fs::read_to_string(&path).map_err(|source| Error::Read {
-                path: display_path.clone(),
-                source,
-            })?;
+            let source = loading
+                .read_configuration(&path)?
+                .ok_or_else(|| Error::Read {
+                    path: display_path.clone(),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "module vanished during loading",
+                    ),
+                })?;
+            loading.record_file(
+                &root.join(&display_path),
+                Some(crate::loading::sha256(source.as_bytes())),
+            )?;
             Ok(ModuleFile {
                 display_path,
                 source,
@@ -223,19 +269,13 @@ fn validate_module_file_source(module_file: &ModuleFile) -> Result<()> {
     })
 }
 
-fn load_module_path_patterns(root: &Path) -> Result<Vec<String>> {
+fn load_module_path_patterns_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<String>> {
     let path = root.join(TOML_BUILD_FILE_NAME);
-    let src = match std::fs::read_to_string(&path) {
-        Ok(src) => src,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Vec::new());
-        }
-        Err(source) => {
-            return Err(Error::Read {
-                path: path.display().to_string(),
-                source,
-            });
-        }
+    let Some(src) = loading.read_configuration(&path)? else {
+        return Ok(Vec::new());
     };
     load_module_paths_toml_str(TOML_BUILD_FILE_NAME, &src)
 }
@@ -370,7 +410,11 @@ fn load_built_in_module_source() -> String {
 fn built_in_analysis_module_source(required_target_kinds: &BTreeSet<String>) -> String {
     let mut selected = BTreeSet::from([COMMON_PRELUDE_PATH]);
     for kind in required_target_kinds {
-        if let Some(path) = PRELUDE_INDEX.source_by_target_kind.get(kind) {
+        if let Some(path) = PRELUDE_INDEX
+            .source_by_target_kind
+            .get(kind)
+            .or_else(|| PRELUDE_INDEX.source_by_export.get(kind))
+        {
             selected.insert(path.as_str());
         }
     }
@@ -488,12 +532,19 @@ fn load_prelude_index() -> PreludeIndex {
                 );
             }
         }
+        let mut source_by_export = BTreeMap::new();
+        for path in &sources {
+            for name in builtin_exports::definitions(path, prelude_source(path)) {
+                source_by_export.insert(name, path.clone());
+            }
+        }
         PreludeIndex {
             sources,
             dependencies,
             #[cfg(test)]
             target_kinds,
             source_by_target_kind,
+            source_by_export,
         }
     })
 }
@@ -598,6 +649,47 @@ demo_kind = target_kind(docs = "Demo")
         assert!(source.contains("def target_kind("));
         assert!(!source.contains("apple_library = target_kind("));
         assert!(!source.contains("rust_library = target_kind("));
+    }
+
+    #[test]
+    fn custom_only_analysis_loads_referenced_builtin_exports() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp.path().join(TOML_BUILD_FILE_NAME),
+            "[modules]\npaths = [\"defs.star\"]\n",
+        )
+        .unwrap();
+        std::fs::write(temp.path().join("defs.star"), "def _custom(ctx):\n    return isolated_test_coverage_plan(ctx)\ncustom_kind = target_kind(impl = _custom)\n").unwrap();
+        let engine = crate::analysis::AnalysisEngine::for_target_kinds(
+            temp.path(),
+            Default::default(),
+            &BTreeSet::from(["custom_kind".into()]),
+        )
+        .unwrap();
+        assert!(engine
+            .module_source()
+            .contains("def isolated_test_coverage_plan("));
+        assert!(!engine
+            .module_source()
+            .contains("archive_download = target_kind("));
+        assert!(engine.target_kind_has_impl("custom_kind"));
+        let schemas = crate::target_kind_schemas_for_workspace(temp.path()).unwrap();
+        assert_eq!(
+            schemas
+                .iter()
+                .filter(|schema| schema.kind == "custom_kind")
+                .count(),
+            1
+        );
+        let source = std::fs::read_to_string(temp.path().join("defs.star")).unwrap();
+        let validated = crate::validate_module_source(temp.path(), "defs.star", &source).unwrap();
+        assert_eq!(
+            validated
+                .iter()
+                .map(|schema| schema.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["custom_kind"]
+        );
     }
 
     #[test]

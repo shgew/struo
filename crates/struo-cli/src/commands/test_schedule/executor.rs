@@ -28,12 +28,8 @@ pub(super) fn execute(
     portable: Option<&super::portable::Invocation>,
     configuration: &Path,
 ) -> Result<CompletedSchedule> {
-    let requested_workers = bounded_worker_request(requested_workers, resource_limits);
-    let workers = worker_count(Some(requested_workers), plan.batches.len());
-    let child_limits = ChildLimits {
-        memory_bytes: worker_memory_limit(resource_limits.memory_bytes, workers),
-        cpu_slots: worker_cpu_limit(resource_limits.cpu_slots, workers),
-    };
+    let (workers, child_limits) =
+        allocation(resource_limits, requested_workers, plan.batches.len());
     let progress = crate::progress_file::ScheduleProgress::start(plan.batches.len());
     let completed = execute_with(plan, estimates, Some(workers), |batch| {
         if let Some(progress) = &progress {
@@ -71,6 +67,22 @@ pub(super) fn execute(
         progress.finish(succeeded);
     }
     completed
+}
+
+pub(super) fn allocation(
+    resource_limits: &ResourceLimits,
+    requested_workers: Option<usize>,
+    batches: usize,
+) -> (usize, ChildLimits) {
+    let requested = bounded_worker_request(requested_workers, resource_limits);
+    let workers = worker_count(Some(requested), batches);
+    (
+        workers,
+        ChildLimits {
+            memory_bytes: worker_memory_limit(resource_limits.memory_bytes, workers),
+            cpu_slots: worker_cpu_limit(resource_limits.cpu_slots, workers),
+        },
+    )
 }
 
 fn bounded_worker_request(

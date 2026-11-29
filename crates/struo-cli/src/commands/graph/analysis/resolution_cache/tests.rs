@@ -13,6 +13,7 @@ fn record(package: &str, patterns: &[&str], paths: &[&str]) -> ResolutionRecord 
             paths: paths.iter().map(|value| (*value).to_string()).collect(),
         }],
         observations: struo_frontend::analysis::AnalysisObservations::default(),
+        loading: None,
     }
 }
 

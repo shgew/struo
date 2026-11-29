@@ -85,27 +85,7 @@ impl LockPlan {
             .into_iter()
             .map(|output| super::workspace_path(output, "action lock path"))
             .collect::<Result<Vec<_>>>()?;
-        let mut paths = BTreeMap::<&Path, bool>::new();
-        for output in &normalized {
-            let path = Path::new(output.as_str());
-            paths.insert(path, true);
-            // Shared ancestor locks let siblings proceed, but exclude writers
-            // replacing a whole tree while one of its children is in use.
-            for ancestor in path
-                .ancestors()
-                .skip(1)
-                .filter(|p| !p.as_os_str().is_empty())
-            {
-                paths.entry(ancestor).or_insert(false);
-            }
-        }
-        let mut paths = paths
-            .into_iter()
-            .map(|(path, exclusive)| {
-                let key = Digest::of_bytes(path.as_os_str().as_encoded_bytes());
-                (directory.join(format!("{key}.lock")), exclusive)
-            })
-            .collect::<Vec<_>>();
+        let mut paths = struo_core::action_output_lock_paths(workspace, &normalized);
         if paths.is_empty() {
             paths.push((directory.join(format!("{digest}.lock")), true));
         }

@@ -24,6 +24,7 @@ pub(super) async fn probe(
     workspace: &Path,
     cache: &CacheProvider,
     helper: std::path::PathBuf,
+    options: &super::ActionContractOptions,
 ) -> std::io::Result<ActionContractReport> {
     let Action::RunCommand {
         inputs: declared,
@@ -60,7 +61,7 @@ pub(super) async fn probe(
         let _ = std::fs::remove_file(request.log_path());
         let outcome = crate::access_trace::scope(
             request.clone(),
-            crate::run_uncached_contract(&probe, workspace, cache, false),
+            super::run_probe(&probe, workspace, cache, options),
         )
         .await;
         let findings =

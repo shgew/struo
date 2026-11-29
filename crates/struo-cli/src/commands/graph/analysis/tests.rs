@@ -92,6 +92,8 @@ fn target_with_capabilities(
     attrs: impl IntoIterator<Item = (String, AttrValue)>,
 ) -> GraphTarget {
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package: String::new(),
             name: name.to_string(),
@@ -879,6 +881,7 @@ async fn a_reused_outcome_needs_its_absent_intermediate_outputs_in_the_local_cac
         action_digest: Digest::of_bytes(b"action"),
         input_digest: None,
         input_fingerprint: None,
+        source_digests: None,
         available_inputs: BTreeMap::new(),
         outputs: Vec::new(),
         cache_tag: "hit",
@@ -898,4 +901,71 @@ async fn a_reused_outcome_needs_its_absent_intermediate_outputs_in_the_local_cac
     assert!(!intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
     assert_eq!(cache.put_blob(b"snapshot").await.unwrap(), digest);
     assert!(intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
+}
+
+#[tokio::test]
+async fn raw_graph_convenience_does_not_authorize_source_guards_handoff_or_replay() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(
+        workspace.path().join("struo.toml"),
+        "[modules]\npaths = [\"defs.star\"]\n[[target]]\nname = \"probe\"\nkind = \"guarded\"\n",
+    )
+    .unwrap();
+    std::fs::write(workspace.path().join("defs.star"), "def _resolve(ctx):\n    return {\"attrs\": {\"guard\": \"known\" if ctx[\"configuration_preimages\"] != None else \"unknown\"}}\nguarded = target_kind(attrs = [attr(\"guard\", \"string\")], resolver = _resolve)\n").unwrap();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+    let mut resolved =
+        super::super::configuration::resolve(workspace.path(), &ConfigurationOverrides::default())
+            .unwrap();
+    let (mut graph, loading) = resolved.load_graph_recorded(workspace.path()).unwrap();
+    resolved.loading = loading;
+    graph[0].deferred = Some(Box::new(serde_json::from_value(serde_json::json!({
+        "owner": graph[0].label,
+        "request": {"key": "pending", "after": [], "implementation": "expand_fixture", "promises": {"probe": "guarded"}}
+    })).unwrap()));
+    let raw = BuildSession::new_with_options(
+        workspace.path(),
+        &cache,
+        graph.clone(),
+        AnalysisOptions::default(),
+        SandboxMode::default(),
+    )
+    .await
+    .unwrap();
+    assert!(raw.loading.is_none());
+    assert!(raw.replay.is_none());
+    let (seeds, _) = resolved
+        .workspace_targets_recorded(workspace.path())
+        .unwrap();
+    let (unknown, record) = raw
+        .analyzer
+        .load_graph_workspace_from_targets_recorded(workspace.path(), seeds)
+        .unwrap();
+    assert!(record.loading.is_none());
+    assert_eq!(
+        unknown[0].attrs["guard"],
+        AttrValue::String("unknown".into())
+    );
+    let known = raw.analyzer.load_graph_workspace(workspace.path()).unwrap();
+    assert_eq!(known[0].attrs["guard"], AttrValue::String("known".into()));
+    raw.analyzer
+        .analyze_target(&graph[0], workspace.path(), &[])
+        .unwrap();
+    assert!(raw
+        .discovery_handoff()
+        .unwrap_err()
+        .to_string()
+        .contains("missing invocation loading evidence"));
+    let paired = BuildSession::new_with_options_with_configuration(
+        workspace.path(),
+        &cache,
+        graph,
+        AnalysisOptions::default(),
+        SandboxMode::default(),
+        &resolved,
+    )
+    .await
+    .unwrap();
+    assert!(paired.loading.is_some());
+    assert!(paired.replay.is_some());
+    assert!(paired.discovery_handoff().is_ok());
 }

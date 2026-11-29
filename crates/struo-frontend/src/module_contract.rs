@@ -371,6 +371,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Test whether a host file or directory exists.",
             ),
             entry(
+                "host_path_canonicalize(path)",
+                "Resolve an existing absolute host path through symbolic links using filesystem path semantics. Return UTF-8 canonical spelling and record it for replay validation.",
+            ),
+            entry(
                 "host_path_is_within(path, root)",
                 "Test canonical host-path containment, resolving symbolic links.",
             ),

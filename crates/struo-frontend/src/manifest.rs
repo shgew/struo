@@ -424,18 +424,16 @@ pub(crate) fn load_workspace_toml_str(path: &str, src: &str) -> Result<Workspace
 }
 
 pub fn load_workspace_configuration(root: &Path) -> Result<BuildConfiguration> {
+    load_workspace_configuration_recorded(root, &mut crate::LoadingInputs::default())
+}
+
+pub fn load_workspace_configuration_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<BuildConfiguration> {
     let path = root.join(TOML_BUILD_FILE_NAME);
-    let source = match std::fs::read_to_string(&path) {
-        Ok(source) => source,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(BuildConfiguration::host());
-        }
-        Err(source) => {
-            return Err(Error::Read {
-                path: path.display().to_string(),
-                source,
-            });
-        }
+    let Some(source) = loading.read_configuration(&path)? else {
+        return Ok(BuildConfiguration::host());
     };
     let workspace = load_workspace_toml_str(TOML_BUILD_FILE_NAME, &source)?;
     BuildConfiguration::from_toml(workspace.configuration)

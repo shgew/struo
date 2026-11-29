@@ -210,6 +210,12 @@ impl std::fmt::Debug for ResourcePermit {
 }
 
 impl ResourcePermit {
+    /// Whether this reservation is charged to the supplied pool.
+    #[must_use]
+    pub fn belongs_to(&self, pool: &Arc<ResourcePool>) -> bool {
+        Arc::ptr_eq(&self.reservation.pool, pool)
+    }
+
     pub(crate) fn request(&self) -> &ResourceRequest {
         &self.reservation.request
     }

@@ -541,7 +541,7 @@ def _nx_task_impl(ctx, is_test = False):
         _file_globs(_nx_attr(ctx, "config", ["nx.json", "package.json", "pnpm-lock.yaml", "yarn.lock", "package-lock.json"])) +
         _file_globs(_nx_attr(ctx, "dependencies", ["node_modules/**/*"])),
     )
-    inputs = [path for path in inputs if "/node_modules/.vite/" not in "/" + path + "/"]
+    inputs = _javascript_stable_inputs(inputs)
     dependency_artifacts = _unique([path for dep in ctx["deps"] for path in dep.get("artifact_inputs", [])])
     inputs = _unique(inputs + dependency_artifacts)
 

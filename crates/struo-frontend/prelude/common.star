@@ -185,6 +185,18 @@ def _file_globs(patterns, exclude = []):
             expanded.append(pattern + "/*")
     return glob(expanded, exclude = exclude)
 
+def _javascript_stable_inputs(paths):
+    out = []
+    for path in paths:
+        parts = path.replace("\\", "/").split("/")
+        if "node_modules" in parts:
+            nested = parts[parts.index("node_modules") + 1:]
+            name = parts[-1]
+            if ".vite" in nested or ".cache" in nested or name in [".modules.yaml", ".package-lock.json", ".yarn-state.yml", ".yarn-integrity"] or name.startswith(".pnpm-workspace-state") and name.endswith(".json"):
+                continue
+        out.append(path)
+    return out
+
 def _package_relative(ctx, path):
     if not path:
         return path

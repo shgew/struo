@@ -1,4 +1,4 @@
-use crate::{Action, Error, NetworkPolicy, RemoteExecution, Result};
+use crate::{Action, Error, RemoteExecution, Result};
 
 /// The capacity an executor consumes, not its execution-platform identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +70,7 @@ impl Executor {
             });
         }
         if executor != Self::Local {
-            if *network == NetworkPolicy::Deny {
+            if network.is_denied() {
                 return Err(executor.unsupported("network denial"));
             }
             if executor != Self::Tuist && (stdout_path.is_some() || stderr_path.is_some()) {

@@ -14,6 +14,7 @@ pub(super) fn selection_report(
     graph: &[GraphTarget],
     changed_paths: &[String],
 ) -> Result<TestSelectionReport> {
+    crate::commands::query::ensure_graph_resolved(graph)?;
     let changed_paths = normalize_changed_paths(changed_paths);
     if changed_paths.is_empty() {
         return Ok(TestSelectionReport {
@@ -101,7 +102,7 @@ pub(super) fn selection_report(
             continue;
         }
 
-        add_owner_tests(path, &owners, &targets, &reverse_dependencies, &mut reasons);
+        add_owner_tests(path, &owners, &targets, &reverse_dependencies, &mut reasons)?;
     }
 
     let tests = graph
@@ -134,19 +135,46 @@ pub(super) fn selection_report(
 pub(super) fn default_selection_report(
     graph: &[GraphTarget],
     resolver_kinds: &BTreeSet<String>,
-) -> TestSelectionReport {
+) -> Result<TestSelectionReport> {
+    let targets = graph
+        .iter()
+        .map(|target| (target.label.id.as_str(), target))
+        .collect::<BTreeMap<_, _>>();
     let mut has_declared_test_roots = false;
-    let declared_test_roots = graph
+    let mut declared_test_roots = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    for seed in graph
         .iter()
         .filter(|target| resolver_kinds.contains(&target.kind))
-        .flat_map(|target| {
-            let roots = default_test_roots(target);
-            has_declared_test_roots |= roots.is_some();
-            roots.unwrap_or_default()
-        })
-        .collect::<BTreeSet<_>>();
+    {
+        if let Some(roots) = catalog_roots(seed)? {
+            has_declared_test_roots = true;
+            expand_test_catalog(
+                seed,
+                roots,
+                &targets,
+                &mut visited,
+                &mut declared_test_roots,
+            )?;
+        }
+    }
     if has_declared_test_roots {
-        return TestSelectionReport {
+        let mut required = declared_test_roots
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        for id in &visited {
+            let target = targets[id.as_str()];
+            crate::commands::query::ensure_graph_resolved(std::slice::from_ref(target))?;
+            if resolver_kinds.contains(&target.kind) {
+                // Resolver provider edges can name final build roots outside the test catalog.
+                required.extend(target.definition_deps.iter().map(String::as_str));
+            } else {
+                required.insert(target.label.id.as_str());
+            }
+        }
+        super::ensure_target_closures_resolved(graph, required)?;
+        return Ok(TestSelectionReport {
             schema: TEST_SELECTION_SCHEMA.to_string(),
             policy: TestSelectionPolicy {
                 mode: "default".to_string(),
@@ -167,12 +195,9 @@ pub(super) fn default_selection_report(
                     ],
                 })
                 .collect(),
-        };
+        });
     }
-    let targets = graph
-        .iter()
-        .map(|target| (target.label.id.as_str(), target))
-        .collect::<BTreeMap<_, _>>();
+    crate::commands::query::ensure_graph_resolved(graph)?;
     let roots = graph
         .iter()
         .filter(|target| resolver_kinds.contains(&target.kind))
@@ -194,7 +219,7 @@ pub(super) fn default_selection_report(
     if roots.is_empty() {
         tests = all_tests(graph, "no discovered workspace root; include test target");
     }
-    TestSelectionReport {
+    Ok(TestSelectionReport {
         schema: TEST_SELECTION_SCHEMA.to_string(),
         policy: TestSelectionPolicy {
             mode: "default".to_string(),
@@ -204,23 +229,110 @@ pub(super) fn default_selection_report(
         changed_paths: Vec::new(),
         unmatched_paths: Vec::new(),
         tests,
-    }
+    })
 }
 
-/// The first-party test target ids a resolver seed reports through
-/// `_default_test_roots`, resolved inside the seed's package.
-fn default_test_roots(seed: &GraphTarget) -> Option<Vec<String>> {
-    let Some(AttrValue::List(values)) = seed.attrs.get("_default_test_roots") else {
-        return None;
+fn catalog_error(target: &GraphTarget, code: &str, message: String, repair: &str) -> anyhow::Error {
+    struo_frontend::analysis::AnalysisFailure {
+        diagnostic: struo_frontend::Diagnostic::new(code, message)
+            .with_target(&target.label.id)
+            .with_attribute("_default_test_roots")
+            .with_repair(repair),
+    }
+    .into()
+}
+
+pub(crate) fn catalog_roots(target: &GraphTarget) -> Result<Option<Vec<String>>> {
+    let Some(value) = target.attrs.get("_default_test_roots") else {
+        return Ok(None);
     };
-    let roots = values.iter().filter_map(AttrValue::as_str).map(|name| {
-        if seed.label.package.is_empty() {
+    let malformed = || {
+        catalog_error(
+            target,
+            "invalid_default_test_catalog",
+            format!(
+                "target `{}` must declare `_default_test_roots` as a list of nonempty target names",
+                target.label.id
+            ),
+            "Use a list of package-relative test or catalog target names, or [] for an empty catalog.",
+        )
+    };
+    let AttrValue::List(values) = value else {
+        return Err(malformed());
+    };
+    let mut roots = Vec::with_capacity(values.len());
+    for value in values {
+        let name = value.as_str().ok_or_else(malformed)?;
+        let name = name.strip_prefix("./").unwrap_or(name);
+        if name.is_empty() {
+            return Err(malformed());
+        }
+        roots.push(if target.label.package.is_empty() {
             name.to_string()
         } else {
-            format!("{}/{}", seed.label.package, name)
+            format!("{}/{name}", target.label.package)
+        });
+    }
+    Ok(Some(roots))
+}
+
+fn expand_test_catalog(
+    seed: &GraphTarget,
+    roots: Vec<String>,
+    targets: &BTreeMap<&str, &GraphTarget>,
+    visited: &mut BTreeSet<String>,
+    tests: &mut BTreeSet<String>,
+) -> Result<()> {
+    let mut active = BTreeSet::from([seed.label.id.clone()]);
+    let mut pending = vec![(seed, roots.into_iter())];
+    while let Some((owner, roots)) = pending.last_mut() {
+        let Some(id) = roots.next() else {
+            active.remove(&owner.label.id);
+            visited.insert(owner.label.id.clone());
+            pending.pop();
+            continue;
+        };
+        if active.contains(&id) {
+            return Err(catalog_error(
+                owner,
+                "cyclic_default_test_catalog",
+                format!(
+                    "catalog `{}` references active catalog `{id}`, forming a cycle",
+                    owner.label.id
+                ),
+                "Remove the cyclic reference from `_default_test_roots`.",
+            ));
         }
-    });
-    Some(roots.collect())
+        if visited.contains(&id) {
+            continue;
+        }
+        let target = targets.get(id.as_str()).ok_or_else(|| {
+            catalog_error(
+                owner,
+                "missing_default_test_root",
+                format!("catalog `{}` references missing target `{id}`", owner.label.id),
+                "Declare the referenced target or correct its package-relative name in `_default_test_roots`.",
+            )
+        })?;
+        if let Some(roots) = catalog_roots(target)? {
+            active.insert(id);
+            pending.push((target, roots.into_iter()));
+        } else if has_capability(target, "test") {
+            tests.insert(id.clone());
+            visited.insert(id);
+        } else {
+            return Err(catalog_error(
+                owner,
+                "non_test_default_test_root",
+                format!(
+                    "catalog `{}` references target `{id}` without test capability or `_default_test_roots`",
+                    owner.label.id
+                ),
+                "Reference a target with test capability, or declare `_default_test_roots` on the catalog target (use [] when empty).",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn depends_on_any_root<'a>(
@@ -331,16 +443,21 @@ fn add_owner_tests(
     targets: &BTreeMap<&str, &GraphTarget>,
     reverse_dependencies: &BTreeMap<String, Vec<&str>>,
     reasons: &mut BTreeMap<String, BTreeSet<String>>,
-) {
+) -> Result<()> {
     let seed_roots = owners
         .iter()
         .map(|owner| {
-            targets
-                .get(owner)
-                .and_then(|target| default_test_roots(target))
+            targets.get(owner).map_or(Ok(None), |target| {
+                Ok(catalog_roots(target)?.map(|roots| (*target, roots)))
+            })
         })
-        .collect::<Option<Vec<_>>>();
-    for test in seed_roots.into_iter().flatten().flatten() {
+        .collect::<Result<Option<Vec<_>>>>()?;
+    let mut tests = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    for (seed, roots) in seed_roots.into_iter().flatten() {
+        expand_test_catalog(seed, roots, targets, &mut visited, &mut tests)?;
+    }
+    for test in tests {
         reasons.entry(test).or_default().insert(format!(
             "changed workspace manifest `{path}` of `{}`",
             owners.join("`, `")
@@ -349,6 +466,7 @@ fn add_owner_tests(
     for owner in owners {
         add_affected_tests(path, owner, targets, reverse_dependencies, reasons);
     }
+    Ok(())
 }
 
 fn add_affected_tests(

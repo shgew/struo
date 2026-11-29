@@ -61,6 +61,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
@@ -131,6 +132,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: cacheable.unwrap_or(true),
             inherit_parent_env: false,
@@ -212,6 +214,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
@@ -292,6 +295,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
@@ -349,6 +353,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: false,
             inherit_parent_env: false,
@@ -409,6 +414,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: false,
             inherit_parent_env: false,
@@ -484,6 +490,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: cacheable.unwrap_or(true),
             inherit_parent_env: false,
@@ -569,6 +576,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: cacheable.unwrap_or(true),
             inherit_parent_env: false,
@@ -748,6 +756,7 @@ fn record_download(
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable,
         inherit_parent_env: false,
@@ -767,7 +776,7 @@ fn record_download(
     Ok(NoneType)
 }
 
-fn unpack_integrity(value: Value<'_>) -> anyhow::Result<struo_core::Integrity> {
+pub(super) fn unpack_integrity(value: Value<'_>) -> anyhow::Result<struo_core::Integrity> {
     if let Some(sri) = value.unpack_str() {
         return struo_core::Integrity::from_sri(sri).map_err(|error| anyhow!("download {error}"));
     }

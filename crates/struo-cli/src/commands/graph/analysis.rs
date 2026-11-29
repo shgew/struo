@@ -18,6 +18,8 @@
 mod actions;
 mod analysis_memo;
 mod cache_record;
+mod deferred_replay;
+mod definitions;
 mod graph_tools;
 mod materialization;
 mod output_state;
@@ -31,7 +33,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -60,6 +62,7 @@ use self::scheduler::{BuildScheduler, DependencyInputs};
 use self::source_digest_cache::SourceDigestCache;
 use self::target_outcomes::TargetOutcomes;
 use crate::commands::change_tracker::{ChangePosition, ChangeSnapshot};
+pub(crate) use deferred_replay::replay as replay_deferred_graph;
 
 pub(super) use self::source_digest_cache::stored_position as recorded_digest_position;
 pub(super) use self::source_digest_cache::KnownChanges;
@@ -97,19 +100,18 @@ use super::configuration::ResolvedConfiguration;
 
 /// Per-target outcome cached during a single command invocation.
 ///
-/// Deliberately not `Clone`: each outcome has exactly one owner at a
-/// time: first the producing build task, then `outcomes` in
-/// [`BuildSession::build_reachable`], and then either the
-/// `dep_providers` of the last reader (move) or the returning caller
-/// (also a move via `outcomes.remove`).
-#[derive(Debug)]
+/// Ordinary builds move outcomes to their last reader. Discovery retains a
+/// snapshot so capability execution consumes the same metadata it expanded.
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub(super) struct BuildOutcome {
     pub provider: SharedProvider,
     pub action_digest: Digest,
     pub input_digest: Option<Digest>,
     pub input_fingerprint: Option<InputFingerprintManifest>,
+    pub source_digests: Option<BTreeMap<String, Digest>>,
     pub available_inputs: BTreeMap<String, AvailableInput>,
     pub outputs: Vec<String>,
+    #[serde(skip)]
     pub cache_tag: &'static str,
     pub cache_state: EvidenceCacheState,
     pub result: ActionResult,
@@ -126,6 +128,22 @@ pub(super) struct BuildOutcome {
     /// file plumbing that `per_action_outcomes` leaves out, so reusing the
     /// outcome can count each of them as used.
     pub cache_keys: Vec<Digest>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct DiscoverySnapshot {
+    pub graph: Vec<GraphTarget>,
+    pub loading: struo_frontend::LoadingInputs,
+    outcomes: BTreeMap<String, BuildOutcome>,
+    fingerprints: Vec<DiscoveryFingerprint>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct DiscoveryFingerprint {
+    path: String,
+    digest: Digest,
+    symlink: bool,
+    producer: String,
 }
 
 /// A single declared action's terminal state, as observed by the runner.
@@ -181,6 +199,13 @@ pub(super) struct BuildSession {
     /// `BTreeMap`) once for the analysis task and again for action
     /// execution.
     targets: HashMap<String, Arc<GraphTarget>>,
+    resolved_targets: Arc<Mutex<HashMap<String, Arc<GraphTarget>>>>,
+    completed_expansions:
+        Arc<Mutex<HashMap<String, struo_frontend::deferred_graph::DeferredExpansion>>>,
+    replay: Option<Arc<deferred_replay::ReplayState>>,
+    discovery_outcomes: Mutex<HashMap<String, BuildOutcome>>,
+    discovery_memory: crate::commands::test_schedule::DiscoveryHandoff,
+    loading: Option<struo_frontend::LoadingInputs>,
     analyzer: AnalysisEngine,
     module_source_digest: Digest,
     tool_paths: Arc<BTreeMap<String, String>>,
@@ -221,6 +246,57 @@ struct Resolution {
 }
 
 impl BuildSession {
+    pub(super) fn discovery_handoff(
+        self,
+    ) -> Result<crate::commands::test_schedule::DiscoveryHandoff> {
+        #[derive(Serialize)]
+        struct Snapshot<'a> {
+            graph: Vec<&'a GraphTarget>,
+            loading: &'a struo_frontend::LoadingInputs,
+            outcomes: BTreeMap<&'a String, &'a BuildOutcome>,
+            fingerprints: Vec<DiscoveryFingerprint>,
+        }
+        crate::commands::test_schedule::DiscoveryHandoff::capture_with(|writer| {
+            let loading = self
+                .loading
+                .as_ref()
+                .context("missing invocation loading evidence")?;
+            loading.validate_current()?;
+            let targets = self.graph_targets();
+            let mut graph = targets.values().map(Arc::as_ref).collect::<Vec<_>>();
+            graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));
+            let completed = self
+                .discovery_outcomes
+                .lock()
+                .expect("discovery outcomes lock");
+            let outcomes: BTreeMap<_, _> = completed.iter().collect();
+            let mut fingerprints = Vec::new();
+            for (id, outcome) in &outcomes {
+                for (path, digest) in &outcome.result.outputs {
+                    if self.producers.has_fingerprint(path, *digest) {
+                        let metadata = std::fs::symlink_metadata(self.workspace.join(path))?;
+                        fingerprints.push(DiscoveryFingerprint {
+                            path: path.clone(),
+                            digest: *digest,
+                            symlink: metadata.file_type().is_symlink(),
+                            producer: (*id).clone(),
+                        });
+                    }
+                }
+            }
+            serde_json::to_writer(
+                writer,
+                &Snapshot {
+                    graph,
+                    loading,
+                    outcomes,
+                    fingerprints,
+                },
+            )?;
+            Ok(())
+        })
+    }
+
     pub(super) async fn load_workspace_with_configuration(
         workspace: &Path,
         cache: &CacheProvider,
@@ -228,8 +304,19 @@ impl BuildSession {
         resolved: &ResolvedConfiguration,
         changes: &KnownChanges,
     ) -> Result<Self> {
-        let workspace_targets = resolved
-            .workspace_targets(workspace)
+        if resolved.discovery.is_present() {
+            return Self::new_with_options_with_configuration(
+                workspace,
+                cache,
+                Vec::new(),
+                AnalysisOptions::default(),
+                sandbox,
+                resolved,
+            )
+            .await;
+        }
+        let (workspace_targets, loading) = resolved
+            .workspace_targets_recorded(workspace)
             .context("loading workspace")?;
         let target_kinds = workspace_targets
             .iter()
@@ -243,7 +330,8 @@ impl BuildSession {
             },
             &target_kinds,
         )?
-        .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone());
+        .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone())
+        .with_loading_inputs(Some(loading.clone()));
         let resolution_cache = ResolutionCache::open(workspace);
         let memo = AnalysisMemo::open(workspace, analyzer.transitive_sets());
         let resolution_key = memo.executable_identity().and_then(|identity| {
@@ -257,21 +345,42 @@ impl BuildSession {
         });
         let reused = resolution_key
             .as_deref()
-            .and_then(|key| resolution_cache.reuse(&analyzer, workspace, key, changes));
-        let (graph, derivation) = if let Some(graph) = reused {
-            (graph, None)
-        } else {
-            let (graph, record) = analyzer
-                .load_graph_workspace_from_targets_recorded(workspace, workspace_targets)
-                .context("loading graph")?;
-            (graph, Some(record))
-        };
+            .and_then(|key| resolution_cache.reuse_recorded(&analyzer, workspace, key, changes))
+            .filter(|(_, record)| record.loading.is_some());
+        let (graph, derivation, loading, resolution_observations) =
+            if let Some((graph, record)) = reused {
+                (
+                    graph,
+                    None,
+                    record.loading.context("missing cached loading evidence")?,
+                    record.observations,
+                )
+            } else {
+                let (graph, record) = analyzer
+                    .load_graph_workspace_from_targets_recorded(workspace, workspace_targets)
+                    .context("loading graph")?;
+                let loading = record
+                    .loading
+                    .clone()
+                    .context("missing graph loading evidence")?;
+                let observations = record.observations.clone();
+                (graph, Some(record), loading, observations)
+            };
+        let admission = crate::commands::test_schedule::DiscoveryHandoff::default().admission(
+            &struo_frontend::analysis::analysis_resource_pool(),
+            &loading,
+        )?;
         let resolved_tools = resolve_graph_tools(workspace, &graph).await?;
         let analyzer = analyzer.with_tool_cache(
             resolved_tools.paths.clone(),
             resolved_tools.commands.clone(),
         );
         let mut session = Self::new_with_analyzer(workspace, cache, graph, analyzer, sandbox);
+        session.producers.set_discovery_admission(admission);
+        session.record_loading(loading);
+        if let Some(replay) = &session.replay {
+            replay.record_resolution(&resolution_observations);
+        }
         if let Some(execution) = &resolved.execution {
             session.producers.set_execution(execution.clone());
             session.advertise_remote_concurrency(execution).await;
@@ -305,10 +414,14 @@ impl BuildSession {
     ) -> Result<Self> {
         let resolved =
             super::configuration::resolve(workspace, &ConfigurationOverrides::default())?;
-        Self::new_with_options_with_configuration(
+        let mut session = Self::new_with_options_with_configuration(
             workspace, cache, graph, options, sandbox, &resolved,
         )
-        .await
+        .await?;
+        session.loading = None;
+        session.replay = None;
+        session.analyzer = session.analyzer.with_loading_inputs(None);
+        Ok(session)
     }
 
     pub(super) async fn new_with_options_with_configuration(
@@ -319,6 +432,16 @@ impl BuildSession {
         sandbox: SandboxMode,
         resolved: &ResolvedConfiguration,
     ) -> Result<Self> {
+        let discovery = resolved.discovery.restore::<DiscoverySnapshot>()?;
+        let (graph, discovery_outcomes, loading) = match discovery {
+            Some(snapshot) => (
+                snapshot.graph,
+                Some((snapshot.outcomes, snapshot.fingerprints)),
+                snapshot.loading,
+            ),
+            None => (graph, None, resolved.loading.clone()),
+        };
+        loading.validate_current()?;
         let resolved_tools = resolve_graph_tools(workspace, &graph).await?;
         let target_kinds = graph
             .iter()
@@ -334,7 +457,18 @@ impl BuildSession {
                 resolved_tools.paths.clone(),
                 resolved_tools.commands.clone(),
             );
+        let admission = resolved.discovery.admission(
+            &struo_frontend::analysis::analysis_resource_pool(),
+            &loading,
+        )?;
         let mut session = Self::new_with_analyzer(workspace, cache, graph, analyzer, sandbox);
+        session.producers.set_discovery_admission(admission);
+        session.record_loading(loading);
+        if let (Some(replay), Some(observations)) =
+            (&session.replay, &resolved.resolution_observations)
+        {
+            replay.record_resolution(observations);
+        }
         if let Some(execution) = &resolved.execution {
             session.producers.set_execution(execution.clone());
             session.advertise_remote_concurrency(execution).await;
@@ -342,6 +476,42 @@ impl BuildSession {
         session.tool_paths = Arc::new(resolved_tools.paths);
         session.tool_cache_fingerprint = resolved_tools.fingerprint;
         session.cached_tool_commands = resolved_tools.commands.into();
+        if let Some((discovery_outcomes, fingerprints)) = discovery_outcomes {
+            session.replay = None;
+            session.discovery_memory = resolved.discovery.clone();
+            for fingerprint in fingerprints {
+                let kind = if fingerprint.symlink {
+                    actions::legacy_outputs::FingerprintKind::Symlink
+                } else {
+                    actions::legacy_outputs::FingerprintKind::Directory
+                };
+                session.producers.record_fingerprint(
+                    &fingerprint.path,
+                    fingerprint.digest,
+                    kind,
+                    &fingerprint.producer,
+                );
+            }
+            let mut outcomes = HashMap::new();
+            for (id, mut outcome) in discovery_outcomes {
+                outcome.cache_tag = outcome.cache_state.as_str();
+                if has_uncached_actions(outcome.cache_state, &outcome.per_action_outcomes) {
+                    session.uncached_work.store(true, Ordering::Relaxed);
+                }
+                session
+                    .repair()
+                    .restore(&outcome.result)
+                    .await
+                    .with_context(|| {
+                        format!("restoring invocation discovery outputs for `{id}`")
+                    })?;
+                outcomes.insert(id, outcome);
+            }
+            *session
+                .discovery_outcomes
+                .lock()
+                .expect("discovery outcomes lock") = outcomes;
+        }
         Ok(session)
     }
 
@@ -356,6 +526,7 @@ impl BuildSession {
         let sets = analyzer.transitive_sets();
         let (source_digest_cache, digest_position) =
             SourceDigestCache::open_with_position(workspace);
+        let replay = deferred_replay::ReplayState::new(&analyzer, workspace, &graph);
         Self {
             workspace: workspace.to_path_buf(),
             cache: cache.clone(),
@@ -367,6 +538,12 @@ impl BuildSession {
                 })
                 .collect(),
             analyzer,
+            resolved_targets: Arc::new(Mutex::new(HashMap::new())),
+            completed_expansions: Arc::new(Mutex::new(HashMap::new())),
+            replay,
+            discovery_outcomes: Mutex::new(HashMap::new()),
+            discovery_memory: Default::default(),
+            loading: None,
             module_source_digest,
             tool_paths: Arc::new(BTreeMap::new()),
             tool_cache_fingerprint: None,
@@ -426,6 +603,9 @@ impl BuildSession {
     }
 
     pub(super) fn with_resource_limits(self, limits: ResourceLimits) -> Self {
+        if let Some(resources) = crate::dispatch::resource_pool(&limits) {
+            return self.with_resource_pool(resources);
+        }
         let shared = struo_frontend::analysis::analysis_resource_pool();
         let resources = if shared.limits() == limits {
             shared
@@ -444,7 +624,9 @@ impl BuildSession {
         self.resources = resources;
         let execution = self.producers.execution().cloned();
         let remote_concurrency = self.producers.remote_concurrency();
-        self.producers = Producers::default();
+        let producers = Producers::default();
+        producers.copy_fingerprints_from(&self.producers);
+        self.producers = producers;
         if let Some(execution) = execution {
             self.producers.set_execution(execution);
         }
@@ -452,6 +634,17 @@ impl BuildSession {
             self.producers.set_remote_concurrency(count);
         }
         self
+    }
+
+    fn record_loading(&mut self, loading: struo_frontend::LoadingInputs) {
+        if let Some(replay) = &self.replay {
+            replay.record_loading(&loading);
+        }
+        self.analyzer = self
+            .analyzer
+            .clone()
+            .with_loading_inputs(Some(loading.clone()));
+        self.loading = Some(loading);
     }
 
     pub(super) fn trigger_resolution(&self) -> Result<JsonValue> {
@@ -570,7 +763,9 @@ impl BuildSession {
                 .map(|id| format!("`{id}`"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let missing = format!("no target matches `{target_id}`; use one of these valid target selectors: {nearby}. Run `struo query targets` to list the available targets");
+            let missing = format!(
+                "no target matches `{target_id}`; use one of these valid target selectors: {nearby}. Run `struo query targets` to list the available targets"
+            );
             return Err(self.resolver_failure_or(target_id, anyhow::anyhow!(missing)));
         };
         ensure_graph_target_valid(target)?;
@@ -612,6 +807,7 @@ impl BuildSession {
         &self,
         target: &GraphTarget,
     ) -> Result<Option<BuildOutcome>> {
+        let target = self.resolve_definition(target).await?;
         if !self.analyzer.target_kind_has_impl(&target.kind) {
             anyhow::ensure!(
                 self.producers.execution().is_none(),
@@ -626,7 +822,7 @@ impl BuildSession {
             return Ok(None);
         }
 
-        let reachable = self.reachable_analysis_targets(target)?;
+        let reachable = self.reachable_analysis_targets(&target)?;
         tracing::debug!(
             target = %target.label.id,
             reachable = reachable.len(),
@@ -659,6 +855,7 @@ impl BuildSession {
         validate_provider: fn(&GraphTarget, &JsonValue) -> Result<()>,
     ) -> Pin<Box<dyn Future<Output = Result<Option<BuildOutcome>>> + Send + 'a>> {
         Box::pin(async move {
+            let target = self.resolve_definition(target).await?;
             if !self.analyzer.target_kind_has_impl(&target.kind) {
                 tracing::debug!(
                     target = %target.label.id,
@@ -673,8 +870,8 @@ impl BuildSession {
                 analysis,
                 dep_action_digests,
                 available_inputs,
-            } = self.analyze_capability(target, capability).await?;
-            validate_provider(target, &analysis.provider)?;
+            } = self.analyze_capability(&target, capability).await?;
+            validate_provider(&target, &analysis.provider)?;
             let workers = crate::bus_events::WorkerSlots::new(
                 self.producers.max_parallel_work(&self.resources),
             );
@@ -687,7 +884,7 @@ impl BuildSession {
                         &self.workspace,
                         &self.cache,
                         self.module_source_digest,
-                        target,
+                        &target,
                         capability,
                         analysis,
                         &dep_action_digests,
@@ -722,13 +919,14 @@ impl BuildSession {
         target: &GraphTarget,
         capability: &str,
     ) -> Result<AnalyzedCapability> {
+        let target = self.resolve_definition(target).await?;
         if !self.analyzer.target_kind_has_impl(&target.kind) {
             anyhow::bail!(
                 "target kind `{}` does not declare scripted actions",
                 target.kind
             );
         }
-        let dep_outcomes = self.build_direct_analysis_deps(target).await?;
+        let dep_outcomes = self.build_direct_analysis_deps(&target).await?;
         tracing::debug!(
             target = %target.label.id,
             capability,
@@ -769,7 +967,7 @@ impl BuildSession {
         let analyzer = self.analyzer.clone();
         let memo = self.analysis_memo.clone();
         let unchanged = Arc::clone(&self.unchanged);
-        let analysis_target = target.clone();
+        let analysis_target = target.as_ref().clone();
         let workspace = self.workspace.clone();
         let analysis_capability = capability.to_string();
         let analysis = tokio::task::spawn_blocking(move || {
@@ -800,16 +998,17 @@ impl BuildSession {
         capability: &str,
         selected_index: Option<usize>,
     ) -> Result<Vec<DeclaredActionValidation>> {
+        let target = self.resolve_definition(target).await?;
         let AnalyzedCapability {
             analysis,
             dep_action_digests,
             available_inputs: _,
-        } = self.analyze_capability(target, capability).await?;
+        } = self.analyze_capability(&target, capability).await?;
         validate_declared_actions(
             &self.workspace,
             &self.cache,
             self.module_source_digest,
-            target,
+            &target,
             analysis,
             &dep_action_digests,
             selected_index,
@@ -823,20 +1022,29 @@ impl BuildSession {
 
     /// Fails when `target` depends on an id no graph target declares, instead
     /// of building it as if the dependency were absent.
-    fn ensure_dependencies_declared(&self, target: &GraphTarget) -> Result<()> {
-        let roles = std::iter::once(("deps", &target.deps)).chain(
-            target
-                .dependency_edges
-                .iter()
-                .map(|(role, deps)| (role.as_str(), deps)),
-        );
+    fn ensure_dependencies_declared(
+        &self,
+        target: &GraphTarget,
+        targets: &HashMap<String, Arc<GraphTarget>>,
+    ) -> Result<()> {
+        let roles = std::iter::once(("deps", &target.deps))
+            .chain(
+                target
+                    .dependency_edges
+                    .iter()
+                    .map(|(role, deps)| (role.as_str(), deps)),
+            )
+            .chain(std::iter::once((
+                "definition_deps",
+                &target.definition_deps,
+            )));
         for (role, deps) in roles {
-            if let Some(missing) = deps.iter().find(|id| !self.targets.contains_key(*id)) {
+            if let Some(missing) = deps.iter().find(|id| !targets.contains_key(*id)) {
                 let diagnostic = struo_frontend::missing_dependency_diagnostic(
                     target,
                     role,
                     missing,
-                    self.targets.keys().map(String::as_str),
+                    targets.keys().map(String::as_str),
                 );
                 return Err(self.resolver_failure_or(
                     missing,
@@ -848,11 +1056,11 @@ impl BuildSession {
     }
 
     fn reachable_analysis_deps(&self, target: &GraphTarget) -> Result<HashSet<String>> {
-        self.ensure_dependencies_declared(target)?;
+        let targets = self.graph_targets();
+        self.ensure_dependencies_declared(target, &targets)?;
         let roots = target.dependency_ids().filter_map(|dep_id| {
-            let dep = self.targets.get(dep_id)?;
-            self.analyzer
-                .target_kind_has_impl(&dep.kind)
+            let dep = targets.get(dep_id)?;
+            (dep.deferred.is_some() || self.analyzer.target_kind_has_impl(&dep.kind))
                 .then(|| dep_id.clone())
         });
         self.reachable_analysis_targets_from(roots)
@@ -862,6 +1070,7 @@ impl BuildSession {
         &self,
         roots: impl IntoIterator<Item = String>,
     ) -> Result<HashSet<String>> {
+        let targets = self.graph_targets();
         let mut reachable = HashSet::new();
         let mut stack = roots.into_iter().collect::<Vec<_>>();
         while let Some(target_id) = stack.pop() {
@@ -870,17 +1079,17 @@ impl BuildSession {
             if reachable.contains(&target_id) {
                 continue;
             }
-            let target = self.targets.get(&target_id).cloned();
+            let target = targets.get(&target_id).cloned();
             reachable.insert(target_id);
             let Some(target) = target else {
                 continue;
             };
-            self.ensure_dependencies_declared(&target)?;
+            self.ensure_dependencies_declared(&target, &targets)?;
             for dep_id in target.dependency_ids() {
-                let Some(dep) = self.targets.get(dep_id) else {
+                let Some(dep) = targets.get(dep_id) else {
                     continue;
                 };
-                if self.analyzer.target_kind_has_impl(&dep.kind) {
+                if dep.deferred.is_some() || self.analyzer.target_kind_has_impl(&dep.kind) {
                     stack.push(dep_id.clone());
                 }
             }
@@ -938,16 +1147,22 @@ impl BuildSession {
         reachable: &HashSet<String>,
         retained: &HashSet<String>,
     ) -> Result<HashMap<String, BuildOutcome>> {
-        BuildScheduler::new(
+        let targets = self.graph_targets();
+        let scheduler = BuildScheduler::new(
             root_id,
             self.build_context(),
-            &self.targets,
+            &targets,
             reachable,
             retained,
             &self.uncached_work,
         )
-        .run()
-        .await
+        .with_completed(
+            &self
+                .discovery_outcomes
+                .lock()
+                .expect("discovery outcomes lock"),
+        );
+        scheduler.run().await
     }
 
     /// Snapshot the per-build values every spawned task needs.
@@ -979,6 +1194,9 @@ impl BuildSession {
             suppressed_target_lifecycle: Arc::clone(&self.suppressed_target_lifecycle),
             workers,
             producers: self.producers.clone(),
+            resolved_targets: self.resolved_targets.clone(),
+            completed_expansions: self.completed_expansions.clone(),
+            replay: self.replay.clone(),
         }
     }
 
@@ -1090,6 +1308,10 @@ struct BuildContext {
     /// plus the remote request quota, the concurrency the runner allows.
     pub workers: crate::bus_events::WorkerSlots,
     pub producers: Producers,
+    pub resolved_targets: Arc<Mutex<HashMap<String, Arc<GraphTarget>>>>,
+    pub completed_expansions:
+        Arc<Mutex<HashMap<String, struo_frontend::deferred_graph::DeferredExpansion>>>,
+    pub replay: Option<Arc<deferred_replay::ReplayState>>,
 }
 
 impl BuildContext {
@@ -1200,6 +1422,9 @@ async fn build_one(
         suppressed_target_lifecycle,
         workers,
         producers,
+        resolved_targets: _,
+        completed_expansions: _,
+        replay,
     } = context;
     let DependencyInputs {
         providers,
@@ -1243,6 +1468,9 @@ async fn build_one(
             &available_inputs,
             &producers,
             |observations| {
+                if let Some(replay) = &replay {
+                    replay.observe(&target_id, observations, &[]);
+                }
                 analyzer.observations_hold(
                     &workspace,
                     observations,
@@ -1341,6 +1569,9 @@ async fn build_one(
                 )
             )
     });
+    if let Some(replay) = &replay {
+        replay.observe(&target_id, &observations, &analysis.actions);
+    }
     let mut declared_inputs = struo_frontend::analysis::DeclaredInputs::concat(
         analysis.actions.iter().map(|action| action.inputs.clone()),
     );
@@ -1441,3 +1672,129 @@ fn ensure_graph_target_valid(target: &GraphTarget) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn handoff_retains_uncached_metadata_and_restores_its_outputs_without_seed_reload() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(workspace.path().join("struo.toml"), "").unwrap();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+        let digest = cache.put_blob(b"exact parent metadata").await.unwrap();
+        std::fs::create_dir(workspace.path().join("metadata-dir")).unwrap();
+        let directory_digest = cache
+            .put_blob(b"struo.directory_output.v1\n")
+            .await
+            .unwrap();
+        let graph: Vec<GraphTarget> = serde_json::from_value(serde_json::json!([{
+            "label": {"package": "", "name": "discovered", "id": "discovered"},
+            "kind": "artifact",
+            "capabilities": []
+        }]))
+        .unwrap();
+        let resolved = super::super::configuration::resolve(
+            workspace.path(),
+            &ConfigurationOverrides::default(),
+        )
+        .unwrap();
+        let parent = BuildSession::new_with_options_with_configuration(
+            workspace.path(),
+            &cache,
+            graph.clone(),
+            AnalysisOptions::default(),
+            SandboxMode::default(),
+            &resolved,
+        )
+        .await
+        .unwrap();
+        parent.producers.record_fingerprint(
+            "metadata-dir",
+            directory_digest,
+            actions::legacy_outputs::FingerprintKind::Directory,
+            "discovered",
+        );
+        let result = ActionResult {
+            exit_code: 0,
+            stdout: None,
+            stderr: None,
+            outputs: BTreeMap::from([
+                ("metadata.txt".into(), digest),
+                ("metadata-dir".into(), directory_digest),
+            ]),
+        };
+        parent.discovery_outcomes.lock().unwrap().insert(
+            "discovered".into(),
+            BuildOutcome {
+                provider: serde_json::json!({"discovered": ["unpromised-test"]}).into(),
+                action_digest: digest,
+                input_digest: None,
+                input_fingerprint: None,
+                source_digests: None,
+                available_inputs: BTreeMap::new(),
+                outputs: vec!["metadata.txt".into()],
+                cache_tag: "bypass",
+                cache_state: EvidenceCacheState::Bypass,
+                result,
+                cached_results: Vec::new(),
+                intermediate_outputs: BTreeSet::new(),
+                per_action_outcomes: Vec::new(),
+                cache_keys: Vec::new(),
+            },
+        );
+        let loading = parent.loading.clone();
+        let configuration = crate::commands::test_schedule::Configuration {
+            discovery: parent.discovery_handoff().unwrap(),
+            ..Default::default()
+        };
+        let snapshot = configuration.snapshot().unwrap();
+        let child_configuration =
+            crate::commands::test_schedule::Configuration::read(snapshot.path()).unwrap();
+        let mut child_resolved = resolved.clone();
+        child_resolved.discovery = child_configuration.discovery;
+        assert_eq!(child_resolved.load_graph(workspace.path()).unwrap(), graph);
+        let child = BuildSession::load_workspace_with_configuration(
+            workspace.path(),
+            &cache,
+            SandboxMode::default(),
+            &child_resolved,
+            &KnownChanges::Unknown,
+        )
+        .await
+        .unwrap()
+        .with_resource_limits(ResourceLimits::new(2, 2 * 1024 * 1024 * 1024));
+        assert!(child
+            .producers
+            .has_fingerprint("metadata-dir", directory_digest));
+        assert_eq!(child.loading, loading);
+        assert_eq!(
+            std::fs::read(workspace.path().join("metadata.txt")).unwrap(),
+            b"exact parent metadata"
+        );
+        assert!(child.performed_uncached_work());
+        assert!(child.replay.is_none());
+        assert!(workspace.path().join("metadata-dir").is_dir());
+        {
+            let outcomes = child.discovery_outcomes.lock().unwrap();
+            let outcome = &outcomes["discovered"];
+            assert_eq!(outcome.cache_tag, EvidenceCacheState::Bypass.as_str());
+            assert_eq!(outcome.action_digest, digest);
+            assert_eq!(
+                outcome.provider["discovered"],
+                serde_json::json!(["unpromised-test"])
+            );
+        }
+        assert!(resolved.load_graph(workspace.path()).unwrap().is_empty());
+        std::fs::write(workspace.path().join("struo.toml"), "# changed\n").unwrap();
+        assert!(BuildSession::load_workspace_with_configuration(
+            workspace.path(),
+            &cache,
+            SandboxMode::default(),
+            &child_resolved,
+            &KnownChanges::Unknown,
+        )
+        .await
+        .is_err());
+    }
+}

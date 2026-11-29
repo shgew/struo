@@ -1,0 +1,748 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use struo_frontend::{AttrValue, GraphTarget};
+use tempfile::TempDir;
+
+const MANAGERS: [&str; 5] = ["pnpm", "npm", "bun", "yarn1", "berry"];
+
+fn workspace(manager: &str) -> TempDir {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/javascript_lockfiles")
+        .join(manager);
+    let workspace = TempDir::new().unwrap();
+    for entry in walkdir::WalkDir::new(&source) {
+        let entry = entry.unwrap();
+        let destination = workspace
+            .path()
+            .join(entry.path().strip_prefix(&source).unwrap());
+        if entry.file_type().is_dir() {
+            fs::create_dir_all(destination).unwrap();
+        } else {
+            fs::copy(entry.path(), destination).unwrap();
+        }
+    }
+    fs::write(
+        workspace.path().join("struo.toml"),
+        "[[target]]\nname = \"deps\"\nkind = \"javascript_dependencies\"\n",
+    )
+    .unwrap();
+    workspace
+}
+
+fn load(workspace: &TempDir) -> Vec<GraphTarget> {
+    let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+    for target in &graph {
+        assert!(
+            target.diagnostics.is_empty(),
+            "{}: {:?}",
+            target.label.id,
+            target.diagnostics
+        );
+    }
+    graph
+}
+
+fn string_attr<'a>(target: &'a GraphTarget, name: &str) -> &'a str {
+    match target.attrs.get(name) {
+        Some(AttrValue::String(value)) => value,
+        other => panic!("{}: {name} = {other:?}", target.label.id),
+    }
+}
+
+fn locked_closure(graph: &[GraphTarget], id: &str) -> BTreeSet<String> {
+    let target = graph.iter().find(|target| target.label.id == id).unwrap();
+    target
+        .deps
+        .iter()
+        .map(|dep| {
+            let package = graph.iter().find(|target| &target.label.id == dep).unwrap();
+            assert_eq!(package.kind, "javascript_package");
+            format!(
+                "{}@{}",
+                string_attr(package, "package_name"),
+                string_attr(package, "version")
+            )
+        })
+        .collect()
+}
+
+fn set(items: &[&str]) -> BTreeSet<String> {
+    items.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn deferred_registry_requests_never_serialize_npmrc_credentials() {
+    let workspace = workspace("pnpm");
+    fs::write(workspace.path().join("struo.toml"), "[[target]]\nname = 'deps'\nkind = 'javascript_dependencies'\n[target.attrs]\nresolution = 'update'\nmetadata_generation = 'audit-refresh'\n").unwrap();
+    fs::write(
+        workspace.path().join(".npmrc"),
+        "//registry.npmjs.org/:_authToken=credential-marker-must-not-leak\n",
+    )
+    .unwrap();
+    let graph = load(&workspace);
+    assert!(graph.iter().any(|target| target.deferred.is_some()));
+    let serialized = serde_json::to_string(&graph).unwrap();
+    assert!(!serialized.contains("credential-marker-must-not-leak"));
+    assert!(!serialized.contains("_authToken"));
+}
+
+#[test]
+fn pnpm_updates_reject_unimplemented_native_selection_policies() {
+    for (file, contents, supported) in [
+        (".npmrc", "auto-install-peers=false\n", false),
+        (".npmrc", "save=true\rauto-install-peers=false\r", false),
+        (".npmrc", "\u{feff}auto-install-peers=false\n", false),
+        (".npmrc", "prefer-workspace-packages=true\n", false),
+        (".npmrc", "prefer-workspace-packages\n", false),
+        (".npmrc", "link-workspace-packages=deep\n", false),
+        (".npmrc", "pnpmfile=hooks.cjs\n", false),
+        (".npmrc", "pnpmfile[]=hooks.cjs\n", false),
+        (".npmrc", "\"pnpmfile[]\"=hooks.cjs\n", false),
+        (".npmrc", "prefer-workspace-packages ; prefer local\n", false),
+        (".npmrc", "auto-install-peers[]=false\nauto-install-peers=true\n", false),
+        ("pnpm-workspace.yaml", "autoInstallPeers: false\n", false),
+        ("pnpm-workspace.yaml", "preferWorkspacePackages: true\n", false),
+        ("pnpm-workspace.yaml", "linkWorkspacePackages: true\n", false),
+        (".pnpmfile.cjs", "module.exports = {hooks: {readPackage: p => p}}", false),
+        (".pnpmfile.mjs", "export default {hooks: {readPackage: p => p}}", false),
+        (".npmrc", "auto-install-peers=true\nprefer-workspace-packages=false\nlink-workspace-packages=false\n", true),
+        (".npmrc", "auto-install-peers=\"true\"\n", true),
+        (".npmrc", "auto-install-peers=\n", true),
+        (".npmrc", "auto-install-peers=\"\"\n", true),
+        (".npmrc", "auto-install-peers=true # defaults\n", true),
+        (".npmrc", "auto-install-peers=false\nauto-install-peers=true\n", true),
+        ("pnpm-workspace.yaml", "autoInstallPeers: true\npreferWorkspacePackages: false\nlinkWorkspacePackages: false\n", true),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(workspace.path().join("package.json"), "{}").unwrap();
+        fs::write(workspace.path().join("struo.toml"), "[[target]]\nname = 'deps'\nkind = 'javascript_dependencies'\n[target.attrs]\nlockfile = 'pnpm-lock.yaml'\nresolution = 'update'\nmetadata_generation = 'policy-review'\n").unwrap();
+        fs::write(workspace.path().join(file), contents).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        let owner = graph.iter().find(|target| target.label.id == "deps").unwrap();
+        assert_eq!(
+            owner.diagnostics.iter().any(|diagnostic| diagnostic.code == "javascript.resolution_configuration"),
+            !supported,
+            "{file}: {contents}: {:?}", owner.diagnostics
+        );
+        if supported {
+            assert!(owner.diagnostics.is_empty(), "{:?}", owner.diagnostics);
+        }
+    }
+}
+
+#[test]
+fn each_lockfile_yields_one_fetch_per_package_and_per_member_closures() {
+    let root = set(&["@types/is-number@7.0.5", "is-number@6.0.0", "is-odd@3.0.1"]);
+    let b_only = set(&[
+        "is-buffer@1.1.6",
+        "is-even@1.0.0",
+        "is-number@3.0.0",
+        "is-odd@0.1.2",
+        "kind-of@3.2.2",
+    ]);
+    let a_only = set(&[
+        "is-number@7.0.0",
+        "js-tokens@4.0.0",
+        "loose-envify@1.4.0",
+        "react@18.2.0",
+        "use-sync-external-store@1.2.0",
+    ]);
+    for manager in MANAGERS {
+        let workspace = workspace(manager);
+        let graph = load(&workspace);
+        let packages = graph
+            .iter()
+            .filter(|target| target.kind == "javascript_package")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            packages.len(),
+            13,
+            "{manager}: one fetch per locked package"
+        );
+
+        assert_eq!(locked_closure(&graph, "node_modules"), root, "{manager}");
+        assert_eq!(
+            locked_closure(&graph, "packages+b.node_modules"),
+            &root | &b_only,
+            "{manager}: b waits only on its own closure and the root's"
+        );
+        assert_eq!(
+            locked_closure(&graph, "packages+a.node_modules"),
+            &(&root | &b_only) | &a_only,
+            "{manager}: a links workspace member b, so it needs b's closure too"
+        );
+
+        let owner = graph
+            .iter()
+            .find(|target| target.label.id == "deps")
+            .unwrap();
+        assert_eq!(
+            owner.deps.iter().cloned().collect::<BTreeSet<_>>(),
+            set(&[
+                "node_modules",
+                "packages+a.node_modules",
+                "packages+b.node_modules"
+            ]),
+            "{manager}"
+        );
+    }
+}
+
+#[test]
+fn fetch_targets_carry_the_lockfile_pin_and_source() {
+    let is_number_6 = "sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==";
+    for (manager, url, integrity) in [
+        (
+            "pnpm",
+            "https://registry.npmjs.org/is-number/-/is-number-6.0.0.tgz",
+            is_number_6,
+        ),
+        (
+            "npm",
+            "https://registry.npmjs.org/is-number/-/is-number-6.0.0.tgz",
+            is_number_6,
+        ),
+        (
+            "bun",
+            "https://registry.npmjs.org/is-number/-/is-number-6.0.0.tgz",
+            is_number_6,
+        ),
+        (
+            "yarn1",
+            "https://registry.yarnpkg.com/is-number/-/is-number-6.0.0.tgz",
+            is_number_6,
+        ),
+        (
+            "berry",
+            ".yarn/cache/is-number-npm-6.0.0-30881e83e6-5da4c68401.zip",
+            "sha512:5da4c68401529675c575878d2760d66f18eaef4b014858577f6003daf66488d7fe4eae684b1e8574e3fa1bb447c6c6c56b8491d2b4b3239da2d32e5f6f218008",
+        ),
+    ] {
+        let workspace = workspace(manager);
+        let graph = load(&workspace);
+        let package = graph
+            .iter()
+            .find(|target| target.kind == "javascript_package" && string_attr(target, "package_name") == "is-number" && string_attr(target, "version") == "6.0.0")
+            .unwrap_or_else(|| panic!("{manager}: no fetch target for is-number@6.0.0"));
+        assert_eq!(string_attr(package, "url"), url, "{manager}");
+        assert_eq!(string_attr(package, "integrity"), integrity, "{manager}");
+        let scoped = graph
+            .iter()
+            .find(|target| target.kind == "javascript_package" && string_attr(target, "package_name") == "@types/is-number")
+            .unwrap_or_else(|| panic!("{manager}: scoped package target"));
+        assert_eq!(string_attr(scoped, "package_name"), "@types/is-number");
+    }
+}
+
+#[test]
+fn yarn_aliases_share_archives_without_losing_distinct_locked_children() {
+    let workspace = workspace("yarn1");
+    let path = workspace.path().join("package.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["dependencies"] =
+        serde_json::json!({"left":"npm:is-number@6.0.0", "right":"npm:is-number@6.0.0"});
+    manifest.as_object_mut().unwrap().remove("devDependencies");
+    fs::write(path, manifest.to_string()).unwrap();
+    let path = workspace.path().join("yarn.lock");
+    let mut lock = fs::read_to_string(&path).unwrap();
+    for (alias, range) in [("left", "^0.1.2"), ("right", "^3.0.1")] {
+        lock.push_str(&format!("\n\"{alias}@npm:is-number@6.0.0\":\n  version \"6.0.0\"\n  resolved \"https://registry.yarnpkg.com/is-number/-/is-number-6.0.0.tgz\"\n  integrity sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==\n  dependencies:\n    is-odd \"{range}\"\n"));
+    }
+    fs::write(path, lock).unwrap();
+    let graph = load(&workspace);
+    let closure = locked_closure(&graph, "node_modules");
+    assert!(closure.contains("is-odd@0.1.2"), "{closure:?}");
+    assert!(closure.contains("is-odd@3.0.1"), "{closure:?}");
+    assert_eq!(
+        graph
+            .iter()
+            .filter(|target| target.kind == "javascript_package"
+                && string_attr(target, "package_name") == "is-number"
+                && string_attr(target, "version") == "6.0.0")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn npm_optional_platform_failures_remove_the_parent_but_not_required_errors() {
+    for required in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("struo.toml"),
+            "[[target]]\nname = 'dependencies'\nkind = 'javascript_dependencies'\n",
+        )
+        .unwrap();
+        let manifest = serde_json::json!({"optionalDependencies":{"a":"1"},"dependencies":if required {serde_json::json!({"b":"1"})} else {serde_json::json!({})}});
+        fs::write(root.path().join("package.json"), manifest.to_string()).unwrap();
+        let lock = serde_json::json!({"lockfileVersion":3,"packages":{"":manifest,"node_modules/a":{"version":"1.0.0","resolved":"https://example.test/a.tgz","integrity":"sha512-YQ==","dependencies":{"b":"1"}},"node_modules/a/node_modules/b":{"version":"1.0.0","resolved":"https://example.test/b.tgz","integrity":"sha512-Yg==","os":[if std::env::consts::OS == "linux" {"darwin"} else {"linux"}]},"node_modules/b":{"version":"1.0.0","resolved":"https://example.test/b.tgz","integrity":"sha512-Yg==","os":[if std::env::consts::OS == "linux" {"darwin"} else {"linux"}]}}});
+        fs::write(root.path().join("package-lock.json"), lock.to_string()).unwrap();
+        let graph = struo_frontend::load_graph_workspace(root.path()).unwrap();
+        if required {
+            assert!(graph
+                .iter()
+                .flat_map(|target| &target.diagnostics)
+                .any(|diagnostic| diagnostic.code == "javascript.lockfile_incomplete"));
+        } else {
+            assert!(
+                graph.iter().all(|target| target.diagnostics.is_empty()),
+                "{graph:?}"
+            );
+            assert!(graph
+                .iter()
+                .all(|target| target.kind != "javascript_package"));
+        }
+    }
+}
+
+#[test]
+fn registry_configuration_selects_the_tarball_mirror() {
+    for newline in ["\n", "\r", "\r\n"] {
+        let workspace = workspace("pnpm");
+        fs::write(
+            workspace.path().join(".npmrc"),
+            format!("save=true{newline}registry=https://mirror.example/npm{newline}@types:registry=https://types.example/{newline}"),
+        )
+        .unwrap();
+        let graph = load(&workspace);
+        let url = |id: &str| {
+            string_attr(graph.iter().find(|t| t.label.id == id).unwrap(), "url").to_string()
+        };
+        assert_eq!(
+            url("js.is-number@6.0.0"),
+            "https://mirror.example/npm/is-number/-/is-number-6.0.0.tgz"
+        );
+        assert_eq!(
+            url("js.@types+is-number@7.0.5"),
+            "https://types.example/@types/is-number/-/is-number-7.0.5.tgz"
+        );
+    }
+}
+
+#[test]
+fn a_manifest_the_lockfile_does_not_cover_is_reported_with_the_native_repair() {
+    for (manager, repair) in [
+        ("pnpm", "pnpm install --lockfile-only"),
+        ("npm", "npm install --package-lock-only"),
+        ("bun", "bun install --lockfile-only"),
+        ("yarn1", "yarn install"),
+        ("berry", "yarn install --mode=update-lockfile"),
+    ] {
+        let workspace = workspace(manager);
+        let manifest = workspace.path().join("packages/b/package.json");
+        let mut contents: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+        contents["dependencies"]["left-pad"] = serde_json::json!("^1.3.0");
+        fs::write(&manifest, contents.to_string()).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        let owner = graph
+            .iter()
+            .find(|target| target.label.id == "deps")
+            .unwrap();
+        let diagnostic = owner
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "javascript.lockfile_stale")
+            .unwrap_or_else(|| panic!("{manager}: {:?}", owner.diagnostics));
+        assert!(
+            diagnostic.message.contains("packages/b"),
+            "{manager}: {}",
+            diagnostic.message
+        );
+        assert!(
+            diagnostic.message.contains("left-pad"),
+            "{manager}: {}",
+            diagnostic.message
+        );
+        assert!(
+            diagnostic
+                .repairs
+                .iter()
+                .any(|repair_text| repair_text.contains(repair)),
+            "{manager}: {:?}",
+            diagnostic.repairs
+        );
+    }
+}
+
+#[test]
+fn packages_for_another_platform_are_left_out() {
+    let workspace = workspace("npm");
+    let lock = workspace.path().join("package-lock.json");
+    let text = fs::read_to_string(&lock).unwrap().replace(
+        "\"node_modules/kind-of\": {",
+        "\"node_modules/kind-of\": {\n      \"os\": [\"aix\"],\n      \"optional\": true,",
+    );
+    fs::write(&lock, text).unwrap();
+    let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+    let owner = graph
+        .iter()
+        .find(|target| target.label.id == "deps")
+        .unwrap();
+    assert!(owner
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "javascript.lockfile_incomplete"));
+}
+
+#[test]
+fn missing_required_snapshots_and_unapplied_patches_are_errors() {
+    for (old, new, code) in [
+        (
+            "  is-even@1.0.0:\n    dependencies:",
+            "  absent@1.0.0:\n    dependencies:",
+            "javascript.lockfile_incomplete",
+        ),
+        (
+            "settings:",
+            "patchedDependencies:\n  is-even@1.0.0:\n    path: patches/is-even.patch\n    hash: deadbeef\nsettings:",
+            "javascript.unsupported_source",
+        ),
+    ] {
+        let workspace = workspace("pnpm");
+        let path = workspace.path().join("pnpm-lock.yaml");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(old));
+        fs::write(&path, text.replace(old, new)).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        let owner = graph
+            .iter()
+            .find(|target| target.label.id == "deps")
+            .unwrap();
+        assert!(
+            owner
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == code),
+            "{:?}",
+            owner.diagnostics
+        );
+    }
+}
+
+#[test]
+fn removed_declarations_are_stale_too() {
+    for manager in ["pnpm", "npm", "bun", "berry"] {
+        let workspace = workspace(manager);
+        let path = workspace.path().join("packages/b/package.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        manifest["dependencies"] = serde_json::json!({});
+        fs::write(&path, manifest.to_string()).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        let owner = graph
+            .iter()
+            .find(|target| target.label.id == "deps")
+            .unwrap();
+        assert!(
+            owner
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "javascript.lockfile_stale"),
+            "{manager}: {:?}",
+            owner.diagnostics
+        );
+    }
+}
+
+#[test]
+fn layouts_own_the_manifests_in_their_closure_without_keying_fetches_on_the_lock() {
+    let workspace = workspace("pnpm");
+    let graph = load(&workspace);
+    let layout = graph
+        .iter()
+        .find(|target| target.label.id == "packages+b.node_modules")
+        .unwrap();
+    let Some(AttrValue::List(inputs)) = layout.attrs.get("_affected_srcs") else {
+        panic!("layout must own its native resolution inputs");
+    };
+    let inputs = inputs
+        .iter()
+        .filter_map(AttrValue::as_str)
+        .collect::<BTreeSet<_>>();
+    assert!(inputs.contains("pnpm-lock.yaml"));
+    assert!(inputs.contains("packages/b/package.json"));
+    assert!(!inputs.contains("packages/a/package.json"));
+    for target in graph
+        .iter()
+        .filter(|target| target.kind == "javascript_package")
+    {
+        assert!(target.srcs.is_empty());
+    }
+}
+
+#[test]
+fn bun_nondefault_registry_url_is_used_verbatim() {
+    let workspace = workspace("bun");
+    let path = workspace.path().join("bun.lock");
+    let text = fs::read_to_string(&path).unwrap();
+    let old = "[\"is-number@6.0.0\", \"\",";
+    assert!(text.contains(old));
+    fs::write(
+        &path,
+        text.replace(
+            old,
+            "[\"is-number@6.0.0\", \"https://private.example/packages/number.tgz\",",
+        ),
+    )
+    .unwrap();
+    let graph = load(&workspace);
+    let target = graph
+        .iter()
+        .find(|target| {
+            target.kind.as_str() == "javascript_package"
+                && string_attr(target, "package_name") == "is-number"
+                && string_attr(target, "version") == "6.0.0"
+        })
+        .unwrap();
+    assert_eq!(
+        string_attr(target, "url"),
+        "https://private.example/packages/number.tgz"
+    );
+}
+
+#[test]
+fn missing_optional_snapshot_is_not_a_platform_exclusion() {
+    let workspace = workspace("pnpm");
+    let path = workspace.path().join("pnpm-lock.yaml");
+    let text = fs::read_to_string(&path).unwrap().replace(
+        "  is-even@1.0.0:\n    dependencies:\n      is-odd: 0.1.2",
+        "  is-even@1.0.0:\n    optionalDependencies:\n      absent: 9.0.0",
+    );
+    assert!(text.contains("absent: 9.0.0"));
+    fs::write(&path, text).unwrap();
+    let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+    let owner = graph
+        .iter()
+        .find(|target| target.label.id == "deps")
+        .unwrap();
+    assert!(owner
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "javascript.lockfile_incomplete"));
+}
+
+#[test]
+fn pnpm_workspace_version_and_dependency_classification_are_validated() {
+    for (version, range, optional, expected) in [
+        ("1.4.0", "^1.0.0", false, false),
+        ("2.0.0", "^1.0.0", false, true),
+        ("1.4.0", "^1.0.0", true, true),
+        ("1.4.0+build.2", "^1.0.0", false, false),
+        ("1.4.0-beta.1", "^1.0.0", false, true),
+        ("1.4.0-beta.1", "^1.4.0-beta.0", false, false),
+        ("1.4.0-beta.1", "*", false, false),
+        ("1.4.0-beta.1", "^", false, false),
+    ] {
+        let workspace = workspace("pnpm");
+        let path = workspace.path().join("packages/a/package.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        manifest["dependencies"]["b"] = serde_json::json!(format!("workspace:{range}"));
+        if optional {
+            manifest["dependencies"]
+                .as_object_mut()
+                .unwrap()
+                .remove("b");
+            manifest["optionalDependencies"] =
+                serde_json::json!({"b": format!("workspace:{range}")});
+        }
+        fs::write(path, manifest.to_string()).unwrap();
+        let path = workspace.path().join("pnpm-lock.yaml");
+        fs::write(
+            &path,
+            fs::read_to_string(&path).unwrap().replace(
+                "specifier: workspace:*",
+                &format!("specifier: workspace:{range}"),
+            ),
+        )
+        .unwrap();
+        let path = workspace.path().join("packages/b/package.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        manifest["version"] = serde_json::json!(version);
+        fs::write(path, manifest.to_string()).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        let owner = graph
+            .iter()
+            .find(|target| target.label.id == "deps")
+            .unwrap();
+        assert_eq!(
+            owner
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "javascript.lockfile_stale"),
+            expected,
+            "{version}, optional={optional}: {:?}",
+            owner.diagnostics
+        );
+    }
+}
+
+#[test]
+fn berry_does_not_take_a_peer_from_an_unrelated_workspace() {
+    let workspace = workspace("berry");
+    for (member, add) in [("", true), ("packages/a/", false)] {
+        let path = workspace.path().join(format!("{member}package.json"));
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        if add {
+            manifest["dependencies"]["use-sync-external-store"] = serde_json::json!("1.2.0");
+        } else {
+            manifest["dependencies"]
+                .as_object_mut()
+                .unwrap()
+                .remove("use-sync-external-store");
+        }
+        fs::write(path, manifest.to_string()).unwrap();
+    }
+    let path = workspace.path().join("yarn.lock");
+    let mut lock: serde_yaml::Value =
+        serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    lock["a@workspace:packages/a"]["dependencies"]
+        .as_mapping_mut()
+        .unwrap()
+        .remove(serde_yaml::Value::String("use-sync-external-store".into()));
+    lock["root@workspace:."]["dependencies"]["use-sync-external-store"] =
+        serde_yaml::Value::String("npm:1.2.0".into());
+    fs::write(path, serde_yaml::to_string(&lock).unwrap()).unwrap();
+    let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+    let owner = graph
+        .iter()
+        .find(|target| target.label.id == "deps")
+        .unwrap();
+    assert!(
+        owner
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "javascript.yarn_peer_context"),
+        "{:?}",
+        owner.diagnostics
+    );
+}
+
+#[test]
+fn berry_accepts_parent_self_and_peer_with_default_providers() {
+    for parent_self in [true, false] {
+        let workspace = workspace("berry");
+        let path = workspace.path().join("packages/a/package.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let removed = if parent_self {
+            "use-sync-external-store"
+        } else {
+            "react"
+        };
+        manifest["dependencies"]
+            .as_object_mut()
+            .unwrap()
+            .remove(removed);
+        fs::write(path, manifest.to_string()).unwrap();
+        let path = workspace.path().join("yarn.lock");
+        let mut lock: serde_yaml::Value =
+            serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        lock["a@workspace:packages/a"]["dependencies"]
+            .as_mapping_mut()
+            .unwrap()
+            .remove(serde_yaml::Value::String(removed.into()));
+        if parent_self {
+            lock["react@npm:18.2.0"]["dependencies"]["use-sync-external-store"] =
+                serde_yaml::Value::String("npm:1.2.0".into());
+        } else {
+            lock["use-sync-external-store@npm:1.2.0"]["dependencies"]["react"] =
+                serde_yaml::Value::String("npm:18.2.0".into());
+        }
+        fs::write(path, serde_yaml::to_string(&lock).unwrap()).unwrap();
+        let graph = load(&workspace);
+        let closure = locked_closure(&graph, "packages+a.node_modules");
+        assert!(closure.contains("react@18.2.0"));
+        assert!(closure.contains("use-sync-external-store@1.2.0"));
+    }
+}
+
+#[test]
+fn bun_patches_are_not_silently_ignored() {
+    let workspace = workspace("bun");
+    let path = workspace.path().join("bun.lock");
+    let text = fs::read_to_string(&path).unwrap().replacen(
+        "{",
+        "{\n  \"patchedDependencies\": {\"is-number@6.0.0\": \"patches/number.patch\"},",
+        1,
+    );
+    fs::write(path, text).unwrap();
+    let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+    let owner = graph
+        .iter()
+        .find(|target| target.label.id == "deps")
+        .unwrap();
+    assert!(owner
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "javascript.unsupported_source"));
+}
+
+#[test]
+fn javascript_test_actions_exclude_installer_state_but_keep_package_code() {
+    let workspace = TempDir::new().unwrap();
+    let files = [
+        ("node_modules/vitest/vitest.mjs", "console.log('1.0.0');"),
+        ("node_modules/vitest/package.json", "{}"),
+        ("node_modules/.modules.yaml", "storeDir: /checkout"),
+        ("node_modules/.pnpm-workspace-state-v1.json", "{}"),
+        ("node_modules/.vite/results.json", "{}"),
+        ("node_modules/.cache/generated.js", "cached"),
+        ("src/.vite/important.js", "source"),
+        ("test.js", "test"),
+    ];
+    for (file, content) in files {
+        let path = workspace.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(workspace.path().join("struo.toml"), "[[target]]\nname = 'test'\nkind = 'vitest_test'\nsrcs = ['test.js']\n[target.attrs]\ndata = ['node_modules/**/*', 'src/**/*']\n").unwrap();
+    let engine = struo_frontend::analysis::AnalysisEngine::for_workspace(workspace.path()).unwrap();
+    let graph = engine.load_graph_workspace(workspace.path()).unwrap();
+    let target = graph
+        .iter()
+        .find(|target| target.label.id == "test")
+        .unwrap();
+    let result = engine
+        .analyze_target_capability(target, workspace.path(), &[], "test")
+        .unwrap();
+    let action = result
+        .actions
+        .iter()
+        .find(|action| !action.argv.is_empty())
+        .unwrap();
+    let inputs = action
+        .inputs
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    for file in [
+        "test.js",
+        "node_modules/vitest/vitest.mjs",
+        "src/.vite/important.js",
+    ] {
+        assert!(
+            inputs.contains(file),
+            "missing real input {file}: {inputs:?}"
+        );
+    }
+    for file in [
+        "node_modules/.modules.yaml",
+        "node_modules/.pnpm-workspace-state-v1.json",
+        "node_modules/.vite/results.json",
+        "node_modules/.cache/generated.js",
+    ] {
+        assert!(!inputs.contains(file), "volatile state {file}");
+        assert!(!result.provider["test_discovery_inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|input| input == file));
+    }
+}

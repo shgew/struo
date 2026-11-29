@@ -14,6 +14,63 @@ mod arg_files;
 #[cfg(unix)]
 mod fingerprint_outputs;
 
+#[tokio::test]
+async fn missing_observation_content_never_reobserves_or_replaces_retained_identity() {
+    let workspace = Workspace::new();
+    let producers = Producers::default();
+    let source = workspace.path().join("metadata");
+    std::fs::write(&source, "changed-origin").unwrap();
+    let action = struo_core::Action::FetchResponse {
+        url: format!("file://{}", source.display()),
+        destination: struo_core::WorkspacePath::try_from("response").unwrap(),
+        trust_identity: "fixture".into(),
+        refresh_identity: "epoch-1".into(),
+        max_bytes: 1024,
+        request_headers: Default::default(),
+        response_headers: Vec::new(),
+        allow_not_found: false,
+        cache_only: false,
+        integrity: None,
+        authorization_env: None,
+        input_digest: None,
+    };
+    let digest = action.digest();
+    let retained = single_output("response", Digest::of_bytes(b"retained observation"));
+    workspace
+        .cache
+        .put_action_result(&digest, &retained)
+        .await
+        .unwrap();
+    let producer = Producer {
+        target_id: "metadata".into(),
+        capability: "build".into(),
+        index: 0,
+        identifier: "observe".into(),
+        report: ProducerReport::default(),
+        action: producers.store_action(&action, digest).unwrap(),
+        setup: None,
+        inputs: BTreeMap::new(),
+        outputs: retained.outputs.clone(),
+    };
+    let repair = Repair {
+        workspace: workspace.path(),
+        cache: &workspace.cache,
+        source_digest_cache: None,
+        resources: &workspace.resources,
+        producers: &producers,
+    };
+    let error = repair.rerun(&producer, 0).await.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("refresh_identity"),
+        "{error:#}"
+    );
+    assert!(!workspace.path().join("response").exists());
+    assert_eq!(
+        workspace.cache.get_action_result(&digest).await.unwrap(),
+        Some(retained)
+    );
+}
+
 #[test]
 fn only_confirmed_absence_counts_as_a_missing_blob() {
     let digest = Digest::of_bytes(b"gone");
@@ -109,6 +166,8 @@ fn local_io_errors_do_not_inherit_unavailability_from_their_source() {
 
 fn target() -> GraphTarget {
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "recovering".to_string(),

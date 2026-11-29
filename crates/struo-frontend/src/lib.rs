@@ -7,11 +7,14 @@
 pub mod analysis;
 mod cache_provider;
 mod cache_resolution;
+pub mod deferred_graph;
 mod error;
 mod examples;
 mod graph;
 mod infrastructure_editor;
 mod infrastructure_snapshot;
+mod loading;
+pub use loading::LoadingInputs;
 mod manifest;
 mod manifest_editor;
 mod module_contract;
@@ -66,7 +69,8 @@ pub use infrastructure_editor::{apply_infrastructure_binding, InfrastructureBind
 pub use infrastructure_snapshot::InfrastructureSnapshot;
 pub use manifest::{
     load_cache_provider_toml_str, load_infrastructure_toml_str, load_toml_str,
-    load_workspace_configuration, parse_size, BuildConfiguration, ConfigurationOverrides,
+    load_workspace_configuration, load_workspace_configuration_recorded, parse_size,
+    BuildConfiguration, ConfigurationOverrides,
 };
 pub use manifest_editor::{
     apply_operations, apply_operations_with_schemas, EditOperation, TargetSpec, TargetUpdate,
@@ -86,6 +90,7 @@ pub use triggers::{
 pub use workspace::{
     load_cache_provider, load_cache_provider_override, load_file, load_infrastructure_config,
     load_local_cache_max_size, load_workspace, load_workspace_with_configuration,
+    load_workspace_with_configuration_recorded,
 };
 pub use workspace_validator::{
     missing_dependency_diagnostic, validate_workspace, validate_workspace_graph,

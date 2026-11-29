@@ -65,6 +65,7 @@ pub(crate) struct CommandFilesystemSetup<'a> {
     pub clean_paths: &'a [WorkspacePath],
     pub create_dirs: &'a [WorkspacePath],
     pub post_setup_inputs: &'a [WorkspacePath],
+    pub inline_files: &'a [(WorkspacePath, Vec<u8>)],
 }
 
 pub(super) async fn phase_permit(

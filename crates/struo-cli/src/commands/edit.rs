@@ -12,6 +12,9 @@ use crate::commands::query;
 use crate::render;
 
 mod example;
+mod source;
+
+pub use source::{recover_sources, sources};
 
 #[derive(Debug, Deserialize)]
 struct ApplyInput {

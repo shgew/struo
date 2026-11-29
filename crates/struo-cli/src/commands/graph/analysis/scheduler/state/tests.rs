@@ -6,6 +6,8 @@ use struo_frontend::TargetLabel;
 
 fn target(name: &str, deps: &[&str], roles: &[(&str, Vec<&str>)]) -> Arc<GraphTarget> {
     Arc::new(GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package: String::new(),
             name: name.to_string(),
@@ -39,6 +41,7 @@ fn outcome() -> BuildOutcome {
         action_digest: Digest::of_bytes(b"action"),
         input_digest: None,
         input_fingerprint: None,
+        source_digests: None,
         available_inputs: BTreeMap::from([(
             "out".to_string(),
             AvailableInput {

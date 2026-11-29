@@ -25,11 +25,13 @@ pub(super) fn run_test_target(
         SandboxMode::Off => "off",
         SandboxMode::Inputs => "inputs",
         SandboxMode::CopiedInputs => "copied-inputs",
+        SandboxMode::ReadOnlyWorkspace => "read-only-workspace",
     };
-    let configuration_value = configuration.map(super::Configuration::read).transpose()?;
-    let path_suffix = configuration_value
-        .as_ref()
-        .map_or("", |configuration| configuration.path_suffix.as_str());
+    let path_suffix = configuration
+        .map(super::Configuration::read_path_suffix)
+        .transpose()?
+        .unwrap_or_default();
+    let path_suffix = path_suffix.as_str();
     let mut command = Command::new(executable);
     // The schedule writes one snapshot for all of its batches.
     command.env_remove(crate::progress_file::ENV);

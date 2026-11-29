@@ -168,6 +168,7 @@ struct ProducersInner {
     limits: RepairLimits,
     reporting: OnceLock<Reporting>,
     executors: OnceLock<struo_core::ExecutorResources>,
+    discovery_admission: OnceLock<crate::commands::test_schedule::DiscoveryAdmission>,
     execution: OnceLock<struo_core::RemoteExecution>,
     remote_concurrency: OnceLock<usize>,
 }
@@ -179,6 +180,32 @@ impl Default for Producers {
 }
 
 impl Producers {
+    pub(in crate::commands::graph::analysis) fn copy_fingerprints_from(&self, other: &Self) {
+        let fingerprints = lock(&other.inner.fingerprints).clone();
+        lock(&self.inner.fingerprints).extend(fingerprints);
+        if let Some(admission) = other.inner.discovery_admission.get() {
+            self.set_discovery_admission(admission.clone());
+        }
+    }
+
+    pub(in crate::commands::graph::analysis) fn set_discovery_admission(
+        &self,
+        admission: crate::commands::test_schedule::DiscoveryAdmission,
+    ) {
+        let _ = self.inner.discovery_admission.set(admission);
+    }
+
+    pub(in crate::commands::graph::analysis) fn ensure_memory_admission(
+        &self,
+        host: &Arc<ResourcePool>,
+        request: &ResourceRequest,
+    ) -> Result<()> {
+        if let Some(admission) = self.inner.discovery_admission.get() {
+            admission.ensure_fits(host, request)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::commands::graph::analysis) fn with_limits(limits: RepairLimits) -> Self {
         Self {
             inner: Arc::new(ProducersInner {
@@ -192,6 +219,7 @@ impl Producers {
                 limits,
                 reporting: OnceLock::new(),
                 executors: OnceLock::new(),
+                discovery_admission: OnceLock::new(),
                 execution: OnceLock::new(),
                 remote_concurrency: OnceLock::new(),
             }),
@@ -331,6 +359,8 @@ impl Producers {
         &self,
         host: &Arc<ResourcePool>,
     ) -> Result<&struo_core::ExecutorResources> {
+        // ExecutorResources reserves 16 MiB for host-only materialization.
+        self.ensure_memory_admission(host, &ResourceRequest::new(1, 16 * 1024 * 1024))?;
         let executors = self.inner.executors.get_or_init(|| {
             let resources = struo_core::ExecutorResources::new(Arc::clone(host));
             match self.inner.remote_concurrency.get() {
@@ -664,6 +694,10 @@ impl Repair<'_> {
     async fn rerun(&self, producer: &Producer, depth: usize) -> Result<()> {
         let digest = producer.action.digest;
         let action = &producer.action.load()?;
+        anyhow::ensure!(
+            !matches!(action, struo_core::Action::FetchResponse { .. }),
+            "retained observation is missing output content; recover the original cache blobs or change refresh_identity to acquire a new observation"
+        );
         if !producer.inputs.is_empty() {
             self.restore_at(
                 &ActionResult {
@@ -681,6 +715,10 @@ impl Repair<'_> {
         let reporting = self.producers.inner.reporting.get();
         let resources = self.producers.executors(self.resources)?;
         let executor = struo_core::Executor::resolve(action)?;
+        if executor.resource_domain() == struo_core::ResourceDomain::Host {
+            self.producers
+                .ensure_memory_admission(self.resources, action.resource_request())?;
+        }
         let clean_paths = producer.setup.iter().flat_map(|setup| &setup.clean_paths);
         let paths = producer.outputs.keys().chain(clean_paths);
         let result = with_action_lock_and_permit(
@@ -697,7 +735,15 @@ impl Repair<'_> {
                 let outcome = async {
                     let setup = producer.setup.as_ref();
                     if let Some(setup) = setup {
-                        if struo_core::Executor::resolve(action)? == struo_core::Executor::Local {
+                        if matches!(
+                            action,
+                            struo_core::Action::RunCommand {
+                                sandbox: struo_core::SandboxMode::Off,
+                                ..
+                            }
+                        ) && struo_core::Executor::resolve(action)?
+                            == struo_core::Executor::Local
+                        {
                             super::prepare_command_setup_admitted(
                                 self.workspace,
                                 &setup.clean_paths,
@@ -706,8 +752,14 @@ impl Repair<'_> {
                             )
                             .await?;
                         }
-                        super::preparation::write_args(self.workspace, &setup.arg_files, &lease)
+                        if !super::preparation::private_arg_files(action)? {
+                            super::preparation::write_args(
+                                self.workspace,
+                                &setup.arg_files,
+                                &lease,
+                            )
                             .await?;
+                        }
                     }
                     let outputs = producer.outputs.keys().cloned().collect::<Vec<_>>();
                     super::preparation::output_parents(self.workspace, &outputs, &lease).await?;
@@ -720,6 +772,7 @@ impl Repair<'_> {
                         setup.map_or(&[], |setup| setup.clean_paths.as_slice()),
                         setup.map_or(&[], |setup| setup.create_dirs.as_slice()),
                         setup.map_or(&[], |setup| setup.arg_files.as_slice()),
+                        struo_core::OutputCapture::Store,
                     )
                     .await?;
                     if result.exit_code == 0 {

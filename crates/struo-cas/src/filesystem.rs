@@ -62,6 +62,38 @@ pub(crate) async fn write_with_durable_contents(path: &Path, bytes: &[u8]) -> Re
     write(path, bytes, Durability::Contents).await
 }
 
+pub(crate) async fn establish_durably(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().expect("store entry has a parent");
+    ensure_dir(parent).await?;
+    let temporary = tempfile::NamedTempFile::new_in(parent).map_err(|source| Error::Io {
+        path: parent.to_path_buf(),
+        source,
+    })?;
+    let mut file = File::from_std(temporary.reopen().map_err(|source| Error::Io {
+        path: temporary.path().to_path_buf(),
+        source,
+    })?);
+    file.write_all(bytes).await.map_err(|source| Error::Io {
+        path: temporary.path().to_path_buf(),
+        source,
+    })?;
+    file.sync_all().await.map_err(|source| Error::Io {
+        path: temporary.path().to_path_buf(),
+        source,
+    })?;
+    match fs::hard_link(temporary.path(), path).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(source) => {
+            return Err(Error::Io {
+                path: path.to_path_buf(),
+                source,
+            })
+        }
+    }
+    fsync_dir(parent).await
+}
+
 async fn write(path: &Path, bytes: &[u8], durability: Durability) -> Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     ensure_dir(parent).await?;

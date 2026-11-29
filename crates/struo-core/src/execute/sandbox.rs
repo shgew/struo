@@ -44,6 +44,7 @@ pub(super) struct SandboxPolicy<'a> {
     pub capture: super::OutputCapture,
     /// The action's admission, held by the sandbox's blocking work.
     pub lease: Option<&'a ExecutionPermit>,
+    pub setup: crate::remote::CommandFilesystemSetup<'a>,
 }
 
 pub(super) async fn execute_sandboxed_command(
@@ -271,6 +272,10 @@ async fn prepare_input_sandbox(
     let digest = action.digest().to_string();
     let input_paths = inputs.to_vec();
     let output_paths = outputs.to_vec();
+    let clean_paths = policy.setup.clean_paths.to_vec();
+    let create_dirs = policy.setup.create_dirs.to_vec();
+    let post_setup_inputs = policy.setup.post_setup_inputs.to_vec();
+    let inline_files = policy.setup.inline_files.to_vec();
     let cwd_path = cwd.cloned();
     let workspace = workspace_root.to_path_buf();
     let keep = keep_sandbox();
@@ -287,15 +292,39 @@ async fn prepare_input_sandbox(
         let staged = (|| {
             std::fs::create_dir_all(&execroot)?;
             for input in &input_paths {
+                if inline_files.iter().any(|(path, _)| path == input) {
+                    continue;
+                }
                 stage_sandbox_input_blocking(&workspace, &execroot, input, copy_inputs)?;
+            }
+            for path in &clean_paths {
+                let destination = checked_setup_path(&execroot, path, false)?;
+                remove_path_blocking(&destination)?;
+            }
+            for path in &create_dirs {
+                std::fs::create_dir_all(checked_setup_path(&execroot, path, true)?)?;
             }
             for output in &output_paths {
                 if let Some(parent) = output.resolve(&execroot).parent() {
+                    checked_setup_path(&execroot, output, false)?;
                     std::fs::create_dir_all(parent)?;
                 }
             }
             if let Some(cwd) = &cwd_path {
+                checked_setup_path(&execroot, cwd, true)?;
                 std::fs::create_dir_all(cwd.resolve(&execroot))?;
+            }
+            for input in &post_setup_inputs {
+                checked_setup_path(&execroot, input, false)?;
+                stage_sandbox_input_blocking(&workspace, &execroot, input, copy_inputs)?;
+            }
+            for (path, bytes) in &inline_files {
+                let destination = checked_setup_path(&execroot, path, false)?;
+                remove_path_blocking(&destination)?;
+                if let Some(parent) = destination.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(destination, bytes)?;
             }
             if copy_inputs {
                 let keep_writable = output_paths
@@ -447,6 +476,35 @@ fn stage_undeclared_files(
 fn keep_sandbox() -> bool {
     std::env::var("STRUO_KEEP_SANDBOX")
         .is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "yes"))
+}
+
+fn checked_setup_path(
+    root: &Path,
+    path: &WorkspacePath,
+    include_leaf: bool,
+) -> std::io::Result<PathBuf> {
+    let destination = path.resolve(root);
+    if destination == root && !include_leaf {
+        return Err(std::io::Error::other("cannot clean the sandbox root"));
+    }
+    let checked = if include_leaf {
+        destination.as_path()
+    } else {
+        destination.parent().unwrap_or(root)
+    };
+    for ancestor in checked.ancestors().take_while(|path| *path != root) {
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(std::io::Error::other(
+                    "sandbox setup cannot traverse a symlink",
+                ))
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(destination)
 }
 
 fn stage_sandbox_input_blocking(

@@ -223,6 +223,7 @@ fn scheduled_and_portable_children_receive_the_same_configuration_snapshot() {
         overrides: vec!["os=linux".into(), "token=release".into()],
         execution: Some(struo_core::RemoteExecution::provider("sprites")),
         path_suffix: "/cfg-test".into(),
+        ..Default::default()
     };
     let snapshot = configuration.snapshot().unwrap();
     let portable = super::super::portable::Invocation {

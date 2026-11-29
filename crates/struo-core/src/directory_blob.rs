@@ -19,9 +19,14 @@ use crate::path::WorkspacePath;
 use crate::{Error, OutputSymlinkMode, Result};
 
 pub(crate) const DIRECTORY_BLOB_MAGIC: &[u8] = b"struo.directory.v2\0";
+pub(crate) const ATOMIC_DIRECTORY_BLOB_MAGIC: &[u8] = b"struo.directory.a1\0";
 const DIRECTORY_BLOB_V1_MAGIC: &[u8] = b"struo.directory.v1\0";
 const MAX_DIRECTORY_PATH_BYTES: usize = 1024 * 1024;
 const CAPTURE_BUFFER: usize = 512 * 1024;
+
+#[path = "directory_publish.rs"]
+mod publication;
+pub(crate) use publication::publish_atomic_directory;
 
 #[cfg(test)]
 #[path = "directory_capture_tests.rs"]
@@ -107,7 +112,9 @@ impl DirectoryEntryContent {
 }
 
 pub(crate) fn is_directory_blob(bytes: &[u8]) -> bool {
-    bytes.starts_with(DIRECTORY_BLOB_MAGIC) || bytes.starts_with(DIRECTORY_BLOB_V1_MAGIC)
+    bytes.starts_with(DIRECTORY_BLOB_MAGIC)
+        || bytes.starts_with(DIRECTORY_BLOB_V1_MAGIC)
+        || bytes.starts_with(ATOMIC_DIRECTORY_BLOB_MAGIC)
 }
 
 pub(crate) fn digest_directory_blob(
@@ -116,6 +123,12 @@ pub(crate) fn digest_directory_blob(
 ) -> std::io::Result<Digest> {
     let mut writer = DigestWriter::default();
     write_directory_blob(root, symlink_mode, &mut writer)?;
+    Ok(writer.finish())
+}
+
+pub(crate) fn digest_atomic_directory_blob(root: &Path) -> std::io::Result<Digest> {
+    let mut writer = DigestWriter::default();
+    write_directory_blob_with_publication(root, OutputSymlinkMode::Preserve, &mut writer, true)?;
     Ok(writer.finish())
 }
 
@@ -132,7 +145,16 @@ pub(crate) fn capture_directory_blob(
 pub(crate) fn write_directory_blob(
     root: &Path,
     symlink_mode: OutputSymlinkMode,
+    writer: impl Write,
+) -> std::io::Result<()> {
+    write_directory_blob_with_publication(root, symlink_mode, writer, false)
+}
+
+pub(crate) fn write_directory_blob_with_publication(
+    root: &Path,
+    symlink_mode: OutputSymlinkMode,
     mut writer: impl Write,
+    atomic: bool,
 ) -> std::io::Result<()> {
     let mut entries = Vec::new();
     let root_canonical = root.canonicalize()?;
@@ -144,10 +166,15 @@ pub(crate) fn write_directory_blob(
         &mut entries,
         &mut materialized_dirs,
         symlink_mode,
+        atomic,
     )?;
     entries.sort_by(|a, b| a.rel.cmp(&b.rel));
 
-    writer.write_all(DIRECTORY_BLOB_MAGIC)?;
+    writer.write_all(if atomic {
+        ATOMIC_DIRECTORY_BLOB_MAGIC
+    } else {
+        DIRECTORY_BLOB_MAGIC
+    })?;
     for entry in entries {
         let path_bytes = entry.rel.as_bytes();
         let path_len = u32::try_from(path_bytes.len()).map_err(|_| {
@@ -174,7 +201,26 @@ fn collect_directory_entries(
     entries: &mut Vec<DirectoryEntry>,
     materialized_dirs: &mut HashSet<PathBuf>,
     symlink_mode: OutputSymlinkMode,
+    atomic: bool,
 ) -> std::io::Result<()> {
+    if atomic {
+        let metadata = std::fs::symlink_metadata(dir)?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(std::io::Error::other(
+                "atomic snapshot root must be a directory",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            if metadata.permissions().mode() & 0o7777 != 0o755 {
+                return Err(std::io::Error::other(
+                    "atomic snapshot directories must have mode 0755",
+                ));
+            }
+        }
+    }
+    let initial_entries = entries.len();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -189,6 +235,7 @@ fn collect_directory_entries(
                 entries,
                 materialized_dirs,
                 symlink_mode,
+                atomic,
             )?;
         } else if metadata.is_dir() {
             collect_directory_entries(
@@ -198,10 +245,29 @@ fn collect_directory_entries(
                 entries,
                 materialized_dirs,
                 symlink_mode,
+                atomic,
             )?;
         } else if metadata.is_file() {
+            #[cfg(unix)]
+            if atomic {
+                use std::os::unix::fs::PermissionsExt as _;
+                if metadata.permissions().mode() & 0o7000 != 0 {
+                    return Err(std::io::Error::other(
+                        "atomic snapshot files cannot have special permission bits",
+                    ));
+                }
+            }
             entries.push(capture_file_entry(&logical_path, &path, &metadata));
+        } else if atomic {
+            return Err(std::io::Error::other(
+                "unsupported atomic snapshot entry type",
+            ));
         }
+    }
+    if atomic && !logical_dir.as_os_str().is_empty() && initial_entries == entries.len() {
+        return Err(std::io::Error::other(
+            "atomic snapshot contains an unsupported empty subtree",
+        ));
     }
     Ok(())
 }
@@ -213,6 +279,7 @@ fn collect_symlink_entry(
     entries: &mut Vec<DirectoryEntry>,
     materialized_dirs: &mut HashSet<PathBuf>,
     symlink_mode: OutputSymlinkMode,
+    atomic: bool,
 ) -> std::io::Result<()> {
     let target = std::fs::read_link(path)?;
     if symlink_mode == OutputSymlinkMode::Preserve {
@@ -244,6 +311,7 @@ fn collect_symlink_entry(
             entries,
             materialized_dirs,
             symlink_mode,
+            atomic,
         )?;
         // Track only the active recursion stack. Reusing the same
         // external target from another link should materialize another
@@ -450,14 +518,22 @@ fn restore_directory(
         "directory blob magic",
     )?;
     let version_one = magic == DIRECTORY_BLOB_V1_MAGIC;
-    if !version_one && magic != DIRECTORY_BLOB_MAGIC {
+    let atomic = magic == ATOMIC_DIRECTORY_BLOB_MAGIC;
+    if !version_one && magic != DIRECTORY_BLOB_MAGIC && !atomic {
         return Err(invalid_directory(
             logical_path,
             "missing directory blob magic",
         ));
     }
     #[cfg(any(target_os = "linux", target_vendor = "apple"))]
-    if let Some(staged) = stage::Tree::begin(logical_path, abs)? {
+    if let Some(mut staged) = if atomic {
+        Some(stage::Tree::begin_atomic(logical_path, abs)?)
+    } else {
+        stage::Tree::begin(logical_path, abs)?
+    } {
+        if atomic {
+            staged.require_atomic(logical_path)?;
+        }
         while let Some(entry) =
             read_streamed_directory_entry(logical_path, staged.root(), version_one, &mut reader)?
         {
@@ -465,7 +541,7 @@ fn restore_directory(
         }
         return staged.publish(logical_path, abs);
     }
-    if private {
+    if private || atomic {
         return Err(invalid_directory(
             logical_path,
             "safe private snapshot restoration unavailable",
@@ -475,6 +551,19 @@ fn restore_directory(
     while let Some(entry) =
         read_streamed_directory_entry(logical_path, abs, version_one, &mut reader)?
     {
+        let parent = entry
+            .destination
+            .parent()
+            .and_then(|parent| parent.strip_prefix(abs).ok())
+            .ok_or_else(|| {
+                invalid_directory(logical_path, "directory entry parent escapes its root")
+            })?;
+        crate::outputs::validate_directory_ancestors(abs, parent).map_err(|source| {
+            Error::RestoreOutput {
+                path: logical_path.to_string(),
+                source,
+            }
+        })?;
         restore_streamed_directory_entry(logical_path, &entry, &mut reader)?;
     }
     Ok(())
@@ -666,7 +755,7 @@ fn decode_directory_blob(logical_path: &str, bytes: &[u8]) -> Result<Vec<Directo
     if bytes.starts_with(DIRECTORY_BLOB_V1_MAGIC) {
         return decode_v1_directory_blob(logical_path, bytes);
     }
-    if !bytes.starts_with(DIRECTORY_BLOB_MAGIC) {
+    if !bytes.starts_with(DIRECTORY_BLOB_MAGIC) && !bytes.starts_with(ATOMIC_DIRECTORY_BLOB_MAGIC) {
         return Err(Error::InvalidDirectoryOutput {
             path: logical_path.to_string(),
             message: "missing directory blob magic".to_string(),

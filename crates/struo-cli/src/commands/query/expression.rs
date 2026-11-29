@@ -89,6 +89,8 @@ mod tests {
     fn target(id: &str, kind: &str, deps: &[&str], capabilities: &[&str]) -> GraphTarget {
         let (package, name) = id.rsplit_once('/').unwrap_or(("", id));
         GraphTarget {
+            deferred: None,
+            definition_deps: Vec::new(),
             label: TargetLabel {
                 package: package.to_string(),
                 name: name.to_string(),

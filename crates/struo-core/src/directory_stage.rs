@@ -8,6 +8,7 @@ pub(super) struct Tree {
     _container: tempfile::TempDir,
     root: PathBuf,
     directory: Option<std::fs::File>,
+    atomic: bool,
 }
 
 impl Tree {
@@ -20,9 +21,33 @@ impl Tree {
         destination: &Path,
         rename: impl Fn(&Path, &Path) -> rustix::io::Result<()>,
     ) -> Result<Option<Self>> {
-        match std::fs::symlink_metadata(destination) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            _ => return Ok(None),
+        Self::begin_policy(logical_path, destination, false, rename)
+    }
+
+    pub(super) fn begin_atomic(logical_path: &str, destination: &Path) -> Result<Self> {
+        let tree = Self::begin_policy(logical_path, destination, true, rename_new)?;
+        tree.ok_or_else(|| {
+            failed(
+                logical_path,
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "atomic directory publication unavailable",
+                ),
+            )
+        })
+    }
+
+    fn begin_policy(
+        logical_path: &str,
+        destination: &Path,
+        atomic: bool,
+        rename: impl Fn(&Path, &Path) -> rustix::io::Result<()>,
+    ) -> Result<Option<Self>> {
+        if !atomic {
+            match std::fs::symlink_metadata(destination) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                _ => return Ok(None),
+            }
         }
         let parent = destination.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent).map_err(|source| failed(logical_path, source))?;
@@ -57,7 +82,14 @@ impl Tree {
             _container: container,
             directory: std::fs::File::open(&root).ok(),
             root,
+            atomic,
         }))
+    }
+
+    pub(super) fn require_atomic(&mut self, logical_path: &str) -> Result<()> {
+        self.atomic = true;
+        std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o755))
+            .map_err(|source| failed(logical_path, source))
     }
 
     pub(super) fn root(&self) -> &Path {
@@ -141,6 +173,9 @@ impl Tree {
                 Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     std::fs::create_dir(&current)?;
+                    if self.atomic {
+                        std::fs::set_permissions(&current, std::fs::Permissions::from_mode(0o755))?;
+                    }
                 }
                 Ok(_) => {
                     return Err(io::Error::other(
@@ -154,6 +189,9 @@ impl Tree {
     }
 
     pub(super) fn publish(self, logical_path: &str, destination: &Path) -> Result<()> {
+        if self.atomic {
+            return super::publish_atomic_directory(logical_path, &self.root, destination);
+        }
         rename_new(&self.root, destination).map_err(|source| failed(logical_path, source.into()))
     }
 }

@@ -43,7 +43,9 @@ pub struct ActionContractReport {
 
 #[derive(Debug, Clone, Default)]
 pub struct ActionContractOptions {
+    pub clean_paths: Vec<WorkspacePath>,
     pub create_dirs: Vec<WorkspacePath>,
+    pub inline_files: Vec<(WorkspacePath, Vec<u8>)>,
     /// Trace the probe's file accesses with this executable's hidden
     /// `__trace` verb, normally the running `struo` binary. Without it,
     /// successful undeclared reads are not observed.
@@ -94,9 +96,6 @@ pub async fn validate_action_contract_with_options(
     cache: &CacheProvider,
     options: &ActionContractOptions,
 ) -> std::io::Result<ActionContractReport> {
-    for directory in &options.create_dirs {
-        std::fs::create_dir_all(directory.resolve(workspace))?;
-    }
     let mut preflight = Vec::new();
     if let Action::RunCommand {
         argv, env, inputs, ..
@@ -135,6 +134,9 @@ pub async fn validate_action_contract_with_options(
             }
         }
         for input in inputs {
+            if options.inline_files.iter().any(|(path, _)| path == input) {
+                continue;
+            }
             let source = input.resolve(workspace);
             if std::fs::symlink_metadata(&source).is_ok_and(|m| m.file_type().is_symlink()) {
                 if let Ok(resolved) = std::fs::canonicalize(&source) {
@@ -181,7 +183,7 @@ pub async fn validate_action_contract_with_options(
         });
     }
     let Some(helper) = options.trace_helper.clone() else {
-        let outcome = crate::run_uncached_contract(&validated, workspace, cache, false).await;
+        let outcome = run_probe(&validated, workspace, cache, options).await;
         return report(
             outcome,
             Vec::new(),
@@ -190,7 +192,7 @@ pub async fn validate_action_contract_with_options(
         );
     };
     if !crate::access_trace::supported() {
-        let outcome = crate::run_uncached_contract(&validated, workspace, cache, false).await;
+        let outcome = run_probe(&validated, workspace, cache, options).await;
         return report(
             outcome,
             Vec::new(),
@@ -200,7 +202,32 @@ pub async fn validate_action_contract_with_options(
             Vec::new(),
         );
     }
-    traced::probe(validated, workspace, cache, helper).await
+    traced::probe(validated, workspace, cache, helper, options).await
+}
+
+async fn run_probe(
+    action: &Action,
+    workspace: &Path,
+    cache: &CacheProvider,
+    options: &ActionContractOptions,
+) -> crate::Result<ActionResult> {
+    crate::execute::run_admitted_with_setup(
+        action,
+        workspace,
+        cache,
+        false,
+        true,
+        None,
+        None,
+        crate::remote::CommandFilesystemSetup {
+            clean_paths: &options.clean_paths,
+            create_dirs: &options.create_dirs,
+            post_setup_inputs: &[],
+            inline_files: &options.inline_files,
+        },
+        crate::OutputCapture::Store,
+    )
+    .await
 }
 
 pub(super) fn report(
@@ -555,8 +582,8 @@ mod tests {
             remote: None,
         };
         let options = ActionContractOptions {
-            create_dirs: Vec::new(),
             trace_helper: Some("/usr/bin/true".into()),
+            ..ActionContractOptions::default()
         };
 
         let report =

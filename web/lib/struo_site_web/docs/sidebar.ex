@@ -324,7 +324,7 @@ defmodule StruoSiteWeb.Docs.Sidebar do
                 mix_release elixir_library elixir_test)),
           target_group(
             "Go",
-            ~w(go_dependencies go_module go_source go_library go_binary go_test)
+            ~w(go_workspace go_dependencies go_module go_source go_library go_binary go_test)
           ),
           target_group("JavaScript", ~w(javascript_build vitest_test jest_test)),
           target_group(
@@ -354,7 +354,8 @@ defmodule StruoSiteWeb.Docs.Sidebar do
           target_group("Xcode", ~w(xcode_workspace)),
           target_group(
             "Zig",
-            ~w(zig_dependencies zig_package zig_library zig_generated_library zig_options
+            ~w(zig_dependencies zig_dependency_update zig_package_source zig_package_probe zig_manifest_proposal
+                zig_package zig_library zig_generated_library zig_options
                 zig_c_library zig_binary zig_static_library zig_shared_library zig_test zig_configure
                 zig_configure_binary zig_configure_test)
           )

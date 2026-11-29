@@ -19,13 +19,19 @@ use super::values::{json_to_value, unpack_byte_list, unpack_string_list};
 
 mod actions;
 mod codecs;
+mod command_files;
+mod deferred_graph;
+mod evaluation;
 mod expansion;
 mod extract;
+mod fetch_response;
 mod file_actions;
+mod git;
 mod host;
 mod observation;
 mod paths;
 mod test_actions;
+mod xml;
 
 pub(super) use observation::validate_observations;
 pub use observation::{expansion_could_differ, StaleObservation, UnchangedWorkspace};
@@ -54,8 +60,13 @@ pub fn globals_for_prelude() -> Globals {
         .with(actions::action_globals)
         .with(file_actions::file_action_globals)
         .with(extract::extract_globals)
+        .with(fetch_response::fetch_response_globals)
+        .with(git::git_globals)
         .with(test_actions::test_action_globals)
         .with(codecs::codec_globals)
+        .with(xml::xml_globals)
+        .with(deferred_graph::deferred_graph_globals)
+        .with(evaluation::evaluation_globals)
         .build()
 }
 
@@ -122,7 +133,16 @@ fn unpack_resource_count(value: Value<'_>, field: &str) -> Result<u64> {
         })
 }
 
+fn ensure_host_process_allowed() -> Result<()> {
+    anyhow::ensure!(
+        !with_store(|store| store.is_some_and(|store| store.graph_expansion)),
+        "deferred callbacks must request a metadata-producing action instead of running host processes"
+    );
+    Ok(())
+}
+
 fn git_checkouts(repositories: &[super::repository::Checkout], cache_root: &str) -> Result<()> {
+    ensure_host_process_allowed()?;
     if repositories.is_empty() {
         return Ok(());
     }
@@ -386,18 +406,18 @@ fn optional_nonnegative_int_field(
 
 fn validate_sandbox(value: Option<&str>) -> Result<()> {
     match value {
-        None | Some("off" | "inputs" | "copied-inputs") => Ok(()),
+        None | Some("off" | "inputs" | "copied-inputs" | "read-only-workspace") => Ok(()),
         Some(other) => Err(anyhow!(
-            "expected `sandbox` to be `off`, `inputs`, or `copied-inputs`, got `{other}`"
+            "expected `sandbox` to be `off`, `inputs`, `copied-inputs`, or `read-only-workspace`, got `{other}`"
         )),
     }
 }
 
 fn validate_network(value: Option<&str>) -> Result<()> {
     match value {
-        None | Some("unrestricted" | "deny") => Ok(()),
+        None | Some("unrestricted" | "deny" | "bind-only") => Ok(()),
         Some(other) => Err(anyhow!(
-            "expected `network` to be `unrestricted` or `deny`, got `{other}`"
+            "expected `network` to be `unrestricted`, `deny`, or `bind-only`, got `{other}`"
         )),
     }
 }
@@ -704,12 +724,20 @@ mod observation_completeness_tests {
         "content_sha256",
         "copy_path",
         "declare_output",
+        "defer_graph",
         "download",
         "download_and_extract",
+        "evaluate_starlark",
         "execution_context",
         "execution_path",
         "expand_actions",
         "extract_archive",
+        "fetch_response",
+        "form_urldecode",
+        "form_urlencode",
+        "git_acquire",
+        "glob_components",
+        "glob_matches",
         "json_decode",
         "link_path",
         "merge_test_coverage",
@@ -718,13 +746,18 @@ mod observation_completeness_tests {
         "plist_encode",
         "prepare_path",
         "run_action",
+        "starlark_loads",
         "toml_decode",
+        "unicode_is_xid",
         "unicode_normalize",
+        "url_normalize",
         "transitive_set",
         "workspace_root",
         "write_archive",
         "write_path",
         "write_tree_digest",
+        "xml_decode",
+        "yaml_decode",
     ];
 
     /// Globals whose answer comes from the host and is written into the
@@ -741,12 +774,16 @@ mod observation_completeness_tests {
         "host_file_cms_content",
         "host_file_contains",
         "host_file_exists",
+        "host_file_mode",
+        "host_path_mode",
         "host_file_read",
         "host_file_sha256",
         "host_file_size",
         "host_os",
         "host_symlink_target",
         "host_path_exists",
+        "host_path_executable",
+        "host_path_canonicalize",
         "host_path_is_within",
         "host_read_dir",
         "host_tree_sha256",

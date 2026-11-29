@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use crate::{error::Result, Target, TOML_BUILD_FILE_NAME};
 
-use super::{native_project_schemas_for_workspace_with_target_kinds, synthesized_workspace_seeds};
+use super::{
+    native_project_schemas_for_workspace_with_target_kinds_recorded,
+    synthesized_workspace_seeds_recorded,
+};
 
 #[derive(Debug, Clone)]
 pub struct NativeInvocation {
@@ -10,18 +13,24 @@ pub struct NativeInvocation {
     pub package: String,
     pub targets: Vec<Target>,
     pub local_targets: Vec<Target>,
+    pub loading: crate::LoadingInputs,
 }
 
 /// Detect an invocation-local native project without discovering unrelated
 /// projects elsewhere in its repository. Explicit Struo manifests take priority.
 pub fn native_invocation(directory: &Path) -> Result<Option<NativeInvocation>> {
     let directory = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf());
-    if directory.join(TOML_BUILD_FILE_NAME).exists() {
+    let mut loading = crate::LoadingInputs::default();
+    if loading.path_exists(&directory.join(TOML_BUILD_FILE_NAME))? {
         return Ok(None);
     }
-    let kinds = crate::target_kind_schemas_for_workspace(&directory)?;
-    let schemas = native_project_schemas_for_workspace_with_target_kinds(&directory, &kinds)?;
-    let boundary = crate::workspace::load_workspace_scan(&directory)?;
+    let kinds = crate::graph::target_kind_schemas_for_workspace_recorded(&directory, &mut loading)?;
+    let schemas = native_project_schemas_for_workspace_with_target_kinds_recorded(
+        &directory,
+        &kinds,
+        &mut loading,
+    )?;
+    let boundary = crate::workspace::load_workspace_scan_recorded(&directory, &mut loading)?;
     let shallow = schemas
         .iter()
         .filter(|schema| !schema.workspace_markers.is_empty())
@@ -31,10 +40,11 @@ pub fn native_invocation(directory: &Path) -> Result<Option<NativeInvocation>> {
             schema
         })
         .collect::<Vec<_>>();
-    let direct = synthesized_workspace_seeds(&directory, &shallow, &boundary)?
-        .into_iter()
-        .filter(|(_, target)| target.package.is_empty())
-        .collect::<Vec<_>>();
+    let direct =
+        synthesized_workspace_seeds_recorded(&directory, &shallow, &boundary, &mut loading)?
+            .into_iter()
+            .filter(|(_, target)| target.package.is_empty())
+            .collect::<Vec<_>>();
     if direct.len() != 1 {
         return Ok(None);
     }
@@ -43,40 +53,44 @@ pub fn native_invocation(directory: &Path) -> Result<Option<NativeInvocation>> {
         .iter()
         .find(|schema| schema.name == matched.native_project)
         .unwrap();
-    let workspace = directory
-        .ancestors()
-        .find(|ancestor| {
-            schema
-                .workspace_markers
-                .iter()
-                .any(|marker| ancestor.join(marker).exists())
-        })
-        .unwrap_or(&directory)
-        .to_path_buf();
-    if directory
+    let mut workspace = directory.clone();
+    'ancestors: for ancestor in directory.ancestors() {
+        for marker in &schema.workspace_markers {
+            if loading.path_exists(&ancestor.join(marker))? {
+                workspace = ancestor.to_path_buf();
+                break 'ancestors;
+            }
+        }
+    }
+    for ancestor in directory
         .ancestors()
         .take_while(|ancestor| ancestor.starts_with(&workspace))
-        .any(|ancestor| ancestor.join(TOML_BUILD_FILE_NAME).exists())
     {
-        return Ok(None);
+        if loading.path_exists(&ancestor.join(TOML_BUILD_FILE_NAME))? {
+            return Ok(None);
+        }
     }
     let package = directory
         .strip_prefix(&workspace)
         .unwrap()
         .to_string_lossy()
         .replace('\\', "/");
-    let mut targets =
-        synthesized_workspace_seeds(&directory, std::slice::from_ref(schema), &boundary)?
-            .into_iter()
-            .map(|(_, mut target)| {
-                target.package = match (package.is_empty(), target.package.is_empty()) {
-                    (true, _) => target.package,
-                    (false, true) => package.clone(),
-                    (false, false) => format!("{package}/{}", target.package),
-                };
-                target
-            })
-            .collect::<Vec<_>>();
+    let mut targets = synthesized_workspace_seeds_recorded(
+        &directory,
+        std::slice::from_ref(schema),
+        &boundary,
+        &mut loading,
+    )?
+    .into_iter()
+    .map(|(_, mut target)| {
+        target.package = match (package.is_empty(), target.package.is_empty()) {
+            (true, _) => target.package,
+            (false, true) => package.clone(),
+            (false, false) => format!("{package}/{}", target.package),
+        };
+        target
+    })
+    .collect::<Vec<_>>();
     targets.sort_by_key(Target::id);
     let local_schemas = schemas
         .into_iter()
@@ -85,20 +99,23 @@ pub fn native_invocation(directory: &Path) -> Result<Option<NativeInvocation>> {
             schema
         })
         .collect::<Vec<_>>();
-    let mut local_targets = synthesized_workspace_seeds(&directory, &local_schemas, &boundary)?
-        .into_iter()
-        .filter(|(_, target)| target.package.is_empty())
-        .map(|(_, mut target)| {
-            target.package.clone_from(&package);
-            target
-        })
-        .collect::<Vec<_>>();
+    let mut local_targets =
+        synthesized_workspace_seeds_recorded(&directory, &local_schemas, &boundary, &mut loading)?
+            .into_iter()
+            .filter(|(_, target)| target.package.is_empty())
+            .map(|(_, mut target)| {
+                target.package.clone_from(&package);
+                target
+            })
+            .collect::<Vec<_>>();
     local_targets.sort_by_key(Target::id);
+    loading.validate_current()?;
     Ok(Some(NativeInvocation {
         workspace,
         package,
         targets,
         local_targets,
+        loading,
     }))
 }
 

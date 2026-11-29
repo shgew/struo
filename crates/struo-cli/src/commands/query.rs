@@ -104,6 +104,18 @@ pub(crate) fn ensure_graph_resolved(graph: &[struo_frontend::GraphTarget]) -> Re
         }
         .into());
     }
+    if let Some(target) = graph.iter().find(|target| target.deferred.is_some()) {
+        return Err(struo_frontend::analysis::AnalysisFailure {
+            diagnostic: struo_frontend::Diagnostic::new(
+                "deferred_graph_incomplete",
+                "the deferred graph is incomplete; no valid settled graph is available for read-only inspection or test selection",
+            )
+            .with_target(&target.label.id)
+            .with_attribute("deferred")
+            .with_repair("Build the required targets or run test discovery to settle their definitions, then retry. Read-only queries never execute missing or stale metadata producers."),
+        }
+        .into());
+    }
     Ok(())
 }
 
@@ -217,7 +229,8 @@ fn render_workspace_summary(summary: &WorkspaceSummary) -> String {
 }
 
 pub async fn expression(workspace: &Path, output: Output, query: &str) -> Result<()> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (_, graph) = crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    ensure_graph_resolved(&graph)?;
     let result = expression::evaluate(query, &graph)?;
     write_body(output, || expression::render_human(&result), &result).await
 }
@@ -402,7 +415,8 @@ pub(crate) fn workspace_validation_value(workspace: &Path) -> Result<serde_json:
 }
 
 fn workspace_validation(workspace: &Path) -> Result<WorkspaceValidation> {
-    let graph = struo_frontend::load_graph_workspace(workspace)?;
+    let (workspace, graph) = crate::native_invocation::query_graph(workspace)?;
+    let workspace = workspace.as_path();
     let target_count = graph.len();
     let diagnostics = struo_frontend::validate_workspace_graph(workspace, &graph)?;
     Ok(WorkspaceValidation {
@@ -453,7 +467,8 @@ fn target_records(
 }
 
 pub async fn capabilities(workspace: &Path, output: Output, target_id: &str) -> Result<()> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (_, graph) = crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    ensure_graph_resolved(&graph)?;
     let target = graph
         .into_iter()
         .find(|target| target.label.id == target_id)
@@ -651,7 +666,8 @@ fn target_kind_matches_terms(schema: &struo_frontend::TargetKindSchema, terms: &
 }
 
 pub async fn target(workspace: &Path, output: Output, target_id: &str) -> Result<()> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (_, graph) = crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    ensure_graph_resolved(&graph)?;
     let target = graph
         .into_iter()
         .find(|target| target.label.id == target_id)
@@ -674,7 +690,10 @@ pub(crate) fn graph_fingerprint_value(
     workspace: &Path,
     options: crate::commands::fingerprint::GraphFingerprintOptions,
 ) -> Result<serde_json::Value> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
+    ensure_graph_resolved(&graph)?;
     let fingerprint = crate::commands::fingerprint::graph_fingerprint(workspace, &graph, options)?;
     Ok(serde_json::to_value(fingerprint)?)
 }
@@ -703,13 +722,19 @@ fn render_graph_fingerprint_human(
 }
 
 pub async fn tests(workspace: &Path, output: Output) -> Result<()> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
+    ensure_graph_resolved(&graph)?;
     let records = test_records(workspace, &graph);
     write_body(output, || render_tests_human(&records), &records).await
 }
 
 pub(crate) fn tests_value(workspace: &Path) -> Result<serde_json::Value> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
+    ensure_graph_resolved(&graph)?;
     Ok(serde_json::to_value(test_records(workspace, &graph))?)
 }
 
@@ -718,7 +743,9 @@ pub async fn affected_tests(
     output: Output,
     changed_paths: &[String],
 ) -> Result<()> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
     let records = test_plan::affected_tests(workspace, &graph, changed_paths)?;
     write_body(output, || render_affected_tests_human(&records), &records).await
 }
@@ -727,7 +754,9 @@ pub(crate) fn affected_tests_value(
     workspace: &Path,
     changed_paths: &[String],
 ) -> Result<serde_json::Value> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
     Ok(serde_json::to_value(test_plan::affected_tests(
         workspace,
         &graph,
@@ -768,7 +797,9 @@ pub(crate) async fn test_plan_record_with_coverage(
         target.is_none(),
         "coverage selection cannot narrow an explicit target"
     );
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
     let plan = test_plan::plan(workspace, &graph, changed_paths)?;
     let plan = super::test_coverage::narrow(workspace, &graph, plan, limits).await?;
     test_plan::portable::PortableTestPlan::export(workspace, &graph, plan)
@@ -783,7 +814,9 @@ pub(crate) fn test_plan_record(
         target.is_none() || changed_paths.is_empty(),
         "`target` and `changed_paths` are mutually exclusive"
     );
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
     let plan = match target {
         Some(target) => test_plan::explicit_plan(workspace, &graph, &[target.to_string()])?,
         None => test_plan::plan(workspace, &graph, changed_paths)?,
@@ -796,7 +829,9 @@ pub(crate) fn explicit_test_batch_plan(
     target: &str,
     batch: &str,
 ) -> Result<test_plan::TestPlan> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
     test_plan::explicit_batch_plan(workspace, &graph, target, batch)
 }
 
@@ -804,7 +839,9 @@ pub(crate) fn test_plan_for_paths(
     workspace: &Path,
     changed_paths: &[String],
 ) -> Result<test_plan::TestPlan> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
     test_plan_for_paths_with_graph(workspace, &graph, changed_paths)
 }
 
@@ -828,7 +865,9 @@ pub(crate) fn explicit_test_plan(
     workspace: &Path,
     targets: &[String],
 ) -> Result<test_plan::TestPlan> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
     explicit_test_plan_with_graph(workspace, &graph, targets)
 }
 
@@ -845,7 +884,9 @@ pub(crate) fn explicit_test_unit_plan(
     target: &str,
     test_unit: &str,
 ) -> Result<test_plan::TestPlan> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
     explicit_test_unit_plan_with_graph(workspace, &graph, target, test_unit)
 }
 
@@ -963,10 +1004,10 @@ pub(crate) fn refresh_test_manifest_for_target(
     discovery_before: Option<&str>,
 ) -> Result<TestManifest> {
     let manifest = derive_test_manifest_for_target(workspace, target)?;
-    let fingerprint = struo_frontend::load_graph_workspace(workspace)
-        .map_err(anyhow::Error::from)
-        .and_then(|graph| {
-            test_plan::portable::discovery_fingerprint(workspace, &graph, &target.label.id)
+    let fingerprint =
+        crate::native_invocation::query_graph(workspace).and_then(|(workspace, graph)| {
+            ensure_graph_resolved(&graph)?;
+            test_plan::portable::discovery_fingerprint(&workspace, &graph, &target.label.id)
         });
     if let Err(error) = &fingerprint {
         tracing::debug!(target = %target.label.id, %error, "discovery binding unavailable");
@@ -991,7 +1032,10 @@ fn write_test_manifest(workspace: &Path, manifest: &TestManifest) -> Result<()> 
 }
 
 fn derive_test_manifest(workspace: &Path, target_id: &str) -> Result<TestManifest> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+    let (workspace, graph) =
+        crate::native_invocation::query_graph(workspace).context("loading graph")?;
+    let workspace = workspace.as_path();
+    ensure_graph_resolved(&graph)?;
     derive_test_manifest_from_graph(workspace, target_id, &graph)
 }
 

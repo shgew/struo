@@ -33,8 +33,9 @@ pub fn load_file(path: &Path) -> Result<Vec<Target>> {
 /// Recursively scan `root` for `struo.toml` files and return every
 /// script-like target they declare.
 pub fn load_workspace(root: &Path) -> Result<Vec<Target>> {
-    let configuration = crate::manifest::load_workspace_configuration(root)?;
-    load_workspace_with_configuration(root, &configuration)
+    let mut loading = crate::LoadingInputs::default();
+    let configuration = crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
+    load_workspace_with_configuration_recorded(root, &configuration, &mut loading)
 }
 
 /// Load the workspace using an explicit configuration rather than the
@@ -45,15 +46,35 @@ pub fn load_workspace_with_configuration(
     root: &Path,
     configuration: &BuildConfiguration,
 ) -> Result<Vec<Target>> {
-    let scan = load_workspace_scan_with_configuration(root, configuration)?;
+    load_workspace_with_configuration_recorded(
+        root,
+        configuration,
+        &mut crate::LoadingInputs::default(),
+    )
+}
+
+pub fn load_workspace_with_configuration_recorded(
+    root: &Path,
+    configuration: &BuildConfiguration,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<Target>> {
+    let mut scan = load_workspace_scan_recorded(root, loading)?;
+    scan.configuration = configuration.clone();
     let entries = manifest_entries(root, &scan)?;
+    loading.record_manifests(root, &scan, &entries)?;
 
     let mut all = Vec::new();
     for (pkg, path) in entries {
-        let src = std::fs::read_to_string(&path).map_err(|source| Error::Read {
-            path: path.display().to_string(),
-            source,
-        })?;
+        loading.record_configuration_ancestors(root, &pkg)?;
+        let src = loading
+            .read_configuration(&path)?
+            .ok_or_else(|| Error::Read {
+                path: path.display().to_string(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "manifest vanished during loading",
+                ),
+            })?;
         let filename = path.file_name().unwrap().to_string_lossy();
         let display = if pkg.is_empty() {
             filename.to_string()
@@ -64,21 +85,26 @@ pub fn load_workspace_with_configuration(
             load_toml_with_configuration(&display, &src, root, &pkg, &scan.configuration)?;
         all.extend(targets);
     }
-    let target_kind_schemas = crate::graph::target_kind_schemas_for_workspace(root)?;
+    let target_kind_schemas =
+        crate::graph::target_kind_schemas_for_workspace_recorded(root, loading)?;
     let resolver_kinds = target_kind_schemas
         .iter()
         .filter(|schema| schema.has_resolver)
         .map(|schema| schema.kind.clone())
         .collect::<BTreeSet<_>>();
     let native_project_schemas =
-        crate::native_project::native_project_schemas_for_workspace_with_target_kinds(
+        crate::native_project::native_project_schemas_for_workspace_with_target_kinds_recorded(
             root,
             &target_kind_schemas,
+            loading,
         )?;
     let authored = all.len();
-    for (matched, target) in
-        crate::native_project::synthesized_workspace_seeds(root, &native_project_schemas, &scan)?
-    {
+    for (matched, target) in crate::native_project::synthesized_workspace_seeds_recorded(
+        root,
+        &native_project_schemas,
+        &scan,
+        loading,
+    )? {
         let marker_path = if matched.package.is_empty() {
             matched.markers[0].clone()
         } else {
@@ -93,6 +119,7 @@ pub fn load_workspace_with_configuration(
             all.push(target);
         }
     }
+    loading.validate_current()?;
     Ok(all)
 }
 
@@ -135,6 +162,28 @@ pub(crate) struct WorkspaceScan {
 }
 
 impl WorkspaceScan {
+    pub(crate) fn patterns(&self) -> (Vec<String>, Vec<String>) {
+        (
+            self.include
+                .iter()
+                .map(|pattern| pattern.as_str().to_string())
+                .collect(),
+            self.exclude
+                .iter()
+                .map(|pattern| pattern.as_str().to_string())
+                .collect(),
+        )
+    }
+
+    pub(crate) fn from_patterns(include: &[String], exclude: &[String]) -> Result<Self> {
+        Ok(Self {
+            include_roots: literal_include_roots(include),
+            include: compile_patterns(TOML_BUILD_FILE_NAME, "workspace.include", include)?,
+            exclude: compile_patterns(TOML_BUILD_FILE_NAME, "workspace.exclude", exclude)?,
+            ..Self::default()
+        })
+    }
+
     fn excludes(&self, path: &str) -> bool {
         Path::new(path)
             .ancestors()
@@ -175,31 +224,17 @@ impl WorkspaceScan {
     }
 }
 
-pub(crate) fn load_workspace_scan_with_configuration(
-    root: &Path,
-    configuration: &BuildConfiguration,
-) -> Result<WorkspaceScan> {
-    let mut scan = load_workspace_scan(root)?;
-    scan.configuration = configuration.clone();
-    Ok(scan)
+pub(crate) fn load_workspace_scan(root: &Path) -> Result<WorkspaceScan> {
+    load_workspace_scan_recorded(root, &mut crate::LoadingInputs::default())
 }
 
-pub(crate) fn load_workspace_scan(root: &Path) -> Result<WorkspaceScan> {
+pub(crate) fn load_workspace_scan_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<WorkspaceScan> {
     let path = root.join(TOML_BUILD_FILE_NAME);
-    let src = match std::fs::read_to_string(&path) {
-        Ok(src) => src,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(WorkspaceScan {
-                configuration: crate::manifest::load_workspace_configuration(root)?,
-                ..WorkspaceScan::default()
-            });
-        }
-        Err(source) => {
-            return Err(Error::Read {
-                path: path.display().to_string(),
-                source,
-            });
-        }
+    let Some(src) = loading.read_configuration(&path)? else {
+        return Ok(WorkspaceScan::default());
     };
     let raw = load_workspace_toml_str(TOML_BUILD_FILE_NAME, &src)?;
     Ok(WorkspaceScan {

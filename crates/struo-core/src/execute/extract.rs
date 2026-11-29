@@ -9,6 +9,23 @@ impl crate::Action {
     /// Validate filesystem relationships before execution or cache restoration.
     /// Missing generated inputs are allowed here and checked at execution.
     pub fn validate_workspace_paths(&self, workspace_root: &Path) -> Result<()> {
+        if let Self::FetchResponse {
+            url, destination, ..
+        } = self
+        {
+            super::fetch_response::validate_request(self)?;
+            super::fetch_response::validate_workspace(url, destination, workspace_root)?;
+        }
+        if let Self::GitAcquire {
+            url,
+            revision,
+            destination,
+            submodules,
+            ..
+        } = self
+        {
+            super::git::validate_workspace(url, revision, destination, submodules, workspace_root)?;
+        }
         if let Self::ExtractArchive {
             source,
             destination,

@@ -189,6 +189,7 @@ fn missing_declared_inputs_reports_only_absent_paths() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -262,6 +263,7 @@ fn declared_action_uses_direct_argv_without_creating_output_parents() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -288,7 +290,7 @@ fn declared_action_uses_direct_argv_without_creating_output_parents() {
         panic!("command declaration should lower to RunCommand");
     };
     assert_eq!(argv, vec!["tool".to_string(), "--version".to_string()]);
-    assert!(inputs
+    assert!(!inputs
         .iter()
         .any(|input| input.as_str() == ".struo/tmp/work"));
 }
@@ -367,6 +369,7 @@ async fn declared_command_setup_cleans_paths_and_creates_dirs() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -890,6 +893,8 @@ async fn single_action_outcome_preserves_streams_for_capability_evidence() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let target = GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "single".to_string(),
@@ -929,6 +934,7 @@ async fn single_action_outcome_preserves_streams_for_capability_evidence() {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
@@ -1005,6 +1011,8 @@ fn uncacheable_action_makes_whole_target_bypass() {
 
 fn cached_test_target() -> GraphTarget {
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "cached".to_string(),
@@ -1095,6 +1103,7 @@ fn cached_test_analysis(dependency_path: &str) -> AnalysisResult {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
@@ -1524,6 +1533,8 @@ async fn declared_actions_record_success_evidence_per_action() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let target = GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "demo".to_string(),
@@ -1563,6 +1574,7 @@ async fn declared_actions_record_success_evidence_per_action() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: false,
         inherit_parent_env: false,
@@ -1631,6 +1643,8 @@ async fn declared_action_can_skip_prior_same_target_digests() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let target = GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "split".to_string(),
@@ -1671,6 +1685,7 @@ async fn declared_action_can_skip_prior_same_target_digests() {
                 env: BTreeMap::new(),
                 sandbox: None,
                 network: None,
+                timeout_ms: None,
                 success_exit_codes: vec![0],
                 cacheable: true,
                 inherit_parent_env: false,
@@ -1704,6 +1719,7 @@ async fn declared_action_can_skip_prior_same_target_digests() {
                 env: BTreeMap::new(),
                 sandbox: None,
                 network: None,
+                timeout_ms: None,
                 success_exit_codes: vec![0],
                 cacheable: true,
                 inherit_parent_env: false,
@@ -1834,6 +1850,7 @@ fn input_digest_changes_with_toolchain_identity() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -1909,6 +1926,7 @@ fn input_fingerprint_explains_inputs_without_exposing_values() {
         env: BTreeMap::from([("TOKEN".to_string(), "environment-secret".to_string())]),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -2036,6 +2054,7 @@ fn input_digest_changes_with_command_setup_paths() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -2087,6 +2106,7 @@ fn input_digest_changes_with_declared_arg_files() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -2132,6 +2152,7 @@ fn input_digest_ignores_unrelated_module_source_changes() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -2182,6 +2203,7 @@ fn same_target_generated_input_uses_its_content_digest() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -2247,6 +2269,7 @@ fn dependency_generated_input_uses_its_content_digest() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -2323,6 +2346,7 @@ fn input_digest_ignores_unconsumed_dependency_digests() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
@@ -2651,6 +2675,7 @@ fn shell_action(
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,

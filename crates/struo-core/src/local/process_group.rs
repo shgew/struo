@@ -14,6 +14,8 @@
 //! Live groups are recorded in the [`registry`], which a termination handler
 //! walks through [`signal_action_process_groups`].
 
+mod blocking;
+pub use blocking::wait_bounded_command;
 mod leader;
 #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
 mod native;

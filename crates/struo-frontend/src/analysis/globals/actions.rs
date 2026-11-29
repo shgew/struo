@@ -92,6 +92,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
                     env: BTreeMap::new(),
                     sandbox: None,
                     network: None,
+                    timeout_ms: None,
                     success_exit_codes: vec![0],
                     cacheable: true,
                     inherit_parent_env: false,
@@ -215,9 +216,18 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] intermediate: Option<bool>,
         #[starlark(require = named)] resources: Option<Value<'v>>,
         #[starlark(require = named)] input_discovery: Option<Value<'v>>,
+        #[starlark(require = named)] timeout_ms: Option<i64>,
     ) -> anyhow::Result<NoneType> {
         validate_sandbox(sandbox.as_deref())?;
         validate_network(network.as_deref())?;
+        let timeout_ms = timeout_ms
+            .map(|value| {
+                u64::try_from(value)
+                    .ok()
+                    .filter(|value| *value > 0)
+                    .ok_or_else(|| anyhow!("run_action timeout_ms must be a positive integer"))
+            })
+            .transpose()?;
         let resources = unpack_resources(resources)?;
         let argv = unpack_action_argv(argv, "argv")?;
         let inputs = inputs
@@ -252,6 +262,24 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
             .unwrap_or_default();
         let cacheable = cacheable.unwrap_or(true);
         let inherit_parent_env = inherit_parent_env.unwrap_or(false);
+        anyhow::ensure!(
+            network.as_deref() != Some("bind-only")
+                || sandbox.as_deref() == Some("read-only-workspace"),
+            "bind-only requires read-only-workspace"
+        );
+        if sandbox.as_deref() == Some("read-only-workspace") {
+            anyhow::ensure!(
+                !cacheable && !inherit_parent_env && !intermediate.unwrap_or(false)
+                    && matches!(network.as_deref(), Some("deny" | "bind-only"))
+                    && clean_paths.is_empty() && create_dirs.is_empty()
+                    && argv.arg_files.is_empty()
+                    && !(stdout.is_some() && stdout == stderr)
+                    && stdout.iter().chain(stderr.iter()).all(|path| outputs.contains(path))
+                    && outputs.iter().all(|path| path.starts_with(".struo/out/"))
+                    && outputs.iter().all(|path| stdout.as_ref() == Some(path) || stderr.as_ref() == Some(path)),
+                "read-only-workspace requires cacheable = False, network = \"deny\" or \"bind-only\", explicit environment, pipe-only outputs under .struo/out/, and no filesystem setup or intermediate outputs"
+            );
+        }
         if inherit_parent_env && sandbox.as_deref().is_some_and(|mode| mode != "off") {
             return Err(anyhow!(
                 "run_action inherit_parent_env requires sandbox = \"off\""
@@ -288,6 +316,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
             env,
             sandbox,
             network,
+            timeout_ms,
             success_exit_codes,
             cacheable,
             inherit_parent_env,

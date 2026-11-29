@@ -9,7 +9,9 @@ use struo_cas::{ActionResult, CacheProvider};
 
 mod download;
 mod extract;
+mod fetch_response;
 mod fs;
+mod git;
 mod sandbox;
 
 #[cfg(all(test, unix))]
@@ -91,7 +93,7 @@ pub(crate) async fn run_admitted(
 
 /// Whether a command's declared outputs are stored in the cache after it runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OutputCapture {
+pub enum OutputCapture {
     /// Store each output as a blob and list its digest in the result.
     Store,
     /// Leave outputs in the workspace and list none; the caller records them.
@@ -443,6 +445,45 @@ async fn execute_portable_action(
             )
             .await
         }
+        Action::GitAcquire {
+            url,
+            revision,
+            destination,
+            submodules,
+            ..
+        } => {
+            action.validate_execution_policy()?;
+            git::acquire(
+                url,
+                revision,
+                destination,
+                submodules,
+                workspace_root,
+                lease,
+            )
+            .await?;
+            let mut result = empty_file_action_result();
+            result.outputs = outputs::capture_atomic_directories_admitted(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await?;
+            Ok(result)
+        }
+        Action::FetchResponse { destination, .. } => {
+            fetch_response::fetch_response(action, workspace_root, lease).await?;
+            let mut result = empty_file_action_result();
+            result.outputs = outputs::capture_atomic_directories_admitted(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await?;
+            Ok(result)
+        }
         Action::Download {
             urls,
             integrity,
@@ -510,6 +551,19 @@ async fn execute_command(
         unreachable!("execute_command only accepts command actions")
     };
 
+    action.validate_execution_policy()?;
+    if *sandbox == SandboxMode::ReadOnlyWorkspace {
+        if !setup.clean_paths.is_empty()
+            || !setup.create_dirs.is_empty()
+            || !setup.post_setup_inputs.is_empty()
+            || validate_contract
+            || capture != OutputCapture::Store
+        {
+            return Err(Executor::Local.unsupported(
+                "read-only-workspace with filesystem setup, staging, or access auditing",
+            ));
+        }
+    }
     let invocation = local::Invocation {
         argv,
         env,
@@ -520,11 +574,12 @@ async fn execute_command(
             stderr: stderr_path.as_deref(),
         },
         network: *network,
+        read_only_workspace: *sandbox == SandboxMode::ReadOnlyWorkspace,
         trace: None,
     };
 
     let executor = Executor::resolve(action)?;
-    if executor == Executor::Local {
+    if executor == Executor::Local && *sandbox == SandboxMode::Off {
         for (paths, mode) in [
             (setup.clean_paths, PreparePathMode::Remove),
             (setup.create_dirs, PreparePathMode::Directory),
@@ -598,6 +653,7 @@ async fn execute_command(
                     validate_contract,
                     capture,
                     lease: lease.as_ref(),
+                    setup,
                 },
                 workspace_root,
                 cache,
@@ -607,7 +663,7 @@ async fn execute_command(
             .await
             .map(|result| (result, true));
         }
-        (Executor::Local, _, SandboxMode::Off) => match observer {
+        (Executor::Local, _, SandboxMode::Off | SandboxMode::ReadOnlyWorkspace) => match observer {
             Some(observer) => {
                 local::execute_command_observed(
                     invocation,

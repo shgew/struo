@@ -95,6 +95,44 @@ fn echo_action(msg: &str) -> Action {
     }
 }
 
+#[tokio::test]
+async fn uncached_execution_rejects_unconfined_bind_and_source_redirects() {
+    let workspace = TempDir::new().unwrap();
+    let (_storage, cas) = fresh_cas();
+    let cache = CacheProvider::Local(cas);
+    let sentinel = workspace.path().join("sentinel");
+    for confined in [false, true] {
+        std::fs::write(&sentinel, b"original").unwrap();
+        let mut action = echo_action("mutation");
+        if let Action::RunCommand {
+            argv,
+            sandbox,
+            network,
+            outputs,
+            stdout_path,
+            ..
+        } = &mut action
+        {
+            *network = NetworkPolicy::BindOnly;
+            if confined {
+                *sandbox = SandboxMode::ReadOnlyWorkspace;
+                let path = WorkspacePath::try_from("sentinel").unwrap();
+                *outputs = vec![path.clone()];
+                *stdout_path = Some(Box::new(path));
+            } else {
+                *sandbox = SandboxMode::Off;
+                argv[2] = "printf mutation > sentinel".into();
+            }
+        }
+        let result = run_uncached(&action, workspace.path(), &cache, false).await;
+        assert!(
+            matches!(result, Err(Error::UnsupportedExecutorRequirement { .. })),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"original");
+    }
+}
+
 fn archive_bytes() -> Vec<u8> {
     let cursor = Cursor::new(Vec::new());
     let mut archive = zip::ZipWriter::new(cursor);
@@ -1049,6 +1087,80 @@ async fn remove_path_and_ensure_dir_run_uncached() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn input_sandbox_setup_is_private_and_restores_explicit_overlays() {
+    for sandbox in [SandboxMode::Inputs, SandboxMode::CopiedInputs] {
+        for capture in [crate::OutputCapture::Store, crate::OutputCapture::Leave] {
+            let workspace = TempDir::new().unwrap();
+            let (_storage, cas) = fresh_cas();
+            let cache = CacheProvider::Local(cas);
+            std::fs::create_dir_all(workspace.path().join("scratch")).unwrap();
+            std::fs::write(workspace.path().join("scratch/sentinel"), "host").unwrap();
+            std::fs::write(workspace.path().join("scratch/args"), "overlay").unwrap();
+            let path = |value: &str| WorkspacePath::try_from(value).unwrap();
+            let mut action = echo_action("unused");
+            if let Action::RunCommand {
+                argv,
+                inputs,
+                outputs,
+                sandbox: mode,
+                ..
+            } = &mut action
+            {
+                *argv = vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "test -d scratch/empty && test ! -e scratch/sentinel && cat scratch/args > result"
+                    .into(),
+            ];
+                *inputs = vec![path("scratch")];
+                *outputs = vec![path("result")];
+                *mode = sandbox;
+            }
+            let resources = ExecutorResources::new(Arc::new(ResourcePool::new(
+                ResourceLimits::new(1, 1 << 30),
+            )));
+            let lease = resources
+                .acquire(Executor::Local, action.resource_request())
+                .await;
+            let result = Runner::run_uncached_admitted_with_setup(
+                &action,
+                workspace.path(),
+                &cache,
+                false,
+                None,
+                lease,
+                &[path("scratch")],
+                &[path("scratch/empty")],
+                &[path("scratch/args")],
+                &[],
+                capture,
+            )
+            .await
+            .unwrap();
+            assert_eq!(result.exit_code, 0);
+            assert_eq!(
+                std::fs::read(workspace.path().join("result")).unwrap(),
+                b"overlay"
+            );
+            assert_eq!(
+                std::fs::read(workspace.path().join("scratch/sentinel")).unwrap(),
+                b"host"
+            );
+            assert!(!workspace.path().join("scratch/empty").exists());
+            let output = workspace.path().join("result");
+            let digest =
+                crate::file_blob::digest_file_blob(&output, &std::fs::metadata(&output).unwrap())
+                    .unwrap();
+            assert_eq!(
+                cache.has_blob(&digest).await.unwrap(),
+                capture == crate::OutputCapture::Store
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn command_directory_setup_does_not_capture_unrelated_files() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -1084,6 +1196,8 @@ async fn command_directory_setup_does_not_capture_unrelated_files() {
         &[],
         &[WorkspacePath::try_from("out").unwrap()],
         &[],
+        &[],
+        crate::OutputCapture::Store,
     )
     .await;
     std::fs::set_permissions(private, std::fs::Permissions::from_mode(0o600)).unwrap();

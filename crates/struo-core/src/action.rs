@@ -75,6 +75,7 @@ pub enum SandboxMode {
     Off,
     Inputs,
     CopiedInputs,
+    ReadOnlyWorkspace,
 }
 
 impl SandboxMode {
@@ -101,8 +102,9 @@ impl FromStr for SandboxMode {
             "off" => Ok(Self::Off),
             "inputs" => Ok(Self::Inputs),
             "copied-inputs" => Ok(Self::CopiedInputs),
+            "read-only-workspace" => Ok(Self::ReadOnlyWorkspace),
             _ => Err(format!(
-                "expected `off`, `inputs`, or `copied-inputs`, got `{raw}`"
+                "expected `off`, `inputs`, `copied-inputs`, or `read-only-workspace`, got `{raw}`"
             )),
         }
     }
@@ -122,6 +124,7 @@ pub enum NetworkPolicy {
     #[default]
     Unrestricted,
     Deny,
+    BindOnly,
 }
 
 impl NetworkPolicy {
@@ -134,7 +137,7 @@ impl NetworkPolicy {
     /// True when the action declares it must not use the network.
     #[must_use]
     pub fn is_denied(&self) -> bool {
-        matches!(self, Self::Deny)
+        matches!(self, Self::Deny | Self::BindOnly)
     }
 }
 
@@ -145,7 +148,10 @@ impl FromStr for NetworkPolicy {
         match raw {
             "unrestricted" => Ok(Self::Unrestricted),
             "deny" => Ok(Self::Deny),
-            _ => Err(format!("expected `unrestricted` or `deny`, got `{raw}`")),
+            "bind-only" => Ok(Self::BindOnly),
+            _ => Err(format!(
+                "expected `unrestricted`, `deny`, or `bind-only`, got `{raw}`"
+            )),
         }
     }
 }
@@ -299,6 +305,40 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_digest: Option<Digest>,
     },
+    GitAcquire {
+        url: String,
+        revision: String,
+        destination: WorkspacePath,
+        submodules: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cache_only: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
+    /// Observe one source as bounded raw bytes or explicitly accepted HTTP404
+    /// absence. The source, trust, and refresh identities are keyed; the
+    /// authorization reference and cache-only execution policy are excluded.
+    FetchResponse {
+        url: String,
+        destination: WorkspacePath,
+        trust_identity: String,
+        refresh_identity: String,
+        max_bytes: u64,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        request_headers: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        response_headers: Vec<String>,
+        #[serde(default)]
+        allow_not_found: bool,
+        #[serde(default)]
+        cache_only: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        integrity: Option<Integrity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        authorization_env: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
     /// Downloads a checksum-pinned file from the first of `urls` that serves
     /// it, and keeps it as a file or expands it as an archive into a
     /// directory.
@@ -343,13 +383,14 @@ pub enum IntegrityAlgorithm {
     Sha256,
     Sha384,
     Sha512,
+    Blake3,
 }
 
 impl IntegrityAlgorithm {
     fn hex_len(self) -> usize {
         match self {
             Self::Sha1 => 40,
-            Self::Sha256 => 64,
+            Self::Sha256 | Self::Blake3 => 64,
             Self::Sha384 => 96,
             Self::Sha512 => 128,
         }
@@ -362,6 +403,7 @@ impl IntegrityAlgorithm {
             Self::Sha256 => "sha256",
             Self::Sha384 => "sha384",
             Self::Sha512 => "sha512",
+            Self::Blake3 => "blake3",
         }
     }
 }
@@ -381,10 +423,11 @@ impl Integrity {
             "sha256" => IntegrityAlgorithm::Sha256,
             "sha384" => IntegrityAlgorithm::Sha384,
             "sha512" => IntegrityAlgorithm::Sha512,
+            "blake3" => IntegrityAlgorithm::Blake3,
             other => {
                 return Err(format!(
-                    "unsupported integrity algorithm `{other}`; expected sha1, sha256, sha384, or sha512"
-                ))
+                    "unsupported integrity algorithm `{other}`; expected sha1, sha256, sha384, sha512, or blake3"
+                ));
             }
         };
         if hex.len() != algorithm.hex_len() || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -608,6 +651,26 @@ impl Action {
     /// domain partitions old and new cache entries cleanly instead of
     /// silently colliding.
     pub fn digest(&self) -> Digest {
+        if let Action::GitAcquire { .. } = self {
+            let mut keyed = self.clone();
+            if let Action::GitAcquire { cache_only, .. } = &mut keyed {
+                *cache_only = false;
+            }
+            return keyed.digest_in(b"struo.action.git_acquire.v2\0");
+        }
+        if let Action::FetchResponse { .. } = self {
+            let mut keyed = self.clone();
+            if let Action::FetchResponse {
+                authorization_env,
+                cache_only,
+                ..
+            } = &mut keyed
+            {
+                *authorization_env = None;
+                *cache_only = false;
+            }
+            return keyed.digest_in(b"struo.action.fetch_response.v1\0");
+        }
         if let Action::Download { .. } = self {
             let mut keyed = self.clone();
             if let Action::Download {
@@ -622,6 +685,7 @@ impl Action {
             return keyed.digest_in(b"struo.action.download.v1\0");
         }
         let domain = match self {
+            Action::GitAcquire { .. } => b"struo.action.git_acquire.v2\0".as_slice(),
             Action::CopyPath { .. } => b"struo.action.copy_path.v2\0".as_slice(),
             // Zip entries below 4 GiB no longer carry ZIP64 extras.
             Action::WriteArchive {
@@ -656,6 +720,76 @@ impl Action {
         Digest::from_bytes(*hasher.finalize().as_bytes())
     }
 
+    /// Enforce execution-only policy after cache lookup and before miss setup.
+    pub fn validate_execution_policy(&self) -> crate::Result<()> {
+        if let Action::RunCommand {
+            network: NetworkPolicy::BindOnly,
+            sandbox,
+            ..
+        } = self
+        {
+            if *sandbox != SandboxMode::ReadOnlyWorkspace {
+                return Err(
+                    crate::Executor::Local.unsupported("bind-only requires read-only-workspace")
+                );
+            }
+        }
+        if let Action::RunCommand {
+            sandbox: SandboxMode::ReadOnlyWorkspace,
+            network,
+            remote,
+            outputs,
+            stdout_path,
+            stderr_path,
+            ..
+        } = self
+        {
+            if !network.is_denied()
+                || remote.is_some()
+                || outputs
+                    .iter()
+                    .any(|path| !path.as_str().starts_with(".struo/out/"))
+                || outputs.iter().any(|path| {
+                    stdout_path.as_deref() != Some(path) && stderr_path.as_deref() != Some(path)
+                })
+                || stdout_path
+                    .iter()
+                    .chain(stderr_path.iter())
+                    .any(|path| !outputs.contains(path.as_ref()))
+                || stdout_path.is_some() && stdout_path == stderr_path
+            {
+                return Err(crate::Executor::Local.unsupported(
+                    "read-only-workspace requires local network-denied execution with distinct pipe-only outputs under .struo/out/",
+                ));
+            }
+        }
+        if matches!(
+            self,
+            Action::GitAcquire {
+                cache_only: true,
+                ..
+            }
+        ) {
+            return Err(crate::Error::FileAction {
+                action: "git_acquire",
+                path: self.digest().to_string(),
+                source: std::io::Error::other("cache_only source is unavailable; restore cached content or set cache_only = false to permit acquisition"),
+            });
+        }
+        if matches!(
+            self,
+            Action::FetchResponse {
+                cache_only: true,
+                ..
+            }
+        ) {
+            return Err(crate::Error::FetchResponseCacheOnlyMiss {
+                action: self.digest(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn resource_request(&self) -> &ResourceRequest {
         match self {
             Action::RunCommand { resources, .. } => resources,
@@ -669,6 +803,8 @@ impl Action {
             | Action::MergeTestCoverage { .. }
             | Action::WriteArchive { .. }
             | Action::ExtractArchive { .. }
+            | Action::GitAcquire { .. }
+            | Action::FetchResponse { .. }
             | Action::Download { .. } => &DEFAULT_RESOURCE_REQUEST,
         }
     }
@@ -686,6 +822,8 @@ impl Action {
             | Action::MergeTestCoverage { input_digest, .. }
             | Action::WriteArchive { input_digest, .. }
             | Action::ExtractArchive { input_digest, .. }
+            | Action::GitAcquire { input_digest, .. }
+            | Action::FetchResponse { input_digest, .. }
             | Action::Download { input_digest, .. } => *input_digest,
         }
     }
@@ -910,6 +1048,7 @@ mod tests {
     fn network_policies_parse_from_their_public_names() {
         assert_eq!("unrestricted".parse(), Ok(NetworkPolicy::Unrestricted));
         assert_eq!("deny".parse(), Ok(NetworkPolicy::Deny));
+        assert_eq!("bind-only".parse(), Ok(NetworkPolicy::BindOnly));
         assert!("open".parse::<NetworkPolicy>().is_err());
     }
 
@@ -949,6 +1088,41 @@ mod tests {
             *network = NetworkPolicy::Deny;
         }
         assert_ne!(base.digest(), denied.digest());
+    }
+
+    #[test]
+    fn bind_only_requires_original_path_confinement_and_pipe_outputs() {
+        for sandbox in [
+            SandboxMode::Off,
+            SandboxMode::Inputs,
+            SandboxMode::CopiedInputs,
+            SandboxMode::ReadOnlyWorkspace,
+        ] {
+            for piped in [false, true] {
+                let mut requested = action(OutputSymlinkMode::default());
+                if let Action::RunCommand {
+                    network,
+                    sandbox: mode,
+                    stdout_path,
+                    outputs,
+                    ..
+                } = &mut requested
+                {
+                    *network = NetworkPolicy::BindOnly;
+                    *mode = sandbox;
+                    *outputs = vec![WorkspacePath::try_from(".struo/out/metadata").unwrap()];
+                    if piped {
+                        *stdout_path = Some(Box::new(
+                            WorkspacePath::try_from(".struo/out/metadata").unwrap(),
+                        ));
+                    }
+                }
+                assert_eq!(
+                    requested.validate_execution_policy().is_ok(),
+                    sandbox == SandboxMode::ReadOnlyWorkspace && piped
+                );
+            }
+        }
     }
 
     #[test]

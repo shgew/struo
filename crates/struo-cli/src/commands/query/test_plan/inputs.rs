@@ -243,13 +243,19 @@ impl InputPattern {
     fn package_relative(package: &str, pattern: &str) -> Option<Self> {
         // `./**/*` names the package directory itself, but `glob::Pattern`
         // compares it literally, so it would never match `src/lib.rs`.
-        let pattern = pattern.trim_start_matches("./");
-        let path = if package.is_empty() {
-            pattern.to_string()
-        } else {
-            format!("{package}/{pattern}")
-        };
-        Self::workspace_relative(&path)
+        let mut pattern = pattern.trim_start_matches("./");
+        // A leading `../` climbs out of the package, as it does for target
+        // kinds, so a pattern can name a sibling directory's files.
+        let mut base = package
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
+        while let Some(rest) = pattern.strip_prefix("../") {
+            base.pop()?;
+            pattern = rest;
+        }
+        base.push(pattern);
+        Self::workspace_relative(&base.join("/"))
     }
 
     fn workspace_relative(pattern: &str) -> Option<Self> {
@@ -275,10 +281,18 @@ impl InputPattern {
     pub(super) fn matches(&self, path: &str) -> bool {
         match self {
             Self::Exact(expected) => expected == path,
-            Self::Glob(pattern) => pattern.matches(path),
+            Self::Glob(pattern) => pattern.matches_with(path, GLOB_MATCH_OPTIONS),
         }
     }
 }
+
+/// The options target kinds expand `srcs` with, so a single `*` matches one
+/// path segment here as it does when the graph is built.
+const GLOB_MATCH_OPTIONS: glob::MatchOptions = glob::MatchOptions {
+    case_sensitive: true,
+    require_literal_separator: true,
+    require_literal_leading_dot: false,
+};
 
 fn has_glob_metacharacters(pattern: &str) -> bool {
     pattern

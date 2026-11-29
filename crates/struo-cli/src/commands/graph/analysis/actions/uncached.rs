@@ -18,6 +18,47 @@ pub(super) async fn execute_declared(
     declared: &struo_frontend::analysis::DeclaredAction,
     lease: &struo_core::ExecutionPermit,
 ) -> Result<ActionResult> {
+    if matches!(
+        action,
+        Action::RunCommand {
+            sandbox: SandboxMode::Inputs | SandboxMode::CopiedInputs,
+            ..
+        }
+    ) && (!declared.clean_paths.is_empty()
+        || !declared.create_dirs.is_empty()
+        || !declared.arg_files.is_empty())
+    {
+        let mut result = super::provider::execute(
+            action,
+            context.workspace,
+            context.cache,
+            None,
+            lease.clone(),
+            &declared.clean_paths,
+            &declared.create_dirs,
+            &declared.arg_files,
+            if declared.intermediate {
+                struo_core::OutputCapture::Leave
+            } else {
+                struo_core::OutputCapture::Store
+            },
+        )
+        .await?;
+        if declared.intermediate && result.exit_code == 0 {
+            let Action::RunCommand { outputs, .. } = action else {
+                unreachable!()
+            };
+            result.outputs = capture_uncached_outputs_admitted(
+                outputs,
+                context.workspace,
+                context.cache,
+                Some(lease),
+                Some((context.producers, context.identifier)),
+            )
+            .await?;
+        }
+        return Ok(result);
+    }
     if struo_core::Executor::resolve(action)? == struo_core::Executor::Local {
         return struo_core::with_execution_permit(
             lease.clone(),
@@ -42,6 +83,7 @@ pub(super) async fn execute_declared(
         &declared.clean_paths,
         &declared.create_dirs,
         &declared.arg_files,
+        struo_core::OutputCapture::Store,
     )
     .await?;
     super::provider::replay_output(
@@ -177,6 +219,8 @@ pub(super) async fn run_uncached_action_admitted(
         | Action::MergeTestCoverage { .. }
         | Action::WriteArchive { .. }
         | Action::ExtractArchive { .. }
+        | Action::GitAcquire { .. }
+        | Action::FetchResponse { .. }
         | Action::Download { .. } => run_core_admitted(action, workspace, cache, lease).await,
     }
 }

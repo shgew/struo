@@ -9,8 +9,8 @@ use struo_cas::{ActionResult, CacheProvider, Digest};
 use tokio::task::JoinSet;
 
 use crate::directory_blob::{
-    digest_directory_blob, is_directory_blob, restore_directory_blob_from_reader,
-    write_directory_blob,
+    digest_atomic_directory_blob, digest_directory_blob, is_directory_blob,
+    restore_directory_blob_from_reader, write_directory_blob_with_publication,
 };
 use crate::file_blob::{
     digest_file_blob, digest_raw_file, file_blob_header, file_blob_len,
@@ -24,13 +24,20 @@ const RESTORE_PREFETCH_CONCURRENCY: usize = 16;
 pub(crate) const REMOTE_OUTPUT_MAGIC: &[u8] = b"struo.remote-output.v1\0";
 
 mod commit;
+mod confinement;
+pub(crate) use confinement::validate_directory_ancestors;
 mod legacy_hash;
 mod prefetch;
+mod streams;
+pub(crate) use streams::restore as restore_streams;
 mod worker_slots;
 use worker_slots::{WorkerSlot, WorkerSlots};
 
 #[cfg(any(target_os = "linux", target_vendor = "apple"))]
 mod single;
+
+#[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
+mod atomic_tests;
 
 /// Materialize every cached output blob to its declared workspace path.
 /// On cache hit this is what makes a downstream action see a file the
@@ -65,6 +72,9 @@ async fn restore_scoped(
     if result.outputs.is_empty() {
         return Ok(());
     }
+    for relative in result.outputs.keys() {
+        confinement::validate_parent(workspace_root, relative)?;
+    }
     let staging = std::sync::Arc::new(StagingDir::create(workspace_root)?);
     let mut prefetched = prefetch::restore(result, cache, &staging).await?;
     // Classify before inspecting existing outputs: hashing a remote link on
@@ -72,7 +82,26 @@ async fn restore_scoped(
     if prefetch::has_remote_outputs(&mut prefetched)? {
         return crate::remote::restore_output_snapshots(prefetched, workspace_root, lease).await;
     }
-    let outputs = outputs_needing_restore(result, workspace_root).await?;
+    let mut atomic_snapshots = false;
+    for output in &mut prefetched {
+        if output
+            .blob
+            .starts_with(crate::directory_blob::ATOMIC_DIRECTORY_BLOB_MAGIC)
+            .map_err(|source| Error::RestoreOutput {
+                path: output.rel.clone(),
+                source,
+            })?
+        {
+            atomic_snapshots = true;
+            break;
+        }
+    }
+    // A legacy ancestor snapshot could otherwise hash through an atomic subtree.
+    let outputs = if atomic_snapshots {
+        result.clone()
+    } else {
+        outputs_needing_restore(result, workspace_root).await?
+    };
     if outputs.outputs.is_empty() {
         return Ok(());
     }
@@ -91,8 +120,9 @@ async fn restore_scoped(
         with_output_lock(workspace_root, || {
             for output in prefetched {
                 let PrefetchedOutput { rel, digest, blob } = output;
+                confinement::validate_parent(workspace_root, &rel)?;
                 let abs = workspace_root.join(&rel);
-                if existing_output_matches_digest(&abs, digest) {
+                if !atomic_snapshots && existing_output_matches_digest(&abs, digest) {
                     continue;
                 }
                 restore_prefetched_output(&rel, &abs, blob.into_reader()?, false)?;
@@ -130,7 +160,14 @@ pub(crate) fn with_output_lock<T>(
 }
 
 fn output_restore_lock(workspace_root: &Path) -> Result<RwLock<std::fs::File>> {
+    confinement::validate_parent(workspace_root, ".struo/locks/output-restore.lock")?;
     let path = output_restore_lock_path(workspace_root);
+    if std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Err(Error::RestoreOutput {
+            path: ".struo/locks/output-restore.lock".to_string(),
+            source: std::io::Error::other("output restore lock is a symbolic link"),
+        });
+    }
     let parent = path.parent().expect("output restore lock has a parent");
     std::fs::create_dir_all(parent).map_err(|source| Error::RestoreOutput {
         path: parent.display().to_string(),
@@ -301,7 +338,7 @@ fn existing_output_matches_digest_owned(
     expected: Digest,
     owner: Option<&crate::ResourcePermit>,
 ) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return false;
     };
     if metadata.is_dir() {
@@ -315,7 +352,8 @@ fn existing_output_matches_digest_owned(
         // the usual way match on the first hash.
         return [OutputSymlinkMode::default(), OutputSymlinkMode::Preserve]
             .into_iter()
-            .any(|mode| digest_directory_blob(path, mode).is_ok_and(|digest| digest == expected));
+            .any(|mode| digest_directory_blob(path, mode).is_ok_and(|digest| digest == expected))
+            || digest_atomic_directory_blob(path).is_ok_and(|digest| digest == expected);
     }
     if !metadata.is_file() {
         return false;
@@ -371,6 +409,7 @@ struct StagingDir {
 
 impl StagingDir {
     fn create(workspace_root: &Path) -> Result<Self> {
+        confinement::validate_parent(workspace_root, ".struo/tmp/restore")?;
         let parent = workspace_root.join(".struo/tmp");
         std::fs::create_dir_all(&parent).map_err(|source| Error::RestoreOutput {
             path: parent.display().to_string(),
@@ -445,7 +484,28 @@ pub(crate) async fn capture_admitted(
         cache,
         symlink_mode,
         false,
+        false,
     ));
+    match lease {
+        Some(lease) => crate::with_execution_permit(lease.clone(), work).await,
+        None => work.await,
+    }
+}
+
+pub(crate) async fn capture_atomic_directories_admitted(
+    outputs: &[WorkspacePath],
+    workspace_root: &Path,
+    cache: &CacheProvider,
+    lease: Option<&crate::ExecutionPermit>,
+) -> Result<BTreeMap<String, Digest>> {
+    let work = capture_scoped(
+        outputs,
+        workspace_root,
+        cache,
+        OutputSymlinkMode::Preserve,
+        false,
+        true,
+    );
     match lease {
         Some(lease) => crate::with_execution_permit(lease.clone(), work).await,
         None => work.await,
@@ -458,6 +518,7 @@ async fn capture_scoped(
     cache: &CacheProvider,
     symlink_mode: OutputSymlinkMode,
     remote: bool,
+    atomic: bool,
 ) -> Result<BTreeMap<String, Digest>> {
     // Store locally first and mirror every output together: one remote
     // round trip per output dominated actions with hundreds of files.
@@ -482,6 +543,12 @@ async fn capture_scoped(
                 });
             }
         };
+        if atomic && !metadata.is_dir() {
+            return Err(Error::InvalidDirectoryOutput {
+                path: rel.as_str().to_string(),
+                message: "atomic directory capture requires a directory".to_string(),
+            });
+        }
         let expected =
             file_blob_len(&metadata).and_then(|size| size.checked_add(header_len as u64));
         let digest = if let Some(guard) = crate::resource_scope::current() {
@@ -490,7 +557,7 @@ async fn capture_scoped(
                     writer.write_all(REMOTE_OUTPUT_MAGIC)?;
                 }
                 if metadata.is_dir() {
-                    write_directory_blob(&abs, symlink_mode, &mut writer)
+                    write_directory_blob_with_publication(&abs, symlink_mode, &mut writer, atomic)
                 } else {
                     write_file_blob(&abs, &metadata, &mut writer)
                 }
@@ -515,7 +582,7 @@ async fn capture_scoped(
                     if remote {
                         writer.write_all(REMOTE_OUTPUT_MAGIC)?;
                     }
-                    write_directory_blob(&abs, symlink_mode, &mut writer)?;
+                    write_directory_blob_with_publication(&abs, symlink_mode, &mut writer, atomic)?;
                     writer.flush()
                 }
             })
@@ -572,6 +639,7 @@ pub(crate) async fn capture_remote(
         cache,
         OutputSymlinkMode::Preserve,
         true,
+        false,
     )
     .await
 }

@@ -11,14 +11,57 @@ use crate::analysis::values::unpack_string_list;
 
 #[starlark_module]
 pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
+    fn glob_components<'v>(
+        pattern: &str,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        glob::Pattern::new(pattern)?;
+        let mut components = Vec::new();
+        let mut start = 0;
+        let mut chars = pattern.char_indices().peekable();
+        while let Some((offset, character)) = chars.next() {
+            if character == '[' {
+                if chars.peek().is_some_and(|(_, character)| *character == '!') {
+                    chars.next();
+                }
+                chars.next();
+                for (_, character) in chars.by_ref() {
+                    if character == ']' {
+                        break;
+                    }
+                }
+            } else if std::path::is_separator(character) {
+                components.push(pattern[start..offset].to_owned());
+                start = offset + character.len_utf8();
+            }
+        }
+        components.push(pattern[start..].to_owned());
+        Ok(eval.heap().alloc(components))
+    }
+
+    fn glob_matches(pattern: &str, path: &str) -> anyhow::Result<bool> {
+        Ok(super::expansion::pattern_matches(
+            &glob::Pattern::new(pattern)?,
+            path,
+        ))
+    }
+
     /// Expand a list of glob patterns against the active target's
     /// package directory. Returns sorted, deduplicated, workspace-
     /// relative file paths. Schema parsing returns an empty list.
     fn glob<'v>(
         patterns: Value<'v>,
         exclude: Option<Value<'v>>,
+        #[starlark(require = named)] symlinks: Option<&str>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
+        let kind = match symlinks {
+            None => "glob",
+            Some("reject") => "glob_reject_symlinks",
+            Some(value) => {
+                anyhow::bail!("glob symlinks must be \"reject\" when specified, got `{value}`")
+            }
+        };
         let heap = eval.heap();
         if !analysis_active() {
             return Ok(heap.alloc(Vec::<String>::new()));
@@ -28,7 +71,7 @@ pub(super) fn path_globals(builder: &mut GlobalsBuilder) {
             .map(|value| unpack_string_list(value, "exclude"))
             .transpose()?
             .unwrap_or_default();
-        let resolved = observed_paths("glob", &patterns, &excludes)?;
+        let resolved = observed_paths(kind, &patterns, &excludes)?;
         Ok(heap.alloc(resolved.as_ref().clone()))
     }
 

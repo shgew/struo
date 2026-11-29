@@ -271,6 +271,30 @@ impl Cas {
         write_durably(&path, &bytes).await
     }
 
+    /// Atomically retain the first complete result, returning the retained winner.
+    /// Coordinates independent processes sharing this filesystem store. Existing
+    /// records remain authoritative even when referenced blobs are unavailable.
+    /// Explicit deletion, garbage collection, or unconditional writes end this
+    /// guarantee; all producers of an immutable key must use this operation.
+    pub async fn establish_action_result(
+        &self,
+        action: &Digest,
+        result: &ActionResult,
+    ) -> Result<ActionResult> {
+        let path = self.action_path(action);
+        let bytes = serde_json::to_vec(result).expect("ActionResult is serializable");
+        crate::filesystem::establish_durably(&path, &bytes).await?;
+        self.get_action_result(action)
+            .await?
+            .ok_or_else(|| Error::Io {
+                path,
+                source: io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "established action result was removed",
+                ),
+            })
+    }
+
     pub(crate) async fn mirror_action_result(
         &self,
         action: &Digest,
@@ -331,3 +355,7 @@ mod compression_benchmarks;
 mod stream_publication_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "store/establishment_tests.rs"]
+mod establishment_tests;

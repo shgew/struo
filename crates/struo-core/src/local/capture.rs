@@ -62,34 +62,119 @@ pub(super) async fn capture_pipes(
     cache: &CacheProvider,
     stdout_pipe: Option<ChildStdout>,
     stderr_pipe: Option<ChildStderr>,
+    redirect: super::Redirect<'_>,
 ) -> Result<(Option<Digest>, Option<Digest>)> {
+    tokio::try_join!(
+        capture_one(
+            capture,
+            cache,
+            stdout_pipe,
+            Destination::Stdout,
+            redirect.stdout.is_some()
+        ),
+        capture_one(
+            capture,
+            cache,
+            stderr_pipe,
+            Destination::Stderr,
+            redirect.stderr.is_some()
+        ),
+    )
+}
+
+async fn capture_one<R: AsyncRead + Unpin>(
+    capture: Capture<'_>,
+    cache: &CacheProvider,
+    pipe: Option<R>,
+    destination: Destination,
+    redirected: bool,
+) -> Result<Option<Digest>> {
+    if redirected {
+        return capture_stream(cache, pipe).await;
+    }
     match capture {
-        Capture::Cached => tokio::try_join!(
-            capture_stream(cache, stdout_pipe),
-            capture_stream(cache, stderr_pipe)
-        ),
-        Capture::Streaming => tokio::try_join!(
-            capture_stream_streaming(stdout_pipe, Destination::Stdout, cache),
-            capture_stream_streaming(stderr_pipe, Destination::Stderr, cache)
-        ),
+        Capture::Cached => capture_stream(cache, pipe).await,
+        Capture::Streaming => capture_stream_streaming(pipe, destination, cache).await,
         Capture::Observed {
             stream_to_parent,
             observer,
-        } => tokio::try_join!(
-            capture_stream_observed(
-                stdout_pipe,
-                Destination::Stdout,
-                cache,
-                stream_to_parent,
-                observer
-            ),
-            capture_stream_observed(
-                stderr_pipe,
-                Destination::Stderr,
-                cache,
-                stream_to_parent,
-                observer
+        } => capture_stream_observed(pipe, destination, cache, stream_to_parent, observer).await,
+    }
+}
+
+#[cfg(unix)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::process::Stdio;
+
+    #[tokio::test]
+    async fn redirected_streams_preserve_literal_artifact_magic_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(root.path().join("cache")));
+        let destination = crate::WorkspacePath::try_from(".struo/out/metadata").unwrap();
+        for magic in [
+            &b""[..],
+            &b"hello"[..],
+            &b"struo.file.v1\0"[..],
+            &b"struo.directory.v2\0"[..],
+            &b"struo.directory.a1\0"[..],
+            &b"struo.remote-output.v1\0"[..],
+        ] {
+            let mut bytes = magic.to_vec();
+            if magic.starts_with(b"struo.") {
+                bytes.extend_from_slice(&0o755_u32.to_le_bytes());
+                bytes.extend_from_slice(b"payload\x00\xFF");
+            }
+            let escaped = bytes
+                .iter()
+                .map(|byte| format!("\\{byte:03o}"))
+                .collect::<String>();
+            let mut child = tokio::process::Command::new("/bin/sh")
+                .args(["-c", &format!("printf '{escaped}'; printf '{escaped}' >&2")])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let (stdout, stderr) = capture_pipes(
+                Capture::Cached,
+                &cache,
+                child.stdout.take(),
+                child.stderr.take(),
+                super::super::Redirect {
+                    stdout: Some(&destination),
+                    stderr: Some(&destination),
+                },
             )
-        ),
+            .await
+            .unwrap();
+            assert!(child.wait().await.unwrap().success());
+            for digest in [stdout, stderr] {
+                let result = struo_cas::ActionResult {
+                    exit_code: 0,
+                    stdout: None,
+                    stderr: None,
+                    outputs: BTreeMap::from([(destination.to_string(), digest.unwrap())]),
+                };
+                crate::outputs::restore_streams(&result, root.path(), &cache)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    std::fs::read(destination.resolve(root.path())).unwrap(),
+                    bytes
+                );
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    std::fs::metadata(destination.resolve(root.path()))
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o600
+                );
+                std::fs::remove_file(destination.resolve(root.path())).unwrap();
+            }
+        }
     }
 }

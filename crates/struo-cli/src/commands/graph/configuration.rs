@@ -13,7 +13,10 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use struo_cas::Digest;
-use struo_frontend::{load_workspace_configuration, BuildConfiguration, ConfigurationOverrides};
+use struo_frontend::{
+    load_workspace_configuration_recorded, BuildConfiguration, ConfigurationOverrides,
+    LoadingInputs,
+};
 
 /// Number of configuration-digest hex characters folded into an output
 /// path segment. Long enough to make collisions between two distinct
@@ -35,7 +38,10 @@ pub struct ResolvedConfiguration {
     pub path_suffix: String,
     pub digest: Digest,
     pub native_targets: Option<Vec<struo_frontend::Target>>,
+    pub loading: LoadingInputs,
+    pub(crate) resolution_observations: Option<struo_frontend::analysis::AnalysisObservations>,
     pub execution: Option<struo_core::RemoteExecution>,
+    pub(crate) discovery: crate::commands::test_schedule::DiscoveryHandoff,
 }
 
 impl ResolvedConfiguration {
@@ -48,22 +54,53 @@ impl ResolvedConfiguration {
         Ok(self)
     }
 
-    pub fn workspace_targets(&self, workspace: &Path) -> Result<Vec<struo_frontend::Target>> {
-        self.native_targets.as_ref().map_or_else(
-            || {
-                Ok(struo_frontend::load_workspace_with_configuration(
-                    workspace,
-                    &self.configuration,
-                )?)
-            },
-            |targets| Ok(targets.clone()),
-        )
+    pub fn workspace_targets_recorded(
+        &self,
+        workspace: &Path,
+    ) -> Result<(Vec<struo_frontend::Target>, LoadingInputs)> {
+        let mut loading = self.loading.clone();
+        loading.validate_current()?;
+        let targets = match &self.native_targets {
+            Some(targets) => targets.clone(),
+            None => struo_frontend::load_workspace_with_configuration_recorded(
+                workspace,
+                &self.configuration,
+                &mut loading,
+            )?,
+        };
+        Ok((targets, loading))
     }
 
     pub fn load_graph(&self, workspace: &Path) -> Result<Vec<struo_frontend::GraphTarget>> {
-        let targets = self.workspace_targets(workspace)?;
+        Ok(self.load_graph_recorded(workspace)?.0)
+    }
+
+    pub fn load_graph_recorded(
+        &self,
+        workspace: &Path,
+    ) -> Result<(Vec<struo_frontend::GraphTarget>, LoadingInputs)> {
+        let (graph, loading, _) = self.load_graph_with_observations(workspace)?;
+        Ok((graph, loading))
+    }
+
+    pub(crate) fn load_graph_with_observations(
+        &self,
+        workspace: &Path,
+    ) -> Result<(
+        Vec<struo_frontend::GraphTarget>,
+        LoadingInputs,
+        Option<struo_frontend::analysis::AnalysisObservations>,
+    )> {
+        if let Some(discovery) = self
+            .discovery
+            .restore::<super::analysis::DiscoverySnapshot>()?
+        {
+            discovery.loading.validate_current()?;
+            return Ok((discovery.graph, discovery.loading, None));
+        }
+        let (targets, loading) = self.workspace_targets_recorded(workspace)?;
         let kinds = targets.iter().map(|target| target.kind.clone()).collect();
-        struo_frontend::analysis::AnalysisEngine::for_target_kinds(
+        let analyzer = struo_frontend::analysis::AnalysisEngine::for_target_kinds(
             workspace,
             struo_frontend::analysis::AnalysisOptions {
                 execution: self.execution.clone(),
@@ -72,7 +109,15 @@ impl ResolvedConfiguration {
             &kinds,
         )?
         .with_configuration(self.configuration.clone(), self.path_suffix.clone())
-        .load_graph_workspace_from_targets(workspace, targets)
+        .with_loading_inputs(Some(loading));
+        let (graph, record) =
+            analyzer.load_graph_workspace_from_targets_recorded(workspace, targets)?;
+        let loading = record.loading.context("missing graph loading evidence")?;
+        Ok((
+            super::analysis::replay_deferred_graph(&analyzer, workspace, graph),
+            loading,
+            Some(record.observations),
+        ))
     }
 }
 
@@ -108,7 +153,8 @@ pub fn resolve(
     workspace: &Path,
     overrides: &ConfigurationOverrides,
 ) -> Result<ResolvedConfiguration> {
-    let baseline = load_workspace_configuration(workspace)?;
+    let mut loading = LoadingInputs::default();
+    let baseline = load_workspace_configuration_recorded(workspace, &mut loading)?;
     let effective = baseline.merged_with(overrides);
     let effective_digest = Digest::of_bytes(&effective.canonical_bytes());
     let baseline_digest = Digest::of_bytes(&baseline.canonical_bytes());
@@ -128,7 +174,10 @@ pub fn resolve(
         path_suffix,
         digest: effective_digest,
         native_targets: None,
+        loading,
+        resolution_observations: None,
         execution: None,
+        discovery: Default::default(),
     })
 }
 
@@ -166,6 +215,30 @@ mod tests {
     fn rejects_empty_config_value() {
         let error = parse_overrides(&["os=".to_string()]).unwrap_err();
         assert!(error.to_string().contains("empty value"));
+    }
+
+    #[test]
+    fn configuration_and_target_loading_cannot_mix_manifest_snapshots() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("struo.toml");
+        std::fs::write(&path, "").unwrap();
+        let resolved = resolve(root.path(), &ConfigurationOverrides::default()).unwrap();
+        std::fs::write(&path, "# changed after configuration selection\n").unwrap();
+        let error = resolved
+            .workspace_targets_recorded(root.path())
+            .unwrap_err();
+        assert!(error.to_string().contains("changed"), "{error}");
+    }
+
+    #[test]
+    fn absent_configuration_cannot_appear_before_target_loading() {
+        let root = tempfile::tempdir().unwrap();
+        let resolved = resolve(root.path(), &ConfigurationOverrides::default()).unwrap();
+        std::fs::write(root.path().join("struo.toml"), "").unwrap();
+        let error = resolved
+            .workspace_targets_recorded(root.path())
+            .unwrap_err();
+        assert!(error.to_string().contains("changed"), "{error}");
     }
 
     #[test]

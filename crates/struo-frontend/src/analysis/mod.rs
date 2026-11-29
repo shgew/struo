@@ -39,7 +39,7 @@ pub use declared_args::DeclaredArgs;
 pub use declared_inputs::{DeclaredInputs, InputFragment};
 pub use engine::{
     analyze_target, target_kind_has_impl, AnalysisEngine, AnalysisFailure, AnalysisOptions,
-    AnalysisResult,
+    AnalysisResult, ExpandedGraph,
 };
 pub use globals::expansion_could_differ;
 pub use globals::globals_for_prelude;
