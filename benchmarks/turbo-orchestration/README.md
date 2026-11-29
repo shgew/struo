@@ -57,6 +57,23 @@ Each cell has 20 observations; p95 is exploratory nearest rank. All 240 timed bu
 
 See `results/exclusions-release-shared/` for revisions, binary checksums, raw observations, tool output and session logs. Both release builds succeeded; the combined release integration test command failed to compile `struo-cas` on both baseline and candidate with the same Serde trait errors. The pre-shared targeted test run passed all 19 cases. Reproduce the optimized measurements with the pinned runner command above and run `python3 benchmarks/turbo-orchestration/results/exclusions-pre-shared/graph-probe.py BEFORE AFTER` for the separate forced-resolution diagnostic.
 
+### Current-main repeat control
+
+On `e84417df1e048c61c70fbbe1fa73551ab85c71fe`, both Struo arms used the same optimized binary, built with the command above. The unchanged binary was passed as both `BEFORE` and `AFTER` to the pinned runner, which seeded independent workspaces. This checks both the previous no-op gap and the variation between identical binaries. All 240 timed builds and six seeds passed cache and output checks.
+
+| Scenario | Struo arm A median / p95 | Struo arm B median / p95 | Native median / p95 |
+| --- | ---: | ---: | ---: |
+| Fixture no-op | 30.6 / 32.4 ms | 30.1 / 32.1 ms | 33.1 / 34.6 ms |
+| Fixture warm edit | 91.9 / 96.2 ms | 91.4 / 94.8 ms | 298.3 / 301.5 ms |
+| Overlap no-op | 31.5 / 32.7 ms | 31.0 / 33.3 ms | 36.4 / 40.4 ms |
+| Overlap warm edit | 104.4 / 107.3 ms | 103.5 / 106.7 ms | 308.1 / 317.5 ms |
+
+There were 20 observations per cell. Both Struo arms were faster at the median and exploratory p95 in all four measured cases. Arm A lost no pairs against native; arm B lost one no-op pair on each fixture. These are fixture-specific measurements on one host, not a claim of statistical equivalence, a tail guarantee, or an improvement attributable to any one intervening commit. No adapter patch was made in this round. Raw samples, logs, binary checksums and source revision are in `results/release-repeat-control/`.
+
+Adversarial review recomputed all timings and found no blocker to that narrow result. The runner uses all six orders, but 20 rounds put A first eight times and B and native first six times each. Both Struo arms had lower medians than native within each order slot. In each Struo arm and fixture, 19 of the 20 no-ops were first-after-edit builds and required receipt validation. The timings are external CLI wall time: native launches package scripts through pnpm, while Struo invokes the resolved scripts directly. The pinned graph, task counts and changed HTML corroborate the runnable workload, but native task IDs and complete output inventories were not compared. Retained-output no-ops do not prove delete-and-restore behavior or output-glob correctness.
+
+A separate debug-logging run with the optimized binary checked one seed, one semantic edit and four no-ops. The four no-ops took 29.9–30.5 ms and still entered graph analysis; the receipt could not bypass validation because of either a source change or a snapshot manifest observation. This is a path diagnostic, not part of the comparison. The raw diagnostic is retained separately in `receipt-diagnostic.tar.gz`.
+
 ## Reference implementations
 
 - [Turborepo task hash](https://github.com/vercel/turborepo/blob/c5ec6b7daecd18283bd3a931ff297f4dafcf3b71/crates/turborepo-task-hash/src/lib.rs#L620-L706) combines package files, global and dependency hashes, external dependency identity, outputs, and environment. Struo does not replace its own source validation with that hash.
