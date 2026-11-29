@@ -69,6 +69,9 @@ def native_command(request, output_base, scratch):
         flags = [*flags, "--repository_cache=" + str(cache)]
     key = (install / "install_base_key").read_text().strip()
     command = [str(install / "embedded_tools/jdk/bin/java"), "-Xmx384m"]
+    if operation in ("query", "aquery", "cquery"):
+        # Each analysis JVM exits after one query; avoid spending its short lifetime on C2 compilation.
+        command.append("-XX:TieredStopAtLevel=1")
     command += [f"--add-opens=java.base/{name}=ALL-UNNAMED"
                 for name in ("java.lang", "java.lang.invoke")]
     command += [f"--add-exports=java.base/{name}=ALL-UNNAMED"
