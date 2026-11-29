@@ -1,0 +1,85 @@
+[
+  {
+    "id": "swift_package",
+    "package": "",
+    "name": "swift_package",
+    "kind": "swift_package_workspace",
+    "deps": [
+      "SwiftPackage_Orchestration_Runner"
+    ],
+    "dependency_edges": {},
+    "visibility": [],
+    "capabilities": [
+      "build"
+    ],
+    "tools": [
+      {
+        "name": "swift",
+        "executables": [
+          "swift",
+          "swiftc"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "SwiftPackage_Orchestration_Core",
+    "package": "",
+    "name": "SwiftPackage_Orchestration_Core",
+    "kind": "apple_library",
+    "deps": [],
+    "dependency_edges": {},
+    "visibility": [],
+    "capabilities": [
+      "build"
+    ],
+    "tools": []
+  },
+  {
+    "id": "SwiftPackage_Orchestration_Core_MacroHost",
+    "package": "",
+    "name": "SwiftPackage_Orchestration_Core_MacroHost",
+    "kind": "apple_library",
+    "deps": [],
+    "dependency_edges": {},
+    "visibility": [],
+    "capabilities": [
+      "build"
+    ],
+    "tools": []
+  },
+  {
+    "id": "SwiftPackage_Orchestration_Runner",
+    "package": "",
+    "name": "SwiftPackage_Orchestration_Runner",
+    "kind": "apple_application",
+    "deps": [
+      "SwiftPackage_Orchestration_Core"
+    ],
+    "dependency_edges": {},
+    "visibility": [],
+    "capabilities": [
+      "build",
+      "run",
+      "artifact"
+    ],
+    "tools": []
+  },
+  {
+    "id": "SwiftPackage_Orchestration_Runner_MacroHost",
+    "package": "",
+    "name": "SwiftPackage_Orchestration_Runner_MacroHost",
+    "kind": "apple_application",
+    "deps": [
+      "SwiftPackage_Orchestration_Core_MacroHost"
+    ],
+    "dependency_edges": {},
+    "visibility": [],
+    "capabilities": [
+      "build",
+      "run",
+      "artifact"
+    ],
+    "tools": []
+  }
+]

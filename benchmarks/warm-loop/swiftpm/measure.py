@@ -58,14 +58,7 @@ def run(argv, root, env, native):
     elapsed = time.perf_counter_ns() - start
     if native:
         return elapsed, result, []
-    command = "query graph-fingerprint" if argv[3] == "query" else "build"
-    paths = []
-    for path in set(logs.glob("*.log")) - before:
-        with path.open() as stream:
-            if any(entry.get("fields", {}).get("command") == command
-                   for entry in map(json.loads, stream)):
-                paths.append(path)
-    return elapsed, result, paths
+    return elapsed, result, sorted(set(logs.glob("*.log")) - before)
 
 
 def verify(root, expected, native):
@@ -120,7 +113,7 @@ def main():
         scenarios = ("discovery", *scenarios)
     envs = {}
     for mode in binaries:
-        for scenario in scenarios:
+        for scenario in (*scenarios, "clean"):
             base = output / "work" / mode / scenario
             write_fixture(base / "project")
             (base / "home").mkdir()
@@ -133,10 +126,11 @@ def main():
                 STRUO_CACHE_PROVIDER="local",
                 STRUO_CHANGE_TRACKER="0" if options.without_tracker or scenario == "discovery" else "1",
             )
+            envs[mode, scenario].pop("SWIFTPM_BUILD_DIR", None)
 
     rows = []
 
-    def measure(mode, scenario, round_number, seed=False):
+    def measure(mode, scenario, round_number, seed=False, control=None):
         root = output / "work" / mode / scenario / "project"
         core = 10 + (round_number if scenario == "core" and not seed else 0)
         leaf = 2 + (round_number if scenario == "leaf" and not seed else 0)
@@ -153,17 +147,25 @@ def main():
             args = [binaries[mode], "--format", "json", *(
                 ["query", "graph-fingerprint", "--no-sources"] if discovery else ["build", "swift_package"])]
         ns, result, logs = run(args, root, envs[mode, scenario], native)
-        artifact = f"{mode}-{scenario}-{round_number:02d}"
-        log_name = None
-        if len(logs) == 1:
-            (output / "logs").mkdir(exist_ok=True)
-            log_name = f"logs/{artifact}.log"
-            shutil.copyfile(logs[0], output / log_name)
+        artifact = f"{mode}-{control}" if control else f"{mode}-{scenario}-{round_number:02d}"
         row = {"scenario": scenario, "round": round_number, "mode": mode, "seed": seed,
-               "wall_ns": ns, "exit_status": result.returncode, "verified_value": None, "log": log_name}
+               "wall_ns": ns, "exit_status": result.returncode, "verified_value": None, "log": None}
+        if control:
+            row["control"] = control
         if not discovery:
             row["expected_value"] = str(core + leaf)
         try:
+            if len(logs) > 1:
+                command = "query graph-fingerprint" if discovery else "build"
+                logs = [path for path in logs if any(
+                    json.loads(line).get("fields", {}).get("command") == command
+                    for line in path.read_text().splitlines()
+                )]
+            if len(logs) == 1:
+                (output / "logs").mkdir(exist_ok=True)
+                log_name = f"logs/{artifact}.log"
+                shutil.copyfile(logs[0], output / log_name)
+                row["log"] = log_name
             if result.returncode:
                 raise RuntimeError(f"{root}: {result.stdout.decode(errors='replace')}\n{result.stderr.decode(errors='replace')}")
             if not native and len(logs) != 1:
@@ -177,14 +179,17 @@ def main():
                 row["verified_value"] = sorted(targets)
             else:
                 row["verified_value"] = json.loads(result.stdout)["digest"]
-        except (RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        except (RuntimeError, ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
             row["error"] = str(error)
+            row["stderr"] = result.stderr.decode(errors="replace")
             raise
         finally:
-            with (output / "samples.jsonl").open("a") as samples:
+            with (output / ("controls.jsonl" if control else "samples.jsonl")).open("a") as samples:
                 samples.write(json.dumps(row) + "\n")
-        rows.append(row)
+        if not control:
+            rows.append(row)
         print(f"{artifact}: {ns / 1e9:.4f} s", flush=True)
+        return row["verified_value"]
 
     for scenario in scenarios:
         modes = list(binaries)
@@ -217,6 +222,12 @@ def main():
                         "SwiftPackage_Orchestration_Core": []}
             if any(edges.get(target) != deps for target, deps in expected.items()):
                 raise RuntimeError(f"unexpected resolved Struo discovery graph {edges}")
+    controls = {
+        mode: {name: measure(mode, scenario, 0, seed=True, control=name)
+               for scenario, name in (("leaf", "leaf_revert"), ("core", "core_revert"), ("clean", "clean"))}
+        for mode in binaries
+    }
+    (output / "controls.json").write_text(json.dumps(controls, indent=2) + "\n")
     summary = {}
     for scenario in scenarios:
         summary[scenario] = {}

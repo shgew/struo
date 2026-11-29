@@ -121,6 +121,36 @@ observations, not a breakdown of interpreter time. `shared-baseline/` contains
 all samples, the binary checksum and 84 normalized traces. Do not interpret
 differences from the earlier run as paired before/after improvements.
 
+## Immutable prelude reuse comparison
+
+Locally built release binaries at [`e84417df`](https://github.com/tuist/struo/commit/e84417df1e048c61c70fbbe1fa73551ab85c71fe)
+and [`5452b869`](https://github.com/tuist/struo/commit/5452b869e25d2c044d6decf466908031d3797c8e)
+ran on the same Tuist macOS 26.6.2 arm64 sandbox with Xcode 26.6, Swift
+6.3.3, eight vCPUs, and 8 GiB RAM. The latter includes immutable built-in
+analysis prelude reuse plus intervening main changes. Both use the legacy
+SwiftPM resolver and the shared release build command below.
+
+| Scenario | Before median / exploratory p95 | After median / exploratory p95 | SwiftPM median / exploratory p95 |
+| --- | ---: | ---: | ---: |
+| Cold project discovery diagnostic | 0.272 / 0.277 s | 0.272 / 0.278 s | 0.136 / 0.143 s |
+| Warm no-op | 0.153 / 0.161 s | 0.156 / 0.165 s | 0.300 / 0.329 s |
+| Warm leaf semantic edit | 0.566 / 0.685 s | 0.567 / 0.579 s | 0.456 / 0.460 s |
+| Warm core semantic edit | 0.707 / 0.723 s | 0.705 / 0.756 s | 0.448 / 0.456 s |
+
+Twenty observations per cell, with all 240 timed commands, 12 seeds and
+nine separately recorded revert and clean controls passing. Both Struo arms
+returned the same discovery digest and the expected resolved dependency chain.
+The two release revisions have similar medians. The leaf p95 improved but
+the core p95 worsened. Every edit re-derived the graph on both revisions.
+The configuration-to-analysis median remained about 299 ms for core edits.
+That interval does not distinguish subprocess time from other discovery work.
+
+`paired-prelude/` contains the comparison and `legacy-current/` retains the
+earlier before/native-only run on this sandbox, including the slower early
+observations and six passing controls. The exact harness for both runs is
+`revert-trial-harness.py.gz`; their metadata records its checksum. Later
+harness revisions improve diagnostics if a control fails.
+
 ## Reproduce
 
 On the same Xcode version, build each Struo revision from source and copy each
@@ -147,9 +177,12 @@ Trace copies normalize sandbox paths, UUIDs and timestamps relative to the
 first event in each session. They retain all events and timing intervals.
 
 The current harness retains failed timed attempts before aborting, and checks
-the resolved discovery dependency chain outside the timer. The edits are
-successive and one-way. These runs do not establish reuse correctness after
-reverts, source removals, manifest changes, or dependency changes.
+the resolved discovery dependency chain outside the timer. The timed edits
+are successive and one-way. After timing, the current harness reverts each
+edit sequence in its own warm worktree and checks both results against an
+independent clean build. Those controls are retained separately and were not
+collected for the historical runs above. They do not cover source removals,
+manifest changes, or dependency changes.
 
 No downloads are needed during the measured commands. Use `--without-tracker`
 only as a diagnostic that forces Struo to do more discovery work, not as a
