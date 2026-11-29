@@ -556,6 +556,27 @@ walk is already shared; duplicating it would not eliminate the critical
 path. The sample does not identify the individual tree roots or time the
 walk independently. No observation policy was changed.
 
+### Per-root host observation diagnostic
+
+On `e94dabd33d65cc697541d7206dc9bc8b460656d1` plus temporary timers, three
+warm cache hits on Xcode 26.6 checked the executable output (`17`). The
+[trace archive](apple-sdk-roots-e94dabd3.tar.gz) includes these hits, their
+seed and smoke metadata, and a separate failed attempt where the output
+checker lost its mise configuration under the isolated home. The failure
+is excluded from the ranges below. This is not a paired speed comparison.
+
+| Observation | Range across the three checked hits |
+| --- | ---: |
+| Confined Swift command before target analysis | 1,113–1,170 ms |
+| macOS 26.5 SDK tree | 831–859 ms |
+| Swift toolchain `usr/lib` tree | 77–107 ms |
+| Three other platform trees, combined | 8.0–8.3 ms |
+
+The tree timers cover the call that computes or reuses each root's digest,
+not the sibling targets' wait time. Each root was collected once per run.
+The confined command is separate from the SDK walk; the profile does not
+attribute all pre-analysis time to it. No observed paths or keys changed.
+
 ## Native implementation references
 
 - [Swift driver 6.3.2](https://github.com/swiftlang/swift-driver/blob/7d6b844f0c2497a997770a11536598b187066be9/Sources/SwiftDriver/IncrementalCompilation/IncrementalDependencyAndInputSetup.swift#L21-L62)
