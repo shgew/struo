@@ -65,7 +65,7 @@ def _cargo_registry_pubtime(value):
     # Jiff reserves room for every supported timezone offset, even for UTC.
     return day >= 1 and day <= days[month - 1] and [-9999, 1, 2, 1, 59, 59] <= parts and parts <= [9999, 12, 30, 22, 0, 0]
 
-def _cargo_registry_entry(entry, source, name, budget, duplicates = {}, feature_cache = None):
+def _cargo_registry_entry(entry, source, name, budget, duplicates, feature_cache, platform_cache):
     fields = {"name": "string", "vers": "string", "deps": "list", "cksum": "string", "features": "dict", "features2": "dict", "v": "int", "yanked": "bool", "links": "string", "rust_version": "string", "pubtime": "string"}
     if not _cargo_registry_fields(entry, fields, nullable = ["features2", "v", "yanked", "links", "rust_version", "pubtime"], duplicates = duplicates.get((), {})) or not all([field in entry for field in ["name", "vers", "deps", "cksum"]]):
         return None
@@ -92,7 +92,10 @@ def _cargo_registry_entry(entry, source, name, budget, duplicates = {}, feature_
         if dependency.get("artifact") != None or _cargo_version_requirement(dependency["req"], allow_invalid = True) == None:
             return None
         target = dependency.get("target")
-        if _cargo_platform_matches(target, {"triple": "", "cfg": {}}, budget, allow_invalid = True) == None:
+        if target not in platform_cache:
+            platform_cache[target] = _cargo_platform_matches(target, {"triple": "", "cfg": {}}, budget, allow_invalid = True) != None
+            _cargo_manifest_spend(budget, 0)
+        if not platform_cache[target]:
             return None
         alias = dependency["name"]
         package = dependency.get("package")
@@ -150,6 +153,7 @@ def _cargo_registry_packages(text, source, name, max_work = 100000):
     versions = {}
     # Input bytes are already budgeted; reuse syntax work, never dependency validity.
     feature_cache = {"definitions": {}, "names": {}}
+    platform_cache = {}
     for line in text.split("\n"):
         if not line.strip():
             continue
@@ -171,7 +175,7 @@ def _cargo_registry_packages(text, source, name, max_work = 100000):
             duplicates.setdefault(tuple(duplicate["path"]), {})[duplicate["key"]] = True
         if invalid:
             continue
-        package = _cargo_registry_entry(decoded["value"], source, name, budget, duplicates, feature_cache)
+        package = _cargo_registry_entry(decoded["value"], source, name, budget, duplicates, feature_cache, platform_cache)
         _cargo_manifest_spend(budget, 0)
         if package == None:
             continue

@@ -2,6 +2,82 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn cargo_registry_reuses_platform_validation_in_reduced_rustix_history() {
+    // Keep the repeated libc predicate from the registry history read by Helix.
+    let target = concat!(
+        r#"cfg(all(not(rustix_use_libc), not(miri), target_os = "linux", "#,
+        r#"any(target_arch = "x86", all(target_arch = "x86_64", target_pointer_width = "64"), "#,
+        r#"all(target_endian = "little", any(target_arch = "arm", all(target_arch = "aarch64", "#,
+        r#"target_pointer_width = "64"), target_arch = "powerpc64", target_arch = "riscv64", "#,
+        r#"target_arch = "mips", target_arch = "mips64")))))"#,
+    );
+    let text = ["0.38.0", "0.38.1", "0.38.2"]
+        .map(|version| {
+            json!({
+                "name": "rustix", "vers": version, "cksum": "a".repeat(64),
+                "deps": [{"name": "libc", "req": "^0.2", "target": target}],
+                "features": {},
+            })
+            .to_string()
+        })
+        .join("\n");
+    let packages: serde_json::Value = serde_json::from_str(
+        &eval_prelude_source_to_repr(format!(
+            "{}\nresult = _json_encode(_cargo_registry_packages({text:?}, \"https://github.com/rust-lang/crates.io-index\", \"rustix\", max_work = 3200))\n",
+            all_prelude_source()
+        )).unwrap()
+    ).unwrap();
+    assert_eq!(packages.as_array().unwrap().len(), 3);
+    for package in packages.as_array().unwrap() {
+        assert_eq!(package["dependencies"][0]["target"], target);
+    }
+}
+
+#[test]
+fn cargo_registry_platform_cache_preserves_validation_and_fatal_exhaustion() {
+    let source = "https://github.com/rust-lang/crates.io-index";
+    let target = "cfg(target_os = \"linux\")";
+    let dependencies = [
+        json!({"name": "libc", "req": "^0.2", "target": target}),
+        json!({"name": "libc", "req": "^0.2", "target": target, "kind": "dev", "optional": true}),
+        json!({"name": "libc", "req": "^0.2", "target": target, "features": [17]}),
+        json!({"name": "libc", "req": "^0.2", "target": "cfg("}),
+        json!({"name": "libc", "req": "^0.2", "target": "cfg("}),
+        json!({"name": "libc", "req": "^0.2", "target": []}),
+        json!({"name": "libc", "req": "^0.2", "target": {}}),
+        json!({"name": "libc", "req": "^0.2", "target": target}),
+    ];
+    let text = dependencies.iter().enumerate().map(|(index, dependency)| {
+        json!({"name": "example", "vers": format!("0.1.{index}"), "cksum": "a".repeat(64), "deps": [dependency], "features": {}}).to_string()
+    }).collect::<Vec<_>>().join("\n");
+    let packages: serde_json::Value = serde_json::from_str(
+        &eval_prelude_source_to_repr(format!(
+            "{}\nresult = _json_encode(_cargo_registry_packages({text:?}, {source:?}, \"example\"))\n",
+            all_prelude_source()
+        )).unwrap()
+    ).unwrap();
+    let versions = packages
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|package| package["version"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(versions, ["0.1.0", "0.1.7"]);
+
+    let predicate = format!("cfg(all({}))", vec!["target_os = \"linux\""; 20].join(","));
+    let text = [
+        json!({"name": "example", "vers": "0.1.0", "cksum": "a".repeat(64), "deps": [], "features": {}}),
+        json!({"name": "example", "vers": "0.1.1", "cksum": "a".repeat(64), "deps": [{"name": "libc", "req": "^0.2", "target": predicate}], "features": {}}),
+    ].map(|record| record.to_string()).join("\n");
+    let max_work = text.len() + source.len() + "example".len() + 100;
+    let error = eval_prelude_source_to_repr(format!(
+        "{}\nresult = _cargo_registry_packages({text:?}, {source:?}, \"example\", max_work = {max_work})\n",
+        all_prelude_source()
+    )).unwrap_err();
+    assert!(error.contains("work budget"), "{error}");
+}
+
+#[test]
 fn cargo_registry_reuses_repeated_features_in_reduced_windows_history() {
     // crates.io windows 0.36.0, 0.36.1 and 0.37.0, reduced to Direct3D features.
     let features = json!({
