@@ -18394,31 +18394,31 @@ fn prelude_xcode_test_host_ref_resolves_host_application() {
     // host application target name.
     let source = format!(
         r#"{prelude}
-settings = {{
-    "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App",
-}}
-name_map = {{"App": "App", "Feature": "Feature"}}
-# Both platforms' apps produce `App.app`; the product-name map keeps only one,
-# so the test's dependency on its own platform's app decides.
+settings = {{"TEST_HOST": "$(BUILT_PRODUCTS_DIR)/$(HOST_PRODUCT).app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App"}}
+subs = {{"HOST_PRODUCT": "App", "UI_TARGET": "App-iOS"}}
+name_map = {{"App": "App", "App-macOS": "App-macOS", "App-iOS": "App-iOS"}}
 objects = {{
-    "MAC": {{"isa": "PBXNativeTarget", "name": "App", "productType": "com.apple.product-type.application"}},
-    "IOS": {{"isa": "PBXNativeTarget", "name": "App-iOS", "productType": "com.apple.product-type.application"}},
+    "LIB": {{"isa": "PBXNativeTarget", "name": "App", "productType": "com.apple.product-type.library.static"}},
+    "MAC": {{"isa": "PBXNativeTarget", "name": "App-macOS", "productType": "com.apple.product-type.application", "productReference": "APP_PRODUCT"}},
+    "IOS": {{"isa": "PBXNativeTarget", "name": "App-iOS", "productType": "com.apple.product-type.application", "productReference": "APP_PRODUCT"}},
+    "APP_PRODUCT": {{"isa": "PBXFileReference", "path": "App.app"}},
     "DEP": {{"isa": "PBXTargetDependency", "target": "IOS"}},
-    # A test may also depend on an app it launches; TEST_HOST still decides.
     "HELPER": {{"isa": "PBXNativeTarget", "name": "Helper", "productType": "com.apple.product-type.application", "productReference": "HELPER_PRODUCT"}},
     "HELPER_PRODUCT": {{"isa": "PBXFileReference", "path": "Helper.app"}},
     "HELPER_DEP": {{"isa": "PBXTargetDependency", "target": "HELPER"}},
 }}
+single_host = {{key: value for key, value in objects.items() if key != "MAC"}}
 result = repr([
-    _xcode_test_host_ref({{}}, {{}}, settings, name_map),
-    _xcode_test_host_ref(objects, {{"dependencies": ["DEP"]}}, settings, name_map),
-    _xcode_test_host_ref(objects, {{"dependencies": ["HELPER_DEP"]}}, settings, name_map),
+    _xcode_test_host_ref(single_host, {{"dependencies": ["HELPER_DEP"]}}, settings, name_map, subs),
+    _xcode_test_host_ref(objects, {{"dependencies": ["DEP"]}}, settings, name_map, subs),
+    _xcode_test_host_ref(objects, {{}}, settings, name_map, subs),
+    _xcode_test_host_ref(objects, {{"productType": "com.apple.product-type.bundle.ui-testing"}}, {{"TEST_TARGET_NAME": "$(UI_TARGET)"}}, name_map, subs),
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["App", "App-iOS", "App"]"#
+        r#"["App-iOS", "App-iOS", "", "App-iOS"]"#
     );
 }
 
