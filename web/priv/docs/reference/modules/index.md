@@ -730,6 +730,9 @@ Fetched package providers request materialization before dependent analysis so
 tracked manifests determine whether approved hooks need confined execution.
 Only that path uses private scratch and read-only-workspace enforcement;
 ordinary materialization independently rejects unexpected approved hooks.
+Ordinary materialization is cacheable by declared package contents, dependency
+outputs, generated scripts and configuration, environment and toolchain identity.
+Actual hooks remain uncached; a cached dependent layout cannot skip them.
 Confined uncached commands publish a regular archive, then bounded extraction
 validates the package trees and contained links. Missing confinement fails
 closed instead of running dependency code without it.
@@ -770,10 +773,11 @@ materialization plans at 100,000 entries per dependency owner.
 Depend on the selected member layout, not the full dependency owner, to
 allow unrelated package fetches to overlap the build.
 Only `react_native_dependencies` provides React Native and Hermes identities.
-Legacy providers may supply `javascript_tools` with a package manager's `name`,
+Dependency layouts supply `javascript_tools` with a package manager's `name`,
 resolved `executable` and versioned `identity`.
 `javascript_tools.ignore_workspace` makes standalone pnpm consumers skip
-ancestor workspace discovery.
+ancestor workspace discovery in version probes and package commands. Generated
+pnpm layouts set it when the installation root has no `pnpm-workspace.yaml`.
 When nonempty, `javascript_tools.staged_launcher` names the executable relative
 to the installation tree. Consumers resolve it from their own copy of that
 tree. The `version` field selects version-specific invocation and install-state
@@ -3032,7 +3036,12 @@ and includes its identity in the action's cache key.
   combined with this policy. `TMPDIR`, `TMP` and `TEMP` name private scratch;
   an omitted `HOME` defaults there. No ambient environment is inherited.
   Linux requires bubblewrap, Landlock and supported seccomp enforcement;
-  unsupported hosts fail closed. The macOS implementation uses Seatbelt.
+  unsupported hosts fail closed. Ubuntu hosts enforcing unprivileged user
+  namespace restrictions also require the packaged `bwrap-userns-restrict`
+  AppArmor profile to be loaded. That profile grants bubblewrap namespace
+  setup capabilities and denies capabilities to its executed children;
+  host-wide namespace restrictions need not be disabled.
+  The macOS implementation uses Seatbelt.
   This policy also denies external IPC that could delegate writes, so tools
   requiring an external service or unsupported system operations fail rather
   than falling back to an unconfined command.

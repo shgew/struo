@@ -16,7 +16,7 @@ for an application that needs React Native and Hermes.
 name = "Library"
 kind = "javascript_build"
 srcs = ["src/**/*", "tsconfig*.json", "scripts/**/*"]
-deps = ["./Dependencies"]
+deps = ["./node_modules"]
 
 [target.attrs]
 script = "prepack"
@@ -49,6 +49,10 @@ alone does not build the package.
 
 Exactly one dependency must provide `javascript_dependency_set`. The provider
 contract is described in [Starlark modules](/reference/modules).
+Use the generated `node_modules` target for the root package, or the generated
+member layout such as `packages+library.node_modules` for a workspace member.
+For standalone pnpm packages without their own `pnpm-workspace.yaml`, Struo
+ignores ancestor workspaces for both version probes and package commands.
 
 ## Sources and caching
 
