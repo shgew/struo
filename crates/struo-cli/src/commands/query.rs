@@ -1558,7 +1558,12 @@ fn metadata_provider(
     workspace: &Path,
     target: &struo_frontend::GraphTarget,
 ) -> Option<serde_json::Value> {
-    let analyzer = struo_frontend::analysis::AnalysisEngine::for_workspace(workspace).ok()?;
+    let analyzer = struo_frontend::analysis::AnalysisEngine::for_metadata_target_kinds_recorded(
+        workspace,
+        &std::collections::BTreeSet::from([target.kind.clone()]),
+        struo_frontend::LoadingInputs::default(),
+    )
+    .ok()?;
     let analysis = analyzer
         .analyze_target_capability(target, workspace, &[], "metadata")
         .ok()?;

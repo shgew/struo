@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
@@ -117,6 +117,7 @@ impl std::error::Error for AnalysisFailure {}
 pub struct AnalysisEngine {
     source_path: Arc<str>,
     source: Arc<str>,
+    portable_source: Option<&'static str>,
     compiled: Arc<CompiledPrelude>,
     host_cache: HostCache,
     options: AnalysisOptions,
@@ -159,7 +160,7 @@ impl AnalysisEngine {
     /// independent of checkout and host executable locations.
     pub fn implementation_fingerprint(&self) -> String {
         let mut hash = sha2::Sha256::new();
-        hash.update(self.source.as_bytes());
+        hash.update(self.portable_source.unwrap_or(&self.source).as_bytes());
         hash.update(self.configuration.canonical_bytes());
         hex::encode(hash.finalize())
     }
@@ -221,10 +222,56 @@ impl AnalysisEngine {
         options: AnalysisOptions,
         mut loading: crate::LoadingInputs,
     ) -> Result<Self> {
-        static BUILT_IN_PRELUDE: OnceLock<Arc<CompiledPrelude>> = OnceLock::new();
-        let path = crate::modules::COMBINED_MODULE_PATH;
         let source =
             crate::modules::combined_module_source_for_workspace_recorded(root, &mut loading)?;
+        Self::from_workspace_source(root, options, loading, source)
+    }
+
+    /// Compile only the required built-in kinds for metadata, without changing the
+    /// full-workspace implementation identity used by existing portable plans.
+    /// For metadata inspection without dependency providers only.
+    pub fn for_metadata_target_kinds_recorded(
+        root: &Path,
+        target_kinds: &BTreeSet<String>,
+        mut loading: crate::LoadingInputs,
+    ) -> Result<Self> {
+        let source = crate::modules::resolver_module_source(root, target_kinds, &mut loading)?;
+        let full = crate::modules::built_in_module_source();
+        let source = if source == full {
+            Cow::Borrowed(full)
+        } else {
+            source
+        };
+        if source.starts_with(full) {
+            return Self::from_workspace_source(root, AnalysisOptions::default(), loading, source);
+        }
+        let Some((source, compiled)) = scoped_metadata_prelude(&source, full.len()) else {
+            return Self::from_workspace_source(
+                root,
+                AnalysisOptions::default(),
+                loading,
+                Cow::Borrowed(full),
+            );
+        };
+        let mut engine = Self::from_compiled_workspace(
+            root,
+            AnalysisOptions::default(),
+            loading,
+            source,
+            compiled,
+        )?;
+        engine.portable_source = Some(full);
+        Ok(engine)
+    }
+
+    fn from_workspace_source(
+        root: &Path,
+        options: AnalysisOptions,
+        loading: crate::LoadingInputs,
+        source: Cow<'static, str>,
+    ) -> Result<Self> {
+        static BUILT_IN_PRELUDE: OnceLock<Arc<CompiledPrelude>> = OnceLock::new();
+        let path = crate::modules::COMBINED_MODULE_PATH;
         let compiled = if matches!(source, Cow::Borrowed(_)) {
             if let Some(compiled) = BUILT_IN_PRELUDE.get() {
                 Arc::clone(compiled)
@@ -235,9 +282,20 @@ impl AnalysisEngine {
         } else {
             Arc::new(compile_prelude(path, &source, true)?)
         };
+        Self::from_compiled_workspace(root, options, loading, source.into(), compiled)
+    }
+
+    fn from_compiled_workspace(
+        root: &Path,
+        options: AnalysisOptions,
+        mut loading: crate::LoadingInputs,
+        source: Arc<str>,
+        compiled: Arc<CompiledPrelude>,
+    ) -> Result<Self> {
         Ok(Self {
-            source_path: path.into(),
-            source: source.into(),
+            source_path: crate::modules::COMBINED_MODULE_PATH.into(),
+            source,
+            portable_source: None,
             compiled,
             host_cache: HostCache::default(),
             options,
@@ -328,6 +386,7 @@ impl AnalysisEngine {
         Ok(Self {
             source_path,
             source,
+            portable_source: None,
             compiled,
             host_cache: HostCache::default(),
             options,
@@ -796,6 +855,31 @@ fn analyze_target_with_host_cache<P: ProviderValue>(
 /// capability-only target kinds don't trigger analysis of their deps.
 pub fn target_kind_has_impl(kind: &str) -> Result<bool> {
     Ok(AnalysisEngine::new()?.target_kind_has_impl(kind))
+}
+
+fn scoped_metadata_prelude(
+    source: &str,
+    source_budget: usize,
+) -> Option<(Arc<str>, Arc<CompiledPrelude>)> {
+    type Cache = BTreeMap<Arc<str>, Option<Arc<CompiledPrelude>>>;
+    static PRELUDES: Mutex<Cache> = Mutex::new(BTreeMap::new());
+    let mut preludes = PRELUDES.lock().ok()?;
+    if let Some((source, compiled)) = preludes.get_key_value(source) {
+        return Some((Arc::clone(source), Arc::clone(compiled.as_ref()?)));
+    }
+    // Reuse the full prelude after the scoped cache fills. This bounds both
+    // retained modules and compilation work with many distinct closures.
+    if preludes.len() >= 8
+        || preludes.keys().map(|key| key.len()).sum::<usize>() + source.len() > source_budget
+    {
+        return None;
+    }
+    let source: Arc<str> = source.into();
+    let compiled = compile_prelude(crate::modules::COMBINED_MODULE_PATH, &source, true)
+        .ok()
+        .map(Arc::new);
+    preludes.insert(Arc::clone(&source), compiled.clone());
+    Some((source, compiled?))
 }
 
 fn compile_prelude(
@@ -1274,6 +1358,64 @@ fn configuration_value<'v>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_metadata_preserves_full_workspace_identity() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::write(
+            root.join("struo.toml"),
+            "[workspace.configuration]\ntokens = ['metadata']\n",
+        )
+        .unwrap();
+        let scoped = |kinds: &[&str]| {
+            AnalysisEngine::for_metadata_target_kinds_recorded(
+                root,
+                &kinds.iter().map(|kind| (*kind).into()).collect(),
+                crate::LoadingInputs::default(),
+            )
+            .unwrap()
+        };
+        let full = AnalysisEngine::for_workspace(root).unwrap();
+        let built_in = scoped(&["jest_test", "shellspec_test"]);
+        assert!(built_in.target_kind_has_impl("jest_test"));
+        assert!(built_in.target_kind_has_impl("shellspec_test"));
+        assert!(!built_in.target_kind_has_impl("swift_package"));
+        assert!(built_in.module_source().len() < full.module_source().len());
+        assert_eq!(
+            built_in.implementation_fingerprint(),
+            full.implementation_fingerprint()
+        );
+        assert_eq!(
+            scoped(&["unknown_kind"]).module_source(),
+            full.module_source()
+        );
+        let with_definitions = scoped(&["jest_test", "cargo_graph_definitions"]);
+        assert!(with_definitions.target_kind_has_impl("cargo_graph_definitions"));
+        assert_eq!(
+            with_definitions.implementation_fingerprint(),
+            full.implementation_fingerprint()
+        );
+
+        std::fs::write(
+            root.join("struo.toml"),
+            "[modules]\npaths = ['local.star']\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("local.star"),
+            "def _impl(ctx):\n    return {}\nlocal = target_kind(impl = _impl)\n",
+        )
+        .unwrap();
+        let with_modules = scoped(&["jest_test"]);
+        let full = AnalysisEngine::for_workspace(root).unwrap();
+        assert!(with_modules.target_kind_has_impl("local"));
+        assert_eq!(with_modules.module_source(), full.module_source());
+        assert_eq!(
+            with_modules.implementation_fingerprint(),
+            full.implementation_fingerprint()
+        );
+    }
 
     #[test]
     fn unrecorded_resolver_releases_loading_memory_before_expanding() {

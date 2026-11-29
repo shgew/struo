@@ -25,15 +25,9 @@ pub(crate) fn discovery_fingerprint_recorded(
     target: &str,
     loading: struo_frontend::LoadingInputs,
 ) -> Result<String> {
-    let engine = AnalysisEngine::for_workspace_recorded(
-        workspace,
-        struo_frontend::analysis::AnalysisOptions::default(),
-        loading,
-    )?;
-    let mut digest = InputDigestBuilder::new(b"struo.portable-test-discovery.v2");
-    digest.push_bytes(engine.implementation_fingerprint().as_bytes());
     let mut queue = BTreeSet::from([target.to_string()]);
     let mut seen = BTreeSet::new();
+    let mut closure = Vec::new();
     while let Some(id) = queue.pop_first() {
         if !seen.insert(id.clone()) {
             continue;
@@ -42,6 +36,15 @@ pub(crate) fn discovery_fingerprint_recorded(
             .iter()
             .find(|node| node.label.id == id)
             .with_context(|| format!("no target matches `{id}`"))?;
+        queue.extend(node.dependency_ids().cloned());
+        closure.push(node);
+    }
+    let kinds = closure.iter().map(|node| node.kind.clone()).collect();
+    let engine = AnalysisEngine::for_metadata_target_kinds_recorded(workspace, &kinds, loading)?;
+    let mut digest = InputDigestBuilder::new(b"struo.portable-test-discovery.v2");
+    digest.push_bytes(engine.implementation_fingerprint().as_bytes());
+    for node in closure {
+        let id = &node.label.id;
         let provider = if engine.target_kind_has_impl(&node.kind) {
             engine
                 .analyze_target_capability(node, workspace, &[], "metadata")?
@@ -75,7 +78,6 @@ pub(crate) fn discovery_fingerprint_recorded(
         };
         digest.push_bytes(&serde_json::to_vec(&configuration)?);
         hash_target_inputs(&mut digest, workspace, node, &provider)?;
-        queue.extend(node.dependency_ids().cloned());
     }
     Ok(digest.finish().to_string())
 }

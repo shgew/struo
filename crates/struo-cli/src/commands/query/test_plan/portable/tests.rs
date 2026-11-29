@@ -405,6 +405,43 @@ fn portable_binding_tracks_symlink_sources_with_multiple_patterns() {
     assert!(portable.validate(workspace.path(), &graph).is_err());
 }
 
+#[test]
+fn portable_binding_revalidates_metadata_inputs_of_transitive_dependencies() {
+    let (workspace, mut graph, portable) = fixture();
+    graph[0].kind = "shellspec_test".into();
+    graph[0].deps = vec!["direct".into()];
+    let mut direct = graph[0].clone();
+    direct.label.id = "direct".into();
+    direct.label.name = "direct".into();
+    direct.kind = "cargo_graph_definitions".into();
+    direct.deps = vec!["transitive".into()];
+    let mut transitive = graph[0].clone();
+    transitive.label.id = "transitive".into();
+    transitive.label.name = "transitive".into();
+    transitive.deps.clear();
+    transitive.srcs.clear();
+    transitive.attrs.insert(
+        "data".into(),
+        struo_frontend::AttrValue::List(vec![struo_frontend::AttrValue::String("data".into())]),
+    );
+    graph.extend([direct, transitive]);
+    let data = workspace.path().join("data");
+    std::fs::write(&data, "original").unwrap();
+    let plan = TestPlan::new(
+        portable.plan.selection,
+        vec![TestBatch::new("tests", vec![]).unwrap()],
+    )
+    .unwrap();
+    let portable = PortableTestPlan::export(workspace.path(), &graph, plan).unwrap();
+    portable.validate(workspace.path(), &graph).unwrap();
+    std::fs::write(&data, "changed").unwrap();
+    assert!(portable
+        .validate(workspace.path(), &graph)
+        .unwrap_err()
+        .to_string()
+        .contains("portable test plan is stale"));
+}
+
 #[cfg(unix)]
 #[test]
 fn portable_binding_looks_up_named_sources_without_walking_their_package() {
