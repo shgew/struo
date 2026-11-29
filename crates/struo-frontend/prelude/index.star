@@ -302,6 +302,7 @@ PRELUDE_TARGET_KINDS = {
         "mix_workspace",
         "mix_dependencies",
         "mix_hex_source",
+        "mix_repository_metadata",
         "mix_hex_metadata",
         "mix_source_metadata",
         "mix_resolved_dependencies",

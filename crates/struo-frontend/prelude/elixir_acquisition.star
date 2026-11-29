@@ -150,6 +150,8 @@ def _mix_graph_locked_hex(ctx, graph, metadata = None, repository = None, round 
         identity = _mix_locked_identity(app, entry)
         if not identity["outer_checksum"]:
             return None
+        if repository == None:
+            return _mix_graph_repository_round(ctx, graph, metadata or {}, round)
         name = names[app]
         fetch_name = name + "-source"
         targets.append({"name": fetch_name, "kind": "mix_hex_source", "attrs": {
@@ -230,7 +232,7 @@ def _mix_graph_resolver(ctx):
     }}], "roots": ["./" + prefix + "-resolved"], "attrs": {"_mix_resolved": True, "_mix_locked_roots": ["./" + prefix + "-resolved"]}, "deferred": [defer_graph(
         key = prefix + "-root-resolution", after = ["./" + name],
         implementation = "mix_expand_root_manifest", promises = _mix_graph_promises(ctx, prefix),
-        args = {"owner": owner, "publication": publication, "lock_exists": lock_exists, "repository": _mix_hex_repository()},
+        args = {"owner": owner, "publication": publication, "lock_exists": lock_exists},
         read = {"./" + name: ["manifest.json"]},
     )]}
 
@@ -253,7 +255,7 @@ def mix_expand_root_manifest(ctx):
     declarations = list(environment["declarations"])
     declarations.extend([{"app": app, "path": path, "env": mix_env} for app, path in environment["apps_paths"].items()])
     environment["declarations"] = _mix_graph_declarations(ctx, declarations, directory, mix_env)
-    result = _mix_graph_locked_hex(ctx, graph, repository = args["repository"], round = 1)
+    result = _mix_graph_locked_hex(ctx, graph, round = 1)
     if result == None:
         fail("Mix graph resolution requires authenticated Hex archive checksums")
     return {"targets": result.get("targets") or [], "deferred": result.get("deferred") or []}
@@ -289,6 +291,24 @@ rescue
 end
 IO.binwrite(:json.encode(result))
 """], env = env))
+
+def _mix_repository_metadata_impl(ctx):
+    policy = _json_encode(_mix_hex_repository())
+    write_path(declare_output("repository-" + content_sha256(policy) + ".json"), policy)
+    return {}
+
+def _mix_graph_repository_round(ctx, graph, metadata, round):
+    prefix = ctx["attrs"].get("target_prefix") or "mix"
+    name = prefix + "-repository_policy"
+    producer = "./" + name
+    return {"targets": [{"name": name, "kind": "mix_repository_metadata"}], "deferred": [defer_graph(
+        key = name,
+        after = [producer],
+        implementation = "mix_expand_hex_resolution",
+        promises = _mix_graph_promises(ctx, prefix),
+        args = {"owner": ctx, "graph": graph, "metadata": metadata, "repository_producer": _package_relative(ctx, name), "round": round, "source_producers": {}},
+        read = {producer: ["repository-*.json"]},
+    )]}
 
 def _mix_hex_metadata_source():
     return """
@@ -344,6 +364,8 @@ def _mix_hex_metadata_impl(ctx):
 def _mix_graph_metadata_round(ctx, graph, metadata, repository, round, requests, source_requests = None):
     if round >= 100:
         fail("Mix metadata discovery round limit exceeded")
+    if repository == None and (requests or [identity for identity in (source_requests or {}) if identity.startswith("git:")]):
+        return _mix_graph_repository_round(ctx, graph, metadata, round)
     if requests and repository.get("error"):
         fail(repository["error"])
     prefix = ctx["attrs"].get("target_prefix") or "mix"
@@ -406,6 +428,18 @@ def mix_expand_hex_resolution(ctx):
     args = ctx["args"]
     metadata = dict(args["metadata"])
     graph = dict(args["graph"])
+    repository = args.get("repository")
+    repository_producer = args.get("repository_producer")
+    if repository_producer:
+        for tree in ctx["inputs"][repository_producer]:
+            name = _basename(tree["output"])
+            if name in tree["files"]:
+                policy = tree["files"][name]
+                if name != "repository-" + content_sha256(policy) + ".json":
+                    fail("Mix repository policy content does not match its output name")
+                repository = json_decode(policy)
+        if repository == None:
+            fail("Mix repository verification did not publish a policy")
     sources = dict(graph.get("sources") or {})
     references = dict(graph.get("git_references") or {})
     for producer in sorted(ctx["inputs"]):
@@ -425,7 +459,7 @@ def mix_expand_hex_resolution(ctx):
                 sources[declaration["_mix_source_key"]] = _mix_graph_read_source(args["owner"], declaration, json_decode(tree["files"]["manifest.json"]))
     graph["sources"] = sources
     graph["git_references"] = references
-    result = _mix_graph_locked_hex(args["owner"], graph, metadata, args["repository"], args["round"])
+    result = _mix_graph_locked_hex(args["owner"], graph, metadata, repository, args["round"])
     return {"targets": result.get("targets") or [], "deferred": result.get("deferred") or []}
 
 def _mix_resolved_dependencies_impl(ctx):

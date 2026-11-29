@@ -220,6 +220,11 @@ not from unauthenticated registry data. Encoders do not apply source updates.
 nested extraction. The generated package declares this source dependency
 separately from its compiled application dependencies.
 
+The resolver emits `mix_repository_metadata` only when fresh declarations
+require Hex acquisition or Git source discovery. It observes host repository
+policy with Hex before the resolver emits an external acquisition action.
+Inactive dependencies, including unused lock entries, do not trigger this query.
+
 `mix_hex_metadata` accepts `package`, `url`, `public_key`, optional
 `offline = false` and `refresh_identity = "initial"`. It provides `mix_metadata`
 with authenticated candidate versions, checksums and child requirements.

@@ -49,6 +49,11 @@ dependency graphs, remote builds, or macOS.
   takes a build lock, loads dependency/application metadata and runs configured
   compiler callbacks. Graph-only declaration evaluation is separate from those
   compiler callbacks.
+- [Mix's dependency fetcher at v1.20.4](https://github.com/elixir-lang/elixir/blob/v1.20.4/lib/mix/lib/mix/dep/fetcher.ex)
+  separates dependency convergence from fetching. [Hex's repository policy at
+  v2.7.0](https://github.com/hexpm/hex/blob/v2.7.0/lib/hex/repo.ex) supplies the
+  public key and signature and origin verification settings when reading registry
+  records. Skipping an unused query does not bypass those checks on active edges.
 - [Bazel's rules_elixir bytecode action](https://github.com/bazelverse/rules_elixir/blob/8e13ada66e2abcea001256346acaeb06f97f1eb5/private/elixir_bytecode.bzl)
   uses declared data, sources, dependency files and toolchain runfiles with an
   `elixirc` action. Its [Mix archive rule](https://github.com/bazelverse/rules_elixir/blob/8e13ada66e2abcea001256346acaeb06f97f1eb5/private/mix_archive_build.bzl)
@@ -289,3 +294,30 @@ Hex settings. In a separate control, the exact query rejected an empty archive
 directory, loaded Hex 2.7.0 from a provisioned directory, and rejected disabled
 registry verification even with Hex installed. The change does not alter archive
 lookup, executable project declaration evaluation, or compile cache identity.
+
+## Demand-driven repository policy
+
+[`demand-driven-repository/`](demand-driven-repository/) compares native Mix,
+Struo at [`ced05c7f`](https://github.com/tuist/struo/commit/ced05c7fa34b206be5fd96f5e8a334c0e93d7bba),
+and that checkout with the demand-driven repository query. Both Struo binaries
+used the release settings above with `-j 5` on the same 8-vCPU arm64 Tuist macOS
+sandbox. A separate baseline no-op process sample saw eight BEAM processes and
+no compile. The sampler perturbs wall time; its timings are not paired samples.
+
+| Scenario | Native Mix median / p95 | Before median / p95 | Demand-driven median / p95 |
+| --- | ---: | ---: | ---: |
+| No-op | 0.233 / 0.237 s | 1.664 / 1.751 s | 1.520 / 1.591 s |
+| Semantic warm edit | 0.426 / 0.463 s | 2.155 / 2.240 s | 2.002 / 2.105 s |
+
+The candidate won 19 of 20 pairs in each case. Median paired savings were
+0.130 s on no-ops and 0.182 s on edits. Decimal has no active production
+dependencies, so this run does not measure the extra deferred round for active
+external packages. Native Mix remains faster in both cases. All 123 builds
+passed the production BEAM behavior checks; every trial group used identical
+source bytes. The 328-record raw archive SHA-256 is
+`be20e220f7bdbae8c6765ce806e2bf3cce1871b71d1a599e27d07e5ca1333143`.
+
+Outside the timed runs, the candidate built Decimal with `MIX_ENV=test` and
+`HEX_OFFLINE=true`, using the locked StreamData archive from a private Hex
+cache. A warm rerun in the same checkout with `HEX_UNSAFE_REGISTRY=1` failed
+with the required registry signature and repository origin verification error.

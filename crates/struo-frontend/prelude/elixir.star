@@ -4366,6 +4366,13 @@ mix_hex_source = target_kind(
     impl = _mix_hex_source_impl,
 )
 
+mix_repository_metadata = target_kind(
+    docs = "Observes the host Hex repository policy when a Mix dependency graph needs external acquisition.",
+    capabilities = [capability("build", ["default"])],
+    tools = _ELIXIR_TOOLS,
+    impl = _mix_repository_metadata_impl,
+)
+
 mix_hex_metadata = target_kind(
     docs = "Acquires a signed Hex registry record without selecting dependency versions.",
     attrs = [

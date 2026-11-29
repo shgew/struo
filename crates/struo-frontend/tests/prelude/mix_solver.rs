@@ -192,6 +192,52 @@ def repository_error():
 }
 
 #[test]
+fn mix_resolution_requests_repository_policy_only_for_needed_acquisition() {
+    let source = format!(
+        r#"{}
+def defer_graph(**request):
+    return request
+def planned_targets(declaration, lock):
+    owner = {{"label": {{"package": "", "name": "deps", "id": "deps"}}, "attrs": {{"_mix_promised_apps": [declaration["app"]]}}, "srcs": []}}
+    graph = {{"environments": {{"prod": {{"mix_env": "prod", "mix_target": "host", "apps_paths": {{}}, "declarations": [declaration]}}}}, "lock": lock, "lockfile": "", "retained_terms": {{}}}}
+    result = _mix_graph_locked_hex(owner, graph, round = 1)
+    for request in result["deferred"]:
+        if any([target["name"] in request["promises"] for target in result["targets"]]):
+            fail("Acquisition producer conflicts with a promised dependency")
+    return _json_encode([target["kind"] for target in result["targets"]])
+"#,
+        all_prelude_source(),
+    );
+    for (declaration, expected) in [
+        (
+            r#"{"app": "repository", "only": ["test"]}"#,
+            "mix_resolved_dependencies",
+        ),
+        (
+            r#"{"app": "repository", "requirement": "~> 1.0"}"#,
+            "mix_repository_metadata",
+        ),
+        (
+            r#"{"app": "remote", "git": "https://example.com/remote", "_mix_source_key": "git:remote"}"#,
+            "mix_repository_metadata",
+        ),
+    ] {
+        let lock = json!({"repository": ["hex", "repository", "1.0.0", "1".repeat(64), ["mix"], [], "hexpm", "2".repeat(64)]});
+        let args = format!(
+            "(json_decode({}), json_decode({}))",
+            serde_json::to_string(declaration).unwrap(),
+            serde_json::to_string(&lock.to_string()).unwrap(),
+        );
+        let targets =
+            eval_prelude_string_function_in(source.clone(), "planned_targets", &args).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&targets).unwrap(),
+            json!([expected])
+        );
+    }
+}
+
+#[test]
 fn mix_graph_preserves_windows_volume_roots_when_mapping_path_dependencies() {
     let resolve_path = |path: &str| {
         let graph = json!({"environments": {"prod": {"mix_env": "prod", "mix_target": "host", "apps_paths": {}, "declarations": [{"app": "local", "path": path}]}}, "lock": {}, "lockfile": "", "retained_terms": {}});
