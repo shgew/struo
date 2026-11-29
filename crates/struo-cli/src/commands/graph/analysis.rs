@@ -1849,18 +1849,19 @@ mod handoff_tests {
         let mut child_resolved = resolved.clone();
         child_resolved.discovery = child_configuration.discovery;
         assert_eq!(child_resolved.load_graph(workspace.path()).unwrap(), graph);
-        drop(parent);
         #[cfg(target_os = "linux")]
         let gate = struo_core::WorkspaceExecutionLease::acquire(workspace.path(), true)
             .await
             .unwrap();
-        let mut child_load = Box::pin(BuildSession::load_workspace_with_configuration(
+        let child_load = Box::pin(BuildSession::load_workspace_with_configuration(
             workspace.path(),
             &cache,
             SandboxMode::default(),
             &child_resolved,
             &KnownChanges::Unknown,
         ));
+        #[cfg(target_os = "linux")]
+        let mut child_load = child_load;
         #[cfg(target_os = "linux")]
         {
             assert!(
