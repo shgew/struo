@@ -219,6 +219,25 @@ control from release `e84417df1e048c61c70fbbe1fa73551ab85c71fe`, see the
 [summary](results/pre-compiled-release/summary.json) and
 [raw output](results/pre-compiled-release/commands.jsonl.gz).
 
+### Whole-command release after compiled prelude reuse
+
+The same release build and 20-pair whole-command protocol on
+`ee505a61e97affde76fcdae0c4e688e3ae80e40d` measured:
+
+| Scenario | Struo release median / p95 | Native median / p95 | Pairs slower than native |
+| --- | ---: | ---: | ---: |
+| Jest edit | 988 / 1,076 | 188 / 201 | 20/20 |
+| Jest unchanged | 737 / 839 | 189 / 199 | 20/20 |
+| Vitest edit | 958 / 1,048 | 243 / 258 | 20/20 |
+| Vitest unchanged | 702 / 756 | 243 / 261 | 20/20 |
+
+Times are milliseconds. The pinned release predates the inventory change.
+Comparing these medians to the pre-compiled run is directional, not a paired
+estimate of the shared change. All 80 Struo cache outcomes and exact native
+and normalized cases were checked. See [provenance](results/compiled-release/meta.json),
+[summary](results/compiled-release/summary.json), [samples](results/compiled-release/samples.json),
+and [raw output](results/compiled-release/commands.jsonl.gz).
+
 ## Upstream contracts
 
 - [Jest schedules tests even with a warm cache](https://github.com/jestjs/jest/blob/202dd8a14777c270607c2416bd5034c3c0abc984/packages/jest-core/src/runJest.ts#L429-L440).
