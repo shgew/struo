@@ -221,7 +221,7 @@ fn cancelled_capture_keeps_staging_and_transfer_budget_until_producer_finishes()
             let capture_lease = lease.clone();
             let capture = tokio::spawn(async move {
                 let outputs = [WorkspacePath::try_from("out").unwrap()];
-                let work = staging.capture_owned(&outputs, &outputs, &cache, phase);
+                let work = Box::pin(staging.capture_owned(&outputs, &outputs, &cache, phase));
                 if scoped {
                     crate::with_execution_permit(capture_lease, work).await
                 } else {
