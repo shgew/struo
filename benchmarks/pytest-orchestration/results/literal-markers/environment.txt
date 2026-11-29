@@ -1,0 +1,18 @@
+Sun Nov 29 14:22:24 UTC 2026
+Linux 6.1.155+ x86_64
+Architecture:                            x86_64
+CPU(s):                                  16
+Model name:                              AMD EPYC
+pid 23474's current affinity list: 0-15
+temp filesystem: tmpfs
+rustc 1.99.0 (b940084d7 2026-09-28)
+binary: rustc
+commit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4
+commit-date: 2026-09-28
+host: x86_64-unknown-linux-gnu
+release: 1.99.0
+LLVM version: 23.1.1
+Python 3.12.3
+pytest 8.3.5
+MemTotal:        8154716 kB
+f9d6803184e62558eac7af8a363dc08cd613a0afdc3bee09a2540c9fe0525e22  .amp/in/python/directory-literal.patch

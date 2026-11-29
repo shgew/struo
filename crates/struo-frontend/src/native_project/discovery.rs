@@ -346,6 +346,14 @@ fn json_marker_matches(path: &Path, pointer: &str) -> bool {
 /// as `*.xcodeproj/project.pbxproj`, resolves to each existing file whose
 /// names match the segments' literal parts.
 fn resolve_marker(package: &Path, marker: &str) -> Vec<String> {
+    if !marker.contains('/') && !marker_is_pattern(marker) {
+        return if is_primary_marker(&package.join(marker)) {
+            vec![marker.to_owned()]
+        } else {
+            Vec::new()
+        };
+    }
+
     let mut resolved = vec![(package.to_path_buf(), String::new())];
     for segment in marker.split('/') {
         let mut next = Vec::new();
@@ -713,6 +721,74 @@ exclude = ["apps/excluded/**"]
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].package, "workspace");
+    }
+
+    #[test]
+    fn stop_membership_detects_marker_addition_removal_and_case_only_rename() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let package = root.join("project");
+        std::fs::create_dir(&package).unwrap();
+        let mut native = schema("native", "Marker0", &[]);
+        native.on_match = "stop".to_string();
+        let schemas = [native];
+        let boundary = crate::workspace::load_workspace_scan(root).unwrap();
+        let discover = || {
+            detect_native_projects_with_schemas(root, &schemas, &boundary)
+                .unwrap()
+                .0
+        };
+        let snapshot = || {
+            let mut loading = crate::loading::LoadingInputs::default();
+            loading
+                .record_native_projects(root, &boundary, &schemas, &discover())
+                .unwrap();
+            loading
+        };
+        let missing = snapshot();
+        let marker = package.join("Marker0");
+        write(&marker, "manifest");
+        assert!(missing.validate_current().is_err());
+        assert_eq!(discover().len(), 1);
+
+        let present = snapshot();
+        let renamed = package.join("marker0");
+        std::fs::rename(&marker, &renamed).unwrap();
+        if marker.is_file() {
+            present.validate_current().unwrap();
+            let matches = discover();
+            assert_eq!(matches.len(), 1);
+            assert_eq!(matches[0].markers, ["Marker0"]);
+        } else {
+            assert!(present.validate_current().is_err());
+            assert!(discover().is_empty());
+        }
+        std::fs::remove_file(renamed).unwrap();
+        assert!(present.validate_current().is_err());
+        missing.validate_current().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_marker_follows_intermediate_symlinks_but_not_final_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        write(&external.path().join("Manifest"), "manifest");
+        symlink(external.path(), root.join("linked")).unwrap();
+        symlink(external.path().join("Manifest"), root.join("Marker0")).unwrap();
+        let mut native = schema("native", "Marker0", &[]);
+        native.on_match = "stop".to_string();
+        let mut nested = schema("nested", "linked/Manifest", &[]);
+        nested.on_match = "stop".to_string();
+        let schemas = [native, nested, schema("descend", "Manifest", &[])];
+        let boundary = crate::workspace::load_workspace_scan(root).unwrap();
+        let (matches, _) = detect_native_projects_with_schemas(root, &schemas, &boundary).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].native_project, "nested");
+        assert!(matches[0].package.is_empty());
     }
 
     #[test]

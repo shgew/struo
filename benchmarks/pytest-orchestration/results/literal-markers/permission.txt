@@ -1,0 +1,6 @@
+before searchable ancestor: {"id":"subdir/cmake/cmake","kind":"cmake_native_workspace"}
+after searchable ancestor: {"id":"subdir/cmake/cmake","kind":"cmake_native_workspace"}
+before non-searchable ancestor (exit 2):
+{"schema":"struo.error.v1","error":{"code":"operation_failed","message":"loading graph: failed to walk WORKSPACE/tree: IO error for operation on WORKSPACE/tree/subdir/cmake: Permission denied (os error 13): IO error for operation on WORKSPACE/tree/subdir/cmake: Permission denied (os error 13): Permission denied (os error 13)","diagnostics":[]}}
+after non-searchable ancestor (exit 2):
+{"schema":"struo.error.v1","error":{"code":"operation_failed","message":"loading graph: failed to walk WORKSPACE/tree: IO error for operation on WORKSPACE/tree/subdir/cmake: Permission denied (os error 13): IO error for operation on WORKSPACE/tree/subdir/cmake: Permission denied (os error 13): Permission denied (os error 13)","diagnostics":[]}}

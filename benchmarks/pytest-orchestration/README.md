@@ -314,3 +314,11 @@ Shellspec examples passed on `1acf1903`, including host import invalidation,
 relocated batch replay and deferred coverage. A separate, untimed warm-hit
 trace on `1acf1903` still shows four pytest import probes and no suite
 execution. See the [raw samples, manifests, and controls](results/published-startup/).
+
+## Literal marker lookup
+
+Bypassing wildcard expansion for simple literals while keeping the same path
+lookup improved wide edit, hit, and restore times by 0.8%, 2.1%, and 1.7% by
+paired median. Small medians were effectively flat, small edit and restore
+exploratory p95 worsened, and edits still trailed native. See [release pins,
+all 360 samples, and the comparison against native pytest](results/literal-markers/).
