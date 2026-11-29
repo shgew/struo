@@ -222,3 +222,32 @@ prototype also needs a regular-file check before capture and a typed, bounded
 read of the successful producer's artifact. The existing adapter remains
 unchanged. See `direct/direct/` for timings and raw output and `direct/trial/`
 for the candidate patch and validation logs.
+
+### After the shared startup improvements
+
+Rebuilt `1acf1903a3bf8775c3a5dcf4903a24586e94e6af` with `mise exec --
+cargo build --release --locked -p struo-cli --bin struo -j 8`. This pin
+includes the built-in export index and selective resolver loading. Run
+`run.py` with that same binary in both slots, `--base 1acf1903 --compact
+--include-plans`, to compare the shipped standard and compact profiles.
+
+| Scenario, 20 observations | Standard median / p95 | Compact median / p95 | Native median / p95 |
+| --- | ---: | ---: | ---: |
+| RSpec inventory | 304 / 335 ms | 286 / 314 ms | 266 / 313 ms |
+| RSpec plan export | 462 / 479 ms | 460 / 482 ms | Not applicable |
+| Minitest plan export | 271 / 295 ms | 273 / 298 ms | Not applicable |
+
+The timed inventory arms select the same 10,000 examples. Struo starts
+at the Ruby adapter and additionally writes a normalized inventory. Native
+RSpec writes its own JSON only. Compact discovery still trails native by
+7.4% at the median. Both plan arms use the same binary and configuration;
+their spread is a control, not an effect of the compact formatter. This
+run does not isolate the two startup changes from other differences
+between revisions.
+
+Separate `strace -f -ttt -T -e trace=execve,wait4` runs found three
+`ruby --version` probes in each plan export and three `rspec --version`
+probes in the RSpec export. The standard inventory trace also shows an
+extra Ruby interpreter before the configured runner starts. Traces are
+diagnostic only and excluded from the timings. All samples, raw outputs,
+and the traces are in `startup/1acf1903/`.
