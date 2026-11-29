@@ -238,6 +238,27 @@ and normalized cases were checked. See [provenance](results/compiled-release/met
 [summary](results/compiled-release/summary.json), [samples](results/compiled-release/samples.json),
 and [raw output](results/compiled-release/commands.jsonl.gz).
 
+### Whole-command release after dependency integration
+
+The same 20-pair protocol on optimized Struo at
+`667fb3c5a03e3dbc88f11ef3194fa9ccc215561d` measured:
+
+| Scenario | Struo median / p95 | Native median / p95 | Pairs slower than native |
+| --- | ---: | ---: | ---: |
+| Jest edit | 1,308 / 1,500 | 189 / 196 | 20/20 |
+| Jest unchanged | 1,062 / 1,193 | 187 / 199 | 20/20 |
+| Vitest edit | 1,297 / 1,417 | 241 / 262 | 20/20 |
+| Vitest unchanged | 1,036 / 1,141 | 242 / 260 | 20/20 |
+
+Times are milliseconds; p95 is exploratory. This fixture seeds `node_modules`
+with `npm ci` outside the timer and uses explicit Jest and Vitest targets. It
+does not time dependency acquisition. The prior Struo release was measured
+in a separate run, so this comparison does not isolate the cost of the
+dependency integration. All 80 Struo cache outcomes and exact case IDs were
+checked. See [provenance](results/combined-release/meta.json),
+[summary](results/combined-release/summary.json), [samples](results/combined-release/samples.json),
+and [raw output](results/combined-release/commands.jsonl.gz).
+
 ## Upstream contracts
 
 - [Jest schedules tests even with a warm cache](https://github.com/jestjs/jest/blob/202dd8a14777c270607c2416bd5034c3c0abc984/packages/jest-core/src/runJest.ts#L429-L440).
