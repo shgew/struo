@@ -24,6 +24,10 @@ Describe 'Go graph'
       GOTOOLCHAIN=local go build -o dist/linux/amd64/app . || exit
       "$SPEC_PYTHON3" -c 'with open("dist/linux/amd64/app", "ab") as f: f.truncate(17 * 1024 * 1024)'
     ) || return
+    if struo --format json query targets > "$SPEC_ROOT/cold.json" 2> "$SPEC_ROOT/cold.err"; then return 1; fi
+    jq -Rse 'split("\n") | map(fromjson?) | any(.error.code == "deferred_graph_incomplete")' "$SPEC_ROOT/cold.err" >/dev/null || return
+    test ! -d "$WORKSPACE/.struo/out" || return
+    struo --quiet build --sandbox inputs go_release > /dev/null || return
     struo --format json query targets |
       jq -e 'any(.[]; .kind == "go_binary") and any(.[]; .kind == "dockerfile_image")'
   }
@@ -98,6 +102,7 @@ EOF_GO
     printf 'module example.test/release\n\ngo 1.24.0\n' > "$WORKSPACE/go.mod"
     printf 'package main\nfunc main() {}\n' > "$WORKSPACE/main.go"
     ln -s missing.s "$WORKSPACE/extra_windows.s" || return
+    struo --quiet build --sandbox inputs go_release > /dev/null || return
     struo --format json query targets | jq -e 'any(.[]; .kind == "go_binary")'
   }
 
@@ -175,6 +180,7 @@ EOF_GO
   discover_cold_module() {
     mkdir -p "$SPEC_ROOT/proxy/example.com/unused/@v"
     printf 'module example.com/unused\n\ngo 1.26.0\n' > "$SPEC_ROOT/proxy/example.com/unused/@v/v1.0.0.mod"
+    printf '{"Version":"v1.0.0","Time":"2026-01-01T00:00:00Z"}\n' > "$SPEC_ROOT/proxy/example.com/unused/@v/v1.0.0.info"
     printf 'module example.com/app\n\ngo 1.26.0\n\nrequire example.com/unused v1.0.0\n' > "$WORKSPACE/go.mod"
     printf 'package app\n' > "$WORKSPACE/app.go"
     printf 'GOPRIVATE=example.com\n' > "$SPEC_ROOT/goenv"
@@ -185,20 +191,47 @@ EOF_GO
     # A native package load does not fetch the unused requirement's manifest.
     (cd "$WORKSPACE" && go list -deps -test ./...) >/dev/null || return
     test ! -e "$GOMODCACHE/cache/download/example.com/unused/@v/v1.0.0.mod" || return
+
+    # Ordinary builds require a declared trust pin, even for metadata-only dependencies.
+    if struo --format json build go > "$SPEC_ROOT/unpinned.json" 2> "$SPEC_ROOT/unpinned.err"; then return 1; fi
+    grep -q 'Missing supported Go checksum for example.com/unused v1.0.0/go.mod' "$SPEC_ROOT/unpinned.err" || return
+    test ! -e "$WORKSPACE/go.sum" || return
+    "$SPEC_PYTHON3" - "$SPEC_ROOT/proxy/example.com/unused/@v/v1.0.0.mod" > "$WORKSPACE/go.sum" <<'EOF_PY' || return
+import base64
+import hashlib
+import pathlib
+import sys
+
+content = pathlib.Path(sys.argv[1]).read_bytes()
+record = hashlib.sha256(content).hexdigest() + "  go.mod\n"
+checksum = base64.b64encode(hashlib.sha256(record.encode()).digest()).decode()
+print("example.com/unused v1.0.0/go.mod h1:" + checksum)
+EOF_PY
+    cp "$WORKSPACE/go.sum" "$SPEC_ROOT/original.sum" || return
+    struo --quiet build --sandbox inputs go > /dev/null || return
     struo --format json query targets > "$SPEC_ROOT/targets.json" || return
     cmp "$WORKSPACE/go.mod" "$SPEC_ROOT/original.mod" || return
-    test ! -e "$WORKSPACE/go.sum" || return
+    cmp "$WORKSPACE/go.sum" "$SPEC_ROOT/original.sum" || return
+    metadata=$(find "$WORKSPACE/.struo/out" -name module.mod -type f) || return
+    test -n "$metadata" || return
+    cmp "$metadata" "$SPEC_ROOT/proxy/example.com/unused/@v/v1.0.0.mod" || return
+    test ! -e "$GOMODCACHE/cache/download/example.com/unused/@v/v1.0.0.mod" || return
 
-    # A fresh Struo graph can use the warm Go cache even if Go cannot
-    # reach a checksum service to verify the unused manifest again.
-    rm -rf "$WORKSPACE/.struo" "$XDG_CACHE_HOME"
-    export GONOSUMDB=none GOSUMDB='sum.golang.org http://127.0.0.1:1' GOPROXY=off GODEBUG=lazymod=log
+    # Restore graph-owned metadata from Struo's cache with the proxy unavailable.
+    mv "$SPEC_ROOT/proxy" "$SPEC_ROOT/offline-proxy" || return
+    rm -rf "$WORKSPACE/.struo/out"
+    struo --quiet build --sandbox inputs go > /dev/null || return
     struo --format json query targets > "$SPEC_ROOT/offline-targets.json" || return
     cmp "$SPEC_ROOT/targets.json" "$SPEC_ROOT/offline-targets.json" || return
+    cmp "$metadata" "$SPEC_ROOT/offline-proxy/example.com/unused/@v/v1.0.0.mod" || return
+    cmp "$WORKSPACE/go.sum" "$SPEC_ROOT/original.sum" || return
+    test ! -e "$GOMODCACHE/cache/download/example.com/unused/@v/v1.0.0.mod" || return
 
+    mv "$SPEC_ROOT/offline-proxy" "$SPEC_ROOT/proxy" || return
     printf 'example.com/unused v1.0.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n' > "$WORKSPACE/go.sum"
-    if struo --format json query targets > "$SPEC_ROOT/mismatch.json" 2> "$SPEC_ROOT/mismatch.err"; then return 1; fi
+    if struo --format json build --sandbox inputs go > "$SPEC_ROOT/mismatch.json" 2> "$SPEC_ROOT/mismatch.err"; then return 1; fi
     grep -q 'checksum mismatch' "$SPEC_ROOT/mismatch.err" || return
+    cmp "$WORKSPACE/go.mod" "$SPEC_ROOT/original.mod" || return
     jq -er '.[] | select(.kind == "go_library") | .id' "$SPEC_ROOT/targets.json"
   }
 
@@ -208,7 +241,7 @@ EOF_GO
     When call discover_cold_module
     The status should be success
     The output should equal 'go_app'
-    The path "$SPEC_ROOT/modcache/cache/download/example.com/unused/@v/v1.0.0.mod" should be file
+    The path "$SPEC_ROOT/modcache/cache/download/example.com/unused/@v/v1.0.0.mod" should not be exist
   End
 
   exercise_test_only_import() {
@@ -235,13 +268,15 @@ func TestValue(t *testing.T) {
 EOF
 
     (cd "$WORKSPACE" && go list ./...) > "$SPEC_ROOT/native-packages.txt" || return
+    struo --format json test --sandbox copied-inputs > "$SPEC_ROOT/tests.json" || return
     struo --format json query targets > "$SPEC_ROOT/targets.json" || return
-    jq -e '.[]|select(.id=="go")|.deps|sort==["go_lib","go_testdata_helper"]' "$SPEC_ROOT/targets.json" >/dev/null || return
+    jq -e '. as $graph | .[] | select(.id == "go") |
+      [.deps[] as $ready | $graph[] | select(.id == $ready) | .deps[]] |
+      sort == ["go_lib", "go_testdata_helper"]' "$SPEC_ROOT/targets.json" >/dev/null || return
     for input in testdata/helper/value.go testdata/variant/value.txt; do
       struo --format json query affected-tests --changed-path "$input" > "$SPEC_ROOT/affected.json" || return
       jq -er 'map(.id) | if . == ["go_lib_test"] then .[] else error(tostring) end' "$SPEC_ROOT/affected.json" || return
     done
-    struo --format json test --sandbox copied-inputs > "$SPEC_ROOT/tests.json" || return
     printf 'package helper\nconst Value = 19\n' > "$WORKSPACE/testdata/helper/value.go"
     if struo --format json test > "$SPEC_ROOT/changed-tests.json"; then return 1; fi
     jq -er '.runs[] | if .target == "go_lib_test" and any(.results.cases[]?; .name == "TestValue" and .status == "failed") then .target else error(tostring) end' "$SPEC_ROOT/changed-tests.json"
