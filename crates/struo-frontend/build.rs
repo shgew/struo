@@ -34,10 +34,14 @@ fn write_export_index(root: &Path) -> io::Result<()> {
     writeln!(output, "&[")?;
     for entry in paths {
         let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| name.ends_with(".star")) else {
+        let Some(name) = name.to_str() else {
             continue;
         };
-        if !entry.file_type()?.is_file() {
+        if !Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("star"))
+            || !entry.file_type()?.is_file()
+        {
             continue;
         }
         let Ok(source) = fs::read_to_string(entry.path()) else {
