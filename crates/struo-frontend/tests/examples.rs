@@ -203,7 +203,6 @@ fn every_schema_example_materializes() {
 }
 
 #[cfg(target_os = "macos")]
-#[allow(dead_code)]
 #[derive(serde::Deserialize)]
 struct ExampleTarget {
     id: String,
@@ -221,7 +220,6 @@ struct ExampleProjection<'a> {
 }
 
 #[cfg(target_os = "macos")]
-#[allow(dead_code)]
 fn build_deferred_example(
     root: &Path,
     build_target: &str,
@@ -677,6 +675,10 @@ resolver_inputs = ["package/Package.swift"]
     }
 }
 
+// The native `swift_package` resolver namespaces its settled catalog and targets.
+#[cfg(target_os = "macos")]
+const SWIFT_PACKAGE_CATALOG: &str = "SwiftPackageGraph_414dee51f0d36e30";
+
 #[cfg(target_os = "macos")]
 fn swift_package_native_project_loads_without_a_struo_manifest() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
@@ -690,15 +692,22 @@ fn swift_package_native_project_loads_without_a_struo_manifest() {
     materialize(tmp.path(), &bundle);
     fs::remove_file(tmp.path().join("struo.toml")).expect("remove explicit Struo manifest");
 
-    let graph = struo_frontend::load_graph_workspace(tmp.path())
-        .expect("Swift Package Manager native project graph loads without struo.toml");
+    let graph = build_deferred_example_projected(
+        tmp.path(),
+        "swift_package",
+        ExampleProjection {
+            attrs: &["swift_flags"],
+            ..Default::default()
+        },
+        |_| {},
+    );
     assert!(
         !tmp.path().join(".build").exists(),
-        "Swift package graph loading must not create Swift Package Manager build state"
+        "Struo must not create Swift Package Manager build state"
     );
     let kinds_by_id = graph
         .iter()
-        .map(|target| (target.label.id.as_str(), target.kind.as_str()))
+        .map(|target| (target.id.as_str(), target.kind.as_str()))
         .collect::<BTreeMap<_, _>>();
 
     assert_eq!(
@@ -706,12 +715,15 @@ fn swift_package_native_project_loads_without_a_struo_manifest() {
         Some(&"swift_package_workspace")
     );
     assert_eq!(
-        kinds_by_id.get("SwiftPackage_StruoNativeSwiftPackage_StruoNativeSwiftPackage"),
+        kinds_by_id.get(
+            format!("{SWIFT_PACKAGE_CATALOG}_StruoNativeSwiftPackage_StruoNativeSwiftPackage")
+                .as_str()
+        ),
         Some(&"apple_library")
     );
     for target in graph.iter().filter(|target| target.kind == "apple_library") {
-        let Some(AttrValue::List(flags)) = target.attrs.get("swift_flags") else {
-            panic!("{} must declare Swift compilation flags", target.label.id);
+        let Some(AttrValue::List(flags)) = target.attrs.as_ref().unwrap().get("swift_flags") else {
+            panic!("{} must declare Swift compilation flags", target.id);
         };
         assert!(flags.contains(&AttrValue::String("-j1".to_string())));
         assert!(flags.contains(&AttrValue::String("-enable-batch-mode".to_string())));
@@ -747,20 +759,45 @@ let package = Package(
     )
     .expect("second source");
 
-    let graph = struo_frontend::load_graph_workspace(tmp.path())
-        .expect("Swift package workspace with a multi-target product loads");
+    let graph = build_deferred_example(tmp.path(), "swift_package", |_| {});
     let workspace = graph
         .iter()
-        .find(|target| target.label.id == "swift_package")
+        .find(|target| target.id == "swift_package")
         .expect("Swift package workspace target");
+    assert_eq!(workspace.deps, [SWIFT_PACKAGE_CATALOG]);
+    let catalog = graph
+        .iter()
+        .find(|target| target.id == SWIFT_PACKAGE_CATALOG && target.kind == "swift_package_catalog")
+        .expect("Swift package workspace depends on its settled catalog");
 
+    let products: Vec<_> = catalog
+        .deps
+        .iter()
+        .map(|id| {
+            graph
+                .iter()
+                .find(|target| &target.id == id)
+                .expect("catalog dependency exists")
+        })
+        .filter(|target| target.kind != "swift_package_metadata")
+        .collect();
     assert_eq!(
-        workspace.deps,
+        products
+            .iter()
+            .map(|target| target.id.as_str())
+            .collect::<Vec<_>>(),
         vec![
-            "SwiftPackage_MultiProduct_First",
-            "SwiftPackage_MultiProduct_Second",
+            format!("{SWIFT_PACKAGE_CATALOG}_MultiProduct_First"),
+            format!("{SWIFT_PACKAGE_CATALOG}_MultiProduct_Second"),
         ]
     );
+    for target in products {
+        assert_eq!(
+            target.kind, "apple_library",
+            "catalog product {}",
+            target.id
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -794,14 +831,23 @@ let package = Package(
     )
     .expect("symbolic link source");
 
-    let graph = struo_frontend::load_graph_workspace(tmp.path())
-        .expect("Swift package workspace with a symbolic-link source loads");
+    let graph = build_deferred_example_projected(
+        tmp.path(),
+        "swift_package",
+        ExampleProjection {
+            srcs: true,
+            ..Default::default()
+        },
+        |_| {},
+    );
     let app = graph
         .iter()
-        .find(|target| target.label.id == "SwiftPackage_LinkedSource_App")
+        .find(|target| target.id == format!("{SWIFT_PACKAGE_CATALOG}_LinkedSource_App"))
         .expect("app target");
     assert!(app
         .srcs
+        .as_ref()
+        .unwrap()
         .iter()
         .any(|source| source == "Sources/App/Serialization.swift"));
 }
@@ -837,19 +883,25 @@ let package = Package(
     )
     .expect("excluded source");
 
-    let graph = struo_frontend::load_graph_workspace(tmp.path())
-        .expect("Swift package workspace with declared source subdirectories loads");
+    let graph = build_deferred_example_projected(
+        tmp.path(),
+        "swift_package",
+        ExampleProjection {
+            srcs: true,
+            ..Default::default()
+        },
+        |_| {},
+    );
     let service = graph
         .iter()
-        .find(|target| target.label.id == "SwiftPackage_DeclaredSources_Service")
+        .find(|target| target.id == format!("{SWIFT_PACKAGE_CATALOG}_DeclaredSources_Service"))
         .expect("service target");
 
-    assert!(service
-        .srcs
+    let srcs = service.srcs.as_ref().unwrap();
+    assert!(srcs
         .iter()
         .any(|source| source == "Sources/Service/Included/Included.swift"));
-    assert!(!service
-        .srcs
+    assert!(!srcs
         .iter()
         .any(|source| source == "Sources/Service/Excluded/Excluded.swift"));
 }
@@ -878,15 +930,22 @@ let package = Package(
     )
     .expect("feature source");
 
-    let graph = struo_frontend::load_graph_workspace(tmp.path())
-        .expect("Swift package workspace with default traits loads");
+    let graph = build_deferred_example_projected(
+        tmp.path(),
+        "swift_package",
+        ExampleProjection {
+            attrs: &["defines"],
+            ..Default::default()
+        },
+        |_| {},
+    );
     let feature = graph
         .iter()
-        .find(|target| target.label.id == "SwiftPackage_Traits_Feature")
+        .find(|target| target.id == format!("{SWIFT_PACKAGE_CATALOG}_Traits_Feature"))
         .expect("feature target");
 
     assert_eq!(
-        feature.attrs.get("defines"),
+        feature.attrs.as_ref().unwrap().get("defines"),
         Some(&AttrValue::List(vec![
             AttrValue::String("SWIFT_PACKAGE".to_string()),
             AttrValue::String("DEBUG".to_string()),
@@ -898,9 +957,10 @@ let package = Package(
 #[cfg(target_os = "macos")]
 fn swift_package_workspace_lowers_executable_products_to_applications() {
     let tmp = TempDir::new().expect("tempdir");
-    fs::create_dir_all(tmp.path().join("Sources/Tool")).expect("tool source directory");
+    let root = tmp.path().join("CommandLine");
+    fs::create_dir_all(root.join("Sources/Tool")).expect("tool source directory");
     fs::write(
-        tmp.path().join("Package.swift"),
+        root.join("Package.swift"),
         r#"// swift-tools-version: 6.0
 import PackageDescription
 
@@ -912,22 +972,25 @@ let package = Package(
 "#,
     )
     .expect("package manifest");
-    fs::write(
-        tmp.path().join("Sources/Tool/main.swift"),
-        "print(\"hello\")\n",
-    )
-    .expect("tool source");
+    fs::write(root.join("Sources/Tool/main.swift"), "print(\"hello\")\n").expect("tool source");
 
-    let graph = struo_frontend::load_graph_workspace(tmp.path())
-        .expect("Swift package workspace with an executable product loads");
+    let graph = build_deferred_example_projected(
+        &root,
+        "swift_package",
+        ExampleProjection {
+            attrs: &["bundle_id"],
+            ..Default::default()
+        },
+        |_| {},
+    );
     let tool = graph
         .iter()
-        .find(|target| target.label.id == "SwiftPackage_CommandLine_Tool")
+        .find(|target| target.id == format!("{SWIFT_PACKAGE_CATALOG}_CommandLine_Tool"))
         .expect("tool target");
 
     assert_eq!(tool.kind, "apple_application");
     assert_eq!(
-        tool.attrs.get("bundle_id"),
+        tool.attrs.as_ref().unwrap().get("bundle_id"),
         Some(&AttrValue::String(
             "dev.struo.swift-package.commandline.tool".to_string()
         ))
@@ -957,15 +1020,22 @@ let package = Package(
     )
     .expect("C++ source");
 
-    let graph = struo_frontend::load_graph_workspace(tmp.path())
-        .expect("Swift package workspace with a C++ target loads");
+    let graph = build_deferred_example_projected(
+        tmp.path(),
+        "swift_package",
+        ExampleProjection {
+            attrs: &["linkopts"],
+            ..Default::default()
+        },
+        |_| {},
+    );
     let cxx = graph
         .iter()
-        .find(|target| target.label.id == "SwiftPackage_CxxRuntime_Cxx")
+        .find(|target| target.id == format!("{SWIFT_PACKAGE_CATALOG}_CxxRuntime_Cxx"))
         .expect("C++ target");
 
     assert_eq!(
-        cxx.attrs.get("linkopts"),
+        cxx.attrs.as_ref().unwrap().get("linkopts"),
         Some(&AttrValue::List(vec![AttrValue::String(
             "-lc++".to_string()
         )]))
@@ -1015,15 +1085,22 @@ let package = Package(
     )
     .expect("app source");
 
-    let graph = struo_frontend::load_graph_workspace(tmp.path())
-        .expect("Swift package workspace with a C module loads");
+    let graph = build_deferred_example_projected(
+        tmp.path(),
+        "swift_package",
+        ExampleProjection {
+            attrs: &["modulemap"],
+            ..Default::default()
+        },
+        |_| {},
+    );
     let c_module = graph
         .iter()
-        .find(|target| target.label.id == "SwiftPackage_CModuleImport_CModule")
+        .find(|target| target.id == format!("{SWIFT_PACKAGE_CATALOG}_CModuleImport_CModule"))
         .expect("C module target");
 
     assert_eq!(
-        c_module.attrs.get("modulemap"),
+        c_module.attrs.as_ref().unwrap().get("modulemap"),
         Some(&AttrValue::String(
             "Sources/CModule/include/module.modulemap".to_string()
         ))
@@ -1072,18 +1149,58 @@ let package = Package(
     ] {
         run_git(&remote, args);
     }
-    let revision = String::from_utf8(
-        Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(&remote)
-            .output()
-            .expect("read remote revision")
-            .stdout,
+    run_git(&remote, &["tag", "1.0.0"]);
+    (
+        format!("file://{}", remote.display()),
+        git_revision(&remote, "1.0.0"),
     )
-    .expect("remote revision is utf-8")
-    .trim()
-    .to_string();
-    (format!("file://{}", remote.display()), revision)
+}
+
+#[cfg(target_os = "macos")]
+fn git_revision(root: &Path, tag: &str) -> String {
+    let output = Command::new("git")
+        .args(["rev-parse", tag])
+        .current_dir(root)
+        .output()
+        .expect("read tagged revision");
+    assert!(output.status.success(), "resolve tag {tag}");
+    String::from_utf8(output.stdout)
+        .expect("revision is UTF-8")
+        .trim()
+        .to_string()
+}
+
+#[cfg(target_os = "macos")]
+fn swift_package_lock_proposal(root: &Path) -> serde_json::Value {
+    let output = root.join(format!(
+        ".struo/out/{SWIFT_PACKAGE_CATALOG}_Selection/Package.resolved"
+    ));
+    serde_json::from_slice(&fs::read(output).expect("materialized native lock proposal"))
+        .expect("native lock proposal is JSON")
+}
+
+#[cfg(target_os = "macos")]
+fn swift_package_remote_source(graph: &[ExampleTarget]) -> (&ExampleTarget, &Path) {
+    let library = graph
+        .iter()
+        .find(|target| {
+            target.kind == "apple_library"
+                && target.attrs.as_ref().unwrap().get("module_name")
+                    == Some(&AttrValue::String("RemoteSupport".to_string()))
+        })
+        .expect("directly lowered remote library");
+    let source = library
+        .srcs
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(Path::new)
+        .find(|path| {
+            path.starts_with(".struo/out")
+                && path.ends_with("source/Sources/RemoteSupport/RemoteSupport.swift")
+        })
+        .expect("remote library compiles from a materialized acquisition");
+    (library, source)
 }
 
 #[cfg(target_os = "macos")]
@@ -1101,6 +1218,7 @@ import PackageDescription
 
 let package = Package(
     name: "LazyRemote",
+    products: [.library(name: "App", targets: ["App"])],
     dependencies: [
         .package(url: "{remote_url}", exact: "1.0.0", traits: ["RemoteFeature"]),
     ],
@@ -1140,17 +1258,23 @@ let package = Package(
     )
     .expect("test source file");
 
-    let graph = struo_frontend::load_graph_workspace(tmp.path())
-        .expect("native graph loads with a locked remote package");
-    assert!(
-        !tmp.path().join(".build").exists(),
-        "graph loading must not create Swift Package Manager build state"
+    let graph = build_deferred_example_projected(
+        tmp.path(),
+        "swift_package",
+        ExampleProjection {
+            srcs: true,
+            attrs: &["module_name", "defines", "product_name"],
+        },
+        |root| {
+            let lockfile = swift_package_lock_proposal(root);
+            assert_eq!(lockfile["pins"][0]["identity"], "remote-support");
+            assert_eq!(lockfile["pins"][0]["state"]["version"], "1.0.0");
+            assert_eq!(lockfile["pins"][0]["state"]["revision"], revision);
+        },
     );
     assert!(
-        tmp.path()
-            .join(".struo/swift-package-packages/remote-support/Package.swift")
-            .exists(),
-        "the pinned remote source must be materialized for direct compilation"
+        !tmp.path().join(".build").exists(),
+        "Struo must not create Swift Package Manager build state"
     );
     assert!(
         !graph
@@ -1158,35 +1282,36 @@ let package = Package(
             .any(|target| target.kind == "swift_package_dependencies"),
         "native package lowering must not delegate compilation to Swift Package Manager"
     );
-    let remote = graph
-        .iter()
-        .find(|target| {
-            target.kind == "apple_library"
-                && target.attrs.get("module_name")
-                    == Some(&AttrValue::String("RemoteSupport".to_string()))
-        })
-        .expect("directly lowered remote library");
+    let (remote, source) = swift_package_remote_source(&graph);
+    assert!(
+        tmp.path()
+            .join(source.ancestors().nth(3).unwrap())
+            .join("Package.swift")
+            .is_file(),
+        "the pinned remote source must be materialized for direct compilation"
+    );
     assert!(matches!(
-        remote.attrs.get("defines"),
+        remote.attrs.as_ref().unwrap().get("defines"),
         Some(AttrValue::List(defines))
             if defines.contains(&AttrValue::String("RemoteFeature".to_string()))
     ));
     let app = graph
         .iter()
-        .find(|target| target.label.id == "SwiftPackage_LazyRemote_App")
+        .find(|target| target.id == format!("{SWIFT_PACKAGE_CATALOG}_LazyRemote_App"))
         .expect("first-party app target");
-    assert!(app.deps.contains(&remote.label.id));
+    assert!(app.deps.contains(&remote.id));
     let tests = graph
         .iter()
-        .find(|target| target.label.id == "SwiftPackage_LazyRemote_AppTests")
+        .find(|target| target.id == format!("{SWIFT_PACKAGE_CATALOG}_LazyRemote_AppTests"))
         .expect("directly lowered test bundle");
     assert_eq!(tests.kind, "apple_test_bundle");
+    let attrs = tests.attrs.as_ref().unwrap();
     assert_eq!(
-        tests.attrs.get("product_name"),
+        attrs.get("product_name"),
         Some(&AttrValue::String("AppTests".to_string()))
     );
-    assert!(!tests.attrs.contains_key("module_name"));
-    assert!(tests.deps.contains(&app.label.id));
+    assert!(!attrs.contains_key("module_name"));
+    assert!(tests.deps.contains(&app.id));
 }
 
 #[cfg(target_os = "macos")]
@@ -1194,7 +1319,6 @@ fn swift_package_native_project_resolves_a_pin_the_manifest_no_longer_allows() {
     let tmp = TempDir::new().expect("tempdir");
     let (remote_url, first) = local_swift_package(tmp.path());
     let remote = tmp.path().join("remote-support");
-    run_git(&remote, &["tag", "1.0.0"]);
     fs::write(
         remote.join("Sources/RemoteSupport/RemoteSupport.swift"),
         "public func remoteValue() -> Int { 2 }\n",
@@ -1202,6 +1326,7 @@ fn swift_package_native_project_resolves_a_pin_the_manifest_no_longer_allows() {
     .expect("second remote source");
     run_git(&remote, &["commit", "--quiet", "-am", "second"]);
     run_git(&remote, &["tag", "2.0.0"]);
+    let second = git_revision(&remote, "2.0.0");
 
     fs::create_dir_all(tmp.path().join("Sources/App")).expect("source directory");
     fs::write(
@@ -1217,6 +1342,7 @@ import PackageDescription
 
 let package = Package(
     name: "BumpedRemote",
+    products: [.library(name: "App", targets: ["App"])],
     dependencies: [.package(url: "{remote_url}", from: "2.0.0")],
     targets: [.target(name: "App", dependencies: [.product(name: "RemoteSupport", package: "remote-support")])]
 )
@@ -1224,34 +1350,52 @@ let package = Package(
         ),
     )
     .expect("package manifest");
-    fs::write(
-        tmp.path().join("Package.resolved"),
-        serde_json::to_vec(&serde_json::json!({
-            "version": 3,
-            "pins": [{
-                "identity": "remote-support",
-                "kind": "remoteSourceControl",
-                "location": remote_url,
-                "state": {"revision": first, "version": "1.0.0"},
-            }],
-        }))
-        .expect("package lock encoding"),
-    )
-    .expect("package lock");
+    let source_lock = serde_json::to_vec(&serde_json::json!({
+        "version": 3,
+        "pins": [{
+            "identity": "remote-support",
+            "kind": "remoteSourceControl",
+            "location": remote_url,
+            "state": {"revision": first, "version": "1.0.0"},
+        }],
+    }))
+    .expect("package lock encoding");
+    fs::write(tmp.path().join("Package.resolved"), &source_lock).expect("package lock");
 
-    struo_frontend::load_graph_workspace(tmp.path())
-        .expect("native graph loads after resolving the outdated pin");
-    let lockfile: serde_json::Value = serde_json::from_slice(
-        &fs::read(tmp.path().join("Package.resolved")).expect("resolved lockfile"),
-    )
-    .expect("lockfile is JSON");
-    assert_eq!(lockfile["pins"][0]["state"]["version"], "2.0.0");
+    let graph = build_deferred_example_projected(
+        tmp.path(),
+        "swift_package",
+        ExampleProjection {
+            srcs: true,
+            attrs: &["module_name"],
+        },
+        |root| {
+            let lockfile = swift_package_lock_proposal(root);
+            assert_eq!(lockfile["pins"][0]["identity"], "remote-support");
+            assert_eq!(lockfile["pins"][0]["state"]["version"], "2.0.0");
+            assert_eq!(lockfile["pins"][0]["state"]["revision"], second);
+            assert_eq!(
+                fs::read(root.join("Package.resolved")).expect("source lockfile"),
+                source_lock
+            );
+        },
+    );
+    let (remote, source) = swift_package_remote_source(&graph);
+    let app = graph
+        .iter()
+        .find(|target| target.id == format!("{SWIFT_PACKAGE_CATALOG}_BumpedRemote_App"))
+        .expect("first-party app target");
+    let catalog = graph
+        .iter()
+        .find(|target| target.id == SWIFT_PACKAGE_CATALOG && target.kind == "swift_package_catalog")
+        .expect("settled Swift package catalog");
+    assert!(graph
+        .iter()
+        .any(|target| target.id == "swift_package" && target.deps.contains(&catalog.id)));
+    assert!(catalog.deps.contains(&app.id));
+    assert!(app.deps.contains(&remote.id));
     assert_eq!(
-        fs::read_to_string(
-            tmp.path()
-                .join(".struo/swift-package-packages/remote-support/Sources/RemoteSupport/RemoteSupport.swift")
-        )
-        .expect("checked out remote source"),
+        fs::read_to_string(tmp.path().join(source)).expect("checked out remote source"),
         "public func remoteValue() -> Int { 2 }\n",
         "the build must compile the version the manifest requires, not the outdated pin"
     );
