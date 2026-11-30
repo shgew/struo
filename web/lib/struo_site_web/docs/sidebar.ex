@@ -348,6 +348,7 @@ defmodule StruoSiteWeb.Docs.Sidebar do
             ~w(ruff_lint eslint_lint golangci_lint swiftlint_lint detekt_lint credo_lint rubocop_lint)
           ),
           target_group("Nx", ~w(nx_workspace nx_task nx_test)),
+          target_group("pnpm", ~w(pnpm_workspace pnpm_build pnpm_test)),
           target_group("Python", ~w(pytest_test)),
           target_group(
             "React Native",
