@@ -13,6 +13,7 @@ use tokio::process::Command;
 
 use super::{capture_step, legacy_outputs, render_execution_error, uncached_process, Producers};
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn execute_declared(
     context: &super::DeclaredActionContext<'_>,
     action: &Action,
@@ -157,6 +158,7 @@ pub(super) async fn run_uncached_action(
     .await
 }
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn run_uncached_action_admitted(
     action: &Action,
     workspace: &Path,
@@ -476,6 +478,7 @@ pub(super) fn validate_artifact_parent(workspace: &Path, path: &str) -> Result<(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 async fn capture_outputs(
     outputs: &[WorkspacePath],
     workspace: &Path,

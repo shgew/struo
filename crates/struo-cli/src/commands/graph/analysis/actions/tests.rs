@@ -1313,8 +1313,7 @@ demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
         )
         .await
         .expect("retained state must not deadlock")
-        .err()
-        .expect("request exceeds retained capacity");
+        .expect_err("request exceeds retained capacity");
         assert!(
             format!("{error:#}").contains(&format!(
                 "required memory estimate of {} bytes cannot fit beside retained",
@@ -1476,9 +1475,7 @@ demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
             result.unwrap();
             assert_eq!(std::fs::read(output).unwrap(), b"static");
         } else {
-            let error = result
-                .err()
-                .expect("the child superseded the captured output");
+            let error = result.expect_err("the child superseded the captured output");
             assert!(
                 format!("{error:#}").contains("no successful local regular file capture"),
                 "{error:#}"
@@ -1503,7 +1500,7 @@ def impl(ctx):
     expand_actions(implementation = "finish", inputs = ["a.txt", "b.txt"], outputs = ["second.txt"], args = {{}}, read_artifacts = {{"a.txt": {second_limit}, "b.txt": 7340032}})
     return {{}}
 demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
-"#, second_limit = if first_body == "x" { 1048576 } else { 1 })).unwrap();
+"#, second_limit = if first_body == "x" { 1_048_576 } else { 1 })).unwrap();
         let result =
             run_deferred_artifact_engine(workspace.path(), &cache, &engine, test_resources()).await;
         if first_body == "x" {
@@ -1513,9 +1510,7 @@ demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
                 b"xz"
             );
         } else {
-            let error = result
-                .err()
-                .expect("second barrier must enforce its own limit");
+            let error = result.expect_err("second barrier must enforce its own limit");
             assert!(
                 format!("{error:#}").contains("exceeds its 1 byte limit"),
                 "{error:#}"
@@ -1573,8 +1568,7 @@ async fn deferred_artifact_rejects_a_valid_blob_under_the_wrong_digest() {
         14,
     )
     .await
-    .err()
-    .expect("a well-formed blob under the wrong digest must stop expansion");
+    .expect_err("a well-formed blob under the wrong digest must stop expansion");
     assert!(
         format!("{error:#}").contains("content hashes to"),
         "{error:#}"
@@ -1594,8 +1588,7 @@ async fn deferred_artifact_rejects_nonregular_oversized_or_non_utf8_output() {
         let workspace = tempfile::TempDir::new().unwrap();
         let error = run_deferred_artifact_test(workspace.path(), producer, ":", limit)
             .await
-            .err()
-            .expect("invalid artifact should not reach the planner");
+            .expect_err("invalid artifact should not reach the planner");
         assert!(
             format!("{error:#}").contains(message),
             "{producer}: {error:#}"
@@ -1622,8 +1615,7 @@ async fn deferred_artifact_does_not_consume_output_left_by_a_failed_producer() {
         14,
     )
     .await
-    .err()
-    .expect("a failed producer must stop expansion");
+    .expect_err("a failed producer must stop expansion");
     assert!(format!("{error:#}").contains("17"), "{error:#}");
     assert!(!workspace.path().join("scan.txt").exists());
     assert!(!workspace.path().join("result.txt").exists());
@@ -1636,8 +1628,7 @@ async fn deferred_artifact_rejects_a_preexisting_file_left_by_a_noop_producer() 
     std::fs::write(workspace.path().join("scan.txt"), b"stale bytes").unwrap();
     let error = run_deferred_artifact_test(workspace.path(), ":", ":", 32)
         .await
-        .err()
-        .expect("successful exit does not make a preexisting file a fresh output");
+        .expect_err("successful exit does not make a preexisting file a fresh output");
     assert!(format!("{error:#}").contains("scan.txt"), "{error:#}");
     assert_eq!(
         std::fs::read(workspace.path().join("scan.txt")).unwrap(),
@@ -1675,8 +1666,7 @@ async fn deferred_artifact_rejects_symlinked_parents_before_spawn_and_capture() 
             "cacheable = False",
         )
         .await
-        .err()
-        .expect("a symlinked parent must not establish producer provenance");
+        .expect_err("a symlinked parent must not establish producer provenance");
         assert!(format!("{error:#}").contains("symlink"), "{error:#}");
         assert_eq!(external.path().join("scan.txt").exists(), !existing);
         assert!(!workspace.path().join("result.txt").exists());
@@ -1705,8 +1695,7 @@ async fn deferred_artifact_rejects_ineligible_producers_before_side_effects() {
             options,
         )
         .await
-        .err()
-        .expect("unsupported producer must fail");
+        .expect_err("unsupported producer must fail");
         assert!(
             format!("{error:#}").contains("eligible"),
             "{options}: {error:#}"
@@ -1733,8 +1722,7 @@ async fn deferred_artifact_validates_all_setup_paths_before_cleanup() {
         "cacheable = False, clean_paths = ['early', 'alias/sentinel']",
     )
     .await
-    .err()
-    .expect("setup through an alias must fail");
+    .expect_err("setup through an alias must fail");
     assert!(format!("{error:#}").contains("parent"), "{error:#}");
     assert!(workspace.path().join("early").exists());
     assert_eq!(
@@ -1760,8 +1748,7 @@ async fn deferred_artifact_rejects_nonregular_co_outputs_before_storing_or_publi
             test_resources(),
         )
         .await
-        .err()
-        .expect("all declared outputs must be regular files");
+        .expect_err("all declared outputs must be regular files");
         assert!(
             format!("{error:#}").contains("co-output is not a regular file"),
             "{error:#}"
@@ -1795,8 +1782,7 @@ async fn deferred_artifact_checks_limit_before_capturing_hardlinked_co_output() 
         test_resources(),
     )
     .await
-    .err()
-    .expect("oversized artifact must fail");
+    .expect_err("oversized artifact must fail");
     assert!(format!("{error:#}").contains("limit"), "{error:#}");
     let cache = struo_cas::Cas::open(workspace.path().join("cache"));
     assert!(!cache
@@ -1826,8 +1812,7 @@ async fn deferred_artifact_rejects_a_buffer_larger_than_the_memory_budget_before
         &resources,
     )
     .await
-    .err()
-    .expect("request must not be clamped below artifact overhead");
+    .expect_err("request must not be clamped below artifact overhead");
     assert!(format!("{error:#}").contains("memory"), "{error:#}");
     assert!(!marker.exists());
 }

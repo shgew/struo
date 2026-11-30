@@ -1779,6 +1779,7 @@ async fn restore_outputs(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn run_uncacheable_declared_action(
     context: DeclaredActionContext<'_>,
     mut action: Action,

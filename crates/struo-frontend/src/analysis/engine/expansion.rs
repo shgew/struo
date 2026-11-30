@@ -64,17 +64,7 @@ impl AnalysisEngine {
                     "execution": self.options.execution,
                 });
                 if !artifacts.is_empty() {
-                    context["artifacts"] = serde_json::Value::Object(
-                        artifacts
-                            .iter()
-                            .map(|(path, (digest, text))| {
-                                (
-                                    path.clone(),
-                                    serde_json::json!({"digest": digest, "text": text}),
-                                )
-                            })
-                            .collect(),
-                    );
+                    context["artifacts"] = artifact_context(artifacts);
                 }
                 let context = json_to_value(eval.heap(), &context);
                 let returned = eval
@@ -126,4 +116,18 @@ impl AnalysisEngine {
             observations: store.observations,
         })
     }
+}
+
+fn artifact_context(artifacts: &BTreeMap<String, (String, String)>) -> JsonValue {
+    JsonValue::Object(
+        artifacts
+            .iter()
+            .map(|(path, (digest, text))| {
+                (
+                    path.clone(),
+                    serde_json::json!({"digest": digest, "text": text}),
+                )
+            })
+            .collect(),
+    )
 }
