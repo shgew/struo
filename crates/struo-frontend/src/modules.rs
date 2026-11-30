@@ -48,7 +48,7 @@ static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(|| {
     validate_prelude_index(
         sources.iter().map(ToString::to_string).collect(),
         owned(dependencies),
-        owned(kinds),
+        &owned(kinds),
     )
 });
 type IndexEntries = &'static [(&'static str, &'static [&'static str])];
@@ -643,14 +643,14 @@ fn load_prelude_index() -> PreludeIndex {
             .collect::<Vec<_>>();
         let dependencies = prelude_index_string_lists(&module, "PRELUDE_DEPENDENCIES");
         let target_kinds = prelude_index_string_lists(&module, "PRELUDE_TARGET_KINDS");
-        validate_prelude_index(sources, dependencies, target_kinds)
+        validate_prelude_index(sources, dependencies, &target_kinds)
     })
 }
 
 fn validate_prelude_index(
     sources: Vec<String>,
     dependencies: BTreeMap<String, Vec<String>>,
-    target_kinds: BTreeMap<String, Vec<String>>,
+    target_kinds: &BTreeMap<String, Vec<String>>,
 ) -> PreludeIndex {
     for (path, dependencies_for_path) in &dependencies {
         assert!(
@@ -665,7 +665,7 @@ fn validate_prelude_index(
         }
     }
     let mut source_by_target_kind = BTreeMap::new();
-    for (path, kinds) in &target_kinds {
+    for (path, kinds) in target_kinds {
         assert!(
             sources.contains(path),
             "built-in prelude target kind owner `{path}` is not in PRELUDE_SOURCES"
@@ -687,7 +687,7 @@ fn validate_prelude_index(
         sources,
         dependencies,
         #[cfg(test)]
-        target_kinds,
+        target_kinds: target_kinds.clone(),
         source_by_target_kind,
     }
 }
