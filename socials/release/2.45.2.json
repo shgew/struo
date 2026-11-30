@@ -1,0 +1,10 @@
+{
+  "version": "2.45.2",
+  "date": "November 30, 2026",
+  "category": "CLI",
+  "highlights": [
+    ["Custom Rust harnesses", "libtest-mimic and other custom mains"],
+    ["Go update previews", "go.mod and go.sum from your imports"],
+    ["Cached C archives", "reused when the objects don't change"]
+  ]
+}
