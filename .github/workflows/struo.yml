@@ -215,7 +215,13 @@ jobs:
         # which then reports the run as cancelled before the runner kills it.
         # SIGTERM because background jobs start with SIGINT ignored.
         run: |
-          "${{ steps.bootstrap.outputs.bin }}" test --changed-path crates --format json > struo-tests.json &
+          test_args=()
+          # Eight workers split this runner's 16 GiB budget into 2 GiB shares,
+          # leaving no room for cache/loading state beside a 2 GiB action.
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            test_args+=(--jobs 6)
+          fi
+          "${{ steps.bootstrap.outputs.bin }}" test --changed-path crates --format json "${test_args[@]}" > struo-tests.json &
           struo_pid=$!
           trap 'kill -s TERM "$struo_pid" 2>/dev/null || true' INT TERM
           status=0
