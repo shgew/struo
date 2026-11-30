@@ -1295,6 +1295,61 @@ RUBY
     The stderr should include 'umask 0002'
   End
 
+  It 'selects literal Node test files as independent targets'
+    mkdir -p "$WORKSPACE/pkg/cases[1]" "$WORKSPACE/pkg/cases1"
+    printf '[workspace]\n' > "$WORKSPACE/struo.toml"
+    cat > "$WORKSPACE/pkg/struo.toml" <<'TOML'
+[[target]]
+name = "literal"
+kind = "node_test"
+[target.attrs]
+entry = "cases[1]/entry.test.mjs"
+data = ["../shared/removed.json"]
+
+[[target]]
+name = "decoy"
+kind = "node_test"
+[target.attrs]
+entry = "cases1/entry.test.mjs"
+TOML
+    printf '%s\n' '{"name":"literal"}' > "$WORKSPACE/pkg/cases[1]/package.json"
+    cat > "$WORKSPACE/pkg/cases[1]/entry.test.mjs" <<'JS'
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
+test('same name', async t => {
+  assert.equal(JSON.parse(readFileSync(new URL('package.json', import.meta.url))).name, 'literal');
+  await t.test('literal child', () => assert.equal(basename(process.cwd()), 'pkg'));
+});
+JS
+    printf '%s\n' 'throw new Error("decoy startup failed")' > "$WORKSPACE/pkg/cases1/entry.test.mjs"
+
+    When call bash -ec '
+      bin=$1 workspace=$2
+      run() { "$bin" -C "$workspace" --format json "$@"; }
+      run test pkg/literal > "$workspace/selected.json"
+      reports="$workspace/.struo/out/pkg"
+      jq -e '\'' .status == "passed" and .selection_supported == false and .summary.passed == 2 and .cases == [] '\'' "$reports/literal/test/test_results.json" >/dev/null
+      grep -q "literal child" "$reports/literal/test/node.tap"
+      test ! -e "$reports/decoy/test/node.tap"
+      run query test-manifest pkg/literal | jq -e '\'' .listing_supported == false and .case_filtering == "unsupported" '\'' >/dev/null
+      run query affected-tests --changed-path shared/removed.json | jq -e '\'' any(.[]; .id == "pkg/literal" and any(.reasons[]; contains("changed test input"))) '\'' >/dev/null
+      if "$bin" -C "$workspace" test pkg/decoy --sandbox copied-inputs > "$workspace/decoy.txt" 2> "$workspace/decoy.err"; then exit 1; fi
+      grep -q "exit=1" "$workspace/decoy.txt"
+      grep -q "decoy startup failed" "$reports/decoy/test/node.tap"
+      rm "$reports/decoy/test/node.tap"
+      if run test --all --jobs 2 --sandbox copied-inputs > "$workspace/both.json" 2> "$workspace/both.err"; then exit 1; fi
+      jq -e '\'' [.runs[] | {target, success, status: .record.status}] | sort_by(.target) == [
+        {target: "pkg/decoy", success: false, status: "failed"},
+        {target: "pkg/literal", success: true, status: "completed"}
+      ] '\'' "$workspace/both.json" >/dev/null
+      grep -q "decoy startup failed" "$reports/decoy/test/node.tap"
+      jq -e '\'' .status == "failed" and .summary.failed == 1 and .cases == [] '\'' "$reports/decoy/test/test_results.json" >/dev/null
+    ' -- "$STRUO_BIN" "$WORKSPACE"
+    The status should be success
+  End
+
   It 'discovers and schedules Vitest files as parallel batches'
     create_vitest_workspace
     struo --format json test tests >/dev/null

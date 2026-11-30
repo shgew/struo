@@ -336,7 +336,7 @@ defmodule StruoSiteWeb.Docs.Sidebar do
             ~w(javascript_dependencies javascript_build javascript_berry_package
                 javascript_lockfile javascript_node_modules javascript_package
                 javascript_package_build javascript_registry_metadata
-                javascript_runtime_metadata vitest_test jest_test)
+                javascript_runtime_metadata vitest_test jest_test node_test)
           ),
           target_group(
             "Kotlin",

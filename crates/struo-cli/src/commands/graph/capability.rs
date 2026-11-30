@@ -287,8 +287,13 @@ pub(super) fn render_human(record: &CapabilityRunRecord) -> String {
         record.output_groups.join(", ")
     };
     let mut out = format!(
-        "struo: {} {} ({}) cache {}, exit=0\noutputs: {}\n",
-        record.capability, record.target, record.kind, record.cache, groups
+        "struo: {} {} ({}) cache {}, exit={}\noutputs: {}\n",
+        record.capability,
+        record.target,
+        record.kind,
+        record.cache,
+        record.result.exit_code,
+        groups
     );
     if !record.required_outputs.is_empty() {
         out.push_str("requires: ");

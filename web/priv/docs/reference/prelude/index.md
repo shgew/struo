@@ -189,6 +189,8 @@ you already have.
   case execution and automatic batching
 - [`jest_test`](/reference/prelude/jest_test): Jest suites with exact case
   execution and automatic batching
+- [`node_test`](/reference/prelude/node_test): one built-in Node.js test file
+  per independently selectable target
 
 ## React Native target kinds
 

@@ -75,8 +75,8 @@ starters, and first-run commands:
 - [pytest](/reference/prelude/pytest_test) for Python.
 - [Ruby Specification](/reference/prelude/rspec_test) and
   [Minitest](/reference/prelude/minitest_test) for Ruby.
-- [Vitest](/reference/prelude/vitest_test) and
-  [Jest](/reference/prelude/jest_test) for JavaScript and TypeScript.
+- [Vitest](/reference/prelude/vitest_test), [Jest](/reference/prelude/jest_test),
+  and the [built-in Node.js runner](/reference/prelude/node_test) for JavaScript and TypeScript.
 
 The [target kind index](/reference/prelude/) lists the schema, dependencies,
 capabilities, outputs, and limitations of every kind.

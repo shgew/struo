@@ -20,6 +20,7 @@ available:
 | Minitest | [`minitest_test`](/reference/prelude/minitest_test) | The selected Ruby interpreter can load Minitest | One test file |
 | Vitest | [`vitest_test`](/reference/prelude/vitest_test) | The package-local Vitest entry point is installed | One test file |
 | Jest | [`jest_test`](/reference/prelude/jest_test) | The package-local Jest entry point is installed | One test file |
+| Node.js | [`node_test`](/reference/prelude/node_test) | Node.js 24 or later | One target per declared file |
 
 Build-system ecosystems such as Rust, Go, Android, Apple, and Elixir declare
 their test targets in their own [ecosystem guides](/guide/graph/ecosystems).
@@ -42,6 +43,9 @@ struo query example vitest_test vitest-test-minimal --format json
 
 # JavaScript or TypeScript with Jest
 struo query example jest_test jest-test-minimal --format json
+
+# Built-in Node.js test runner
+struo query example node_test node-test-minimal --format json
 ```
 
 The bundled starters name their target `tests`. Query the kind's schema, run
@@ -422,6 +426,7 @@ Unit discovery and exact execution vary by target kind:
 | [`pytest_test`](/reference/prelude/pytest_test) | Yes | Yes | File by default, optional case |
 | [`vitest_test`](/reference/prelude/vitest_test) | Yes | Yes | File by default, optional case |
 | [`jest_test`](/reference/prelude/jest_test) | Yes | Yes | File by default, optional case |
+| [`node_test`](/reference/prelude/node_test) | Native TAP report only | No | Target (one file) |
 | [`rspec_test`](/reference/prelude/rspec_test) for [Ruby Specification](https://rspec.info/) | Yes | Yes | File by default, optional case |
 | [`minitest_test`](/reference/prelude/minitest_test) | One unit per file | Yes, by file | File |
 | [`rust_test`](/reference/prelude/rust_test) | Yes | Yes | Target |

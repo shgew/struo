@@ -189,7 +189,8 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
         registration: "[modules]\npaths = [\"modules/*.star\"]\n",
         declaration_source,
         schema_invariants: vec![
-            "Supported attribute types are string, bool, int, float, list<string>, map<string,string>, target, and select values for configurable attributes.",
+            "Supported attribute types are string, bool, int, float, list<string>, map<string,string>, target, package_relative_path, and select values for configurable attributes.",
+            "Use package_relative_path for literal slash-separated paths inside the package. Absolute paths and dot segments are rejected before analysis.",
             "Set allowed_values on string or target attributes when validation must reject values outside a fixed set before analysis.",
             "Set disallowed_values on string or target attributes when validation must reject a small reserved set before analysis. Surrounding whitespace is ignored when comparing values.",
             "Set implemented = False only for discoverable compatibility attributes that validation must reject until the target kind gives them behavior.",

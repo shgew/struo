@@ -83,6 +83,7 @@ kotlin_jvm_library|kotlin-jvm-library-minimal|build
 kotlin_jvm_test|kotlin-jvm-test-minimal|test
 java_import|java-import-minimal|build
 minitest_test|minitest-test-minimal|test
+node_test|node-test-minimal|test
 pytest_test|pytest-test-minimal|test
 rspec_test|rspec-test-minimal|test
 rust_binary|rust-binary-minimal|build

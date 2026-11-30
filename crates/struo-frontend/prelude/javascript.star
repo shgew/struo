@@ -717,3 +717,117 @@ jest_test = target_kind(
     examples = [example("jest-test-minimal", name = "Minimal Jest suite", use_when = "You want JavaScript or TypeScript Jest tests scheduled by file through Struo.")],
     impl = _jest_impl,
 )
+
+def _node_test_adapter():
+    return '''import fs from 'node:fs';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { run } from 'node:test';
+import { tap } from 'node:test/reporters';
+
+const [target, entry, cwd, results, log, report, loader] = process.argv.slice(2);
+const entryPath = path.resolve(entry);
+const resultsPath = path.resolve(results);
+const reportPath = path.resolve(report);
+process.chdir(cwd);
+let summary;
+// Passing an entry on the Node CLI would treat it as a glob.
+const events = run({ files: [entryPath], isolation: 'process', execArgv: loader ? ['--import', loader] : [] });
+events.on('test:summary', event => { if (!event.file) summary = event; });
+await pipeline(events, tap, fs.createWriteStream(reportPath));
+const counts = summary?.counts;
+const passed = summary?.success === true;
+fs.writeFileSync(resultsPath, JSON.stringify({
+  schema: 'struo.test_results.v1', target, runner: { type: 'node', metadata: {} },
+  status: passed ? 'passed' : 'failed', selection_supported: false,
+  summary: {
+    total: counts?.tests ?? 0, passed: counts?.passed ?? 0,
+    failed: (counts?.failed ?? 0) + (counts?.cancelled ?? 0),
+    skipped: (counts?.skipped ?? 0) + (counts?.todo ?? 0), flaky: 0,
+  },
+  cases: [], artifacts: { logs: [log], native_results: [report] },
+}));
+process.exitCode = passed ? 0 : 1;
+'''
+
+def _node_test_impl(ctx):
+    target = ctx["label"]["id"]
+    package = ctx["label"]["package"]
+    entry = ctx["attr"]["entry"]
+    source = package + "/" + entry if package else entry
+    test_dir = _test_output_dir(ctx)
+    adapter = test_dir + "/struo_node_test.mjs"
+    results = test_dir + "/test_results.json"
+    log = test_dir + "/node.log"
+    report = test_dir + "/node.tap"
+    entry_parts = entry.split("/")
+    prefixes = [_glob_literal("/".join(entry_parts[:depth])) + "/" for depth in range(1, len(entry_parts))] + [""]
+    if package:
+        prefixes.extend(["../" * depth for depth in range(1, len(package.split("/")) + 1)])
+    patterns = [prefix + pattern for prefix in prefixes for pattern in _JAVASCRIPT_TEST_CONFIG + _JAVASCRIPT_TEST_DEPENDENCIES]
+    patterns.extend(_javascript_attr(ctx, "data", []))
+    executing = ctx["capability"] == "test"
+    node = _javascript_node(ctx) if executing else _javascript_attr(ctx, "node", "node")
+    info = _javascript_test_info(ctx, "node", "Node.js test runner", node, node, adapter, results, log, report, test_dir)
+    info["listing"] = {"supported": False, "strategy": "unsupported"}
+    info["filtering"] = {"case_filtering": "unsupported"}
+    info["sharding"] = {"supported": False, "granularity": "target"}
+    info["execution"]["cacheable"] = False
+    # The affected-input matcher interprets metacharacters as globs.
+    source_pattern = _glob_literal(source)
+    pattern_ctx = {"label": {"package": _glob_literal(package)}}
+    affected_patterns = [_package_relative(pattern_ctx, pattern[2:] if pattern.startswith("./") else pattern) for pattern in patterns]
+    provider = {"label_id": target, "target_kind": "node_test", "affected_input_patterns": [source_pattern] + affected_patterns, "test_info": info}
+    argv = [node, adapter, target, source, package or ".", results, log, report]
+    if ctx["attr"].get("tsx", False):
+        argv.append("tsx")
+    info["command"]["argv"] = argv
+    if not executing:
+        return provider
+    if (ctx.get("test") or {}).get("filters"):
+        fail(target + ": select the Node test file by target ID; case filtering is unsupported")
+    if not host_file_exists(workspace_root() + "/" + source):
+        fail(target + ": entry `" + source + "` is not a file")
+    version = host_command([node, "--version"]).strip()
+    if int(version[1:].split(".")[0]) < 24:
+        fail(target + ": node_test requires Node.js 24 or later (found " + version + ")")
+    timeout_ms = ctx["attr"].get("timeout_ms")
+    inputs = _unique([source] + _javascript_stable_inputs(glob(ctx["srcs"]) + _file_globs(patterns, exclude = _JAVASCRIPT_PACKAGE_MANAGER_STATE)))
+    write_path(adapter, _node_test_adapter())
+    run_action(
+        display_name = "Run Node tests · " + ctx["label"]["name"],
+        presentation = _action_metadata(context = [_action_context("javascript.runner", "node")]),
+        source_files = _action_source_files(inputs),
+        argv = argv,
+        inputs = _unique(inputs + [adapter]),
+        outputs = [results, log, report],
+        clean_paths = [results, log, report],
+        create_dirs = [test_dir, test_dir + "/home"],
+        env = info["command"]["env"],
+        stdout = log,
+        stderr = log,
+        cacheable = False,
+        success_exit_codes = [0, 1],
+        identifier = target + ":node",
+        **({"timeout_ms": timeout_ms} if timeout_ms != None else {})
+    )
+    return provider
+
+node_test = target_kind(
+    docs = "Runs one explicitly declared file with the built-in Node.js test runner. Select files by target, not by case name.",
+    attrs = [
+        attr("entry", "package_relative_path", required = True, docs = "One literal test entry path relative to the package. Use `srcs` or `data` to declare additional inputs.", configurable = False),
+        attr("node", "string", default = "\"node\"", docs = "Node.js 24 or later executable name, absolute path, or workspace-relative path.", configurable = False),
+        attr("tsx", "bool", default = "false", docs = "Load the package-local tsx registration module before executing the entry.", configurable = False),
+        attr("data", "list<string>", default = "[]", docs = "Additional runtime input globs.", configurable = False),
+        attr("env", "map<string,string>", default = "{}", docs = "Environment variables for test execution.", configurable = True),
+        attr("labels", "list<string>", default = "[]", docs = "Labels exposed through test discovery."),
+        attr("timeout_ms", "int", docs = "Optional test timeout in milliseconds.", configurable = False),
+    ],
+    deps = [dep("deps", [], "Targets whose inputs should affect this test file.")],
+    providers = ["struo_test_info"],
+    capabilities = [capability("test", ["default", "test_results", "logs"])],
+    tools = [_JAVASCRIPT_TOOL],
+    examples = [example("node-test-minimal", name = "Minimal Node test file", use_when = "You want to schedule a file with Node's built-in test runner.")],
+    impl = _node_test_impl,
+)

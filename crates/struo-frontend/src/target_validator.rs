@@ -435,6 +435,17 @@ fn check_type(value: &JsonValue, ty: &str) -> Result<(), String> {
             JsonValue::String(_) => Ok(()),
             _ => Err(format!("expected a string, got {}", json_type(value))),
         },
+        "package_relative_path" => match value.as_str() {
+            Some(path)
+                if !path.contains(['\\', ':', '\0'])
+                    && path.split('/').all(|part| !matches!(part, "" | "." | "..")) =>
+            {
+                Ok(())
+            }
+            _ => {
+                Err("expected a literal package-relative path without `.` or `..` segments".into())
+            }
+        },
         "bool" => match value {
             JsonValue::Bool(_) => Ok(()),
             _ => Err(format!("expected a bool, got {}", json_type(value))),

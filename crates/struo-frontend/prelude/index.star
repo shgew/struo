@@ -322,6 +322,7 @@ PRELUDE_TARGET_KINDS = {
         "javascript_build",
         "vitest_test",
         "jest_test",
+        "node_test",
     ],
     "nx.star": [
         "nx_workspace",

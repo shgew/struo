@@ -564,7 +564,7 @@ pub async fn test_with_filters(
         BusOutputObserver::new(bus.clone(), target_id.to_string());
     // Every failure below still ends the run on the bus, so subscribers such
     // as the progress file record the outcome before the error returns.
-    let result: Result<()> = async {
+    let result: Result<ExitCode> = async {
         let (graph, loading, observations) = resolved
             .load_graph_with_observations(workspace)
             .context("loading graph")?;
@@ -641,7 +641,7 @@ pub async fn test_with_filters(
             let build_record = build_target(workspace, cache, target, &session, sandbox).await?;
             record_capability_run(workspace, &build_record).await;
         }
-        let record = if let Some(outcome) = session.run_with_analysis(target, "test").await? {
+        let mut record = if let Some(outcome) = session.run_with_analysis(target, "test").await? {
             let analysis::BuildOutcome {
                 provider,
                 action_digest,
@@ -684,7 +684,6 @@ pub async fn test_with_filters(
         // Release analysis reservations before fresh discovery, but keep the outputs guarded.
         let _execution_lease = session.execution_lease();
         drop(session);
-        record_capability_run(workspace, &record).await;
         if test_filters.is_empty() {
             crate::commands::query::refresh_test_manifest_for_target(
                 workspace,
@@ -695,6 +694,18 @@ pub async fn test_with_filters(
         }
         let test_results =
             load_test_results_for_events(workspace, target_id, record.test_results.as_deref());
+        if record.result.exit_code == 0
+            && record.test_results.is_some()
+            && test_results
+                .as_ref()
+                .is_some_and(|results| results["status"].as_str() == Some("failed"))
+        {
+            record.result.exit_code = 1;
+        }
+        if record.result.exit_code != 0 {
+            record.status = "failed".to_string();
+        }
+        record_capability_run(workspace, &record).await;
         // Fan the normalized test-results blob out as
         // `TestSuiteStarted` / `TestCaseCompleted` / `TestSuiteCompleted`
         // events on the bus so the server projector can persist per-case
@@ -730,7 +741,11 @@ pub async fn test_with_filters(
         );
         write_record(output, &record).await?;
         emit_capability_completion_sounds(&record);
-        Ok(())
+        Ok(if record.result.exit_code == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        })
     }
     .await;
     if result.is_err() {
@@ -743,7 +758,7 @@ pub async fn test_with_filters(
     }
     finish_live_reporter(live_reporter).await;
     finish_reporter(reporter).await;
-    result.map(|()| ExitCode::SUCCESS)
+    result
 }
 
 // Fan the normalized `struo.test_results.v1` blob out onto the event
@@ -769,12 +784,21 @@ async fn publish_test_results_events(
     let cases = results.get("cases").and_then(serde_json::Value::as_array);
 
     let case_count = cases.map_or(0, std::vec::Vec::len);
+    let summary_count = |field: &str| {
+        results["summary"][field]
+            .as_u64()
+            .map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX))
+    };
 
     let mut events = Vec::with_capacity(case_count + 2);
     events.push(RunEvent::TestSuiteStarted {
         at_epoch_ms: now,
         target_id: target_id.to_string(),
-        planned_case_count: Some(u32::try_from(case_count).unwrap_or(u32::MAX)),
+        planned_case_count: Some(if case_count == 0 {
+            summary_count("total")
+        } else {
+            u32::try_from(case_count).unwrap_or(u32::MAX)
+        }),
     });
 
     let mut totals = TestTotals {
@@ -857,6 +881,11 @@ async fn publish_test_results_events(
         }
     }
 
+    if case_count == 0 {
+        totals.passed = summary_count("passed").saturating_add(summary_count("flaky"));
+        totals.failed = summary_count("failed");
+        totals.skipped = summary_count("skipped");
+    }
     events.push(RunEvent::TestSuiteCompleted {
         at_epoch_ms: bus_events::now_ms(),
         target_id: target_id.to_string(),
@@ -968,6 +997,36 @@ mod tests {
     use super::*;
     use struo_cas::ActionResult;
     use struo_frontend::{Capability, TargetLabel};
+
+    #[tokio::test]
+    async fn summary_only_results_publish_counts_without_case_events() {
+        let bus = struo_core::RunEventBus::new(16);
+        let mut receiver = bus.subscribe();
+        let results = serde_json::json!({
+            "cases": [],
+            "summary": {"total": 7, "passed": 2, "failed": 3, "skipped": 1, "flaky": 1}
+        });
+        publish_test_results_events(&bus, "tests", &results).await;
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            struo_core::RunEvent::TestSuiteStarted {
+                planned_case_count: Some(7),
+                ..
+            }
+        ));
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            struo_core::RunEvent::TestSuiteCompleted {
+                totals: struo_core::TestTotals {
+                    passed: 3,
+                    failed: 3,
+                    skipped: 1,
+                    ..
+                },
+                ..
+            }
+        ));
+    }
 
     #[tokio::test]
     async fn retrospective_cases_preserve_unknown_status_and_attempt_identity() {

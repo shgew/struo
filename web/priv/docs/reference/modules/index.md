@@ -912,6 +912,9 @@ Values declared with the `target` type use the same package-relative target
 syntax as dependency references. Complete-workspace validation confirms that
 each referenced target exists and returns an attribute-scoped repair when it
 does not.
+Use `package_relative_path` for a literal slash-separated path inside the
+package. Validation rejects absolute paths and `.` or `..` segments without
+checking whether the file exists.
 Use `allowed_values = ["first", "second"]` on a `string` or `target` attribute
 when the schema accepts a fixed set. Validation reports an attribute-scoped
 repair before analysis when a manifest supplies another value.
