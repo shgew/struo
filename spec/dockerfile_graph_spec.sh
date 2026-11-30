@@ -130,6 +130,66 @@ EOF_COMPOSE
     The status should be success
   End
 
+  prepare_image_build_probe() {
+    printf 'FROM scratch\n' > "$WORKSPACE/Dockerfile"
+    mkdir -p "$SPEC_ROOT/bin"
+    cat > "$SPEC_ROOT/bin/docker" <<'EOF_DOCKER'
+#!/bin/sh
+if [ "$1" = buildx ] && [ "$2" = version ]; then
+    echo 'test Docker Buildx probe reached' >&2
+fi
+exit 1
+EOF_DOCKER
+    chmod +x "$SPEC_ROOT/bin/docker"
+    export PATH="$SPEC_ROOT/bin:$PATH"
+  }
+
+  It 'selects the discovered image for a targetless build'
+    prepare_image_build_probe
+    When call struo build
+    The status should be failure
+    The stderr should include 'test Docker Buildx probe reached'
+  End
+
+  It 'selects the discovered image when resolver fallback is ambiguous'
+    prepare_image_build_probe
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[modules]
+paths = ["empty.star"]
+
+[[target]]
+name = "first"
+kind = "empty_workspace"
+
+[[target]]
+name = "second"
+kind = "empty_workspace"
+TOML
+    cat > "$WORKSPACE/empty.star" <<'STAR'
+def _resolve(ctx):
+    return {"targets": [], "roots": []}
+
+empty_workspace = target_kind(resolver = _resolve, capabilities = [capability("build", [])])
+STAR
+    When call struo build
+    The status should be failure
+    The stderr should include 'test Docker Buildx probe reached'
+  End
+
+  lint_discovered_image() {
+    local report
+    report=$(struo --format json lint --fail-on error) || return
+    jq -e '.status == "completed" and any(.findings[]; .rule_id == "missing_copy_source" and .location.path == "Dockerfile")' <<< "$report"
+  }
+
+  It 'selects the discovered image for a targetless lint'
+    printf 'FROM scratch\nCOPY missing.txt /missing.txt\n' > "$WORKSPACE/Dockerfile"
+
+    When call lint_discovered_image
+    The status should be success
+    The stdout should equal 'true'
+  End
+
   discover_lowercase_dockerfiles() {
     mkdir -p "$WORKSPACE/docker" "$WORKSPACE/both" "$WORKSPACE/named"
     printf 'FROM scratch\n' > "$WORKSPACE/docker/dockerfile"

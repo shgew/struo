@@ -58,6 +58,14 @@ pub fn load_workspace_with_configuration_recorded(
     configuration: &BuildConfiguration,
     loading: &mut crate::LoadingInputs,
 ) -> Result<Vec<Target>> {
+    Ok(load_workspace_with_native_seeds(root, configuration, loading)?.0)
+}
+
+pub(crate) fn load_workspace_with_native_seeds(
+    root: &Path,
+    configuration: &BuildConfiguration,
+    loading: &mut crate::LoadingInputs,
+) -> Result<(Vec<Target>, BTreeSet<String>)> {
     let mut scan = load_workspace_scan_recorded(root, loading)?;
     scan.configuration = configuration.clone();
     let entries = manifest_entries(root, &scan)?;
@@ -128,6 +136,7 @@ pub fn load_workspace_with_configuration_recorded(
         }
     }
     let authored = all.len();
+    let mut native_seeds = BTreeSet::new();
     for package in candidates.chunk_by(|left, right| left.0.package == right.0.package) {
         let local = package
             .iter()
@@ -140,10 +149,14 @@ pub fn load_workspace_with_configuration_recorded(
             })
             .collect::<Vec<_>>();
         let selected = select_native_package_seeds(&local, &resolver_kinds)?;
-        all.extend(selected.into_iter().map(|id| local[id].0.clone()));
+        for id in selected {
+            let target = &local[id].0;
+            native_seeds.insert(target.id());
+            all.push(target.clone());
+        }
     }
     loading.validate_current()?;
-    Ok(all)
+    Ok((all, native_seeds))
 }
 
 fn select_native_package_seeds(
