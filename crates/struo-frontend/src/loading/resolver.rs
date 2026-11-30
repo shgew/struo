@@ -9,6 +9,7 @@ impl LoadingInputs {
         exclude: &[String],
         paths: Vec<String>,
     ) -> Result<()> {
+        let _scratch = super::reserve()?;
         self.record_membership(LoadingMembership::ResolverFiles {
             root: absolute(root)?,
             package: package.to_owned(),

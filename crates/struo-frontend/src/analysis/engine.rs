@@ -292,6 +292,9 @@ impl AnalysisEngine {
         source: Arc<str>,
         compiled: Arc<CompiledPrelude>,
     ) -> Result<Self> {
+        let configuration =
+            crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
+        loading.compact();
         Ok(Self {
             source_path: crate::modules::COMBINED_MODULE_PATH.into(),
             source,
@@ -299,10 +302,7 @@ impl AnalysisEngine {
             compiled,
             host_cache: HostCache::default(),
             options,
-            configuration: crate::manifest::load_workspace_configuration_recorded(
-                root,
-                &mut loading,
-            )?,
+            configuration,
             configuration_path_suffix: String::new(),
             constructor_loading: Some(loading),
             loading: None,
@@ -352,6 +352,7 @@ impl AnalysisEngine {
         )?;
         engine.configuration =
             crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
+        loading.compact();
         engine.constructor_loading = Some(loading);
         Ok(engine)
     }

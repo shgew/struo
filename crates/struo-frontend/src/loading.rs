@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use crate::{Error, Result};
 
 mod encoding;
+mod memory;
 mod resolver;
 pub(crate) use encoding::bounded_strings;
 use encoding::{bounded_json, bounded_native_schemas};
@@ -23,13 +24,13 @@ const ADMISSION_BYTES: u64 = 128 * 1024 * 1024;
 #[derive(Debug, Clone, Default)]
 pub struct LoadingInputs(Arc<LoadingData>);
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Default, Serialize)]
 struct LoadingData {
     files: BTreeMap<String, Option<String>>,
     paths: BTreeMap<String, bool>,
     membership: Vec<LoadingMembership>,
     #[serde(skip)]
-    admission: Option<struo_core::ResourcePermit>,
+    admission: Option<std::sync::Mutex<memory::Memory>>,
     #[serde(skip)]
     bytes: usize,
 }
@@ -102,12 +103,12 @@ impl LoadingMembership {
 
 impl LoadingInputs {
     pub fn validate_resource_pool(&self, resources: &Arc<struo_core::ResourcePool>) -> Result<()> {
-        if self
-            .0
-            .admission
-            .as_ref()
-            .is_some_and(|permit| !permit.belongs_to(resources))
-        {
+        if self.0.admission.as_ref().is_some_and(|memory| {
+            !memory
+                .lock()
+                .expect("loading memory lock")
+                .belongs_to(resources)
+        }) {
             return Err(changed(
                 "loading admission pool changed while provenance is retained",
             ));
@@ -117,14 +118,20 @@ impl LoadingInputs {
 
     fn admitted(&mut self) -> Result<&mut LoadingData> {
         if Arc::get_mut(&mut self.0).is_none() {
-            let admission = reserve()?;
-            let mut data = (*self.0).clone();
-            data.admission = Some(admission);
-            self.0 = Arc::new(data);
+            let admission = memory::Memory::reserve()?;
+            self.0 = Arc::new(LoadingData {
+                files: self.0.files.clone(),
+                paths: self.0.paths.clone(),
+                membership: self.0.membership.clone(),
+                admission: Some(std::sync::Mutex::new(admission)),
+                bytes: self.0.bytes,
+            });
         }
         let data = Arc::get_mut(&mut self.0).expect("loading record is exclusively owned");
-        if data.admission.is_none() {
-            data.admission = Some(reserve()?);
+        if let Some(memory) = &mut data.admission {
+            memory.get_mut().expect("loading memory lock").expand()?;
+        } else {
+            data.admission = Some(std::sync::Mutex::new(memory::Memory::reserve()?));
         }
         Ok(data)
     }
@@ -136,11 +143,16 @@ impl LoadingInputs {
         }
         let source = read_bounded(path)?;
         let digest = source.as_ref().map(|source| sha256(source.as_bytes()));
-        self.record_file(path, digest)?;
+        self.record_file_with_scratch(path, digest)?;
         Ok(source)
     }
 
     pub(crate) fn record_file(&mut self, path: &Path, digest: Option<String>) -> Result<()> {
+        let _scratch = reserve()?;
+        self.record_file_with_scratch(path, digest)
+    }
+
+    fn record_file_with_scratch(&mut self, path: &Path, digest: Option<String>) -> Result<()> {
         let path = absolute(path)?;
         if let Some(previous) = self.0.files.get(&path) {
             if previous != &digest {
@@ -154,6 +166,7 @@ impl LoadingInputs {
     }
 
     pub(crate) fn path_exists(&mut self, path: &Path) -> Result<bool> {
+        let _scratch = reserve()?;
         let exists = path.try_exists().map_err(|source| Error::Read {
             path: path.display().to_string(),
             source,
@@ -172,7 +185,7 @@ impl LoadingInputs {
             self.admitted()?.paths.insert(key, exists);
         }
         if !exists && path.file_name() == Some(std::ffi::OsStr::new(crate::TOML_BUILD_FILE_NAME)) {
-            self.record_file(path, None)?;
+            self.record_file_with_scratch(path, None)?;
         }
         self.check_entry_limit()?;
         Ok(exists)
@@ -182,8 +195,9 @@ impl LoadingInputs {
         if Arc::ptr_eq(&self.0, &other.0) {
             return Ok(());
         }
+        let _scratch = reserve()?;
         for (path, digest) in &other.0.files {
-            self.record_file(Path::new(path), digest.clone())?;
+            self.record_file_with_scratch(Path::new(path), digest.clone())?;
         }
         for (path, exists) in &other.0.paths {
             if self
@@ -332,7 +346,7 @@ impl LoadingInputs {
     pub fn validate_current(&self) -> Result<()> {
         self.check_entry_limit()?;
         serde_json::to_writer(SizeLimit(0), self).map_err(|error| serialization_error(&error))?;
-        let _scratch = reserve()?;
+        let scratch = reserve()?;
         for (path, expected) in &self.0.files {
             let actual = read_bounded_bytes(Path::new(path))?.map(|source| sha256(&source));
             if &actual != expected {
@@ -405,6 +419,8 @@ impl LoadingInputs {
                 )?,
             }
         }
+        drop(scratch);
+        self.compact();
         Ok(())
     }
 }
@@ -575,6 +591,92 @@ mod tests {
                 loading.read_configuration(&path).unwrap().unwrap(),
                 "[workspace]\n"
             );
+        });
+    }
+
+    #[test]
+    fn validated_loading_keeps_provenance_without_retaining_parsing_scratch() {
+        let required = 2_u64 << 30;
+        let pool = Arc::new(struo_core::ResourcePool::new(
+            struo_core::ResourceLimits::new(1, required + (192 << 20)),
+        ));
+        crate::analysis::with_analysis_resources_blocking(pool.clone(), || {
+            let temp = tempfile::tempdir().unwrap();
+            let mut snapshots = Vec::new();
+            for name in ["configuration", "native", "graph", "discovery"] {
+                let mut loading = LoadingInputs::default();
+                loading.read_configuration(&temp.path().join(name)).unwrap();
+                loading.validate_current().unwrap();
+                snapshots.push(loading);
+            }
+            let clone = snapshots[0].clone();
+            let action = pool
+                .try_reserve_memory(required)
+                .expect("validated loading must not keep four parsing allowances");
+            assert!(snapshots[0]
+                .read_configuration(&temp.path().join("new"))
+                .is_err());
+            assert!(snapshots[1]
+                .read_configuration(&temp.path().join("new"))
+                .is_err());
+            drop(action);
+            snapshots[0]
+                .read_configuration(&temp.path().join("new"))
+                .unwrap();
+            std::fs::write(temp.path().join("configuration"), "changed").unwrap();
+            assert!(clone.validate_current().is_err());
+            assert!(snapshots[0].validate_current().is_err());
+            assert!(snapshots[1]
+                .validate_resource_pool(&Arc::new(struo_core::ResourcePool::new(pool.limits()),))
+                .is_err());
+            drop(snapshots);
+            let almost_all = pool.limits().memory_bytes - 1024;
+            assert!(pool.try_reserve_memory(almost_all).is_none());
+            drop(clone);
+            assert!(pool.try_reserve_memory(almost_all).is_some());
+        });
+    }
+
+    #[test]
+    fn validation_releases_scratch_before_replacing_retained_admission() {
+        let pool = Arc::new(struo_core::ResourcePool::new(
+            struo_core::ResourceLimits::new(1, 2 * ADMISSION_BYTES + 256),
+        ));
+        crate::analysis::with_analysis_resources_blocking(pool.clone(), || {
+            let temp = tempfile::tempdir().unwrap();
+            let mut loading = LoadingInputs::default();
+            loading
+                .read_configuration(&temp.path().join("struo.toml"))
+                .unwrap();
+            loading.validate_current().unwrap();
+            assert!(pool
+                .try_reserve_memory(ADMISSION_BYTES + ADMISSION_BYTES / 2)
+                .is_some());
+        });
+    }
+
+    #[test]
+    fn merging_compacted_records_admits_scratch_even_for_duplicate_membership() {
+        let pool = Arc::new(struo_core::ResourcePool::new(
+            struo_core::ResourceLimits::new(1, 4 * ADMISSION_BYTES),
+        ));
+        crate::analysis::with_analysis_resources_blocking(pool.clone(), || {
+            let temp = tempfile::tempdir().unwrap();
+            let mut loading = LoadingInputs::default();
+            loading
+                .record_modules(temp.path(), std::iter::empty())
+                .unwrap();
+            loading.validate_current().unwrap();
+            let restored: LoadingInputs =
+                serde_json::from_str(&serde_json::to_string(&loading).unwrap()).unwrap();
+            restored.validate_current().unwrap();
+            let pressure = pool.try_reserve_memory(3 * ADMISSION_BYTES).unwrap();
+            assert!(loading.merge(&restored).is_err());
+            assert_eq!(loading, restored);
+            drop(pressure);
+            loading.merge(&restored).unwrap();
+            loading.validate_current().unwrap();
+            assert_eq!(loading, restored);
         });
     }
 

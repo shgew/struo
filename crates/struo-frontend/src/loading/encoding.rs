@@ -119,7 +119,7 @@ impl<'de> Deserialize<'de> for LoadingInputs {
             paths: BoundedMap<bool>,
             membership: BoundedSequence<LoadingMembership, MAX_MEMBERSHIPS>,
         }
-        let admission = super::reserve().map_err(D::Error::custom)?;
+        let admission = super::memory::Memory::reserve().map_err(D::Error::custom)?;
         let wire = Wire::deserialize(deserializer)?;
         let mut result = LoadingInputs(Arc::new(LoadingData {
             files: wire
@@ -130,7 +130,7 @@ impl<'de> Deserialize<'de> for LoadingInputs {
                 .collect(),
             paths: wire.paths.0,
             membership: wire.membership.0,
-            admission: Some(admission),
+            admission: Some(std::sync::Mutex::new(admission)),
             bytes: 0,
         }));
         result.check_entry_limit().map_err(D::Error::custom)?;
