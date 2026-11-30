@@ -29,7 +29,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--scratch", type=Path, required=True)
+    parser.add_argument("--job-sizes", action="store_true", help="screen three-worker job sizes at level 1")
     args = parser.parse_args()
+    variants = ({size: ("-T3", "-B" + size, "-1") for size in ("512K", "1M", "2M", "4M")}
+                if args.job_sizes else VARIANTS)
     with args.source.open("rb") as source:
         print(f"ELF SHA-256: {hashlib.file_digest(source, 'sha256').hexdigest()}", file=sys.stderr)
     print(subprocess.check_output(["zstd", "--version"], text=True).strip(), file=sys.stderr)
@@ -38,13 +41,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.scratch) as scratch:
         encoded = Path(scratch) / "output.zst"
         decoded = Path(scratch) / "decoded"
-        keys = list(VARIANTS)
+        keys = list(variants)
         for round_number in range(25):
             shift = (round_number // 2) % len(keys)
             order = (keys[shift:] + keys[:shift])[::(-1) ** round_number]
             for variant in order:
                 encode = timed([
-                    "zstd", "-q", "--no-check", "--no-asyncio", *VARIANTS[variant],
+                    "zstd", "-q", "--no-check", "--no-asyncio", *variants[variant],
                     str(args.source), "-o", str(encoded),
                 ])
                 decode = timed([
