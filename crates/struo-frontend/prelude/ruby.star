@@ -72,23 +72,24 @@ def ruby_rspec_direct_inventory_plan(ctx):
     target = args["target"]
     prefix = target + "::"
     invalid = "invalid RSpec inventory formatter output"
+    invalid_framing = invalid + ": expected compact JSON framing"
     # Check the compact formatter's JSON framing before the decoder can allocate a nested tree.
     framing = text.replace("\\\\", "").replace("\\\"", "")
     count = framing.count('"')
     if count < 10 or count % 2 or count > 10 + 2 * (1024 * 1024 // (len(prefix) + 8)):
-        fail(invalid)
+        fail(invalid_framing)
     parts = framing.split('"')
     if parts[:7] != ["{", "schema", ":", "struo.test_inventory.v1", ",", "target", ":"] or parts[8:10] != [",", "units"]:
-        fail(invalid)
+        fail(invalid_framing)
     if count == 10:
         if parts[-1] != ":[]}":
-            fail(invalid)
+            fail(invalid_framing)
     else:
         if parts[10] != ":[" or parts[-1] != "]}":
-            fail(invalid)
+            fail(invalid_framing)
         for i in range(12, count, 2):
             if parts[i] != ",":
-                fail(invalid)
+                fail(invalid_framing)
     inventory = json_decode(text)
     if inventory["target"] != target:
         fail(invalid)

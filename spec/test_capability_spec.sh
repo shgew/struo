@@ -1196,6 +1196,11 @@ case " \$* " in
           chmod 600 "\$arg"
           exit 0
         fi
+        if [ -f .single-object-inventory ]; then
+          printf '%s' '{"schema":"struo.test_inventory.v1","target":"tests","units":[{"a":0}]}' > "\$arg"
+          chmod 600 "\$arg"
+          exit 0
+        fi
         if [ -f .failed-discovery ]; then
           printf '%s\n' '{"schema":"struo.test_inventory.v1","target":"tests","units":["tests::./spec/cwd_spec.rb[1:1]"]}' > "\$arg"
           chmod 600 "\$arg"
@@ -1268,6 +1273,19 @@ RUBY
       grep -q "invalid RSpec inventory formatter output" "$3/nested.log"
       test ! -e "$2/.struo/out/tests/test/inventory.json"
       rm "$2/.nested-inventory"
+      touch "$2/.single-object-inventory"
+      if "$1" -C "$2" test tests > "$3/one-object.log" 2>&1; then exit 1; fi
+      grep -q "invalid RSpec inventory formatter output: expected compact JSON framing" "$3/one-object.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+      rm "$2/.single-object-inventory"
+      escaped_name=$(printf "spec/quote\134\042_spec.rb")
+      mv "$2/spec/cwd_spec.rb" "$2/$escaped_name"
+      (cd "$2" && ./rspec-record --dry-run --format json "$escaped_name") > "$3/native-escaped.json"
+      "$1" -C "$2" --format json test tests > "$3/escaped.json"
+      jq -e --arg path "$escaped_name" --slurpfile native "$3/native-escaped.json" '\''
+        [$native[0].examples[].id] == ["./" + $path + "[1:1]"] and
+        .units == ["tests::./" + $path + "[1:1]"]
+      '\'' "$2/.struo/out/tests/test/inventory.json" >/dev/null
       printf "%s\n" "module LongExampleID; def id; %q(a) * (1024 * 1024 - 16) + %q([1:1]); end; end" "RSpec::Core::Example.prepend(LongExampleID)" >> "$2/.spec-boot.rb"
       if "$1" -C "$2" test tests > "$3/oversize.log" 2>&1; then exit 1; fi
       grep -q "RSpec inventory exceeds 1 MiB" "$2/.struo/out/tests/test/rspec.log"

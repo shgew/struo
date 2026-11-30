@@ -1,0 +1,262 @@
+{
+  "samples": [
+    {
+      "rspec-version": 54.350047,
+      "ruby-coverage-version": 21.36187,
+      "ruby-platform": 21.301136,
+      "str-coverage": 692.777642,
+      "native-small": 64.961967,
+      "native-large": 245.983552,
+      "formatter-small": 65.087353,
+      "formatter-large": 239.911937,
+      "ruby-version": 2.537941
+    },
+    {
+      "ruby-coverage-version": 21.926051,
+      "ruby-platform": 21.886586,
+      "str-coverage": 695.110478,
+      "native-small": 65.409888,
+      "native-large": 248.175814,
+      "formatter-small": 64.885663,
+      "formatter-large": 243.214126,
+      "ruby-version": 2.491745,
+      "rspec-version": 54.360637
+    },
+    {
+      "ruby-platform": 21.177553,
+      "str-coverage": 699.124875,
+      "native-small": 68.779092,
+      "native-large": 249.885057,
+      "formatter-small": 65.984709,
+      "formatter-large": 245.564134,
+      "ruby-version": 2.58026,
+      "rspec-version": 59.412594,
+      "ruby-coverage-version": 22.221516
+    },
+    {
+      "str-coverage": 695.867031,
+      "native-small": 65.008324,
+      "native-large": 246.864217,
+      "formatter-small": 65.346399,
+      "formatter-large": 241.138213,
+      "ruby-version": 2.535156,
+      "rspec-version": 54.024815,
+      "ruby-coverage-version": 21.638921,
+      "ruby-platform": 21.463461
+    },
+    {
+      "native-small": 64.526418,
+      "native-large": 245.60444,
+      "formatter-small": 66.291627,
+      "formatter-large": 240.744834,
+      "ruby-version": 2.497786,
+      "rspec-version": 54.693102,
+      "ruby-coverage-version": 21.697341,
+      "ruby-platform": 21.948032,
+      "str-coverage": 691.905733
+    },
+    {
+      "native-large": 253.050518,
+      "formatter-small": 66.231303,
+      "formatter-large": 244.098799,
+      "ruby-version": 2.57446,
+      "rspec-version": 54.281317,
+      "ruby-coverage-version": 21.586422,
+      "ruby-platform": 21.397506,
+      "str-coverage": 693.550556,
+      "native-small": 64.962368
+    },
+    {
+      "formatter-small": 63.950786,
+      "formatter-large": 239.612044,
+      "ruby-version": 2.520548,
+      "rspec-version": 54.334217,
+      "ruby-coverage-version": 21.547628,
+      "ruby-platform": 21.221215,
+      "str-coverage": 695.450056,
+      "native-small": 65.062365,
+      "native-large": 246.441613
+    },
+    {
+      "formatter-large": 240.826657,
+      "ruby-version": 2.529074,
+      "rspec-version": 54.763554,
+      "ruby-coverage-version": 21.587314,
+      "ruby-platform": 21.659038,
+      "str-coverage": 696.280067,
+      "native-small": 66.025165,
+      "native-large": 269.140016,
+      "formatter-small": 65.480121
+    },
+    {
+      "ruby-version": 2.256422,
+      "rspec-version": 54.213019,
+      "ruby-coverage-version": 21.721456,
+      "ruby-platform": 21.856139,
+      "str-coverage": 698.002775,
+      "native-small": 65.920148,
+      "native-large": 245.666496,
+      "formatter-small": 66.350237,
+      "formatter-large": 238.862695
+    },
+    {
+      "rspec-version": 55.077784,
+      "ruby-coverage-version": 22.393019,
+      "ruby-platform": 21.480313,
+      "str-coverage": 697.798582,
+      "native-small": 65.658476,
+      "native-large": 244.267316,
+      "formatter-small": 66.061934,
+      "formatter-large": 254.858106,
+      "ruby-version": 2.571334
+    },
+    {
+      "ruby-coverage-version": 22.393148,
+      "ruby-platform": 21.639672,
+      "str-coverage": 697.844719,
+      "native-small": 64.838274,
+      "native-large": 244.015472,
+      "formatter-small": 65.423815,
+      "formatter-large": 241.823601,
+      "ruby-version": 2.562878,
+      "rspec-version": 54.051055
+    },
+    {
+      "ruby-platform": 21.602583,
+      "str-coverage": 695.47303,
+      "native-small": 67.4581,
+      "native-large": 245.206782,
+      "formatter-small": 65.359824,
+      "formatter-large": 238.41836,
+      "ruby-version": 2.450036,
+      "rspec-version": 54.225933,
+      "ruby-coverage-version": 21.413777
+    },
+    {
+      "str-coverage": 697.934217,
+      "native-small": 64.388539,
+      "native-large": 248.848608,
+      "formatter-small": 64.919206,
+      "formatter-large": 239.179591,
+      "ruby-version": 2.540816,
+      "rspec-version": 54.148508,
+      "ruby-coverage-version": 21.689025,
+      "ruby-platform": 22.017733
+    },
+    {
+      "native-small": 63.538882,
+      "native-large": 245.830375,
+      "formatter-small": 65.121026,
+      "formatter-large": 251.21677,
+      "ruby-version": 2.903108,
+      "rspec-version": 56.002864,
+      "ruby-coverage-version": 22.668326,
+      "ruby-platform": 21.635384,
+      "str-coverage": 703.794343
+    },
+    {
+      "native-large": 251.230346,
+      "formatter-small": 65.423574,
+      "formatter-large": 244.124056,
+      "ruby-version": 2.437924,
+      "rspec-version": 54.949965,
+      "ruby-coverage-version": 21.258966,
+      "ruby-platform": 21.942842,
+      "str-coverage": 705.242576,
+      "native-small": 64.875474
+    },
+    {
+      "formatter-small": 64.844837,
+      "formatter-large": 239.052612,
+      "ruby-version": 2.514126,
+      "rspec-version": 54.195537,
+      "ruby-coverage-version": 21.480273,
+      "ruby-platform": 21.577004,
+      "str-coverage": 701.564081,
+      "native-small": 66.993265,
+      "native-large": 245.324753
+    },
+    {
+      "formatter-large": 239.954738,
+      "ruby-version": 2.459484,
+      "rspec-version": 55.831912,
+      "ruby-coverage-version": 21.630214,
+      "ruby-platform": 22.009217,
+      "str-coverage": 696.243999,
+      "native-small": 65.987194,
+      "native-large": 249.158531,
+      "formatter-small": 69.593674
+    },
+    {
+      "ruby-version": 2.364706,
+      "rspec-version": 54.547448,
+      "ruby-coverage-version": 21.493617,
+      "ruby-platform": 21.490832,
+      "str-coverage": 697.790036,
+      "native-small": 65.651062,
+      "native-large": 244.850131,
+      "formatter-small": 64.807416,
+      "formatter-large": 253.507206
+    },
+    {
+      "rspec-version": 54.859905,
+      "ruby-coverage-version": 21.582515,
+      "ruby-platform": 21.389992,
+      "str-coverage": 694.588707,
+      "native-small": 65.052537,
+      "native-large": 247.825004,
+      "formatter-small": 65.497884,
+      "formatter-large": 238.406307,
+      "ruby-version": 2.536819
+    },
+    {
+      "ruby-coverage-version": 22.166041,
+      "ruby-platform": 21.567626,
+      "str-coverage": 698.078919,
+      "native-small": 65.438693,
+      "native-large": 247.522846,
+      "formatter-small": 64.816193,
+      "formatter-large": 239.968103,
+      "ruby-version": 2.496514,
+      "rspec-version": 53.74533
+    }
+  ],
+  "summary": {
+    "ruby-version": [
+      2.52,
+      2.58
+    ],
+    "rspec-version": [
+      54.36,
+      56.0
+    ],
+    "ruby-coverage-version": [
+      21.63,
+      22.39
+    ],
+    "ruby-platform": [
+      21.59,
+      22.01
+    ],
+    "str-coverage": [
+      697.04,
+      703.79
+    ],
+    "native-small": [
+      65.24,
+      67.46
+    ],
+    "native-large": [
+      246.65,
+      253.05
+    ],
+    "formatter-small": [
+      65.39,
+      66.35
+    ],
+    "formatter-large": [
+      240.79,
+      253.51
+    ]
+  }
+}
