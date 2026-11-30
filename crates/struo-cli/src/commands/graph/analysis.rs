@@ -204,6 +204,7 @@ pub(super) struct BuildSession {
     targets: HashMap<String, Arc<GraphTarget>>,
     resolved_targets: Arc<Mutex<HashMap<String, Arc<GraphTarget>>>>,
     completed_expansions: Arc<Mutex<HashMap<String, Digest>>>,
+    expansion_budget: Arc<Mutex<scheduler::ExpansionBudget>>,
     replay: Option<Arc<deferred_replay::ReplayState>>,
     discovery_outcomes: Mutex<HashMap<String, BuildOutcome>>,
     discovery_memory: crate::commands::test_schedule::DiscoveryHandoff,
@@ -595,6 +596,7 @@ impl BuildSession {
             analyzer,
             resolved_targets: Arc::new(Mutex::new(HashMap::new())),
             completed_expansions: Arc::new(Mutex::new(HashMap::new())),
+            expansion_budget: Arc::new(Mutex::new(scheduler::ExpansionBudget::default())),
             replay,
             discovery_outcomes: Mutex::new(HashMap::new()),
             discovery_memory: crate::commands::test_schedule::DiscoveryHandoff::default(),
@@ -1258,6 +1260,7 @@ impl BuildSession {
             producers: self.producers.clone(),
             resolved_targets: self.resolved_targets.clone(),
             completed_expansions: self.completed_expansions.clone(),
+            expansion_budget: self.expansion_budget.clone(),
             replay: self.replay.clone(),
             pipeline: None,
         }
@@ -1387,6 +1390,7 @@ struct BuildContext {
     pub producers: Producers,
     pub resolved_targets: Arc<Mutex<HashMap<String, Arc<GraphTarget>>>>,
     pub completed_expansions: Arc<Mutex<HashMap<String, Digest>>>,
+    pub expansion_budget: Arc<Mutex<scheduler::ExpansionBudget>>,
     pub replay: Option<Arc<deferred_replay::ReplayState>>,
     pub pipeline: Option<Arc<pipeline::Pipeline>>,
 }
@@ -1501,6 +1505,7 @@ async fn build_one(
         producers,
         resolved_targets: _,
         completed_expansions: _,
+        expansion_budget: _,
         replay,
         pipeline,
     } = context;

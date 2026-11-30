@@ -1644,6 +1644,20 @@ definitions are pending. Only reachable requests execute, after their declared
 producers complete. Independent ready consumers need not wait for unrelated
 metadata producers.
 
+Set `after_any = True` to invoke a shared request once at least one declared
+producer has completed, instead of waiting for all of them. `after` must be
+nonempty. The callback receives a snapshot: `inputs`, `outputs` and `digests`
+contain only producers ready when it was scheduled, while `after` still lists
+every declared producer. Emitted definitions inherit only that snapshot's
+producer provenance and the request's existing definition provenance. The
+callback runs once per key, not once per completion. Forward any unfinished
+promises through a new request whose `after` contains the remaining producers.
+Arrival order must not change the final dependency selection: publish only
+definitions whose constraints are settled. Early callbacks are subject to
+resource admission and the separate partial-snapshot allowance below. Inherited
+provenance can conservatively include producers read by earlier continuations;
+it is not guaranteed to be minimal or independent of completion order.
+
 Optional `build_deps` maps promised local names to committed build-dependency
 references, for example `{"package": ["./selected-library"]}`. Building that
 promise also schedules those dependencies, even before its definition is ready.
@@ -1680,20 +1694,32 @@ keys are relative to that output root; a single-file output uses its basename.
 paths. Empty directories are not entries. Producer namespaces prevent equal
 filenames from overwriting each other. Reads reject symlink roots, escaping
 links and selected nonregular files. Limits are 16 MiB per selected file,
-64 MiB of selected contents, 100,000 filesystem entries and 16 MiB of path
-metadata per callback. Enumeration admits paths before queueing them, and
-callback execution reserves memory for input conversion.
+64 MiB shared by selected contents and retained continuation arguments,
+100,000 filesystem entries and 16 MiB of path metadata per callback. Argument
+accounting includes UTF-8 strings and object keys plus 512 bytes per JSON value,
+so retaining entry lists across rounds cannot bypass the content budget.
+Oversized continuations are rejected before publication. Enumeration admits
+paths before queueing them, and callback execution reserves memory for input
+conversion. These are per-request input limits, not a bound on arbitrary
+callback computation or all argument allocations retained by a session.
 
 A callback returns `{ "targets": [...], "deferred": [...] }`. It cannot change
 owner roots or attributes, declare actions, or run host processes. Return a
 metadata-producing target when more execution is needed. A continuation may
 forward the same typed promises with a new key. Identical completed requests
 reuse their definitions; conflicting same-key requests fail. Each build session
-has a graph budget of 1,024 total expansion requests, counting completed and
-in-flight requests across independent branches and convergence continuations.
-This is not a recursion-depth limit or a per-package allowance. One request may
-fulfill multiple promises. A separate limit permits at most 100,000 graph
-targets. Emitted definitions are validated before publication.
+permits 1,024 full-snapshot requests plus 1,024 partial-snapshot requests. A
+partial snapshot contains fewer producers than the normalized `after` list;
+an empty `after` is full. Once partial capacity is exhausted, requests wait for
+all producers instead of failing solely because early progress is unavailable.
+Charges are taken at scheduling and retained across definition-only passes,
+including cancelled or admission-waiting work, so a session schedules at most
+2,048 callbacks. These are session-wide work limits, not recursion-depth limits
+or per-package allowances. One request may fulfill multiple promises. Arbitrary
+callbacks that branch into additional continuations on partial input can still
+use more full requests than their all-producer equivalent. A separate limit
+permits at most 100,000 graph targets. Emitted definitions are validated before
+publication.
 
 Callback results are memoized against their explicit inputs and observed host
 reads. Reuse revalidates those observations, including file contents and
