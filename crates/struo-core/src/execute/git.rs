@@ -108,6 +108,7 @@ pub(super) async fn reference_response(
     let url = url.to_owned();
     let revision = revision.map(str::to_owned);
     let parent = parent.to_path_buf();
+    let lease = lease.map(|lease| lease.with_lifetime_owner(Arc::clone(&output_owner)));
     tokio::spawn(async move {
         let _output_owner = output_owner;
         let mut limits = lease

@@ -177,7 +177,7 @@ pub(super) async fn fetch_response(
     };
     let staged = stage_response(
         destination.as_str(),
-        parent,
+        parent.clone(),
         if git_revision.is_some() {
             limits.max_staging_bytes
         } else {
@@ -195,7 +195,7 @@ pub(super) async fn fetch_response(
                 *git_object_prefix,
                 staged.body.try_clone().map_err(|e| failed(e.to_string()))?,
                 bound,
-                staged.directory.path(),
+                &parent,
                 lease.cloned(),
                 staged.clone(),
             )

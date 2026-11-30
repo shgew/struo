@@ -296,6 +296,12 @@ async fn historical_observations_bind_refresh_and_trust_to_the_selected_expressi
         std::fs::read_to_string(workspace.path().join("revision/body")).unwrap(),
         format!("{second}\n")
     );
+    let mut response_files: Vec<_> = std::fs::read_dir(workspace.path().join("revision"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    response_files.sort();
+    assert_eq!(response_files, ["body", "response.json"]);
     if let Action::FetchResponse {
         trust_identity,
         cache_only,
