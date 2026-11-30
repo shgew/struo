@@ -242,6 +242,14 @@ def run(request, destination):
             if outputs.is_file():
                 read_json(outputs)
                 shutil.copyfile(outputs, destination / "configured-outputs.json")
+            # SourceSymlinkManifest exposes filesystem bytes as Latin-1 strings in aquery.
+            outcome["analysis_roots"] = {
+                name: os.fsencode(path).decode("latin-1") for name, path in {
+                    "execution_root": output_base / "execroot" / "_main",
+                    "output_base": output_base,
+                    "workspace": workspace,
+                }.items()
+            }
         if code == 0 and request["operation"] == "repository":
             source = (output_base / "external" / name).resolve(strict=True)
             if not source.is_relative_to(output_base / "external") and not source.is_relative_to(workspace):
