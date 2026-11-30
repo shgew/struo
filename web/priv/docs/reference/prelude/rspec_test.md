@@ -60,6 +60,7 @@ A complete discovery run is required before smaller batches are planned.
 | `ruby` | string | no | `ruby` | Ruby interpreter name, absolute path, or workspace-relative path |
 | `runner` | string | no | `rspec` | Ruby Specification runner name, absolute path, or workspace-relative path |
 | `compact_inventory` | bool | no | `false` | Collect only example IDs during discovery with an RSpec 3 runner that supports custom formatters |
+| `direct_inventory` | bool | no | `false` | Run compact RSpec 3 discovery directly in the workspace, without the Ruby adapter |
 | `config` | list&lt;string&gt; | no | `Gemfile`, `Gemfile.lock` | Dependency and runner configuration inputs |
 | `data` | list&lt;string&gt; | no | `[]` | Runtime data and support inputs |
 | `args` | list&lt;string&gt; | no | `[]` | Additional runner arguments |
@@ -86,8 +87,16 @@ collection. Failed collection cannot publish an inventory. Set
 `--require` and a custom `--format`, and its discovery does not depend on the
 standard JSON formatter. The discovery artifact then contains only native
 example IDs. Normal test execution still writes the standard RSpec report.
-Opt-in
-`coverage_per_test` uses the current inventory and measures one exact example
+
+Opt in to `direct_inventory = true` on Unix if the RSpec runner sets up its own
+environment and writes its report synchronously to the absolute `--out` path
+it receives. Discovery runs locally in the original workspace, without
+sandboxing, and the normalized inventory must fit within 1 MiB. Leave this
+option off when discovery depends on setup performed by the configured Ruby
+launcher. This option implies compact discovery and does not change exact test
+execution.
+
+Opt-in `coverage_per_test` uses the current inventory and measures one exact example
 per process, without reusing cached observations. Declare product Ruby paths
 in `coverage_sources`. Ruby Coverage must support `line_stub` so unloaded
 sources remain in the zero-hit instrumented universe. Child processes,

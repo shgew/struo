@@ -28,7 +28,23 @@ def _ruby_env(ctx, test_dir):
         env[name] = value
     return env
 
-def _ruby_rspec_inventory_formatter():
+def _ruby_rspec_inventory_formatter(target = None):
+    report = "    @output.write(JSON.generate(@ids))"
+    if target != None:
+        ruby_target = "'" + target.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        report = '''    @output.chmod(0o600)
+    target = %s
+    header = '{"schema":"struo.test_inventory.v1","target":' + JSON.generate(target) + ',"units":['
+    bytes = header.bytesize + 2
+    @output.write(header)
+    @ids.sort!.each_with_index do |id, index|
+      entry = JSON.generate(target + "::" + id)
+      bytes += entry.bytesize + (index.zero? ? 0 : 1)
+      raise "RSpec inventory exceeds 1 MiB; disable direct_inventory" if bytes > 1024 * 1024
+      @output.write(",") unless index.zero?
+      @output.write(entry)
+    end
+    @output.write("]}")''' % ruby_target
     return '''require "json"
 require "rspec/core/formatters"
 
@@ -44,10 +60,51 @@ class StruoRSpecInventoryFormatter
   end
 
   def dump_summary(summary)
-    @output.write(JSON.generate(@ids)) if summary.errors_outside_of_examples_count == 0
+    return unless summary.errors_outside_of_examples_count == 0
+%s
   end
 end
-'''
+''' % report
+
+def ruby_rspec_direct_inventory_plan(ctx):
+    args = ctx["args"]
+    text = ctx["artifacts"][args["report"]]["text"]
+    target = args["target"]
+    prefix = target + "::"
+    invalid = "invalid RSpec inventory formatter output"
+    # Check the compact formatter's JSON framing before the decoder can allocate a nested tree.
+    framing = text.replace("\\\\", "").replace("\\\"", "")
+    count = framing.count('"')
+    if count < 10 or count % 2 or count > 10 + 2 * (1024 * 1024 // (len(prefix) + 8)):
+        fail(invalid)
+    parts = framing.split('"')
+    if parts[:7] != ["{", "schema", ":", "struo.test_inventory.v1", ",", "target", ":"] or parts[8:10] != [",", "units"]:
+        fail(invalid)
+    if count == 10:
+        if parts[-1] != ":[]}":
+            fail(invalid)
+    else:
+        if parts[10] != ":[" or parts[-1] != "]}":
+            fail(invalid)
+        for i in range(12, count, 2):
+            if parts[i] != ",":
+                fail(invalid)
+    inventory = json_decode(text)
+    if inventory["target"] != target:
+        fail(invalid)
+    option_prefix = prefix + "-"
+    previous = ""
+    for unit in inventory["units"]:
+        if type(unit) != "string" or not unit.startswith(prefix) or unit.startswith(option_prefix) or "\x00" in unit or "\n" in unit or unit <= previous:
+            fail(invalid)
+        start = unit.rfind("[")
+        if start <= len(prefix) or not unit.endswith("]"):
+            fail(invalid)
+        scope = unit[start + 1:-1]
+        if scope.strip("0123456789:") or ":" not in scope or scope.startswith((":", "0")) or scope.endswith(":") or "::" in scope or ":0" in scope:
+            fail(invalid)
+        previous = unit
+    write_path(args["inventory"], text)
 
 def _ruby_rspec_adapter():
     return _ruby_coverage_adapter_support() + '''require "fileutils"
@@ -280,7 +337,11 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
         write_path(inventory, _json_encode({"schema": "struo.test_inventory.v1", "target": ctx["label"]["id"], "units": [ctx["label"]["id"] + "::" + source for source in sources]}))
         if discovery:
             return provider
-    write_path(adapter, adapter_source())
+    direct = (discovery or measured) and runner and _ruby_attr(ctx, "direct_inventory", False)
+    if direct and host_os() == "windows":
+        fail("direct_inventory requires a Unix host; set direct_inventory = false to use the Ruby adapter")
+    if not direct or (measured and not discovery):
+        write_path(adapter, adapter_source())
     argv = [ruby, adapter, "--struo-results", inventory if discovery or measured else results, "--struo-native-results", native_results]
     if runner:
         argv.extend(["--struo-runner", runner])
@@ -293,9 +354,9 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
     action_inputs = _unique(inputs + [adapter])
     if discovery or measured:
         argv.append("--struo-inventory")
-        if runner and _ruby_attr(ctx, "compact_inventory", False):
+        if runner and (direct or _ruby_attr(ctx, "compact_inventory", False)):
             formatter = test_dir + "/struo_rspec_inventory_formatter.rb"
-            write_path(formatter, _ruby_rspec_inventory_formatter())
+            write_path(formatter, _ruby_rspec_inventory_formatter(ctx["label"]["id"] if direct else None))
             argv.extend(["--struo-inventory-formatter", formatter])
             action_inputs.append(formatter)
     argv.append("--")
@@ -303,7 +364,28 @@ def _ruby_test_impl(ctx, runner_type, display_name, adapter_source, adapter_name
     runner_identity = ""
     if runner:
         runner_identity = "\x00runner\x00" + runner + "\x00" + runner_version
-    if not measured or not file_units:
+    if direct:
+        runner_args = _ruby_attr(ctx, "args", [])
+        if runner_args and runner_args[0] == "--":
+            runner_args = runner_args[1:]
+        run_action(
+            display_name = "Discover RSpec examples · " + ctx["label"]["name"],
+            presentation = _action_metadata(context = [_action_context("ruby.runner", runner_type)]),
+            source_files = _action_source_files(inputs),
+            argv = [runner] + runner_args + sources + ["--require", execution_path(formatter), "--format", "StruoRSpecInventoryFormatter", "--out", private_path(native_results), "--dry-run"],
+            inputs = _unique(inputs + [formatter]), outputs = [log, native_results],
+            clean_paths = [inventory, log, native_results], create_dirs = [test_dir, test_dir + "/home"],
+            env = env, stdout = log, stderr = log, cacheable = False,
+            private_artifact_outputs = True,
+            toolchain_identity = "struo.rspec.direct_inventory.v1" + runner_identity,
+            identifier = ctx["label"]["id"] + ":rspec-discovery",
+        )
+        expand_actions(
+            implementation = "ruby_rspec_direct_inventory_plan", inputs = [native_results], outputs = [inventory],
+            args = {"target": ctx["label"]["id"], "report": native_results, "inventory": inventory},
+            read_artifacts = {native_results: 1024 * 1024},
+        )
+    elif not measured or not file_units:
         run_action(
             display_name = "Run " + runner_type + " tests · " + ctx["label"]["name"],
             presentation = _action_metadata(context = [_action_context("ruby.runner", runner_type)]),
@@ -365,6 +447,7 @@ rspec_test = target_kind(
     attrs = _RUBY_TEST_ATTRS + [
         attr("runner", "string", default = "\"rspec\"", docs = "Ruby Specification runner executable name, absolute path, or workspace-relative path.", configurable = False),
         attr("compact_inventory", "bool", default = "false", docs = "Use a compact discovery formatter with RSpec 3 runners that support custom formatters.", configurable = False),
+        attr("direct_inventory", "bool", default = "false", docs = "On Unix, run local, unsandboxed RSpec 3 discovery directly with a compact private report limited to 1 MiB. The runner must configure its own environment, honor the absolute --out path, and finish writing before exit. Leave this off if discovery requires setup in the configured Ruby launcher.", configurable = False),
     ],
     deps = [dep("deps", [], "Targets whose inputs should affect this test suite.")],
     providers = ["struo_test_info"],

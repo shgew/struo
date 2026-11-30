@@ -1165,6 +1165,118 @@ SH
     The line 3 of output should equal 'changed'
   End
 
+  It 'keeps the native workspace and discovery inputs for direct RSpec inventory'
+    create_rspec_workspace
+    rspec_bin="$(command -v rspec)"
+    rm -f "$WORKSPACE/spec/math_spec.rb" "$WORKSPACE/spec/string_spec.rb"
+    cat >> "$WORKSPACE/struo.toml" <<'TOML'
+direct_inventory = true
+runner = "./rspec-record"
+batching = "case"
+config = [".rspec", ".spec-boot.rb", ".original-cwd", "rspec-record"]
+coverage_per_test = true
+coverage_sources = ["product.rb"]
+TOML
+    printf '%s\n' 'def sample; 42; end' > "$WORKSPACE/product.rb"
+    cat > "$WORKSPACE/rspec-record" <<SH
+#!/bin/sh
+case " \$* " in
+  *' --dry-run '*)
+    prev=
+    for arg do
+      if [ "\$prev" = --out ]; then
+        printf '%s\n%s\n' "\$(pwd -P)" "\$arg" > .direct-report-path
+        if [ -f .bad-inventory ]; then
+          printf '%s' '{"schema":"struo.test_inventory.v1","target":"tests","units":["tests::./spec/cwd_spec.rb[1:1]","tests::./spec/cwd_spec.rb[1:1]"]}' > "\$arg"
+          chmod 600 "\$arg"
+          exit 0
+        fi
+        if [ -f .nested-inventory ]; then
+          awk 'BEGIN { printf "{\"schema\":\"struo.test_inventory.v1\",\"target\":\"tests\",\"units\":["; for (i=0;i<100000;i++) printf "%s{\"a\":0}", i ? "," : ""; printf "]}" }' > "\$arg"
+          chmod 600 "\$arg"
+          exit 0
+        fi
+        if [ -f .failed-discovery ]; then
+          printf '%s\n' '{"schema":"struo.test_inventory.v1","target":"tests","units":["tests::./spec/cwd_spec.rb[1:1]"]}' > "\$arg"
+          chmod 600 "\$arg"
+          exit 17
+        fi
+      fi
+      prev="\$arg"
+    done ;;
+esac
+exec "$rspec_bin" "\$@"
+SH
+    chmod +x "$WORKSPACE/rspec-record"
+    printf '%s\n' '--require ./.spec-boot.rb' > "$WORKSPACE/.rspec"
+    (cd "$WORKSPACE" && pwd -P) > "$WORKSPACE/.original-cwd"
+    cat > "$WORKSPACE/.spec-boot.rb" <<'RUBY'
+WORKSPACE_DISCOVERY = Dir.pwd == File.read('.original-cwd').strip
+require_relative "product"
+RUBY
+    cat > "$WORKSPACE/spec/cwd_spec.rb" <<'RUBY'
+RSpec.describe 'workspace-sensitive registration' do
+  it('common') { expect(sample).to eq(42) }
+  it('workspace only') { expect(sample).to eq(42) } if WORKSPACE_DISCOVERY
+end
+RUBY
+    mkdir -p "$SPEC_ROOT/relocated/spec"
+    cp "$WORKSPACE/".rspec "$WORKSPACE/".spec-boot.rb "$WORKSPACE/".original-cwd "$SPEC_ROOT/relocated/"
+    cp "$WORKSPACE/product.rb" "$WORKSPACE/rspec-record" "$SPEC_ROOT/relocated/"
+    cp "$WORKSPACE/spec/cwd_spec.rb" "$SPEC_ROOT/relocated/spec/"
+
+    When call bash -exc '
+      umask 0002
+      (cd "$2" && ./rspec-record --dry-run --format json spec/cwd_spec.rb) > "$3/native.json"
+      (cd "$3/relocated" && ./rspec-record --dry-run --format json spec/cwd_spec.rb) > "$3/relocated.json"
+      jq -e ".examples | length == 2" "$3/native.json" >/dev/null
+      jq -e ".examples | length == 1" "$3/relocated.json" >/dev/null
+      "$1" -C "$2" --format json test tests > "$3/struo.json"
+      recorded_cwd=$(sed -n 1p "$2/.direct-report-path")
+      report_path=$(sed -n 2p "$2/.direct-report-path")
+      test "$recorded_cwd" = "$(cd "$2" && pwd -P)"
+      case "$report_path" in
+        "$recorded_cwd"/*) exit 1 ;;
+        /*/rspec-results.json) ;;
+        *) exit 1 ;;
+      esac
+      jq -e --slurpfile native "$3/native.json" '\''
+        .schema == "struo.test_inventory.v1" and
+        .units == ([$native[0].examples[].id | "tests::" + .] | sort)
+      '\'' "$2/.struo/out/tests/test/inventory.json" >/dev/null
+      cmp "$2/.struo/out/tests/test/inventory.json" "$2/.struo/out/tests/test/rspec-results.json"
+      jq -e '\''
+        .summary.passed == 2 and .coverage_evidence.status == "collected" and
+        .coverage_evidence.paths == ["product.rb"] and
+        (.coverage_evidence.scopes | length == 2 and all(.files == [0]))
+      '\'' "$2/.struo/out/tests/test/test_results.json" >/dev/null
+      printf "%s\n" "WORKSPACE_DISCOVERY = false" "require_relative %q(product)" > "$2/.spec-boot.rb"
+      "$1" -C "$2" --format json test tests > "$3/after-edit.json"
+      jq -e '\''.units == ["tests::./spec/cwd_spec.rb[1:1]"]'\'' "$2/.struo/out/tests/test/inventory.json" >/dev/null
+      touch "$2/.failed-discovery"
+      if "$1" -C "$2" test tests > "$3/failed.log" 2>&1; then exit 1; fi
+      grep -q "17" "$3/failed.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+      rm "$2/.failed-discovery"
+      touch "$2/.bad-inventory"
+      if "$1" -C "$2" test tests > "$3/bad.log" 2>&1; then exit 1; fi
+      grep -q "invalid RSpec inventory formatter output" "$3/bad.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+      rm "$2/.bad-inventory"
+      touch "$2/.nested-inventory"
+      if "$1" -C "$2" test tests > "$3/nested.log" 2>&1; then exit 1; fi
+      grep -q "invalid RSpec inventory formatter output" "$3/nested.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+      rm "$2/.nested-inventory"
+      printf "%s\n" "module LongExampleID; def id; %q(a) * (1024 * 1024 - 16) + %q([1:1]); end; end" "RSpec::Core::Example.prepend(LongExampleID)" >> "$2/.spec-boot.rb"
+      if "$1" -C "$2" test tests > "$3/oversize.log" 2>&1; then exit 1; fi
+      grep -q "RSpec inventory exceeds 1 MiB" "$2/.struo/out/tests/test/rspec.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+    ' -- "$STRUO_BIN" "$WORKSPACE" "$SPEC_ROOT"
+    The status should be success
+    The stderr should include 'umask 0002'
+  End
+
   It 'discovers and schedules Vitest files as parallel batches'
     create_vitest_workspace
     struo --format json test tests >/dev/null
