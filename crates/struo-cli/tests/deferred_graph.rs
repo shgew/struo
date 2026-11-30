@@ -250,6 +250,93 @@ fn build_inventory_reports_concrete_uncached_definitions_without_enabling_replay
 }
 
 #[test]
+fn build_inventory_projects_only_requested_sources_and_attributes() {
+    let module = MODULE.replace(
+        "\"kind\": \"compiled\", \"deps\":",
+        "\"kind\": \"compiled\", \"srcs\": [\"right.json\", \"left.json\"], \"deps\":",
+    ).replace(
+        "\"attrs\": {\"value\": name}",
+        "\"attrs\": {\"value\": name, \"options\": [\"second\", \"first\", \"second\"]}",
+    ).replace(
+        "attrs = [attr(\"value\", \"string\", required = True)]",
+        "attrs = [attr(\"value\", \"string\", required = True), attr(\"options\", \"list<string>\")]",
+    ).replace(
+        "project = target_kind(deps",
+        "project = target_kind(attrs = [attr(\"details\", \"any\")], deps",
+    );
+    let workspace = Workspace::new(&module);
+    std::fs::write(
+        workspace.root.path().join("struo.toml"),
+        workspace.text("struo.toml") + "\n[target.attrs]\ndetails = {count = -7, ratio = 1.25, items = [true, {name = \"nested\"}]}\n",
+    ).unwrap();
+    let output = workspace.invoke(&[
+        "--cpu-limit",
+        "2",
+        "build",
+        "app",
+        "--graph-inventory",
+        "--graph-inventory-srcs",
+        "--graph-inventory-attr",
+        "value",
+        "--graph-inventory-attr",
+        "slow",
+        "--graph-inventory-attr",
+        "absent",
+        "--graph-inventory-attr",
+        "options",
+        "--graph-inventory-attr",
+        "details",
+        "--graph-inventory-attr",
+        "value",
+    ]);
+    succeeds(output.clone());
+    let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        record["graph_inventory"],
+        serde_json::json!({
+            "complete": true,
+            "targets": [
+                {"id": "app", "kind": "project", "deps": ["fast", "slow"], "srcs": [], "attrs": {"details": {"count": -7, "ratio": 1.25, "items": [true, {"name": "nested"}]}}},
+                {"id": "fast", "kind": "compiled", "deps": ["fast-metadata"], "srcs": ["right.json", "left.json"], "attrs": {"value": "fast", "options": ["second", "first", "second"]}},
+                {"id": "fast-metadata", "kind": "metadata", "deps": [], "srcs": [], "attrs": {"slow": false}},
+                {"id": "slow", "kind": "compiled", "deps": ["slow-metadata"], "srcs": ["right.json", "left.json"], "attrs": {"value": "slow", "options": ["second", "first", "second"]}},
+                {"id": "slow-metadata", "kind": "metadata", "deps": [], "srcs": [], "attrs": {"slow": true}}
+            ]
+        })
+    );
+    let output = workspace.invoke(&[
+        "build",
+        "app",
+        "--graph-inventory",
+        "--graph-inventory-attr",
+        "absent",
+    ]);
+    succeeds(output.clone());
+    let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for target in record["graph_inventory"]["targets"].as_array().unwrap() {
+        assert_eq!(target["attrs"], serde_json::json!({}));
+        assert!(target.get("srcs").is_none());
+    }
+    let output = workspace.invoke(&[
+        "build",
+        "app",
+        "--graph-inventory",
+        "--graph-inventory-srcs",
+    ]);
+    succeeds(output.clone());
+    let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for target in record["graph_inventory"]["targets"].as_array().unwrap() {
+        assert!(target.get("attrs").is_none());
+        let expected = if target["kind"] == "compiled" {
+            serde_json::json!(["right.json", "left.json"])
+        } else {
+            serde_json::json!([])
+        };
+        assert_eq!(target["srcs"], expected);
+    }
+}
+
+#[test]
 fn build_inventory_rejects_unresolved_unrelated_definitions() {
     let workspace = Workspace::new(BUILD_DEMAND);
     let progress = workspace.root.path().join("progress.jsonl");
@@ -333,6 +420,8 @@ fn build_inventory_requires_json_and_an_explicit_target_before_execution() {
         vec!["build", "--graph-inventory"],
         vec!["build", "--all", "--graph-inventory"],
         vec!["build", "app", "--graph-inventory", "--verify-reproducible"],
+        vec!["build", "app", "--graph-inventory-srcs"],
+        vec!["build", "app", "--graph-inventory-attr", "value"],
     ] {
         let output = workspace.invoke(&args);
         assert!(!output.status.success());

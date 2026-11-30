@@ -306,6 +306,18 @@ pub enum Cmd {
         #[usage(long, requires = "target", conflicts = "verify_reproducible")]
         graph_inventory: bool,
 
+        /// Include source paths in the graph inventory.
+        #[usage(long, requires = "graph_inventory")]
+        graph_inventory_srcs: bool,
+
+        /// Include a named attribute in the graph inventory. Repeat to select more.
+        #[usage(
+            long = "graph-inventory-attr",
+            value_name = "KEY",
+            requires = "graph_inventory"
+        )]
+        graph_inventory_attrs: Vec<String>,
+
         /// Target id, such as `services/api/Api` or `./Api`. Omit it to
         /// build every workspace-owned build target discovered in the graph.
         target: Option<String>,

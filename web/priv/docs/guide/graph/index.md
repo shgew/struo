@@ -61,9 +61,17 @@ struo --format json build <target> --graph-inventory
 ```
 
 The result adds `graph_inventory` with `complete: true` and a `targets` array.
-Each target contains only `id`, `kind`, and `deps`. Targets are sorted by ID;
-direct dependencies, including definition producers and dependency roles, are
-sorted and deduplicated. An empty dependency list is `[]`.
+By default, each target contains only `id`, `kind`, and `deps`. Targets are sorted
+by ID; direct dependencies, including definition producers and dependency roles,
+are sorted and deduplicated. An empty dependency list is `[]`.
+
+Add `--graph-inventory-srcs` to include each target's ordered `srcs` list,
+including `[]` for targets without sources. Repeat `--graph-inventory-attr KEY`
+to select attributes by name. With any attribute selected, every target has an
+`attrs` object containing only selected keys that exist on that target. Absent
+keys stay absent; an empty selection result is `{}`. Attribute value types and
+list ordering are preserved. Both options require `--graph-inventory` and read
+the same concrete snapshot without exporting other target fields.
 
 This inventory comes from that build invocation, including definitions produced
 by uncached actions. It is not a replay record and does not make those actions

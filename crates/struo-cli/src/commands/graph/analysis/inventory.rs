@@ -1,11 +1,15 @@
+use std::collections::BTreeMap;
 use std::io::{BufWriter, Seek, Write};
 
 use anyhow::{ensure, Context, Result};
+use serde::ser::SerializeMap;
 use serde::Serialize;
 use struo_core::ResourcePermit;
+use struo_frontend::AttrValue;
 
 use super::BuildSession;
 use crate::commands::graph::capability::CapabilityRunRecord;
+use crate::commands::graph::InventoryProjection;
 
 const IO_BYTES: usize = 64 * 1024;
 
@@ -20,6 +24,27 @@ struct InventoryTarget<'a> {
     id: &'a str,
     kind: &'a str,
     deps: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    srcs: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attrs: Option<SelectedAttrs<'a>>,
+}
+
+struct SelectedAttrs<'a> {
+    attrs: &'a BTreeMap<String, AttrValue>,
+    keys: &'a [String],
+}
+
+impl Serialize for SelectedAttrs<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        for (key, value) in self.attrs {
+            if self.keys.contains(key) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
 }
 
 #[derive(Serialize)]
@@ -52,6 +77,7 @@ impl BuildSession {
     pub(in crate::commands::graph) fn prepare_build_inventory(
         &self,
         record: &CapabilityRunRecord,
+        projection: &InventoryProjection,
     ) -> Result<PreparedInventory> {
         let resolved = self.resolved_targets.lock().expect("resolved graph lock");
         let contains = |id: &str| resolved.contains_key(id) || self.targets.contains_key(id);
@@ -102,6 +128,11 @@ impl BuildSession {
                 id: &target.label.id,
                 kind: &target.kind,
                 deps,
+                srcs: projection.srcs.then_some(target.srcs.as_slice()),
+                attrs: (!projection.attrs.is_empty()).then_some(SelectedAttrs {
+                    attrs: &target.attrs,
+                    keys: &projection.attrs,
+                }),
             });
         }
         inventory.sort_unstable_by_key(|target| target.id);

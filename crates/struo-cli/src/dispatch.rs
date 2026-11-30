@@ -225,6 +225,8 @@ async fn run_command(
             config,
             all,
             graph_inventory,
+            graph_inventory_srcs,
+            graph_inventory_attrs,
             remote,
             compute,
         } => {
@@ -268,7 +270,10 @@ async fn run_command(
                 sandbox,
                 resource_limits,
                 resolved,
-                graph_inventory,
+                graph_inventory.then_some(commands::graph::InventoryProjection {
+                    srcs: graph_inventory_srcs,
+                    attrs: graph_inventory_attrs,
+                }),
             )
             .await
         }
@@ -540,7 +545,7 @@ async fn dispatch_build(
     sandbox: SandboxMode,
     resource_limits: &ResourceLimits,
     resolved: commands::graph::ResolvedConfiguration,
-    graph_inventory: bool,
+    graph_inventory: Option<commands::graph::InventoryProjection>,
 ) -> Result<ExitCode> {
     let targets = resolve_build_targets(workspace, target, all)?;
     let cache = crate::cache_provider::resolve(workspace, xdg)?;
@@ -559,7 +564,7 @@ async fn dispatch_build(
             sandbox,
             resource_limits.clone(),
             &resolved,
-            graph_inventory,
+            graph_inventory.as_ref(),
         ))
         .await?;
     }

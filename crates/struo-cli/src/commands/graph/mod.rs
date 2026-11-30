@@ -52,6 +52,11 @@ use crate::reporter::{ColorMode, ReporterOptions, TerminalReporter, Verbosity};
 /// snapshot updates.
 const EVENT_BUS_CAPACITY: usize = 1024;
 
+pub(crate) struct InventoryProjection {
+    pub srcs: bool,
+    pub attrs: Vec<String>,
+}
+
 /// The run's local subscribers: the terminal renderer and, when
 /// `STRUO_PROGRESS` names a file, the machine-readable progress sink.
 struct Reporters {
@@ -151,7 +156,7 @@ pub async fn build(
     sandbox: SandboxMode,
     resource_limits: ResourceLimits,
     resolved: &configuration::ResolvedConfiguration,
-    graph_inventory: bool,
+    graph_inventory: Option<&InventoryProjection>,
 ) -> Result<ExitCode> {
     let started_at = Instant::now();
     let bus = RunEventBus::new(EVENT_BUS_CAPACITY);
@@ -180,7 +185,7 @@ pub async fn build(
     let bus_observer: std::sync::Arc<dyn struo_core::ActionOutputObserver> =
         BusOutputObserver::new(bus.clone(), target_id.to_string());
     let xdg = struo_core::Xdg::from_env();
-    let stored_receipt = if graph_inventory {
+    let stored_receipt = if graph_inventory.is_some() {
         None
     } else {
         build_receipt::read(workspace, target_id, sandbox, &resolved.path_suffix).await
@@ -272,8 +277,8 @@ pub async fn build(
                 return Err(error);
             }
         };
-    let inventory = if graph_inventory {
-        match session.prepare_build_inventory(&record) {
+    let inventory = if let Some(projection) = graph_inventory {
+        match session.prepare_build_inventory(&record, projection) {
             Ok(inventory) => Some(inventory),
             Err(error) => {
                 bus_events::run_completed(&bus, 1);
