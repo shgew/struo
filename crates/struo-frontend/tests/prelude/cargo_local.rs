@@ -383,9 +383,9 @@ result = _json_encode({{"members": sorted([names[id] for id in metadata["workspa
         .iter()
         .map(|t| json!({"name": t["name"], "kind": t["kind"], "test": t["test"]}))
         .collect::<Vec<_>>();
-    expected.sort_by_key(serde_json::Value::to_string);
+    expected.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     let mut actual = answer["app_targets"].as_array().unwrap().clone();
-    actual.sort_by_key(serde_json::Value::to_string);
+    actual.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     assert_eq!(actual, expected);
     let app_id = &native["packages"]
         .as_array()

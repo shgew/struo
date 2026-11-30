@@ -9,8 +9,18 @@ fn glob_matches_checks_missing_paths_without_crossing_separators() {
 }
 
 fn workspace_library(workspace: &str, owner: &str, package_root: &str) -> Result<String, String> {
+    let os = if workspace.starts_with('/') {
+        "linux"
+    } else {
+        "windows"
+    };
     let source = format!(
         r#"{}
+def host_os():
+    return {os:?}
+def host_path_canonicalize(path):
+    return path
+
 package = {{
     "id": "app", "name": "app", "version": "0.1.0", "edition": "2024",
     "manifest_path": {manifest:?},
@@ -22,6 +32,7 @@ def resolved_metadata():
 ctx = {{
     "label": {{"package": {owner:?}, "name": "cargo", "id": "cargo"}},
     "attr": {{}}, "files": {{"Cargo.toml": "[workspace]"}},
+    "_cargo_shared_attrs": {{"build_script_tools": [], "cargo_config_env": {{}}, "rustflags": {{"host": [], "target": []}}}},
 }}
 target = _cargo_workspace_emit(ctx, resolved_metadata())["targets"][0]
 result = repr([target["srcs"], target["attrs"]["crate_root"]])
