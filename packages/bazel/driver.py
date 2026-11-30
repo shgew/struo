@@ -218,6 +218,9 @@ def run(request, destination):
         command, workspace = native_command(request, output_base, scratch)
         # Java uses the native locale to encode filesystem paths and argv.
         java_env = {"LANG": "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8"}
+        if sys.platform == "darwin":
+            # HotSpot requires HOME when sandboxing blocks the account lookup.
+            java_env["HOME"] = str(scratch)
         java_env.update(request.get("client_env", {}))
         code = capture(command, workspace, destination, java_env)
         try:

@@ -403,6 +403,19 @@ class SelectedGraphTest(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
             self.assertIn(b"Picked up JDK_JAVA_OPTIONS: -Dstruo.declared=true", archive.read("stderr.txt"))
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS JVM home lookup")
+    def test_driver_gives_java_a_private_home_without_a_declared_home(self):
+        import io
+
+        result = self.invoke_driver("query", bootstrap=(
+            "import os; os.environ['HOME'] = '/launcher-only-home'; "
+            "run = driver.run; driver.run = lambda r,d: run(dict(r, client_env={"
+            "'JDK_JAVA_OPTIONS': '-XshowSettings:properties'}),d)"))
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
+            self.assertRegex(archive.read("stderr.txt"),
+                             rb"(?m)^    java\.library\.path = /[^\n]*/struo-bazel-[^/\n]+/Library/Java/Extensions$")
+
     def test_aquery_reports_configured_outputs_for_the_requested_alias(self):
         import io
 
