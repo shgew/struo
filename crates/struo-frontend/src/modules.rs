@@ -22,7 +22,54 @@ const PRELUDE_INDEX_PATH: &str = "index.star";
 const COMMON_PRELUDE_PATH: &str = "common.star";
 static PRELUDE_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/prelude");
 static BUILT_IN_MODULE_SOURCE: LazyLock<String> = LazyLock::new(load_built_in_module_source);
-static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(load_prelude_index);
+static MATCHED_PRELUDE: LazyLock<Option<EmbeddedPrelude>> = LazyLock::new(|| {
+    match_embedded_prelude(EMBEDDED_PRELUDE?, |path| {
+        prelude_file(path)?.contents_utf8()
+    })
+});
+static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(|| {
+    let Some((_, sources, dependencies, kinds, _)) = *MATCHED_PRELUDE else {
+        return load_prelude_index();
+    };
+    for source in sources {
+        validate_built_in_prelude_source_path(source);
+    }
+    let owned = |entries: IndexEntries| {
+        entries
+            .iter()
+            .map(|(key, items)| {
+                (
+                    key.to_string(),
+                    items.iter().map(ToString::to_string).collect(),
+                )
+            })
+            .collect()
+    };
+    validate_prelude_index(
+        sources.iter().map(ToString::to_string).collect(),
+        owned(dependencies),
+        owned(kinds),
+    )
+});
+type IndexEntries = &'static [(&'static str, &'static [&'static str])];
+type EmbeddedPrelude = (
+    [u8; 32],
+    &'static [&'static str],
+    IndexEntries,
+    IndexEntries,
+    &'static str,
+);
+#[allow(unexpected_cfgs)]
+const EMBEDDED_PRELUDE: Option<EmbeddedPrelude> = {
+    #[cfg(struo_embedded_prelude_exports)]
+    {
+        include!(concat!(env!("OUT_DIR"), "/prelude_index.rs"))
+    }
+    #[cfg(not(struo_embedded_prelude_exports))]
+    {
+        None
+    }
+};
 type PreludeExportIndex = [(&'static str, [u8; 32], &'static [&'static str])];
 #[allow(unexpected_cfgs)]
 const EMBEDDED_EXPORTS: &PreludeExportIndex = {
@@ -72,7 +119,12 @@ struct PreludeIndex {
 }
 
 pub(crate) fn built_in_module_source() -> &'static str {
-    BUILT_IN_MODULE_SOURCE.as_str()
+    if let Some((_, _, _, _, source)) = *MATCHED_PRELUDE {
+        LazyLock::force(&PRELUDE_INDEX);
+        source
+    } else {
+        BUILT_IN_MODULE_SOURCE.as_str()
+    }
 }
 
 pub(crate) fn prelude_source_chunks(source: &str) -> Vec<(&str, &str)> {
@@ -462,10 +514,14 @@ fn is_native_project_value(value: Value<'_>) -> bool {
 }
 
 fn load_built_in_module_source() -> String {
-    let mut source = String::with_capacity(PRELUDE_INDEX.sources.iter().fold(0, |length, path| {
+    compose_built_in_module_source(&PRELUDE_INDEX.sources)
+}
+
+fn compose_built_in_module_source(sources: &[String]) -> String {
+    let mut source = String::with_capacity(sources.iter().fold(0, |length, path| {
         length.saturating_add(prelude_source(path).len() + 1)
     }));
-    for path in &PRELUDE_INDEX.sources {
+    for path in sources {
         source.push_str(prelude_source(path));
         source.push('\n');
     }
@@ -527,12 +583,31 @@ fn valid_identifier(value: &str) -> bool {
         && chars.all(|char| char == '_' || char.is_ascii_alphanumeric())
 }
 
-fn prelude_source(path: &str) -> &'static str {
-    let file = PRELUDE_DIR
+fn prelude_file(path: &str) -> Option<&'static include_dir::File<'static>> {
+    PRELUDE_DIR
         .files()
         .find(|file| file.path().as_os_str() == path)
         .or_else(|| PRELUDE_DIR.get_file(path))
-        .unwrap_or_else(|| panic!("built-in prelude source `{path}` is missing"));
+}
+
+fn match_embedded_prelude(
+    embedded: EmbeddedPrelude,
+    file: impl Fn(&str) -> Option<&'static str>,
+) -> Option<EmbeddedPrelude> {
+    let (digest, paths, _, _, source) = embedded;
+    if blake3::hash(file(PRELUDE_INDEX_PATH)?.as_bytes()).as_bytes() != &digest {
+        return None;
+    }
+    let mut rest = source;
+    for path in paths {
+        rest = rest.strip_prefix(file(path)?)?.strip_prefix('\n')?;
+    }
+    rest.is_empty().then_some(embedded)
+}
+
+fn prelude_source(path: &str) -> &'static str {
+    let file =
+        prelude_file(path).unwrap_or_else(|| panic!("built-in prelude source `{path}` is missing"));
     file.contents_utf8()
         .unwrap_or_else(|| panic!("built-in prelude source `{path}` is not UTF-8"))
 }
@@ -568,45 +643,53 @@ fn load_prelude_index() -> PreludeIndex {
             .collect::<Vec<_>>();
         let dependencies = prelude_index_string_lists(&module, "PRELUDE_DEPENDENCIES");
         let target_kinds = prelude_index_string_lists(&module, "PRELUDE_TARGET_KINDS");
-        for (path, dependencies_for_path) in &dependencies {
-            assert!(
-                sources.contains(path),
-                "built-in prelude dependency owner `{path}` is not in PRELUDE_SOURCES"
-            );
-            for dependency in dependencies_for_path {
-                assert!(
-                    sources.contains(dependency),
-                    "built-in prelude dependency `{dependency}` is not in PRELUDE_SOURCES"
-                );
-            }
-        }
-        let mut source_by_target_kind = BTreeMap::new();
-        for (path, kinds) in &target_kinds {
-            assert!(
-                sources.contains(path),
-                "built-in prelude target kind owner `{path}` is not in PRELUDE_SOURCES"
-            );
-            for kind in kinds {
-                assert!(
-                    valid_identifier(kind),
-                    "built-in prelude target kind `{kind}` is not an identifier"
-                );
-                let prior = source_by_target_kind.insert(kind.clone(), path.clone());
-                assert!(
-                    prior.is_none(),
-                    "built-in target kind `{kind}` is indexed by both `{}` and `{path}`",
-                    prior.unwrap_or_default()
-                );
-            }
-        }
-        PreludeIndex {
-            sources,
-            dependencies,
-            #[cfg(test)]
-            target_kinds,
-            source_by_target_kind,
-        }
+        validate_prelude_index(sources, dependencies, target_kinds)
     })
+}
+
+fn validate_prelude_index(
+    sources: Vec<String>,
+    dependencies: BTreeMap<String, Vec<String>>,
+    target_kinds: BTreeMap<String, Vec<String>>,
+) -> PreludeIndex {
+    for (path, dependencies_for_path) in &dependencies {
+        assert!(
+            sources.contains(path),
+            "built-in prelude dependency owner `{path}` is not in PRELUDE_SOURCES"
+        );
+        for dependency in dependencies_for_path {
+            assert!(
+                sources.contains(dependency),
+                "built-in prelude dependency `{dependency}` is not in PRELUDE_SOURCES"
+            );
+        }
+    }
+    let mut source_by_target_kind = BTreeMap::new();
+    for (path, kinds) in &target_kinds {
+        assert!(
+            sources.contains(path),
+            "built-in prelude target kind owner `{path}` is not in PRELUDE_SOURCES"
+        );
+        for kind in kinds {
+            assert!(
+                valid_identifier(kind),
+                "built-in prelude target kind `{kind}` is not an identifier"
+            );
+            let prior = source_by_target_kind.insert(kind.clone(), path.clone());
+            assert!(
+                prior.is_none(),
+                "built-in target kind `{kind}` is indexed by both `{}` and `{path}`",
+                prior.unwrap_or_default()
+            );
+        }
+    }
+    PreludeIndex {
+        sources,
+        dependencies,
+        #[cfg(test)]
+        target_kinds,
+        source_by_target_kind,
+    }
 }
 
 fn prelude_index_string_lists(module: &Module<'_>, name: &str) -> BTreeMap<String, Vec<String>> {
@@ -653,6 +736,47 @@ fn validate_built_in_prelude_source_path(path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(struo_embedded_prelude_exports)]
+    #[test]
+    fn embedded_prelude_matches_evaluated_index_and_source() {
+        let evaluated = load_prelude_index();
+        assert_eq!(PRELUDE_INDEX.sources, evaluated.sources);
+        assert_eq!(PRELUDE_INDEX.dependencies, evaluated.dependencies);
+        assert_eq!(
+            PRELUDE_INDEX.source_by_target_kind,
+            evaluated.source_by_target_kind
+        );
+        assert_eq!(
+            built_in_module_source(),
+            compose_built_in_module_source(&evaluated.sources)
+        );
+        assert!(MATCHED_PRELUDE.is_some());
+    }
+
+    #[test]
+    fn embedded_prelude_rejects_stale_index_or_source() {
+        let embedded = (
+            *blake3::hash(b"index").as_bytes(),
+            &["first.star", "second.star"][..],
+            &[][..],
+            &[][..],
+            "first\nsecond\n",
+        );
+        let check = |index, second| {
+            match_embedded_prelude(embedded, |path| match path {
+                PRELUDE_INDEX_PATH => Some(index),
+                "first.star" => Some("first"),
+                "second.star" => second,
+                _ => None,
+            })
+            .is_some()
+        };
+        assert!(check("index", Some("second")));
+        assert!(!check("different index", Some("second")));
+        assert!(!check("index", Some("second\n")));
+        assert!(!check("index", None));
+    }
 
     #[test]
     fn custom_module_files_are_appended_to_built_in_modules() {

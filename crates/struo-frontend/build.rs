@@ -6,6 +6,8 @@ use std::{
 };
 
 use starlark_syntax::syntax;
+use starlark_syntax::syntax::ast::{AssignTarget, AstExpr, AstLiteral, Expr, Stmt};
+use starlark_syntax::syntax::{AstModule, Dialect};
 
 #[path = "src/modules/export_definitions.rs"]
 mod export_definitions;
@@ -23,7 +25,112 @@ fn main() -> io::Result<()> {
     let root = prelude.canonicalize()?;
     let mut visited = BTreeSet::new();
     emit_rerun_if_changed(&prelude, &root, &mut visited)?;
-    write_export_index(&root)
+    write_export_index(&root)?;
+    write_prelude_index(&root)
+}
+
+type StringLists<'a> = Vec<(&'a str, Vec<&'a str>)>;
+
+fn write_prelude_index(root: &Path) -> io::Result<()> {
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set for build scripts"));
+    let empty = || fs::write(out.join("prelude_index.rs"), "None\n");
+    let Ok(index) = fs::read_to_string(root.join("index.star")) else {
+        return empty();
+    };
+    let digest = blake3::hash(index.as_bytes());
+    let Ok(ast) = AstModule::parse("index.star", index, &Dialect::Standard) else {
+        return empty();
+    };
+    // Computed indexes keep using the runtime evaluator.
+    let Stmt::Statements(statements) = &ast.statement().node else {
+        return empty();
+    };
+    if statements.len() != 3 {
+        return empty();
+    }
+    let mut sources = None;
+    let mut dependencies = None;
+    let mut kinds = None;
+    for statement in statements {
+        let Stmt::Assign(assignment) = &statement.node else {
+            return empty();
+        };
+        let AssignTarget::Identifier(name) = &assignment.lhs.node else {
+            return empty();
+        };
+        if assignment.ty.is_some() {
+            return empty();
+        }
+        match name.node.ident.as_str() {
+            "PRELUDE_SOURCES" if sources.is_none() => sources = string_list(&assignment.rhs),
+            "PRELUDE_DEPENDENCIES" if dependencies.is_none() => {
+                dependencies = string_lists(&assignment.rhs);
+            }
+            "PRELUDE_TARGET_KINDS" if kinds.is_none() => kinds = string_lists(&assignment.rhs),
+            _ => return empty(),
+        }
+    }
+    let (Some(sources), Some(dependencies), Some(kinds)) = (sources, dependencies, kinds) else {
+        return empty();
+    };
+    let mut files = BTreeSet::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            files.insert(entry.file_name());
+        }
+    }
+    let mut composed = String::new();
+    for source in &sources {
+        if !files.contains(std::ffi::OsStr::new(source)) {
+            return empty();
+        }
+        let Ok(bytes) = fs::read_to_string(root.join(source)) else {
+            return empty();
+        };
+        composed.push_str(&bytes);
+        composed.push('\n');
+    }
+    fs::write(out.join("prelude_source.star"), composed)?;
+    let pairs = |lists: StringLists<'_>| {
+        lists
+            .iter()
+            .map(|(key, values)| format!("({key:?}, &{values:?})"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    fs::write(out.join("prelude_index.rs"), format!(
+        "Some(({:?}, &{sources:?}, &[{}], &[{}], include_str!(concat!(env!(\"OUT_DIR\"), \"/prelude_source.star\"))))\n",
+        digest.as_bytes(), pairs(dependencies), pairs(kinds)
+    ))
+}
+
+fn string(expr: &AstExpr) -> Option<&str> {
+    match &expr.node {
+        Expr::Literal(AstLiteral::String(value)) => Some(value.node.as_str()),
+        _ => None,
+    }
+}
+
+fn string_list(expr: &AstExpr) -> Option<Vec<&str>> {
+    let Expr::List(values) = &expr.node else {
+        return None;
+    };
+    values.iter().map(string).collect()
+}
+
+fn string_lists(expr: &AstExpr) -> Option<StringLists<'_>> {
+    let Expr::Dict(entries) = &expr.node else {
+        return None;
+    };
+    let mut seen = BTreeSet::new();
+    entries
+        .iter()
+        .map(|(key, value)| {
+            let key = string(key)?;
+            seen.insert(key).then_some((key, string_list(value)?))
+        })
+        .collect()
 }
 
 fn write_export_index(root: &Path) -> io::Result<()> {

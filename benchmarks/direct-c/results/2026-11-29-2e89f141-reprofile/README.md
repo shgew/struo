@@ -38,3 +38,21 @@ and [raw baseline logs and separate diagnostics](raw.tar.gz). The archive
 includes the diagnostic variant of `benchmarks/direct-c/paired.py` used
 with `--pairs 3 --profile`; the 20-pair run used the original harness with
 no debugger or syscall trace.
+
+## Frontend phase split
+
+Three separate semantic edits on the same `2e89f141` binary used GDB entry
+and return breakpoints after seeding the workspace. Median elapsed times:
+
+| Scope | ms | Included work |
+| --- | ---: | --- |
+| Full built-in source construction | 2.92 | Includes 1.81 ms for index evaluation |
+| Persisted schema-cache hit | 1.70 | Record read, decode and conversion |
+| Execution constructor | 2.75 | Includes 0.06 ms scoped source and 2.44 ms scoped Starlark compilation |
+
+These are nested diagnostic scopes, not additive wall-time estimates.
+The built-in index is the largest isolated source-construction expense.
+The execution constructor still needs the index, so pre-concatenating the
+source alone would not eliminate its evaluation. The
+[breakpoint script and logs](frontend-phase-breakpoints.tar.gz) are separate
+from the paired timing samples.
