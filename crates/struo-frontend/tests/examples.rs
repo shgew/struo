@@ -80,6 +80,7 @@ fn main() -> std::process::ExitCode {
         let mut tests = tests;
         tests.extend(cases![
             xcode_asset_symbols_setting_preserves_catalog_compilation,
+            swift_package_configuration_resolves_only_the_workspace_alias,
             swift_package_native_project_loads_without_a_struo_manifest,
             swift_package_workspace_keeps_all_targets_of_a_library_product,
             swift_package_workspace_includes_symbolic_link_sources,
@@ -505,6 +506,63 @@ fn xcode_asset_symbols_setting_preserves_catalog_compilation() {
                     .any(|arg| arg == "--generate-swift-asset-symbols")),
             enabled
         );
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn swift_package_configuration_resolves_only_the_workspace_alias() {
+    let tmp = TempDir::new_in("/var/tmp").expect("tempdir under the macOS /var alias");
+    let root = tmp.path().join(".");
+    fs::write(
+        root.join("struo.toml"),
+        r#"
+[[target]]
+name = "project"
+kind = "swift_package_workspace"
+[target.attrs]
+package_path = "package"
+resolver_inputs = ["package/Package.swift"]
+"#,
+    )
+    .unwrap();
+    let package = root.join("package");
+    let configuration = package.join(".swiftpm/configuration");
+    fs::create_dir_all(&configuration).unwrap();
+    fs::write(package.join("Package.swift"), "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"Fixture\")\n").unwrap();
+    fs::write(
+        configuration.join("registries.json"),
+        r#"{"version":1,"registries":{"[default]":{"url":"https://fixture.invalid"}}}"#,
+    )
+    .unwrap();
+
+    let accepted = struo_frontend::load_graph_workspace(&root).unwrap();
+    let expansion = accepted
+        .iter()
+        .find_map(|target| target.deferred.as_ref())
+        .unwrap_or_else(|| panic!("Swift configuration capture failed: {accepted:#?}"));
+    assert_eq!(
+        expansion.request.args["registry_configuration"]["registries"]["[default]"]["url"],
+        "https://fixture.invalid"
+    );
+
+    for component in [package.clone(), package.join(".swiftpm")] {
+        let real = component.with_extension("real");
+        fs::rename(&component, &real).unwrap();
+        std::os::unix::fs::symlink(real.file_name().unwrap(), &component).unwrap();
+        let error = struo_frontend::load_graph_workspace(&root).unwrap_err();
+        let expected = format!(
+            "native configuration aliases are unsupported: {}",
+            component
+                .parent()
+                .unwrap()
+                .canonicalize()
+                .unwrap()
+                .join(component.file_name().unwrap())
+                .display()
+        );
+        assert!(error.to_string().contains(&expected), "{error}");
+        fs::remove_file(&component).unwrap();
+        fs::rename(&real, &component).unwrap();
     }
 }
 

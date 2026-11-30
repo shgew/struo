@@ -52,8 +52,16 @@ def _swiftpm_registry_paths(path, environment, home, library):
 
 def _swiftpm_registry_configuration_at(path, context):
     environment = context["environment"]
-    local = path.rstrip("/") + "/.swiftpm/configuration"
-    local_legacy = path.rstrip("/") + "/.swiftpm/config"
+    path = path.rstrip("/")
+    root = workspace_root()
+    workspace = "/" + "/".join([part for part in root.split("/") if part not in ["", "."]]) if root.startswith("/") else ""
+    workspace = workspace.rstrip("/")
+    if workspace and (path == workspace or path.startswith(workspace + "/")):
+        # Resolve the workspace anchor, not the package or configuration suffix.
+        # The confined probe still rejects aliases below that anchor.
+        path = host_path_canonicalize(root).rstrip("/") + path[len(workspace):]
+    local = path + "/.swiftpm/configuration"
+    local_legacy = path + "/.swiftpm/config"
     common_files = [local + "/registries.json", environment.get("SWIFTPM_MIRROR_CONFIG", local + "/mirrors.json"), local_legacy]
     observation = _swiftpm_native_observation(context["swift"], environment, {
         "operation": "registry",
