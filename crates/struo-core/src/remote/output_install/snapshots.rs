@@ -120,17 +120,22 @@ pub(crate) async fn restore(
                 roots.push(output);
             }
         }
-        super::lock::with_output_lock(&staging.workspace_dir, || {
-            super::publish::install_outputs(
-                &staging.files_dir,
-                &staging.backup_dir,
-                &staging.workspace_dir,
-                &roots,
-                staging.limits,
-                &staging.directory_modes,
-                true,
-            )
-        })
+        super::lock::with_output_lock(
+            &staging.workspace_dir,
+            || Ok(()),
+            || {
+                super::publish::install_outputs(
+                    &staging.files_dir,
+                    &staging.backup_dir,
+                    &staging.workspace_dir,
+                    &roots,
+                    staging.limits,
+                    &staging.directory_modes,
+                    true,
+                    || Ok(()),
+                )
+            },
+        )
     })
     .await
     .map_err(|source| {

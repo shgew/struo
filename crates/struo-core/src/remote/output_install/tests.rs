@@ -3,6 +3,37 @@ use crate::{Executor, ExecutorResources, ResourceLimits, ResourcePool, ResourceR
 use std::sync::Arc;
 use std::time::Duration;
 
+thread_local! {
+    static FAIL_BACKUP_CREATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn fail_backup_creation() -> Result<()> {
+    if FAIL_BACKUP_CREATION.replace(false) {
+        return Err(host_error(
+            "create_remote_output_staging",
+            Path::new("backup"),
+            std::io::ErrorKind::StorageFull.into(),
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_staging_initialization_removes_the_partial_root() {
+    let workspace = tempfile::tempdir().unwrap();
+    FAIL_BACKUP_CREATION.set(true);
+    assert!(matches!(
+        OutputStaging::create(workspace.path()),
+        Err(Error::FileAction { source, .. }) if source.kind() == std::io::ErrorKind::StorageFull
+    ));
+    assert_eq!(
+        std::fs::read_dir(workspace.path().join(".struo/tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
 #[test]
 fn many_replaced_outputs_fit_a_small_descriptor_budget() {
     const CHILD: &str = "STRUO_OUTPUT_DESCRIPTOR_TEST";
@@ -130,6 +161,43 @@ fn private_install_does_not_publish_after_cancellation_or_deadline_at_restore_lo
                 assert_eq!(std::fs::read(workspace.path().join("out")).unwrap(), b"old");
             }
         });
+}
+
+#[tokio::test]
+async fn private_install_preserves_outputs_when_cancelled_after_preflight() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut staging = OutputStaging::create(workspace.path()).unwrap();
+    let stage = staging.root.clone();
+    let out = workspace.path().join("out");
+    std::fs::write(&out, b"old").unwrap();
+    std::fs::write(staging.files().join("out"), b"new").unwrap();
+    let (arrived, ready) = tokio::sync::oneshot::channel();
+    let (release, paused) = std::sync::mpsc::channel();
+    let paused = std::sync::Mutex::new(paused);
+    staging.after_preflight = Some(Box::new(move || {
+        arrived.send(()).unwrap();
+        let _ = paused
+            .into_inner()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
+    }));
+    let outputs = [WorkspacePath::try_from("out").unwrap()];
+    let mut install = Box::pin(staging.install_before(&outputs, PhasePermit::default(), None));
+    tokio::select! {
+        result = &mut install => panic!("installer returned before preflight gate: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(5), ready) => result.unwrap().unwrap(),
+    }
+    assert_eq!(std::fs::read(&out).unwrap(), b"old");
+    drop(install);
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while stage.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(out).unwrap(), b"old");
 }
 
 #[tokio::test]

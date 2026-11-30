@@ -49,6 +49,7 @@ impl Parents<'_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn install_outputs(
     files: &Directory,
     backup: &Directory,
@@ -57,6 +58,7 @@ pub(super) fn install_outputs(
     limits: RemoteIoLimits,
     directory_modes: &BTreeMap<PathBuf, u32>,
     captured: bool,
+    before_commit: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let mode_bytes = directory_modes.keys().fold(0_u64, |bytes, path| {
         bytes
@@ -84,6 +86,7 @@ pub(super) fn install_outputs(
     };
     let mut backed_up = Vec::new();
     let mut installed = Vec::new();
+    before_commit()?;
     for output in outputs {
         if let Err(error) = install_output(&mut parents, output, &mut backed_up, &mut installed) {
             rollback_outputs(&mut parents, &installed, &backed_up);

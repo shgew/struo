@@ -1,13 +1,415 @@
 #![cfg(target_os = "linux")]
 
-use std::{io::ErrorKind, process::Command, sync::Arc, time::Duration};
+use std::{fs::File, io::ErrorKind, path::Path, process::Command, sync::Arc, time::Duration};
 
-use struo_cas::Digest;
+use struo_cas::{CacheProvider, Digest};
 use struo_core::{
-    persistent_worker::{IdleWorkers, Process},
-    ResourceLimits, ResourcePool, ResourceRequest,
+    persistent_worker::{IdleWorkers, OutputExclusion, Process},
+    ExecutorResources, RemoteIoLimits, ResourceLimits, ResourcePool, ResourceRequest,
+    WorkspacePath,
 };
 use tokio::time::Instant;
+
+async fn lock_outputs(workspace: &Path, outputs: &[WorkspacePath]) -> OutputExclusion {
+    OutputExclusion::acquire(
+        workspace,
+        outputs.to_vec(),
+        Instant::now() + Duration::from_secs(2),
+    )
+    .await
+    .unwrap()
+}
+
+fn checked_adapter() -> Command {
+    let mut command = Command::new("python3");
+    command.args(["-c", r"
+import json, pathlib, sys
+size = int.from_bytes(sys.stdin.buffer.read(4), 'big')
+request = json.loads(sys.stdin.buffer.read(size))
+root = pathlib.Path(request['scratch'])
+mode = request['arguments'][0]
+first = root / request['outputs'][0]
+if mode == 'directory':
+    first.mkdir()
+    (first / 'new').write_bytes(b'first')
+else:
+    first.write_bytes(b'first')
+if mode == 'changed-input':
+    (pathlib.Path(request['root']) / 'input').write_bytes(b'modified')
+(root / request['outputs'][1]).write_bytes(b'x' * 32 if mode == 'too-large' else b'second')
+response = json.dumps(dict(version=1, request_id=request['request_id'], exit_code=int(mode == 'failed'), diagnostics='x' * 1024 if mode == 'large-reply' else '')).encode()
+frame = len(response).to_bytes(4, 'big') + response
+sys.stdout.buffer.write(frame + (frame if mode == 'duplicate' else b'\0' if mode == 'trailer' else b''))
+sys.stdout.buffer.flush()
+sys.stdin.buffer.read(1)
+"]);
+    command
+}
+
+#[tokio::test]
+async fn checked_handoff_keeps_old_outputs_until_every_output_is_valid() {
+    const ACTIVE: u64 = 1024 * 1024;
+    const RESIDENT: u64 = 2 * ACTIVE;
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, ACTIVE + RESIDENT)));
+    let resources =
+        ExecutorResources::new(Arc::clone(&pool)).with_remote_io_limits(RemoteIoLimits {
+            max_archive_bytes: 16,
+            max_response_bytes: 512,
+            max_staging_bytes: 64 * 1024,
+            ..RemoteIoLimits::default()
+        });
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let cache = CacheProvider::open_local(storage.path());
+    let outputs = ["first", "second"].map(|path| WorkspacePath::try_from(path).unwrap());
+    let input = workspace.path().join("input");
+    std::fs::write(&input, b"original").unwrap();
+    for output in &outputs {
+        std::fs::write(output.resolve(workspace.path()), b"old").unwrap();
+    }
+    for mode in [
+        "too-large",
+        "failed",
+        "changed-input",
+        "duplicate",
+        "trailer",
+        "large-reply",
+        "ok",
+    ] {
+        let expected = mode == "ok";
+        let exclusion = lock_outputs(workspace.path(), &outputs).await;
+        let request = ResourceRequest::new(1, ACTIVE);
+        let worker = workers
+            .start(&mut checked_adapter(), RESIDENT, request)
+            .await
+            .unwrap();
+        let source = input.clone();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let result = tokio::time::timeout_at(
+            deadline,
+            worker.exchange_checked(
+                ".",
+                &[mode],
+                &[],
+                deadline,
+                move |stage| std::fs::copy(source, stage.join("root/input")).map(|_| ()),
+                move |stage| {
+                    if std::fs::read(stage.join("root/input"))? == b"original" {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::other("staged input changed"))
+                    }
+                },
+                &resources,
+                &cache,
+                exclusion,
+            ),
+        )
+        .await
+        .expect("handoff must use the existing grant without waiting for RAM");
+        match mode {
+            "failed" => assert_eq!(result.unwrap().exit_code, 1),
+            "changed-input" => assert!(
+                matches!(result, Err(struo_core::Error::FileAction { ref source, .. }) if source.to_string() == "staged input changed"),
+                "{result:?}"
+            ),
+            _ => assert_eq!(result.is_ok(), expected, "{mode}: {result:?}"),
+        }
+        assert_eq!(std::fs::read(&input).unwrap(), b"original");
+        for output in &outputs {
+            let want = if expected {
+                output.as_str().as_bytes()
+            } else {
+                b"old"
+            };
+            assert_eq!(
+                std::fs::read(output.resolve(workspace.path())).unwrap(),
+                want
+            );
+        }
+        assert!(futures::poll!(Box::pin(
+            pool.acquire_required(ResourceRequest::new(1, ACTIVE + RESIDENT))
+        ))
+        .is_ready());
+    }
+    workers.shutdown().unwrap();
+}
+
+#[tokio::test]
+async fn checked_handoff_rejects_expiry_under_the_restore_lock() {
+    const MIB: u64 = 1024 * 1024;
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 3 * MIB)));
+    let resources = ExecutorResources::new(Arc::clone(&pool));
+    let workers = IdleWorkers::new(pool).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let cache = CacheProvider::open_local(storage.path());
+    let outputs = ["first", "second"].map(|path| WorkspacePath::try_from(path).unwrap());
+    for output in &outputs {
+        std::fs::write(output.resolve(workspace.path()), b"previous bytes").unwrap();
+    }
+    let exclusion = lock_outputs(workspace.path(), &outputs).await;
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(workspace.path().join(".struo/locks/output-restore.lock"))
+        .unwrap();
+    let mut lock = fd_lock::RwLock::new(file);
+    let guard = lock.write().unwrap();
+    let worker = workers
+        .start(
+            &mut checked_adapter(),
+            2 * MIB,
+            ResourceRequest::new(1, MIB),
+        )
+        .await
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let (started, validated) = tokio::sync::oneshot::channel();
+    let mut handoff = Box::pin(worker.exchange_checked(
+        ".",
+        &["ok"],
+        &[],
+        deadline,
+        |_| Ok(()),
+        move |_| {
+            started.send(()).unwrap();
+            Ok(())
+        },
+        &resources,
+        &cache,
+        exclusion,
+    ));
+    tokio::select! {
+        result = &mut handoff => panic!("handoff did not reach validation: {result:?}"),
+        value = validated => value.unwrap(),
+    }
+    let result = tokio::time::timeout_at(deadline + Duration::from_secs(1), handoff)
+        .await
+        .expect("expired handoff must return while the restore lock is held");
+    drop(guard);
+    assert!(
+        matches!(&result, Err(struo_core::Error::FileAction { action: "install_remote_outputs", source, .. }) if source.kind() == ErrorKind::TimedOut),
+        "{result:?}"
+    );
+    for output in &outputs {
+        assert_eq!(
+            std::fs::read(output.resolve(workspace.path())).unwrap(),
+            b"previous bytes"
+        );
+    }
+    workers.shutdown().unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_handoff_retains_stage_admission_and_output_exclusion_until_validation_stops() {
+    const MIB: u64 = 1024 * 1024;
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 3 * MIB)));
+    let resources = ExecutorResources::new(Arc::clone(&pool));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let cache = CacheProvider::open_local(storage.path());
+    let outputs = ["first", "second"].map(|path| WorkspacePath::try_from(path).unwrap());
+    let exclusion = lock_outputs(workspace.path(), &outputs).await;
+    let observer =
+        File::open(&struo_core::action_output_lock_paths(workspace.path(), &outputs)[0].0).unwrap();
+    let worker = workers
+        .start(
+            &mut checked_adapter(),
+            2 * MIB,
+            ResourceRequest::new(1, MIB),
+        )
+        .await
+        .unwrap();
+    let (started, active) = tokio::sync::oneshot::channel();
+    let (finish, wait) = std::sync::mpsc::channel();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut exchange = Box::pin(worker.exchange_checked(
+        ".",
+        &["ok"],
+        &[],
+        deadline,
+        |_| Ok(()),
+        move |stage| {
+            started.send(stage.to_owned()).unwrap();
+            wait.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(std::fs::read(stage.join("scratch/first"))?, b"first");
+            Ok(())
+        },
+        &resources,
+        &cache,
+        exclusion,
+    ));
+    let stage = tokio::select! {
+        result = &mut exchange => panic!("handoff finished before validation gate: {result:?}"),
+        active = tokio::time::timeout_at(deadline, active) => active.unwrap().unwrap(),
+    };
+    drop(exchange);
+    assert!(matches!(
+        observer.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    assert!(stage.is_dir());
+    assert!(pool.try_reserve_memory(1).is_none());
+    finish.send(()).unwrap();
+    workers.shutdown().unwrap();
+    assert!(!stage.exists());
+    assert!(matches!(
+        futures::poll!(Box::pin(
+            pool.acquire_required(ResourceRequest::new(1, 3 * MIB))
+        )),
+        std::task::Poll::Ready(Ok(_))
+    ));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match observer.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                Err(error) => panic!("reacquiring output lock: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("output exclusion must be released after cleanup");
+    assert!(!workspace.path().join("first").exists());
+}
+
+#[test]
+fn expired_queued_validation_releases_worker_before_the_blocking_thread_is_available() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            const MIB: u64 = 1024 * 1024;
+            let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 3 * MIB)));
+            let resources = ExecutorResources::new(Arc::clone(&pool));
+            let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+            let workspace = tempfile::tempdir().unwrap();
+            let storage = tempfile::tempdir().unwrap();
+            let cache = CacheProvider::open_local(storage.path());
+            let outputs = ["first", "second"].map(|path| WorkspacePath::try_from(path).unwrap());
+            let exclusion = lock_outputs(workspace.path(), &outputs).await;
+            let worker = workers
+                .start(&mut checked_adapter(), 2 * MIB, ResourceRequest::new(1, MIB))
+                .await
+                .unwrap();
+            let (blocked, occupied) = tokio::sync::oneshot::channel();
+            let (release, held) = std::sync::mpsc::channel();
+            let runtime = tokio::runtime::Handle::current();
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let mut exchange = Box::pin(worker.exchange_checked(
+                ".", &["ok"], &[], deadline,
+                move |_| {
+                    runtime.spawn_blocking(move || {
+                        blocked.send(()).unwrap();
+                        let _ = held.recv_timeout(Duration::from_secs(5));
+                    });
+                    Ok(())
+                },
+                |_| panic!("expired queued validator must not run"),
+                &resources, &cache, exclusion,
+            ));
+            tokio::select! {
+                result = &mut exchange => panic!("handoff finished before blocking thread was occupied: {result:?}"),
+                result = occupied => result.unwrap(),
+            }
+            let result = tokio::time::timeout_at(deadline + Duration::from_secs(1), exchange)
+                .await
+                .expect("handoff should expire with its validator still queued");
+            assert!(matches!(result, Err(struo_core::Error::FileAction { ref source, .. }) if source.kind() == ErrorKind::TimedOut), "{result:?}");
+            assert!(matches!(
+                futures::poll!(Box::pin(pool.acquire_required(ResourceRequest::new(1, 3 * MIB)))),
+                std::task::Poll::Ready(Ok(_))
+            ));
+            let next = lock_outputs(workspace.path(), &outputs).await;
+            workers.shutdown().unwrap();
+            release.send(()).unwrap();
+            drop(next);
+        });
+}
+
+#[tokio::test]
+async fn failed_staging_cleanup_quarantines_the_worker_without_pinching_shutdown() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const MIB: u64 = 1024 * 1024;
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 3 * MIB)));
+    let resources = ExecutorResources::new(Arc::clone(&pool));
+    let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let cache = CacheProvider::open_local(storage.path());
+    let outputs = ["first", "second"].map(|path| WorkspacePath::try_from(path).unwrap());
+    let old_output = outputs[0].resolve(workspace.path());
+    let protected = old_output.join("protected");
+    std::fs::create_dir_all(&protected).unwrap();
+    std::fs::write(protected.join("old"), b"old output").unwrap();
+    std::fs::write(protected.join("probe"), b"permission probe").unwrap();
+    std::fs::set_permissions(&protected, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::remove_file(protected.join("probe")).is_ok() {
+        return;
+    }
+    let exclusion = lock_outputs(workspace.path(), &outputs).await;
+    let observer =
+        File::open(&struo_core::action_output_lock_paths(workspace.path(), &outputs)[0].0).unwrap();
+    let worker = workers
+        .start(
+            &mut checked_adapter(),
+            2 * MIB,
+            ResourceRequest::new(1, MIB),
+        )
+        .await
+        .unwrap();
+    let result = worker
+        .exchange_checked(
+            ".",
+            &["directory"],
+            &[],
+            Instant::now() + Duration::from_secs(3),
+            |_| Ok(()),
+            |_| Ok(()),
+            &resources,
+            &cache,
+            exclusion,
+        )
+        .await;
+    assert!(
+        matches!(&result, Err(struo_core::Error::FileAction { source, .. }) if source.kind() == ErrorKind::PermissionDenied),
+        "{result:?}"
+    );
+    assert_eq!(std::fs::read(old_output.join("new")).unwrap(), b"first");
+    let staged = std::fs::read_dir(workspace.path().join(".struo/tmp"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("backup/first/protected");
+    assert_eq!(std::fs::read(staged.join("old")).unwrap(), b"old output");
+    assert!(pool.try_reserve_memory(1).is_none());
+    assert!(matches!(
+        observer.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    let (done, drained) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(workers.shutdown());
+    });
+    let result = tokio::time::timeout(Duration::from_secs(3), drained)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result, Err(error) if error.kind() == ErrorKind::PermissionDenied));
+    std::fs::set_permissions(staged, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
 
 #[tokio::test]
 async fn cold_worker_admits_the_sum_and_releases_only_request_capacity_at_park() {

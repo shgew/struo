@@ -6,17 +6,20 @@ use std::{
     sync::{Arc, Condvar, Mutex, PoisonError},
 };
 
+use struo_cas::CacheProvider;
 use tempfile::TempDir;
 use tokio::{
-    io::{join, Join},
+    io::{join, AsyncReadExt, Join},
     process::{ChildStdin, ChildStdout},
     runtime::Handle,
     sync::watch,
     time::{timeout_at, Instant},
 };
 
-use super::{Connection, Input, Request, Response};
-use crate::{local::process_group::BlockingChild, ResourcePermit, ResourcePool};
+use super::{Connection, Input, OutputExclusion, Request, Response};
+use crate::{
+    local::process_group::BlockingChild, Error, ExecutorResources, ResourcePermit, ResourcePool,
+};
 
 /// An admitted, invocation-local process for the uncached synthetic pilot.
 /// The adapter must not spawn children, retain request writers, or access a
@@ -51,6 +54,14 @@ impl StoppedRequest {
             .expect("stopped request owns its stage")
             .path()
     }
+
+    fn scratch(&self) -> Arc<TempDir> {
+        self.retained
+            .0
+            .as_ref()
+            .and_then(|owned| owned.scratch.clone())
+            .expect("checked stage has scratch")
+    }
 }
 
 impl CompletedRequest {
@@ -67,16 +78,21 @@ impl CompletedRequest {
     /// Returns a wait error without handing off the stage.
     /// # Panics
     /// Panics if the internal stage ownership invariant is broken.
-    pub fn stop(mut self) -> io::Result<StoppedRequest> {
+    pub fn stop(self) -> io::Result<StoppedRequest> {
+        self.stop_with_response().map(|(stopped, _)| stopped)
+    }
+
+    fn stop_with_response(mut self) -> io::Result<(StoppedRequest, Response)> {
         if let Err(error) = self.process.owned.get_mut().wait_for_exit() {
             return Err(self.process.owned.quarantine(error));
         }
-        Ok(StoppedRequest {
+        let stopped = StoppedRequest {
             retained: Owner(
                 self.process.owned.0.take(),
                 Arc::clone(&self.process.owned.1),
             ),
-        })
+        };
+        Ok((stopped, self.response))
     }
 
     /// # Panics
@@ -113,8 +129,10 @@ impl CompletedRequest {
 struct Owned {
     child: Option<BlockingChild>,
     stage: Option<TempDir>,
+    scratch: Option<Arc<TempDir>>,
     permit: ResourcePermit,
     request_permit: Option<ResourcePermit>,
+    output_exclusion: Option<Arc<OutputExclusion>>,
 }
 
 struct Owner(Option<Owned>, Arc<Teardown>);
@@ -141,9 +159,9 @@ struct Preparing {
     registration: Preparation,
 }
 
-struct QueuedPreparation(Arc<Mutex<Option<Preparing>>>);
+struct QueuedPreparation<T>(Arc<Mutex<Option<T>>>);
 
-impl Drop for QueuedPreparation {
+impl<T> Drop for QueuedPreparation<T> {
     fn drop(&mut self) {
         let unstarted = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
         drop(unstarted);
@@ -364,8 +382,10 @@ impl Process {
             Some(Owned {
                 child: Some(BlockingChild::spawn(command)?),
                 stage: None,
+                scratch: None,
                 permit,
                 request_permit,
+                output_exclusion: None,
             }),
             teardown,
         );
@@ -437,6 +457,124 @@ impl Process {
             .await
     }
 
+    /// Run one uncached request and install its checked private outputs after
+    /// reaping the trusted, childless adapter. Nonzero exits are not installed.
+    /// The caller must acquire `output_exclusion` for all declared paths
+    /// before worker admission, and supply the post-command input validation.
+    /// This does not produce a reusable action result or producer proof.
+    ///
+    /// # Errors
+    /// Returns an error on invalid admission, preparation, exchange, teardown,
+    /// input validation, or output installation failure.
+    /// # Panics
+    /// Requires the spawning Tokio runtime with its time driver enabled.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn exchange_checked(
+        mut self,
+        cwd: &str,
+        arguments: &[&str],
+        inputs: &[Input<'_>],
+        deadline: Instant,
+        prepare: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
+        validate_inputs: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
+        resources: &ExecutorResources,
+        cache: &CacheProvider,
+        output_exclusion: OutputExclusion,
+    ) -> crate::Result<Response> {
+        let output_exclusion = Arc::new(output_exclusion);
+        let workspace = output_exclusion.workspace.as_path();
+        let outputs = &output_exclusion.outputs;
+        let failure = |source| Error::FileAction {
+            action: "worker_output_handoff",
+            path: workspace.display().to_string(),
+            source,
+        };
+        let state = self.owned.get_mut();
+        state.output_exclusion = Some(Arc::clone(&output_exclusion));
+        let active = state.request_permit.as_ref().ok_or_else(|| {
+            failure(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "worker has no active request grant",
+            ))
+        })?;
+        let lease = resources.local_worker_lease(active).map_err(failure)?;
+        self.connection.response_limit = u32::try_from(
+            lease
+                .io_limits()
+                .max_response_bytes
+                .min(u64::from(super::RESPONSE_BYTES)),
+        )
+        .expect("response is bounded by the protocol limit");
+        let teardown = Arc::clone(&self.owned.1);
+        let registration = teardown.register_preparation().map_err(failure)?;
+        let names: Vec<_> = outputs.iter().map(crate::WorkspacePath::as_str).collect();
+        let mut completed = self
+            .exchange_staged(cwd, arguments, inputs, &names, deadline, prepare)
+            .await
+            .map_err(failure)?;
+        let process = &mut completed.process;
+        if let Err(error) = process.owned.get_mut().wait_for_exit() {
+            return Err(failure(process.owned.quarantine(error)));
+        }
+        let channel = process
+            .connection
+            .channel
+            .as_mut()
+            .ok_or_else(|| failure(io::ErrorKind::BrokenPipe.into()))?;
+        let mut trailing = [0];
+        let count = timeout_at(deadline, channel.read(&mut trailing))
+            .await
+            .map_err(|_| failure(io::ErrorKind::TimedOut.into()))?
+            .map_err(failure)?;
+        if count != 0 {
+            return Err(failure(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "trailing data after worker response",
+            )));
+        }
+        let (stopped, response) = completed.stop_with_response().map_err(failure)?;
+        if response.exit_code != 0 {
+            drop(stopped);
+            teardown.check().map_err(failure)?;
+            return Ok(response);
+        }
+        let scratch = stopped.scratch();
+        let owner = validate_stage((stopped, registration), deadline, validate_inputs)
+            .await
+            .map_err(failure)?;
+        teardown.check().map_err(failure)?;
+        if Instant::now() >= deadline {
+            return Err(failure(io::ErrorKind::TimedOut.into()));
+        }
+        let owner = Arc::new(Mutex::new(owner));
+        let lease = lease.with_lifetime_owner(Arc::clone(&owner));
+        let local_cache = cache.local_tier();
+        let result = Box::pin(crate::resource_scope::with_execution_permit(
+            lease.clone(),
+            crate::remote::import_private_outputs_before(
+                scratch,
+                outputs,
+                workspace,
+                &local_cache,
+                &lease,
+                deadline,
+                move |error| {
+                    let _ = owner
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                        .retained
+                        .quarantine(io::Error::new(error.kind(), error.to_string()));
+                },
+            ),
+        ))
+        .await;
+        drop(lease);
+        teardown.check().map_err(failure)?;
+        result?;
+        Ok(response)
+    }
+
     async fn prepare_stage(
         self,
         deadline: Instant,
@@ -463,14 +601,17 @@ impl Process {
             if Instant::now() >= deadline {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            let stage = preparing
-                .worker
-                .owned
-                .get_mut()
-                .stage
-                .insert(tempfile::tempdir()?);
+            let owned = preparing.worker.owned.get_mut();
+            let stage = owned.stage.insert(tempfile::tempdir()?);
             std::fs::create_dir(stage.path().join("root"))?;
-            std::fs::create_dir(stage.path().join("scratch"))?;
+            // The parent stage handles checked cleanup; the importer borrows this path.
+            owned.scratch = Some(Arc::new(
+                tempfile::Builder::new()
+                    .prefix("scratch")
+                    .rand_bytes(0)
+                    .disable_cleanup(true)
+                    .tempdir_in(stage.path())?,
+            ));
             prepare(stage.path())?;
             Ok(preparing)
         });
@@ -558,6 +699,34 @@ impl Process {
     }
 }
 
+async fn validate_stage(
+    owner: (StoppedRequest, Preparation),
+    deadline: Instant,
+    validate: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
+) -> io::Result<(StoppedRequest, Preparation)> {
+    let teardown = Arc::clone(&owner.1 .0);
+    let queued = QueuedPreparation(Arc::new(Mutex::new(Some(owner))));
+    let slot = Arc::clone(&queued.0);
+    let validation = tokio::task::spawn_blocking(move || {
+        let owner = slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .ok_or(io::ErrorKind::Interrupted)?;
+        owner.1 .0.check()?;
+        if Instant::now() >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        validate(owner.0.stage())?;
+        Ok(owner)
+    });
+    let result = teardown.run(timeout_at(deadline, validation)).await;
+    drop(queued);
+    result?
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+        .map_err(io::Error::other)?
+}
+
 impl Owned {
     fn wait_for_exit(&mut self) -> io::Result<()> {
         if let Some(child) = &mut self.child {
@@ -578,6 +747,7 @@ impl Owned {
         if let Some(stage) = self.stage.take() {
             let _ = stage.keep();
         }
+        self.scratch = None;
         Ok(())
     }
 }

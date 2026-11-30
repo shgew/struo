@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use struo_cas::{CacheProvider, Digest};
 
-use super::{host_error, OutputStaging};
+use super::{host_error, CleanupFailure, OutputStaging};
 use crate::remote::path::Directory;
 use crate::{ExecutionPermit, RemoteIoLimits, Result, WorkspacePath};
 
@@ -16,9 +16,32 @@ pub(crate) async fn import(
     cache: &CacheProvider,
     lease: Option<&ExecutionPermit>,
 ) -> Result<BTreeMap<String, Digest>> {
-    import_with_receipts(scratch, outputs, workspace, cache, lease, None)
+    import_inner(scratch, outputs, workspace, cache, lease, None, None)
         .await
         .map(|(outputs, _)| outputs)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn import_before(
+    scratch: Arc<tempfile::TempDir>,
+    outputs: &[WorkspacePath],
+    workspace: &Path,
+    cache: &CacheProvider,
+    lease: &ExecutionPermit,
+    deadline: tokio::time::Instant,
+    on_cleanup_failure: impl FnOnce(&io::Error) + Send + Sync + 'static,
+) -> Result<()> {
+    import_inner(
+        scratch,
+        outputs,
+        workspace,
+        cache,
+        Some(lease),
+        None,
+        Some((deadline, Box::new(on_cleanup_failure))),
+    )
+    .await
+    .map(|_| ())
 }
 
 pub(crate) async fn import_with_receipts(
@@ -28,6 +51,28 @@ pub(crate) async fn import_with_receipts(
     cache: &CacheProvider,
     lease: Option<&ExecutionPermit>,
     receipt_limits: Option<&BTreeMap<WorkspacePath, u32>>,
+) -> Result<(BTreeMap<String, Digest>, BTreeMap<WorkspacePath, Digest>)> {
+    import_inner(
+        scratch,
+        outputs,
+        workspace,
+        cache,
+        lease,
+        receipt_limits,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_lines)]
+async fn import_inner(
+    scratch: Arc<tempfile::TempDir>,
+    outputs: &[WorkspacePath],
+    workspace: &Path,
+    cache: &CacheProvider,
+    lease: Option<&ExecutionPermit>,
+    receipt_limits: Option<&BTreeMap<WorkspacePath, u32>>,
+    checked: Option<(tokio::time::Instant, CleanupFailure)>,
 ) -> Result<(BTreeMap<String, Digest>, BTreeMap<WorkspacePath, Digest>)> {
     if outputs.is_empty() {
         return Ok((BTreeMap::new(), BTreeMap::new()));
@@ -41,13 +86,18 @@ pub(crate) async fn import_with_receipts(
     let copy_roots = roots.clone();
     let copy_limits = receipt_limits.cloned();
     let workspace_path = workspace.to_path_buf();
+    let deadline = checked.as_ref().map(|(deadline, _)| *deadline);
     #[cfg(test)]
     let scratch_path = scratch.path().to_path_buf();
     let (staging, phase) = crate::execute::spawn_admitted(lease, move || {
         let phase = phase;
         let source = Directory::open(scratch.path())
             .map_err(|error| host_error("open_private_outputs", Path::new(""), error))?;
-        let staging = OutputStaging::create_limited(&workspace_path, limits)?;
+        let staging = OutputStaging::create_with_cleanup(
+            &workspace_path,
+            limits,
+            checked.map(|(_, callback)| (phase.clone(), callback)),
+        )?;
         let mut budget = Budget {
             limits,
             bytes: 0,
@@ -122,7 +172,7 @@ pub(crate) async fn import_with_receipts(
         staging.install_admitted(&roots, workspace, phase).await?;
         return Ok((snapshots, receipts));
     }
-    staging.install_admitted(&roots, workspace, phase).await?;
+    staging.install_before(&roots, phase, deadline).await?;
     Ok((snapshots, receipts))
 }
 

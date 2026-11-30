@@ -20,6 +20,8 @@ mod microsandbox;
 mod northflank;
 mod opensandbox;
 mod output_install;
+#[cfg(target_os = "linux")]
+pub(crate) use output_install::import_private_outputs_before;
 pub(crate) use output_install::restore_output_snapshots;
 pub(crate) use output_install::{import_private_outputs, import_workspace_private_outputs};
 mod path;
@@ -52,7 +54,7 @@ pub(crate) struct PreparedCommand<'a> {
 #[derive(Debug, Clone, Default)]
 pub(super) struct PhasePermit {
     _action: Option<ExecutionPermit>,
-    _staging: Option<crate::executor::staging::StagingPermit>,
+    staging: Option<crate::executor::staging::StagingPermit>,
 }
 
 impl PreparedCommand<'_> {
@@ -79,7 +81,7 @@ pub(super) async fn phase_permit(
     };
     Ok(PhasePermit {
         _action: lease.cloned(),
-        _staging: staging,
+        staging,
     })
 }
 

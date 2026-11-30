@@ -83,6 +83,29 @@ impl ExecutorResources {
         self.remote_concurrency
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn local_worker_lease(
+        &self,
+        host: &ResourcePermit,
+    ) -> std::io::Result<ExecutionPermit> {
+        if !host.belongs_to(&self.host) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "worker request belongs to a different resource pool",
+            ));
+        }
+        Ok(ExecutionPermit {
+            leases: Arc::new(Leases {
+                host: host.clone(),
+                _remote: None,
+            }),
+            io_limits: self.io_limits.for_memory(host.request().memory_bytes),
+            staging: self.staging.clone(),
+            owners: Vec::new(),
+            executor: Some(Executor::Local),
+        })
+    }
+
     pub async fn acquire(&self, executor: Executor, request: &ResourceRequest) -> ExecutionPermit {
         let (remote, host) = match executor.resource_domain() {
             // A request for no CPU, such as a filesystem-only action,
@@ -238,6 +261,45 @@ mod tests {
         assert!(tokio::time::timeout(Duration::from_millis(20), future)
             .await
             .is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn worker_lease_preserves_active_limit_and_shared_staging_pool() {
+        let configured = resources(1, 65536).with_remote_io_limits(RemoteIoLimits {
+            max_staging_bytes: 65536,
+            ..RemoteIoLimits::default()
+        });
+        let (resident, active) = configured
+            .host()
+            .acquire_worker(49152, ResourceRequest::new(1, 16384))
+            .await
+            .unwrap();
+        assert!(resources(1, 65536).local_worker_lease(&active).is_err());
+        let worker = configured.local_worker_lease(&active).unwrap();
+        assert_eq!(worker.io_limits().max_metadata_bytes, 4096);
+        assert_eq!(worker.io_limits().max_response_bytes, 1024);
+        let staging = configured.staging.acquire(65536).await.unwrap();
+        let mut acquire = Box::pin(worker.acquire_staging(65536));
+        assert!(futures::poll!(&mut acquire).is_pending());
+        drop(staging);
+        assert!(matches!(
+            futures::poll!(&mut acquire),
+            std::task::Poll::Ready(Ok(_))
+        ));
+        drop(active);
+        assert!(configured.host().try_reserve_memory(1).is_none());
+        drop(acquire);
+        drop(worker);
+        assert!(matches!(
+            futures::poll!(Box::pin(
+                configured
+                    .host()
+                    .acquire_required(ResourceRequest::new(1, 16384))
+            )),
+            std::task::Poll::Ready(Ok(_))
+        ));
+        drop(resident);
     }
 
     #[test]

@@ -13,9 +13,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 #[cfg(target_os = "linux")]
 mod idle;
 #[cfg(target_os = "linux")]
+mod output_exclusion;
+#[cfg(target_os = "linux")]
 mod process;
 #[cfg(target_os = "linux")]
 pub use idle::IdleWorkers;
+#[cfg(target_os = "linux")]
+pub use output_exclusion::OutputExclusion;
 #[cfg(target_os = "linux")]
 pub use process::{CompletedRequest, Process, StoppedRequest};
 
@@ -55,6 +59,7 @@ pub struct Response {
 pub struct Connection<T> {
     channel: Option<T>,
     next_id: NonZeroU32,
+    response_limit: u32,
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> Connection<T> {
@@ -62,6 +67,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Connection<T> {
         Self {
             channel: Some(channel),
             next_id: NonZeroU32::MIN,
+            response_limit: RESPONSE_BYTES,
         }
     }
 
@@ -79,7 +85,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Connection<T> {
         };
         let request_id = self.next_id;
         write_request(&mut channel, request_id, request).await?;
-        let response = read_response(&mut channel, request_id).await?;
+        let response = read_bounded_response(&mut channel, request_id, self.response_limit).await?;
         if let Some(next_id) = request_id.checked_add(1) {
             self.next_id = next_id;
             self.channel = Some(channel);
@@ -134,9 +140,17 @@ pub async fn read_response(
     channel: &mut (impl AsyncRead + Unpin),
     request_id: NonZeroU32,
 ) -> io::Result<Response> {
+    read_bounded_response(channel, request_id, RESPONSE_BYTES).await
+}
+
+async fn read_bounded_response(
+    channel: &mut (impl AsyncRead + Unpin),
+    request_id: NonZeroU32,
+    limit: u32,
+) -> io::Result<Response> {
     let size = channel.read_u32().await?;
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid worker response frame");
-    if size == 0 || size > RESPONSE_BYTES {
+    if size == 0 || size > limit {
         return Err(invalid());
     }
     let mut payload = vec![0; size as usize];
