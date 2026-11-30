@@ -74,6 +74,7 @@ kind = "rust_test"
 deps = [
   "crates/struo-frontend/struo_frontend",
   "crates/struo-host-tree/struo_host_tree",
+  "crates/struo-core/struo_core",
   "cargo_dependencies",
 ]
 srcs = ["tests/examples.rs", "../../fixtures/xcode_asset_symbols/**"]
