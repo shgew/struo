@@ -53,6 +53,10 @@ pub(crate) struct NativeProjectSchema {
     pub(crate) manifests: Vec<String>,
     #[serde(default)]
     pub(crate) export_roots: Vec<String>,
+    #[serde(default)]
+    pub(crate) export_workspace: bool,
+    #[serde(default)]
+    pub(crate) export_manifest_filter: Option<String>,
     pub(crate) on_match: String,
     pub(crate) max_depth: usize,
     #[serde(deserialize_with = "crate::loading::bounded_strings")]
@@ -354,6 +358,12 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
     }
     Ok(NativeProjectSchema {
         export_roots: export_roots(&name, dict)?,
+        export_workspace: dict
+            .get_str("export_workspace")
+            .map(|_| required_bool(dict, "export_workspace"))
+            .transpose()?
+            .unwrap_or_default(),
+        export_manifest_filter: optional_string(dict, "export_manifest_filter")?,
         name,
         docs: required_string(dict, "docs")?,
         markers,

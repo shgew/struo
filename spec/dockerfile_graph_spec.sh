@@ -19,6 +19,117 @@ Describe 'Dockerfile native project'
     The stdout should include 'true'
   End
 
+  lint_compose_build_context() {
+    git -C "$WORKSPACE" init -q || return
+    mkdir -p "$WORKSPACE/apps/web" "$WORKSPACE/deploy" "$WORKSPACE/vendor" "$WORKSPACE/empty"
+    printf 'shared\n' > "$WORKSPACE/shared.txt"
+    printf 'vendor source\n' > "$WORKSPACE/vendor/source.txt"
+    printf 'not-for-the-repro\n' > "$WORKSPACE/vendor/Dockerfile.bak"
+    printf 'ignored\n' > "$WORKSPACE/ignored.txt"
+    printf 'ignored.txt\n' > "$WORKSPACE/ignore.rules"
+    ln -s ignore.rules "$WORKSPACE/.dockerignore" || return
+    mkdir -p "$WORKSPACE/ops"
+    mkdir -p "$WORKSPACE/unused"
+    printf 'not-for-the-repro\n' > "$WORKSPACE/unused/.dockerignore"
+    printf 'not-for-the-repro\n' > "$WORKSPACE/private.env"
+    ln -s ../private.env "$WORKSPACE/ops/.dockerignore" || return
+    mkfifo "$WORKSPACE/ops/compose.yaml" || return
+    dd if=/dev/zero of="$WORKSPACE/compose.yaml" bs=1 count=1 seek=16777216 2>/dev/null || return
+    printf 'FROM scratch\nCOPY shared.txt /shared.txt\nCOPY ignored.txt /ignored.txt\nCOPY empty/ /empty/\n' > "$WORKSPACE/apps/web/Dockerfile"
+    cat > "$WORKSPACE/deploy/compose.yaml" <<'EOF_COMPOSE'
+services:
+  web:
+    environment:
+      PASSWORD: not-for-the-repro
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+EOF_COMPOSE
+    local findings='[.findings[] | select(.rule_id == "missing_copy_source") | .location.line]'
+    struo --format json lint apps/web/image | jq -c "$findings" || return
+    ln -s ../../ignore.rules "$WORKSPACE/apps/web/Dockerfile.dockerignore" || return
+    ln -sfn private.env "$WORKSPACE/.dockerignore" || return
+    struo --format json query graph-repro --output "$SPEC_ROOT/repro" >/dev/null || return
+    local replay="$SPEC_ROOT/repro/workspace"
+    test -f "$replay/deploy/compose.yaml" && ! grep -Rq 'not-for-the-repro' "$SPEC_ROOT/repro" || return
+    test ! -e "$replay/ops/.dockerignore" && test ! -e "$replay/ops/compose.yaml" || return
+    test ! -e "$replay/.dockerignore" || return
+    cmp "$WORKSPACE/ignore.rules" "$replay/apps/web/Dockerfile.dockerignore" || return
+    test -f "$replay/shared.txt" && test ! -s "$replay/shared.txt" || return
+    test -f "$replay/vendor/source.txt" && test ! -s "$replay/vendor/source.txt" || return
+    test -f "$replay/vendor/Dockerfile.bak" && test ! -s "$replay/vendor/Dockerfile.bak" || return
+    test -d "$replay/empty" || return
+    "$STRUO_BIN" -C "$replay" --format json lint apps/web/image | jq -c "$findings" || return
+    ln -sfn ../../missing.rules "$WORKSPACE/apps/web/Dockerfile.dockerignore" || return
+    ln -sfn ignore.rules "$WORKSPACE/.dockerignore" || return
+    struo --format json query graph-repro --output "$SPEC_ROOT/dangling" >/dev/null || return
+    cmp "$WORKSPACE/ignore.rules" "$SPEC_ROOT/dangling/workspace/.dockerignore" || return
+    "$STRUO_BIN" -C "$SPEC_ROOT/dangling/workspace" --format json lint apps/web/image | jq -c "$findings"
+  }
+
+  It 'uses the Compose context and its ignore file for a discovered Dockerfile'
+    When call lint_compose_build_context
+    The status should be success
+    The line 1 of stdout should equal '[3]'
+    The line 2 of stdout should equal '[3]'
+    The line 3 of stdout should equal '[3]'
+  End
+
+  export_external_effective_ignore() {
+    git -C "$WORKSPACE" init -q || return
+    mkdir -p "$WORKSPACE/apps/web"
+    printf 'FROM scratch\n' > "$WORKSPACE/apps/web/Dockerfile"
+    printf 'shared.txt\n' > "$SPEC_ROOT/external.rules"
+    if [ "$1" = external ]; then
+      ln -s "$SPEC_ROOT/external.rules" "$WORKSPACE/apps/web/Dockerfile.dockerignore" || return
+    else
+      printf '\377\n' > "$WORKSPACE/apps/web/Dockerfile.dockerignore"
+    fi
+    struo --format json query graph-repro --output "$SPEC_ROOT/repro"
+  }
+
+  It 'rejects graph repro when an effective ignore file points outside the workspace'
+    When call export_external_effective_ignore external
+    The status should be failure
+    The stderr should include 'it points outside the workspace'
+  End
+
+  It 'rejects graph repro when an effective ignore file is not UTF-8'
+    When call export_external_effective_ignore invalid
+    The status should be failure
+    The stderr should include 'cannot be read as bounded UTF-8 text'
+  End
+
+  lint_linked_context_parent() {
+    git -C "$WORKSPACE" init -q || return
+    mkdir -p "$WORKSPACE/apps/web" "$WORKSPACE/apps/worker" "$WORKSPACE/real/sub"
+    printf 'FROM scratch\n' > "$WORKSPACE/Dockerfile"
+    printf 'ignored.txt\n' > "$WORKSPACE/real/rules"
+    ln -s real/rules "$WORKSPACE/Dockerfile.dockerignore" || return
+    ln -s missing.rules "$WORKSPACE/.dockerignore" || return
+    printf 'reserved\n' > "$WORKSPACE/.struo-redacted-link-0"
+    printf 'shared\n' > "$WORKSPACE/real/sub/shared.txt"
+    printf 'FROM scratch\nCOPY shared.txt /shared.txt\n' > "$WORKSPACE/apps/web/Dockerfile"
+    cp "$WORKSPACE/apps/web/Dockerfile" "$WORKSPACE/apps/worker/Dockerfile" || return
+    printf '{"target":{"web":{"context":"Dockerfile.dockerignore/sub","dockerfile":"../../apps/web/Dockerfile"},"worker":{"context":".dockerignore/sub","dockerfile":"../../apps/worker/Dockerfile"}}}\n' > "$WORKSPACE/docker-bake.json"
+    if struo --format json lint apps/web/image > "$SPEC_ROOT/original.log" 2>&1; then return 1; fi
+    grep -q 'dockerfile_context_is_symlink' "$SPEC_ROOT/original.log" || return
+    struo --format json query graph-repro --output "$SPEC_ROOT/repro" >/dev/null || return
+    local replay="$SPEC_ROOT/repro/workspace"
+    test "$(readlink "$replay/.dockerignore")" = '.struo-redacted-link-1' || return
+    test ! -e "$replay/.dockerignore" || return
+    test "$(readlink "$replay/Dockerfile.dockerignore")" = '.struo-redacted-link-2' || return
+    cmp "$WORKSPACE/real/rules" "$replay/Dockerfile.dockerignore" || return
+    if "$STRUO_BIN" -C "$replay" --format json lint apps/web/image > "$SPEC_ROOT/replay.log" 2>&1; then return 1; fi
+    grep -q 'dockerfile_context_is_symlink' "$SPEC_ROOT/replay.log" || return
+    grep -q 'traverses symbolic link Dockerfile.dockerignore' "$SPEC_ROOT/replay.log"
+  }
+
+  It 'rejects a build context with a symlinked ancestor in the original and replay'
+    When call lint_linked_context_parent
+    The status should be success
+  End
+
   discover_lowercase_dockerfiles() {
     mkdir -p "$WORKSPACE/docker" "$WORKSPACE/both" "$WORKSPACE/named"
     printf 'FROM scratch\n' > "$WORKSPACE/docker/dockerfile"
@@ -169,6 +280,119 @@ Describe 'Dockerfile default builder'
   docker_unavailable() {
     ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1
   }
+
+  build_with_bake_context() {
+    git -C "$WORKSPACE" init -q || return
+    local package="apps/web-${SPEC_ROOT##*.}"
+    mkdir -p "$WORKSPACE/$package"
+    printf 'repo root\n' > "$WORKSPACE/shared.txt"
+    printf 'FROM scratch\nCOPY shared.txt /shared.txt\n' > "$WORKSPACE/$package/Dockerfile"
+    if [ "$1" = buildkit ]; then
+      printf 'ONBUILD ENV SAMPLE=yes\n' >> "$WORKSPACE/$package/Dockerfile"
+    fi
+    printf 'archive sentinel\n' > "$WORKSPACE/image.tar"
+    cat > "$WORKSPACE/docker-bake.json" <<EOF_BAKE
+{"target":{"web":{"context":"$package","dockerfile":"Dockerfile"}}}
+EOF_BAKE
+    cat > "$WORKSPACE/docker-bake.hcl" <<EOF_BAKE
+target "web" {
+  context = "."
+  dockerfile = "$package/Dockerfile"
+  output = ["type=tar,dest=image.tar"]
+}
+target "inline" {
+  context = "$package"
+  dockerfile = "Dockerfile"
+  dockerfile-inline = "FROM scratch"
+}
+EOF_BAKE
+    cat > "$WORKSPACE/docker-bake.override.json" <<'EOF_BAKE'
+{"target":{"web":{"context":null}}}
+EOF_BAKE
+    export DOCKER_CONFIG="${DOCKER_CONFIG:-$SPEC_ORIGINAL_HOME/.docker}"
+    struo --format json build "$package/image" > "$SPEC_ROOT/result.json" || return
+    jq -e '.status == "completed"' "$SPEC_ROOT/result.json" >/dev/null || return
+    test "$(cat "$WORKSPACE/image.tar")" = 'archive sentinel' || return
+    local archive="$WORKSPACE/.struo/out/$package/image/image.docker.tar" layer
+    layer=$(tar -xOf "$archive" manifest.json | jq -er '.[0].Layers[-1]') || return
+    tar -xOf "$archive" "$layer" > "$SPEC_ROOT/layer.tar" || return
+    tar -xOf "$SPEC_ROOT/layer.tar" shared.txt
+  }
+
+  It 'builds a discovered Dockerfile with its Bake context'
+    Skip if 'Docker is unavailable' docker_unavailable
+    When call build_with_bake_context instructions
+    The status should be success
+    The stdout should equal 'repo root'
+  End
+
+  It 'uses the Bake context in whole-file execution as well'
+    Skip if 'Docker is unavailable' docker_unavailable
+    When call build_with_bake_context buildkit
+    The status should be success
+    The stdout should equal 'repo root'
+  End
+
+  build_empty_bake_context() {
+    git -C "$WORKSPACE" init -q || return
+    local package="apps/empty-${SPEC_ROOT##*.}"
+    mkdir -p "$WORKSPACE/$package" "$WORKSPACE/--quiet"
+    printf 'FROM scratch\nCOPY . /context/\n' > "$WORKSPACE/$package/Dockerfile"
+    if [ "$1" = buildkit ]; then
+      printf 'ONBUILD ENV SAMPLE=yes\n' >> "$WORKSPACE/$package/Dockerfile"
+    fi
+    printf 'not the context\n' > "$WORKSPACE/$package/package-only.txt"
+    printf '{"target":{"web":{"context":"./--quiet","dockerfile":"../%s/Dockerfile"}}}\n' "$package" > "$WORKSPACE/docker-bake.json"
+    export DOCKER_CONFIG="${DOCKER_CONFIG:-$SPEC_ORIGINAL_HOME/.docker}"
+    struo --format json build "$package/image" > "$SPEC_ROOT/result.json" || return
+    local archive="$WORKSPACE/.struo/out/$package/image/image.docker.tar" layer
+    layer=$(tar -xOf "$archive" manifest.json | jq -er '.[0].Layers[-1]') || return
+    tar -xOf "$archive" "$layer" > "$SPEC_ROOT/layer.tar" || return
+    tar -tf "$SPEC_ROOT/layer.tar" > "$SPEC_ROOT/layer.txt" || return
+    if grep -q 'package-only.txt' "$SPEC_ROOT/layer.txt"; then return 1; fi
+    jq -e '.status == "completed"' "$SPEC_ROOT/result.json"
+  }
+
+  It 'stages an empty sibling Bake context for whole-file execution'
+    Skip if 'Docker is unavailable' docker_unavailable
+    When call build_empty_bake_context buildkit
+    The status should be success
+    The stdout should equal 'true'
+  End
+
+  It 'stages an empty sibling Bake context for instruction execution'
+    Skip if 'Docker is unavailable' docker_unavailable
+    When call build_empty_bake_context instructions
+    The status should be success
+    The stdout should equal 'true'
+  End
+
+  build_with_linked_ignore() {
+    git -C "$WORKSPACE" init -q || return
+    local package="apps/ignore-${SPEC_ROOT##*.}"
+    mkdir -p "$WORKSPACE/$package" "$WORKSPACE/assets"
+    printf 'FROM scratch\nCOPY . /context/\nONBUILD ENV SAMPLE=yes\n' > "$WORKSPACE/$package/Dockerfile"
+    printf 'assets/private.txt\n' > "$WORKSPACE/ignore.rules"
+    ln -s ../../ignore.rules "$WORKSPACE/$package/Dockerfile.dockerignore" || return
+    printf 'hidden\n' > "$WORKSPACE/assets/private.txt"
+    printf 'visible\n' > "$WORKSPACE/assets/public.dat"
+    printf '{"target":{"web":{"context":".","dockerfile":"%s/Dockerfile"}}}\n' "$package" > "$WORKSPACE/docker-bake.json"
+    export DOCKER_CONFIG="${DOCKER_CONFIG:-$SPEC_ORIGINAL_HOME/.docker}"
+    struo --format json build "$package/image" > "$SPEC_ROOT/result.json" || return
+    local archive="$WORKSPACE/.struo/out/$package/image/image.docker.tar" layer
+    layer=$(tar -xOf "$archive" manifest.json | jq -er '.[0].Layers[-1]') || return
+    tar -xOf "$archive" "$layer" > "$SPEC_ROOT/layer.tar" || return
+    tar -tf "$SPEC_ROOT/layer.tar"
+  }
+
+  It 'applies linked recipe ignore rules in whole-file execution'
+    Skip if 'Docker is unavailable' docker_unavailable
+    When call build_with_linked_ignore
+    The status should be success
+    The stdout should include 'context/assets/public.dat'
+    The stdout should not include 'private.txt'
+    The stdout should not include '.struo/'
+  End
 
   build_native_image_with_default_builder() {
     cp "$REPO_ROOT/crates/struo-frontend/prelude/examples/dockerfile-image-instructions/Dockerfile" "$WORKSPACE/Dockerfile"

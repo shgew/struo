@@ -5,6 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use starlark::environment::Module;
+use starlark::eval::Evaluator;
+use starlark::syntax::{AstModule, Dialect};
+#[cfg(unix)]
+use starlark::values::list::ListRef;
 use walkdir::WalkDir;
 
 use crate::error::{Error, Result};
@@ -38,6 +43,12 @@ pub struct ExportedNativeProject {
     pub manifests: Vec<String>,
     /// Additional package-relative trees included below otherwise pruned ancestors.
     pub export_roots: Vec<String>,
+    #[serde(skip)]
+    pub export_workspace: bool,
+    #[serde(skip)]
+    pub export_manifest_filter: Option<String>,
+    #[serde(skip)]
+    pub export_markers: Vec<String>,
     /// Directory names the export walk skips, because they cannot hold a
     /// resolver input.
     #[serde(skip)]
@@ -55,7 +66,7 @@ pub struct NativeProjectExport {
     pub copied: Vec<String>,
     /// Workspace-relative files written empty in place of their contents.
     pub redacted: Vec<String>,
-    /// Workspace-relative symbolic links, left out of the export.
+    /// Workspace-relative symbolic links whose original targets were omitted.
     pub links: Vec<String>,
     /// Workspace markers recreated empty at the export root, so an invocation
     /// in the export finds the same workspace boundary.
@@ -102,15 +113,44 @@ pub fn export_native_projects(directory: &Path, output: &Path) -> Result<NativeP
     };
     let skipped_output = std::fs::canonicalize(output).ok();
     let mut files = BTreeMap::<String, bool>::new();
+    let mut filters = BTreeMap::new();
     let mut links = BTreeSet::new();
+    let mut directories = BTreeSet::new();
+    let mut workspace_walks = BTreeSet::new();
+    let export_markers = projects
+        .iter()
+        .flat_map(|project| {
+            project
+                .export_markers
+                .iter()
+                .map(|path| slash_path(&Path::new(&project.package).join(path)))
+        })
+        .collect::<BTreeSet<_>>();
     for project in &projects {
+        if project.export_workspace
+            && !workspace_walks.insert((
+                &project.manifests,
+                &project.export_roots,
+                &project.skipped_dirs,
+                &project.export_manifest_filter,
+            ))
+        {
+            continue;
+        }
         walk_project(
             &workspace,
             project,
             skipped_output.as_deref(),
             &mut files,
             &mut links,
+            &mut filters,
+            &mut directories,
         )?;
+    }
+    for path in &export_markers {
+        if let Some(copy) = files.get_mut(path) {
+            *copy = true;
+        }
     }
     // Manifests and project-local modules describe the build, not the
     // implementation, and the export cannot load the same graph without them.
@@ -130,13 +170,26 @@ pub fn export_native_projects(directory: &Path, output: &Path) -> Result<NativeP
     }
     let mut copied = Vec::new();
     let mut redacted = Vec::new();
+    for path in directories {
+        let destination = output.join(path);
+        std::fs::create_dir_all(&destination).map_err(|error| write_error(&destination, error))?;
+    }
+    let filtered =
+        export_filtered_manifests(&workspace, output, &filters, &export_markers, &links)?;
+    for path in filters.keys().filter(|path| !filtered.contains(*path)) {
+        if links.remove(path) {
+            files.insert(path.clone(), true);
+        }
+    }
     for (path, copy) in files {
         let destination = output.join(&path);
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent).map_err(|source| write_error(parent, source))?;
         }
-        if copy {
-            copy_scrubbed(&workspace.join(&path), &destination)?;
+        if copy && !filtered.contains(&path) {
+            if !filters.contains_key(&path) {
+                copy_scrubbed(&workspace.join(&path), &destination)?;
+            }
             copied.push(path);
         } else {
             std::fs::write(&destination, b"")
@@ -172,6 +225,8 @@ fn walk_project(
     skipped_output: Option<&Path>,
     files: &mut BTreeMap<String, bool>,
     links: &mut BTreeSet<String>,
+    filters: &mut BTreeMap<String, String>,
+    directories: &mut BTreeSet<String>,
 ) -> Result<()> {
     let patterns = project
         .manifests
@@ -183,7 +238,11 @@ fn walk_project(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let package_root = workspace.join(&project.package);
+    let package_root = if project.export_workspace {
+        workspace.to_path_buf()
+    } else {
+        workspace.join(&project.package)
+    };
     for relative_root in std::iter::once("").chain(project.export_roots.iter().map(String::as_str))
     {
         let walk_root = package_root.join(relative_root);
@@ -230,7 +289,20 @@ fn walk_project(
                 path: package_root.display().to_string(),
                 message: format!("walking native project: {source}"),
             })?;
+            let workspace_relative =
+                slash_path(entry.path().strip_prefix(workspace).unwrap_or(entry.path()));
             if entry.file_type().is_dir() {
+                if project.export_workspace && entry.depth() > 0 {
+                    directories.insert(workspace_relative);
+                    if directories.len() > MAX_EXPORTED_FILES {
+                        return Err(Error::Eval {
+                            path: project.native_project.clone(),
+                            message: format!(
+                                "native project export exceeds {MAX_EXPORTED_FILES} directories"
+                            ),
+                        });
+                    }
+                }
                 continue;
             }
             let relative = slash_path(
@@ -239,15 +311,19 @@ fn walk_project(
                     .strip_prefix(&package_root)
                     .unwrap_or(entry.path()),
             );
-            let workspace_relative =
-                slash_path(entry.path().strip_prefix(workspace).unwrap_or(entry.path()));
-            if entry.file_type().is_symlink() {
-                links.insert(workspace_relative);
+            if !entry.file_type().is_file() && !entry.file_type().is_symlink() {
                 continue;
             }
             let copy = patterns
                 .iter()
                 .any(|pattern| pattern.matches_with(&relative, MATCH_OPTIONS));
+            if let Some(filter) = project.export_manifest_filter.as_ref().filter(|_| copy) {
+                filters.insert(workspace_relative.clone(), filter.clone());
+            }
+            if entry.file_type().is_symlink() {
+                links.insert(workspace_relative);
+                continue;
+            }
             *files.entry(workspace_relative).or_insert(false) |= copy;
             if files.len() > MAX_EXPORTED_FILES {
                 return Err(Error::Eval {
@@ -260,6 +336,214 @@ fn walk_project(
         }
     }
     Ok(())
+}
+
+fn export_filtered_manifests(
+    workspace: &Path,
+    output: &Path,
+    filters: &BTreeMap<String, String>,
+    markers: &BTreeSet<String>,
+    links: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    if filters.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let path = crate::modules::COMBINED_MODULE_PATH;
+    let error = |message: String| Error::Eval {
+        path: path.into(),
+        message,
+    };
+    let source = crate::modules::combined_module_source_for_workspace_recorded(
+        workspace,
+        &mut crate::LoadingInputs::default(),
+    )?;
+    let frozen = Module::with_temp_heap(|module| {
+        let ast = AstModule::parse(path, source.to_string(), &Dialect::Standard)
+            .map_err(|err| error(err.to_string()))?;
+        let mut eval = Evaluator::new(&module);
+        eval.eval_module(ast, &crate::analysis::globals_for_prelude())
+            .map_err(|err| error(err.to_string()))?;
+        drop(eval);
+        module.freeze().map_err(|err| error(format!("{err:?}")))
+    })?;
+    let mut redacted = BTreeSet::new();
+    let mut manifests = BTreeMap::<String, String>::new();
+    let mut manifest_bytes = 0u64;
+    manifests.extend(
+        filters
+            .iter()
+            .filter(|(path, _)| !links.contains(*path) || workspace.join(path).is_file())
+            .map(|(path, _)| ((*path).clone(), String::new())),
+    );
+    for resolve in [false, true] {
+        for (relative, filter) in filters {
+            if resolve {
+                if !redacted.remove(relative) {
+                    continue;
+                }
+            } else if links.contains(relative) {
+                redacted.insert(relative.clone());
+                continue;
+            }
+            let callback = frozen.get(filter).map_err(|err| error(err.to_string()))?;
+            Module::with_temp_heap(|module| {
+                let callback = module.heap().access_owned_frozen_value(&callback);
+                let from = workspace.join(relative);
+                let from = if links.contains(relative) {
+                    match from.canonicalize() {
+                        Ok(path) if path.is_file() => {
+                            Some(path).filter(|path| path.starts_with(workspace))
+                        }
+                        _ => {
+                            redacted.insert(relative.clone());
+                            return Ok(());
+                        }
+                    }
+                } else {
+                    Some(from)
+                };
+                let to = output.join(relative);
+                let contents = from
+                    .map(|from| {
+                        let metadata =
+                            std::fs::symlink_metadata(&from).map_err(|e| read_error(&from, e))?;
+                        Ok(
+                            if metadata.is_file() && metadata.len() <= MAX_SCRUBBED_FILE_BYTES {
+                                std::fs::read_to_string(&from).ok()
+                            } else {
+                                None
+                            },
+                        )
+                    })
+                    .transpose()?
+                    .flatten();
+                let mut eval = Evaluator::new(&module);
+                let value = eval
+                    .eval_function(
+                        callback,
+                        &[
+                            module.heap().alloc(relative.as_str()),
+                            contents.map_or_else(starlark::values::Value::new_none, |text| {
+                                module.heap().alloc(text)
+                            }),
+                            module
+                                .heap()
+                                .alloc(markers.iter().map(String::as_str).collect::<Vec<_>>()),
+                            if resolve {
+                                module.heap().alloc(starlark::values::dict::AllocDict(
+                                    manifests
+                                        .iter()
+                                        .map(|(path, text)| (path.as_str(), text.as_str())),
+                                ))
+                            } else {
+                                starlark::values::Value::new_none()
+                            },
+                        ],
+                        &[],
+                    )
+                    .map_err(|err| error(err.to_string()))?;
+                if value.is_none() {
+                    redacted.insert(relative.clone());
+                    return Ok(());
+                }
+                let text = value
+                    .unpack_str()
+                    .ok_or_else(|| error(format!("manifest filter `{filter}` must return text")))?;
+                if !resolve {
+                    manifest_bytes += text.len() as u64;
+                    if manifest_bytes > MAX_SCRUBBED_FILE_BYTES {
+                        return Err(error("filtered manifests exceed the 16 MiB limit".into()));
+                    }
+                    manifests.insert(relative.clone(), text.to_owned());
+                }
+                if let Some(parent) = to.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
+                }
+                std::fs::write(&to, without_url_credentials(text)).map_err(|e| write_error(&to, e))
+            })?;
+        }
+    }
+    #[cfg(unix)]
+    if !links.is_empty() {
+        let mut next_placeholder = BTreeMap::<PathBuf, usize>::new();
+        for filter in filters.values().collect::<BTreeSet<_>>() {
+            let callback = frozen.get(filter).map_err(|err| error(err.to_string()))?;
+            Module::with_temp_heap(|module| {
+                let heap = module.heap();
+                let mut eval = Evaluator::new(&module);
+                let selected = eval
+                    .eval_function(
+                        heap.access_owned_frozen_value(&callback),
+                        &[
+                            heap.alloc(links.iter().map(String::as_str).collect::<Vec<_>>()),
+                            starlark::values::Value::new_none(),
+                            heap.alloc(markers.iter().map(String::as_str).collect::<Vec<_>>()),
+                            heap.alloc(starlark::values::dict::AllocDict(
+                                manifests
+                                    .iter()
+                                    .map(|(path, text)| (path.as_str(), text.as_str())),
+                            )),
+                        ],
+                        &[],
+                    )
+                    .map_err(|err| error(err.to_string()))?;
+                if selected.is_none() {
+                    return Ok(());
+                }
+                let selected = ListRef::from_value(selected).ok_or_else(|| {
+                    error(format!(
+                        "manifest filter `{filter}` must return a list of link paths"
+                    ))
+                })?;
+                for value in selected.iter() {
+                    let relative = value
+                        .unpack_str()
+                        .filter(|path| links.contains(*path))
+                        .ok_or_else(|| {
+                            error(format!(
+                                "manifest filter `{filter}` selected an unknown link"
+                            ))
+                        })?;
+                    let from = workspace.join(relative);
+                    if !std::fs::symlink_metadata(&from).is_ok_and(|meta| meta.is_symlink()) {
+                        continue;
+                    }
+                    let to = output.join(relative);
+                    if std::fs::symlink_metadata(&to).is_ok_and(|meta| meta.is_symlink()) {
+                        continue;
+                    }
+                    let parent = to.parent().expect("exported link has a parent");
+                    let source_parent = from.parent().expect("source link has a parent");
+                    std::fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
+                    let next = next_placeholder.entry(parent.to_path_buf()).or_default();
+                    let target = (*next..=MAX_EXPORTED_FILES)
+                        .map(|index| {
+                            *next = index + 1;
+                            format!(".struo-redacted-link-{index}")
+                        })
+                        .find(|name| {
+                            std::fs::symlink_metadata(parent.join(name))
+                                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                                && std::fs::symlink_metadata(source_parent.join(name))
+                                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                        })
+                        .ok_or_else(|| {
+                            error(format!(
+                                "could not reserve a placeholder for link `{relative}`"
+                            ))
+                        })?;
+                    if to.is_file() {
+                        let placeholder = parent.join(&target);
+                        std::fs::rename(&to, &placeholder)
+                            .map_err(|e| write_error(&placeholder, e))?;
+                    }
+                    std::os::unix::fs::symlink(target, &to).map_err(|e| write_error(&to, e))?;
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(redacted)
 }
 
 /// Every `struo.toml` in the workspace, workspace-relative. The root manifest
@@ -294,7 +578,8 @@ fn exported_projects(directory: &Path) -> Result<Discovered> {
                 let matching = schemas
                     .iter()
                     .filter(|schema| {
-                        schema.target_kind == target.kind && schema.target_name == target.name
+                        schema.target_kind == target.kind
+                            && schema.seed_target_name(&target.srcs) == target.name
                     })
                     .collect::<Vec<_>>();
                 for marker in matching.iter().flat_map(|schema| &schema.workspace_markers) {
@@ -312,6 +597,15 @@ fn exported_projects(directory: &Path) -> Result<Discovered> {
                     package: target.package.clone(),
                     manifests: union(matching.iter().map(|schema| &schema.manifests)),
                     export_roots: union(matching.iter().map(|schema| &schema.export_roots)),
+                    export_workspace: matching.iter().any(|schema| schema.export_workspace),
+                    export_manifest_filter: matching
+                        .iter()
+                        .find_map(|schema| schema.export_manifest_filter.clone()),
+                    export_markers: if matching.iter().any(|schema| schema.export_workspace) {
+                        target.srcs.clone()
+                    } else {
+                        Vec::new()
+                    },
                     skipped_dirs: target.resolver_input_exclude.clone(),
                 }
             })
@@ -336,6 +630,13 @@ fn exported_projects(directory: &Path) -> Result<Discovered> {
                 package: matched.package,
                 manifests: schema.manifests.clone(),
                 export_roots: schema.export_roots.clone(),
+                export_workspace: schema.export_workspace,
+                export_manifest_filter: schema.export_manifest_filter.clone(),
+                export_markers: if schema.export_workspace {
+                    matched.markers
+                } else {
+                    Vec::new()
+                },
                 skipped_dirs: schema.input_exclude.clone(),
             })
         })

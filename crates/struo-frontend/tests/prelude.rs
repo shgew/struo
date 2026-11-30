@@ -1607,7 +1607,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-provider = _dockerfile_buildkit_impl(ctx)
+provider = _dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx)))
 result = repr(provider)
 "#,
         dockerfile_prelude_source()
@@ -1701,7 +1701,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-provider = _dockerfile_buildkit_impl(ctx)
+provider = _dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx)))
 result = repr(provider)
 "#,
         dockerfile_prelude_source()
@@ -1771,7 +1771,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/image",
     "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -1819,7 +1819,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/image",
     "capability": "metadata",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -1888,7 +1888,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -1955,7 +1955,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -2010,7 +2010,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -2072,7 +2072,7 @@ ctx = {{
     "deps_by_role": {{"caches": [{{"layer_cache": ".struo/out/base/layer-cache"}}]}},
     "srcs": [], "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -2156,7 +2156,7 @@ def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True
         return "buildx v1"
     return "Driver: {driver}\nBuildKit version: v0.29.0\n"
 ctx = {{"label": {{"package": "", "name": "image", "id": "image"}}, "attr": {attrs}, "srcs": [], "capability": "build"}}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
             dockerfile_prelude_source()
         );

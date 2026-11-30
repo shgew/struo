@@ -85,6 +85,7 @@ pub(super) fn read_host_dir_names(path: &str) -> Vec<String> {
 ///
 /// `kind` selects the expansion rule and keeps two kinds of answer from being
 /// mistaken for one another, both in the memo and in the record.
+#[cfg(test)]
 pub(super) fn observed_paths(
     kind: &'static str,
     patterns: &[String],
@@ -93,8 +94,7 @@ pub(super) fn observed_paths(
     observed_paths_anchored(kind, None, patterns, excludes)
 }
 
-/// As [`observed_paths`], for an expansion anchored somewhere other than the
-/// package of the target that ran it.
+/// Expand and record paths, optionally anchored outside the caller's package.
 ///
 /// A walk over the whole workspace gives the same answer to every target, so it
 /// is keyed and recorded at the root. Anchoring it under the calling package
@@ -307,8 +307,11 @@ pub fn expansion_could_differ(
         match &compiled {
             Some(patterns) => patterns.iter().any(|p| pattern_matches(p, relative)),
             None => patterns.iter().any(|root| {
-                let root = root.strip_prefix("./").unwrap_or(root);
-                relative == root || relative.starts_with(&format!("{root}/"))
+                let root = root.trim_start_matches("./").trim_end_matches('/');
+                root.is_empty()
+                    || root == "."
+                    || relative == root
+                    || relative.starts_with(&format!("{root}/"))
             }),
         }
     })
@@ -717,6 +720,9 @@ mod tests {
         for expansion in ["walk_files", "walk_symlinks"] {
             assert!(changed.expansion_could_differ(expansion, "", &patterns(&["assets"])));
             assert!(!changed.expansion_could_differ(expansion, "", &patterns(&["docs"])));
+            assert!(changed.expansion_could_differ(expansion, "", &patterns(&["."])));
+            assert!(changed.expansion_could_differ(expansion, "assets", &patterns(&["."])));
+            assert!(!changed.expansion_could_differ(expansion, "docs", &patterns(&["."])));
         }
     }
 

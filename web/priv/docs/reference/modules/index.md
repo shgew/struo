@@ -1027,6 +1027,23 @@ native = native_project(
   files become empty placeholders. Nested `input_exclude` directories remain
   pruned, symbolic links are not followed, and the export's file limit still
   applies. This does not change native discovery or resolver input gathering.
+- `export_workspace = True` anchors the graph reproduction walk and its
+  `manifests` and `export_roots` at the workspace instead of the package. Use
+  it when a nested project can read build definitions outside its directory.
+  The reproduction includes discovered marker files and empty directories.
+- `export_manifest_filter` optionally names a module function taking the
+  workspace-relative manifest path, source text, list of exported marker
+  paths, and `None` on its first pass over regular files. Returning `None`
+  defers a file to a second pass, which also handles in-workspace links and
+  receives a dictionary of manifest paths and already filtered text. If a link
+  points outside the workspace, its source is `None` and is not read.
+  Returning `None` on that pass leaves an empty placeholder or omits the link.
+  On Unix, a final call passes a list of symbolic link paths in place of the
+  manifest path, with source `None` and the same markers and manifest dictionary.
+  Return a subset of those paths to reproduce link-specific diagnostics using
+  synthetic relative links instead of disclosing their original destinations.
+  Use the filter to retain only graph inputs
+  from manifests that may also contain credentials or unrelated configuration.
 - `on_match = "stop"` keeps the shallowest matching root, which suits native
   workspaces that own nested package manifests. `"descend"` recognizes every
   nested file marker. `"all"` recognizes every matching directory, including
@@ -2494,7 +2511,9 @@ separate update workflow.
   text. With `capture_errors = True`, it returns `{value, error}`: valid text
   with `error = None`, or `value = None` and a nonempty error for invalid UTF-8.
   Both results record the raw file bytes for replay invalidation. I/O errors
-  and files larger than 16 mebibytes still fail analysis.
+  and files larger than 16 mebibytes still fail analysis by default. With
+  `optional = True`, read failures return `None` (or the error envelope if
+  requested) and prevent reuse of that analysis result.
 - `host_file_mode(path)` returns the POSIX permission bits of a regular host
   file, including special bits, and records its mode for replay. Non-Unix hosts
   and nonregular files fail. It does not capture ownership or ACL contents.
@@ -2524,10 +2543,11 @@ separate update workflow.
 - `_glob_literal(path)` converts a literal path into a glob matching that path
   by escaping `[`, `]`, `*` and `?`. Use it when native file inventories become
   `srcs` patterns; pass the original literal paths to compiler arguments.
-- `glob(patterns, exclude = [], *, symlinks = None, ignore_files = [], ignore_symlinks = False)` expands patterns under the active package,
+- `glob(patterns, exclude = [], *, symlinks = None, ignore_files = [], ignore_symlinks = False, workspace_relative = False)` expands patterns under the active package,
   omits matches selected by package-relative exclude patterns, and returns
-  sorted workspace-relative file paths. Runtime directories named `.struo` are
-  omitted unless a root-package pattern explicitly starts with `.struo/`;
+  sorted workspace-relative file paths. With `workspace_relative = True`, both
+  patterns and exclusions are relative to the workspace root instead. Runtime
+  directories named `.struo` are omitted unless a root-package pattern explicitly starts with `.struo/`;
   adding that pattern does not widen other patterns. The optional keyword-only
   `symlinks = "reject"` rejects selected symbolic links and paths whose
   workspace-relative ancestors are symbolic links, including dangling links
@@ -2544,16 +2564,18 @@ separate update workflow.
   per-clone excludes, so two checkouts agree. Editing one of those files
   invalidates the analysis that used the glob. `ignore_symlinks` additionally
   omits symbolic-link matches rather than returning their logical paths.
-- `walk_files(root, excluded_paths = [], excluded_names = [], include_empty_directories = False)`
+- `walk_files(root, excluded_paths = [], excluded_names = [], include_empty_directories = False, *, workspace_relative = False)`
   walks a package-relative directory and returns sorted workspace-relative file
   and symbolic-link paths. Exact root-relative exclusions and file names prune
   whole trees before traversal. With `include_empty_directories = True`, every
   directory with no remaining entries is returned as well, so a consumer that
   copies the tree keeps it.
-- `walk_symlinks(root, excluded_paths = [], excluded_names = [])` walks a
+- `walk_symlinks(root, excluded_paths = [], excluded_names = [], *, workspace_relative = False)` walks a
   package-relative directory and returns one string per symbolic link, the
   link's workspace path and its target joined by a NUL character. It follows
   no link, so a planner learns every link and destination with one walk.
+  For either walk, `workspace_relative = True` interprets `root` relative to
+  the workspace instead of the active package.
 - `walk_workspace_files(root, excluded_paths = [], excluded_names = [])` walks
   a workspace-relative directory without following symbolic links. Use it
   when a resolver must inspect a path shared by targets in different packages
@@ -2846,6 +2868,9 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   `{"value": None, "error": message}` for invalid TOML. The default still fails
   evaluation on invalid TOML. TOML source is limited to 16 MiB, and exceeding
   that limit fails evaluation even with error capture enabled.
+  `yaml_decode(src, capture_errors = True)` returns the same envelope for YAML.
+  `hcl_decode(src)` decodes HCL into Starlark values, returning `None` for invalid
+  HCL. It leaves expressions as interpolation strings rather than evaluating them.
   `json_decode(src, trailing_commas = True)` accepts
   trailing commas after values, not missing values. With `capture_errors = True`,
   JSON decoding returns `{"value": decoded, "error": None}` on success and
@@ -3779,7 +3804,8 @@ that needs whole-file execution. The provider records the resolved
 `execution_mode` and any `fallback_reason`, and the `lint` capability reports a
 `whole_file_execution` note naming the reason.
 Native project discovery creates an `image` target for each `Dockerfile`. The
-Dockerfile's directory supplies its build context. Struo uses the selected
+Dockerfile's directory supplies its build context unless a local Compose or
+Bake definition names a different one. Struo uses the selected
 Buildx builder when it supports image-layout exports. When Docker's built-in
 builder is the implicit default, Struo provisions and reuses a dedicated
 container builder for the current Docker endpoint without changing the

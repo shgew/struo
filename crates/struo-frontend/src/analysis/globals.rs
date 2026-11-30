@@ -753,6 +753,7 @@ mod observation_completeness_tests {
         "git_acquire",
         "glob_components",
         "glob_matches",
+        "hcl_decode",
         "host_with_lock",
         "json_decode",
         "link_path",

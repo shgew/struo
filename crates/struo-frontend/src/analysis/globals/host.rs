@@ -897,11 +897,26 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     fn host_file_read<'v>(
         path: &str,
         #[starlark(require = named, default = false)] capture_errors: bool,
+        #[starlark(require = named, default = false)] optional: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let bytes = if analysis_active() {
             observe_host_path(Path::new(path))?;
-            let bytes = read_bounded_host_file(path)?;
+            let bytes = match read_bounded_host_file(path) {
+                Ok(bytes) => bytes,
+                Err(_) if optional => {
+                    observe_unrecordable();
+                    return Ok(if capture_errors {
+                        json_to_value(
+                            eval.heap(),
+                            &serde_json::json!({"value": null, "error": "could not read bounded host file"}),
+                        )
+                    } else {
+                        Value::new_none()
+                    });
+                }
+                Err(error) => return Err(error),
+            };
             observe(Observation::FileText {
                 path: path.to_string(),
                 sha256: sha256_hex(&bytes),
