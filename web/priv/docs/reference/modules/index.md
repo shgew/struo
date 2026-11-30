@@ -152,6 +152,22 @@ graph-owned module selection instead of native Bazel selection. Configure
 `driver` and real `python` interpreter. The corresponding
 `STRUO_BAZEL_INSTALL_BASE`, `STRUO_BAZEL_BRIDGE_CLASSPATH`, `STRUO_BAZEL_DRIVER`
 and `STRUO_BAZEL_PYTHON` environment variables fill missing entries.
+The native bridge runs locally with the parent environment cleared. If the
+interpreter needs a library directory to start, declare it explicitly on the
+workspace seed, for example:
+
+```toml
+[target.attrs.native_tool_env]
+LD_LIBRARY_PATH = "/opt/python/3.13/lib"
+```
+
+This map overrides corresponding `env` entries for the bridge launcher only.
+It does not change Bazel's client environment or the environment of owned
+spawn actions. Install the interpreter, its libraries, the bridge, and the
+pinned Bazel installation on the same host at readable paths. Native evaluation
+is uncached. If an owned spawn also uses these files, declare them separately
+in `toolchain_inputs` for the spawn's cache key.
+
 If a workspace supplies a local `bazel_tools` module, the graph can load
 without the bridge, but native analysis still requires all four settings.
 `native_flags` accepts `--host_platform`, `--platforms`, `--cpu`,

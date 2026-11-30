@@ -385,7 +385,11 @@ jobs:
           export STRUO_BAZEL_PYTHON="$(command -v python3)"
           USE_BAZEL_VERSION=9.3.3 mise exec -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
           "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"
-          mise exec -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            mise exec -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo" "$pythonLocation/lib"
+          else
+            mise exec -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo"
+          fi
           "$STRUO_BAZEL_PYTHON" packages/bazel/check_runfiles.py "$PWD/target/release/struo"
 
   tuist-cache-smoke:

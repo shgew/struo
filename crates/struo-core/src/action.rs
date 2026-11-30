@@ -1280,6 +1280,21 @@ mod tests {
     }
 
     #[test]
+    fn declared_environment_value_changes_action_digest() {
+        let mut first = action(OutputSymlinkMode::default());
+        let Action::RunCommand { env, .. } = &mut first else {
+            unreachable!();
+        };
+        env.insert("TOOL_LIBRARY_PATH".into(), "/tools/v1/lib".into());
+        let mut second = first.clone();
+        let Action::RunCommand { env, .. } = &mut second else {
+            unreachable!();
+        };
+        env.insert("TOOL_LIBRARY_PATH".into(), "/tools/v2/lib".into());
+        assert_ne!(first.digest(), second.digest());
+    }
+
+    #[test]
     fn remote_environment_changes_action_digest() {
         let mut first = action(OutputSymlinkMode::default());
         let mut second = first.clone();
