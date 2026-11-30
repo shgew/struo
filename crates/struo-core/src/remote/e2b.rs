@@ -377,7 +377,6 @@ mod tests {
 #[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
 mod lifecycle_tests {
     use std::future::Future;
-    use std::task::Poll;
 
     use futures::poll;
 
@@ -798,14 +797,10 @@ mod lifecycle_tests {
 
         reach(&mut execution, &mut listing_hold).await;
         testing::spend_budget().await;
-        let first = poll!(&mut execution);
+        let result = test_server::assert_ready(execution).await;
         drop(listing_hold.release);
-        let result = match first {
-            Poll::Ready(result) => result,
-            Poll::Pending => test_server::assert_ready(execution).await,
-        };
 
-        assert!(matches!(result, Err(Error::Timeout(_))));
+        assert!(matches!(result, Err(Error::Timeout(_))), "{result:?}");
         let requests = test_server::assert_ready(server).await.unwrap();
         assert!(
             requests.iter().all(|request| request.method == "GET"),
