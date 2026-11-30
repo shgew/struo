@@ -534,6 +534,10 @@ mod tests {
         use struo_cas::CacheProvider;
         use struo_frontend::analysis::AnalysisOptions;
 
+        let resources = Arc::new(struo_core::ResourcePool::new(
+            struo_core::ResourceLimits::new(1, 2 << 30),
+        ));
+        Box::pin(struo_frontend::analysis::with_analysis_resources(resources, async {
         let workspace = tempfile::tempdir().unwrap();
         std::fs::write(workspace.path().join("module.star"), r#"
 def _seed(ctx):
@@ -662,10 +666,16 @@ project = target_kind(resolver = _seed)
         })
         .await
         .expect("the expansion must wait on memory admission");
+        let probe = workspace.path().to_owned();
+        std::thread::spawn(move || struo_frontend::load_graph_workspace(&probe))
+            .join()
+            .unwrap()
+            .unwrap();
         running.shutdown().await;
         drop(held);
         assert!(!resources.has_queued_memory_pressure());
         state.expanding.clear();
+        drop(scheduler);
         let scheduler = BuildScheduler::new(
             "first",
             session.build_context(),
@@ -687,6 +697,14 @@ project = target_kind(resolver = _seed)
             .unwrap()
             .try_reserve(true)
             .unwrap());
+        drop(scheduler);
+        drop(state);
+        drop(session);
+        assert!(resources
+            .try_reserve_memory(resources.limits().memory_bytes - 1024)
+            .is_some());
+        }))
+        .await;
     }
 
     #[test]
