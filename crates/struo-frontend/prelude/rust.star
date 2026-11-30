@@ -2052,7 +2052,10 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
         "-C", "metadata=" + _rust_metadata_suffix(ctx),
     ]
     if test:
-        rustc_args.append("--test")
+        if _rust_attr(ctx, "use_libtest_harness", True):
+            rustc_args.append("--test")
+        else:
+            rustc_args.extend(["--cfg", "test"])
     if _rust_attr(ctx, "coverage", False) or (test and _rust_attr(ctx, "coverage_per_test", False)):
         rustc_args.extend(["-C", "instrument-coverage", "-C", "link-dead-code"])
     rustc_args.extend(_rust_extra_filename_args(ctx, crate_type))
@@ -2862,8 +2865,6 @@ fn report_json(
 """
 
 def _rust_test_impl(ctx):
-    if not _rust_attr(ctx, "use_libtest_harness", True):
-        fail(ctx["label"]["id"] + ": use_libtest_harness = false is declared for Bazel parity but is not implemented by rust_test yet")
     _rust_reject_unsupported_attrs(ctx, ["crate"])
     # Cargo places a test binary at `target/<profile>/deps/<name>` with its
     # sibling package binaries at `target/<profile>/<name>`. Integration tests
@@ -5211,7 +5212,7 @@ rust_binary = target_kind(
 )
 
 rust_test = target_kind(
-    docs = "Rust test crate compiled with rustc --test and run through the generic Struo test capability.",
+    docs = "Rust test crate using libtest or a compatible custom harness, run through the generic Struo test capability.",
     attrs = _RUST_COMMON_ATTRS + [
         attr("coverage_per_test", "bool", default = "false", docs = "Measure each exact libtest case with LLVM coverage and process-tree validation. Currently requires Linux strace.", configurable = False),
         attr("coverage_sources", "list<string>", default = "[]", docs = "Product Rust source globs expected in the instrumented binary. Instrument dependency crates with coverage = true.", configurable = False),
@@ -5222,7 +5223,7 @@ rust_test = target_kind(
         attr("test_cwd", "string", docs = "Package-relative working directory for the test process. Targets derived from Cargo metadata set it to the package root, matching where Cargo runs a test binary; leave it unset to run from the workspace root.", configurable = False),
         attr("env_inherit", "list<string>", default = "[]", docs = "Host environment variable names inherited by the test runner before `test_env` overrides.", configurable = False),
         attr("crate", "target", docs = "Reserved Bazel-compatible reference to an already-built crate under test.", configurable = False),
-        attr("use_libtest_harness", "bool", default = "true", docs = "Whether to use the Rust libtest harness. Only `true` is currently supported.", configurable = False),
+        attr("use_libtest_harness", "bool", default = "true", docs = "Use rustc --test, or compile the crate's own main with cfg(test). A custom harness must support libtest-compatible listing, filtering and result output.", configurable = False),
         attr("report_time", "bool", default = "true", docs = "Whether to record per-test durations. The runner asks libtest for `-Z unstable-options --report-time` and sets `RUSTC_BOOTSTRAP=1` for the test process when the environment does not already set it, which test processes and anything they spawn inherit. Binaries that reject the flags run without them and report no durations. Set it to `false` for tests whose behavior depends on `RUSTC_BOOTSTRAP`.", configurable = False),
         attr("labels", "list<string>", default = "[]", docs = "Labels exposed through struo_test_info for test discovery.", configurable = True),
         attr("timeout_ms", "int", docs = "Optional test timeout in milliseconds.", configurable = False),

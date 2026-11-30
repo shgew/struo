@@ -1268,6 +1268,12 @@ static package resources. Restoring a cached package must restore both, without
 requiring generated files to remain in the dependency's source checkout. Static
 resource staging must not replace directories containing compiler outputs.
 
+Rust `rust_test` targets default to the built-in libtest harness.
+Set `use_libtest_harness = false` to compile a crate's custom `main` with
+`cfg(test)` instead. Custom harnesses must expose libtest-compatible listing,
+filtering and result output to the generic test runner; see
+[`rust_test`](/reference/prelude/rust_test).
+
 Cargo workspace discovery resolves dependencies through graph
 metadata producers and pinned `cargo_source` targets.
 The `cargo_workspace` attribute `metadata_refresh` is a nonblank string, defaulting

@@ -1,7 +1,72 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(unix)]
+use struo_frontend::analysis::{with_active_store, AnalysisStore};
+
+#[cfg(unix)]
+use super::{action_by_identifier, eval_prelude_source_to_repr};
 use super::{all_prelude_source, eval_prelude_string_function_in};
+
+#[cfg(unix)]
+#[test]
+fn custom_harness_runs_main_with_test_configuration_and_reports_cases() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("custom.rs"),
+        r#"
+#[cfg(not(test))]
+compile_error!("custom test harnesses still need cfg(test)");
+
+fn main() {
+    if std::env::args().any(|arg| arg == "--list") {
+        println!("custom_case: test");
+    } else {
+        println!("running 1 test\n\ntest custom_case ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
+    }
+}
+"#,
+    )
+    .unwrap();
+    let source = format!(
+        r#"{}
+def _rustc_toolchain(target):
+    return ("/toolchain/bin/rustc", "test compiler", "x86_64-unknown-linux-gnu")
+def _rust_c_tool_env(target, host_triple):
+    return {{}}
+ctx = {{
+    "label": {{"package": "", "name": "custom", "id": "custom"}},
+    "attr": {{"crate_root": "custom.rs", "use_libtest_harness": False, "linker": "/usr/bin/cc"}},
+    "deps": [],
+    "srcs": ["custom.rs"],
+    "build_dir": ".struo/out/custom",
+    "capability": "build",
+}}
+provider = _rust_test_impl(ctx)
+result = "ok"
+"#,
+        all_prelude_source()
+    );
+    let store = AnalysisStore::new(dir.path().into(), String::new(), ".struo/out/custom".into());
+    let (store, result) = with_active_store(store, || eval_prelude_source_to_repr(source));
+    result.unwrap();
+    let action = action_by_identifier(&store, "custom:rustc");
+    for output in &action.outputs {
+        std::fs::create_dir_all(dir.path().join(output).parent().unwrap()).unwrap();
+    }
+    let output = Command::new("rustc")
+        .args(&action.argv[1..])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let binary = dir.path().join(".struo/out/custom/deps/custom");
+    let runner = compile_runner(dir.path());
+    let (output, report) = run_runner(&runner, &binary, dir.path(), "no-report-time", |_| {});
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(report["summary"]["total"], 1, "{report}");
+    assert_eq!(case(&report, "custom_case")["status"], "passed");
+}
 
 const SAMPLE_TESTS: &str = r#"
 #[cfg(test)]

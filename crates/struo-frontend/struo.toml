@@ -84,6 +84,7 @@ crate_name = "examples"
 crate_root = "tests/examples.rs"
 edition = "2021"
 cargo_package = "struo-frontend"
+use_libtest_harness = false
 # These tests load and build examples with the host toolchains on PATH,
 # which are not declared inputs, so their results are never replayed.
 env_inherit = ["PATH", "HOME"]

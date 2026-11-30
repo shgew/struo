@@ -13,6 +13,11 @@ The runner uses the Rust test harness list output to populate
 `struo.test_results.v1`, stores the native test output, and returns the test
 binary exit status to Struo.
 
+Set `use_libtest_harness = false` for a custom harness such as `libtest-mimic`.
+Struo compiles the crate's own `main` with `cfg(test)` instead of generating a
+libtest harness. The custom harness must support libtest-compatible `--list`,
+case filters, `--exact`, `--skip`, and result output for discovery and reporting.
+
 ## Test results
 
 Each case reports its status. A failed case carries the output the test
@@ -93,7 +98,7 @@ isolated coverage.
 | `test_cwd` | string | no | workspace root | Package-relative working directory for the test process |
 | `env_inherit` | list&lt;string&gt; | no | `[]` | Host environment variable names inherited by the test runner before `test_env` overrides |
 | `crate` | target | no | empty | Reserved Bazel-compatible reference to an already-built crate under test |
-| `use_libtest_harness` | bool | no | `true` | Whether to use the Rust libtest harness. Only `true` is supported |
+| `use_libtest_harness` | bool | no | `true` | Use the Rust libtest harness, or compile a libtest-compatible custom `main` with `cfg(test)` when `false` |
 | `report_time` | bool | no | `true` | Whether to record per-test durations through the test harness timing report. See [Test results](#test-results) |
 | `labels` | list&lt;string&gt; | no | `[]` | Labels exposed through `struo_test_info` for test discovery |
 | `timeout_ms` | int | no |  | Optional test timeout in milliseconds |
