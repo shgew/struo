@@ -1,6 +1,46 @@
 use super::*;
 use serde_json::json;
 
+#[cfg(unix)]
+#[test]
+fn cargo_local_discovers_workspace_through_an_alias() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("real");
+    let alias = temp.path().join("alias");
+    std::fs::create_dir_all(root.join("app/src")).unwrap();
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    std::fs::write(
+        root.join("app/Cargo.toml"),
+        "[package]\nname='app'\nversion='1.0.0'\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("app/src/lib.rs"), "").unwrap();
+    let outside = temp.path().join(r"real\app\dep");
+    std::fs::create_dir(&outside).unwrap();
+    let outside_manifest = outside.join("Cargo.toml");
+    std::fs::write(&outside_manifest, "name='external'").unwrap();
+    let outside_manifest = outside_manifest.canonicalize().unwrap();
+    let source = format!(
+        r#"
+{prelude}
+ctx = {{"label": {{"id": "app/cargo", "package": "app"}}, "files": {{"dep/Cargo.toml": "name='captured'"}}}}
+local = _cargo_local_packages(ctx, "app/Cargo.toml")
+result = _json_encode([local["manifest_inputs"], _cargo_workspace_package_env(local["packages"][0])["CARGO_MANIFEST_DIR"], _cargo_owner_relative_path(ctx, local["root"] + "-sibling"), _cargo_local_document(ctx, {outside:?})["name"]])
+"#,
+        prelude = all_prelude_source(),
+        outside = outside_manifest.to_str().unwrap(),
+    );
+    let answer = with_active_store(store_for(&alias, "app"), || {
+        eval_prelude_source_to_repr(source)
+    })
+    .1
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
+        json!([["../app/Cargo.toml"], "app", null, "external"])
+    );
+}
+
 #[test]
 fn cargo_local_discovers_members_and_excluded_dependencies_with_windows_canonical_paths() {
     for (workspace, canonical, exclusion) in [
@@ -520,18 +560,22 @@ result = repr(_cargo_local_packages(ctx, "Cargo.toml"))
 
 #[test]
 fn cargo_local_target_source_claims_match_native_path_equality() {
-    let root = TempDir::new().unwrap();
-    std::fs::create_dir(root.path().join("src")).unwrap();
-    std::fs::write(root.path().join("src/main.rs"), "fn main() {}").unwrap();
+    let temp = TempDir::new().unwrap();
+    #[cfg(unix)]
+    let root = temp.path().canonicalize().unwrap();
+    #[cfg(not(unix))]
+    let root = temp.path();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
     for path in [
-        root.path().join("src/main.rs").to_str().unwrap(),
+        root.join("src/main.rs").to_str().unwrap(),
         "src/../src/main.rs",
     ] {
         let manifest = format!("[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[[bin]]\nname='renamed'\npath='{path}'\n");
-        std::fs::write(root.path().join("Cargo.toml"), &manifest).unwrap();
+        std::fs::write(root.join("Cargo.toml"), &manifest).unwrap();
         let native = Command::new("cargo")
             .args(["metadata", "--offline", "--format-version", "1"])
-            .current_dir(root.path())
+            .current_dir(&root)
             .output()
             .unwrap();
         assert!(native.status.success());
@@ -543,12 +587,12 @@ fn cargo_local_target_source_claims_match_native_path_equality() {
             .map(|t| t["name"].as_str().unwrap())
             .collect::<Vec<_>>();
         expected.sort_unstable();
-        let answer = with_active_store(store_for(root.path(), ""), || eval_prelude_source_to_repr(format!(r#"
+        let answer = with_active_store(store_for(root.as_ref(), ""), || eval_prelude_source_to_repr(format!(r#"
 {prelude}
 document = toml_decode({manifest:?})
 package = _cargo_manifest_package(document, {root:?})
 result = _json_encode(sorted([t["name"] for t in _cargo_manifest_targets(package, document, ["src/main.rs"])]))
-"#, prelude=all_prelude_source(), root=root.path().to_str().unwrap()))).1.unwrap();
+"#, prelude=all_prelude_source(), root=root.to_str().unwrap()))).1.unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
             json!(expected),

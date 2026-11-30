@@ -3412,7 +3412,7 @@ def _cargo_resolver_target_specs(ctx, specs):
         targets.append(target)
     return targets
 
-def _cargo_workspace_dependency_names(metadata, id_to_target_name, id_to_host_name = None):
+def _cargo_workspace_dependency_names(metadata, id_to_target_name, id_to_host_name = None, ctx = {}):
     packages = metadata.get("packages") or []
     nodes = _cargo_resolve_nodes(metadata)
     workspace_package_ids = _cargo_workspace_member_ids(metadata, packages)
@@ -3427,7 +3427,7 @@ def _cargo_workspace_dependency_names(metadata, id_to_target_name, id_to_host_na
         if not workspace_package_ids.get(package.get("id")):
             continue
         if package.get("version") != None:
-            package_env[package["name"]] = _cargo_workspace_package_env(package)
+            package_env[package["name"]] = _cargo_workspace_package_env(package, ctx)
         node = nodes.get(package.get("id")) or {}
         external_deps = [
             dep
@@ -3469,24 +3469,39 @@ def _cargo_workspace_dependency_names(metadata, id_to_target_name, id_to_host_na
 # workspace excludes, spelled relative to it so the graph stays the same in
 # every checkout. Directories elsewhere, such as Cargo's registry, stay as
 # they are.
-def _cargo_workspace_relative_root(path):
-    root = _cargo_comparison_path(workspace_root())
-    compared = _cargo_comparison_path(path)
+def _cargo_workspace_relative_root(ctx, path):
+    relative = _cargo_workspace_relative_path(ctx, path)
+    return path if relative == None else relative
+
+def _cargo_workspace_comparison_path(path):
+    return _cargo_comparison_path(path) if host_os() == "windows" else path
+
+def _cargo_workspace_package_root(package):
+    return _parent_dir(_cargo_workspace_comparison_path(package.get("manifest_path") or ""))
+
+def _cargo_workspace_relative_path(ctx, path):
+    workspace = workspace_root()
+    root = _cargo_workspace_comparison_path(workspace)
+    compared = _cargo_workspace_comparison_path(path)
+    if not root or not (compared.startswith("/") or (host_os() == "windows" and _is_absolute_path(compared))):
+        return None
+    prefix = root.rstrip("/") + "/"
+    if compared != root and not compared.startswith(prefix):
+        memo = ctx.get("_cargo_path_memo", {})
+        if "canonical_root" not in memo:
+            memo["canonical_root"] = _cargo_workspace_comparison_path(_cargo_local_canonical_path(workspace))
+        root = memo["canonical_root"]
+        prefix = root.rstrip("/") + "/"
     if root and compared == root:
         return "."
-    if root and compared.startswith(root + "/"):
-        return compared[len(root) + 1:]
-    return path
+    if root and compared.startswith(prefix):
+        return compared[len(prefix):]
+    return None
 
 # The package-level part of Cargo's compile environment. The manifest directory
 # is kept workspace-relative so the resolved graph stays machine-independent.
-def _cargo_workspace_package_env(package):
-    root = _cargo_comparison_path(workspace_root())
-    manifest_dir = _cargo_comparison_path(_cargo_package_root(package))
-    if manifest_dir == root:
-        manifest_dir = "."
-    elif root and manifest_dir.startswith(root + "/"):
-        manifest_dir = manifest_dir[len(root) + 1:]
+def _cargo_workspace_package_env(package, ctx = {}):
+    manifest_dir = _cargo_workspace_relative_root(ctx, _cargo_workspace_package_root(package))
     env = _cargo_rustc_env(package, {}, manifest_dir)
     env.pop("CARGO_CRATE_NAME")
     return env
@@ -4109,7 +4124,7 @@ def _cargo_metadata_attrs(ctx, package, target, node, source_root, crate_root, a
     if aliases:
         attrs["crate_aliases"] = aliases
     if host_source_root:
-        attrs["_cargo_source_root"] = _cargo_workspace_relative_root(host_source_root)
+        attrs["_cargo_source_root"] = _cargo_workspace_relative_root(ctx, host_source_root)
         attrs["_cargo_materialized_source_root"] = source_root
     build_script = _cargo_build_script_target(package)
     if build_script != None:
@@ -4221,6 +4236,7 @@ def _cargo_build_script_source_files(ctx, packages, workspace_member_ids, materi
     return result
 
 def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_sources = False):
+    ctx = dict(ctx, _cargo_path_memo = {})
     target_packages = metadata.get("packages") or []
     host_packages = host_metadata.get("packages") if host_metadata != None else []
     packages = _cargo_merge_packages(target_packages, host_packages)
@@ -4287,7 +4303,7 @@ def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_
             host_deps, host_aliases = _cargo_metadata_deps(host_node, id_to_host_name, False, True)
             host_build_deps, host_build_aliases = _cargo_metadata_build_deps(host_node, id_to_host_name, True) if has_build_script else ([], {})
             targets.append(_cargo_metadata_target_spec(ctx, package, target, host_node, host_materialized_source_root, host_materialized_source_root + "/" + rel_root, host_name, kind, host_deps, host_build_deps, _cargo_merge_aliases(host_aliases, host_build_aliases), "", host_tool = True, host_source_root = host_source_root, source_files = source_files.get(package_id) or {}))
-    workspace = _cargo_workspace_dependency_names(metadata, id_to_target_name, id_to_host_name)
+    workspace = _cargo_workspace_dependency_names(metadata, id_to_target_name, id_to_host_name, ctx)
     return {
         "specs": targets,
         "workspace_deps": workspace["deps"],
@@ -4336,16 +4352,15 @@ def _cargo_package_version_matches(manifest, version):
     return False
 
 def _cargo_owner_relative_path(ctx, path):
-    path = _cargo_comparison_path(path)
-    workspace_package = _cargo_comparison_path(workspace_root())
+    relative = _cargo_workspace_relative_path(ctx, path)
     label_package = (ctx.get("label") or {}).get("package") or ""
-    if label_package:
-        workspace_package += "/" + label_package
-    if path == workspace_package:
+    if relative == None or not label_package:
+        return relative
+    if relative == label_package:
         return "."
-    prefix = workspace_package + "/"
-    if path.startswith(prefix):
-        return path[len(prefix):]
+    prefix = label_package + "/"
+    if relative.startswith(prefix):
+        return relative[len(prefix):]
     return None
 
 # A package's inputs are its directory minus the local packages Cargo resolved
@@ -4359,7 +4374,7 @@ def _cargo_package_input_excludes(ctx, metadata, source_root):
     for package in metadata.get("packages") or []:
         if package.get("source") != None:
             continue
-        relative = _cargo_owner_relative_path(ctx, _cargo_package_root(package))
+        relative = _cargo_owner_relative_path(ctx, _cargo_workspace_package_root(package))
         if relative != None and relative != source_root and relative.startswith(prefix):
             roots.append(relative)
     target_directory = metadata.get("target_directory") or ""
@@ -4377,7 +4392,7 @@ def _cargo_package_input_excludes(ctx, metadata, source_root):
     return [root + "/**" for root in outermost]
 
 def _cargo_workspace_source_root(ctx, package):
-    relative = _cargo_owner_relative_path(ctx, _cargo_package_root(package))
+    relative = _cargo_owner_relative_path(ctx, _cargo_workspace_package_root(package))
     if relative != None:
         return relative
     fail(ctx["label"]["id"] + ": Cargo workspace package `" + package["name"] + "` is outside the adapted project root; run Struo from a common workspace root or declare an explicit struo.toml workspace")
@@ -4739,6 +4754,7 @@ def _cargo_workspace_resolver(ctx):
     return _cargo_workspace_emit(ctx, resolved)
 
 def _cargo_workspace_emit(ctx, resolved):
+    ctx = dict(ctx, _cargo_path_memo = {})
     metadata = resolved["metadata"]
     packages = metadata.get("packages") or []
     workspace_member_ids = _cargo_workspace_member_ids(metadata, packages)
@@ -4780,7 +4796,7 @@ def _cargo_workspace_emit(ctx, resolved):
     package = ctx["label"]["package"]
     cwd_prefix = "../" * len(package.split("/")) if package else ""
     cargo_root = metadata.get("workspace_root")
-    relative_root = _cargo_workspace_relative_root(cargo_root) if cargo_root else ""
+    relative_root = _cargo_workspace_relative_root(ctx, cargo_root) if cargo_root else ""
     workspace_inputs = [cwd_prefix + path for path in _CARGO_CONFIG_PATHS + ["rust-toolchain", "rust-toolchain.toml"]]
     workspace_inputs.extend(metadata.get("_struo_workspace_inputs") or [])
     resolver_patterns = _rust_attr(ctx, "resolver_inputs", []) or (ctx.get("srcs") or [])

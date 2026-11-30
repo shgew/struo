@@ -77,6 +77,7 @@ def _cargo_local_workspace(ctx, path, document, documents):
     return path, document
 
 def _cargo_local_packages(ctx, manifest, external = False):
+    ctx = dict(ctx, _cargo_path_memo = {})
     manifest = _cargo_local_canonical_path(_workspace_absolute(manifest))
     root = _parent_dir(manifest)
     documents = {}
@@ -119,7 +120,7 @@ def _cargo_local_packages(ctx, manifest, external = False):
             prefix = "../" * len(package.split("/")) if package else ""
             inputs = []
             for path in sorted(documents):
-                relative = _cargo_workspace_relative_root(path)
+                relative = _cargo_workspace_relative_root(ctx, path)
                 if not _is_absolute_path(relative):
                     inputs.append(prefix + relative)
             return {"packages": packages, "root": root, "document": document, "default_members": defaults, "documents": documents, "manifest_inputs": inputs}

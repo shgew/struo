@@ -133,6 +133,7 @@ fn assert_dependency_contract(
     expected: &serde_json::Value,
     root: &Path,
 ) {
+    let root = root.canonicalize().unwrap();
     let project = |package: &serde_json::Value| {
         let mut deps = package["dependencies"]
             .as_array()
@@ -143,7 +144,7 @@ fn assert_dependency_contract(
                     root.join(path)
                         .canonicalize()
                         .unwrap()
-                        .strip_prefix(root)
+                        .strip_prefix(&root)
                         .unwrap()
                         .to_str()
                         .unwrap()
