@@ -89,7 +89,7 @@ impl Runner {
         create_dirs: &[crate::WorkspacePath],
         post_setup_inputs: &[crate::WorkspacePath],
         inline_files: &[(crate::WorkspacePath, Vec<u8>)],
-        capture: crate::OutputCapture,
+        capture: crate::OutputCapture<'_>,
     ) -> Result<ActionResult> {
         let executor = Executor::resolve(action)?;
         if !matches!(action, Action::RunCommand { .. }) {

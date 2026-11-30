@@ -20,6 +20,70 @@ async fn put_get_blob_roundtrip() {
 }
 
 #[tokio::test]
+async fn bounded_blob_read_rejects_oversize_without_quarantining_and_verifies_content() {
+    let tmp = TempDir::new().unwrap();
+    let cas = Cas::open(tmp.path());
+    for payload in [b"raw payload".to_vec(), b"compressible\n".repeat(8192)] {
+        let limit = payload.len();
+        let digest = cas.put_blob(&payload).await.unwrap();
+        assert_eq!(
+            cas.get_blob_bounded(&digest, limit - 1, ()).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            cas.get_blob_bounded(&digest, limit, ()).await.unwrap(),
+            Some(payload)
+        );
+        let path = cas.blob_path(&digest);
+        fs::write(&path, b"different").await.unwrap();
+        assert_eq!(
+            cas.get_blob_bounded(&digest, limit, ())
+                .await
+                .unwrap_err()
+                .kind(),
+            crate::ErrorKind::Corrupt
+        );
+    }
+}
+
+#[tokio::test]
+async fn bounded_blob_read_rejects_a_large_skippable_frame() {
+    let tmp = TempDir::new().unwrap();
+    let cas = Cas::open(tmp.path());
+    let payload = b"compressible\n".repeat(64);
+    let digest = cas.put_blob(&payload).await.unwrap();
+    let path = cas.blob_path(&digest);
+    let mut stored = fs::read(&path).await.unwrap();
+    assert!(stored.starts_with(blob::ZSTD_BLOB_MAGIC));
+    stored.extend_from_slice(&0x184D_2A50_u32.to_le_bytes());
+    stored.extend_from_slice(&(128 * 1024_u32).to_le_bytes());
+    stored.resize(stored.len() + 128 * 1024, 0);
+    fs::write(&path, stored).await.unwrap();
+    assert_eq!(
+        cas.get_blob_bounded(&digest, payload.len(), ())
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(path.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bounded_blob_read_refuses_a_symlink_even_when_its_bytes_match() {
+    let tmp = TempDir::new().unwrap();
+    let cas = Cas::open(tmp.path());
+    let digest = cas.put_blob(b"valid content").await.unwrap();
+    let path = cas.blob_path(&digest);
+    let renamed = path.with_extension("replacement");
+    fs::rename(&path, &renamed).await.unwrap();
+    std::os::unix::fs::symlink(&renamed, &path).unwrap();
+
+    assert!(cas.get_blob_bounded(&digest, 32, ()).await.is_err());
+    assert_eq!(fs::read(renamed).await.unwrap(), b"valid content");
+}
+
+#[tokio::test]
 async fn put_blob_compresses_repetitive_payload_at_rest() {
     let tmp = TempDir::new().unwrap();
     let cas = Cas::open(tmp.path());

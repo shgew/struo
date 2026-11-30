@@ -109,11 +109,16 @@ pub(crate) async fn run_admitted(
 
 /// Whether a command's declared outputs are stored in the cache after it runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum OutputCapture {
+pub enum OutputCapture<'a> {
     /// Store each output as a blob and list its digest in the result.
     Store,
     /// Leave outputs in the workspace and list none; the caller records them.
     Leave,
+    /// Capture raw digests inside a fresh local input sandbox before publication.
+    PrivateArtifacts {
+        limits: &'a BTreeMap<WorkspacePath, u32>,
+        receipts: &'a std::sync::OnceLock<BTreeMap<WorkspacePath, struo_cas::Digest>>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -126,7 +131,7 @@ pub(crate) async fn run_admitted_with_setup(
     observer: Option<&dyn ActionOutputObserver>,
     lease: Option<ExecutionPermit>,
     setup: remote::CommandFilesystemSetup<'_>,
-    capture: OutputCapture,
+    capture: OutputCapture<'_>,
 ) -> Result<ActionResult> {
     let work = Box::pin(run_scoped(
         action,
@@ -155,7 +160,7 @@ async fn run_scoped(
     observer: Option<&dyn ActionOutputObserver>,
     lease: Option<ExecutionPermit>,
     setup: remote::CommandFilesystemSetup<'_>,
-    capture: OutputCapture,
+    capture: OutputCapture<'_>,
 ) -> Result<ActionResult> {
     if let Action::RunCommand {
         outputs,
@@ -596,7 +601,7 @@ async fn execute_command(
     observer: Option<&dyn ActionOutputObserver>,
     lease: Option<ExecutionPermit>,
     setup: remote::CommandFilesystemSetup<'_>,
-    capture: OutputCapture,
+    capture: OutputCapture<'_>,
 ) -> Result<(ActionResult, bool)> {
     let Action::RunCommand {
         argv,
@@ -649,6 +654,32 @@ async fn execute_command(
     };
 
     let executor = Executor::resolve(action)?;
+    if let OutputCapture::PrivateArtifacts { limits, receipts } = capture {
+        if executor != Executor::Local
+            || !matches!(sandbox, SandboxMode::Inputs | SandboxMode::CopiedInputs)
+            || validate_contract
+            || stdout_path.is_some()
+            || stderr_path.is_some()
+            || receipts.get().is_some()
+            || limits.is_empty()
+            || limits.iter().any(|(path, limit)| {
+                *limit == 0
+                    || *limit > 8 * 1024 * 1024
+                    || path.as_str().is_empty()
+                    || !outputs.contains(path)
+            })
+        {
+            return Err(executor.unsupported("private artifact capture for this command"));
+        }
+        let required =
+            8 * 1024 * 1024 + 4 * limits.values().map(|&limit| u64::from(limit)).sum::<u64>();
+        if lease
+            .as_ref()
+            .is_none_or(|lease| lease.host_request().memory_bytes < required)
+        {
+            return Err(Error::PrivateArtifactMemory { required });
+        }
+    }
     if executor == Executor::Local && *sandbox == SandboxMode::Off {
         for (paths, mode) in [
             (setup.clean_paths, PreparePathMode::Remove),

@@ -6,7 +6,7 @@ use anyhow::{anyhow, Context};
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
-use starlark::values::dict::AllocDict;
+use starlark::values::dict::{AllocDict, DictRef};
 use starlark::values::list::ListRef;
 use starlark::values::none::NoneType;
 use starlark::values::Value;
@@ -59,10 +59,35 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         outputs: Value<'v>,
         args: Value<'v>,
         #[starlark(require = named)] presentation: Option<Value<'v>>,
+        #[starlark(require = named)] read_artifacts: Option<Value<'v>>,
     ) -> anyhow::Result<NoneType> {
         let presentation = unpack_presentation(presentation);
         let inputs = unpack_string_list(inputs, "inputs")?;
         let outputs = unpack_string_list(outputs, "outputs")?;
+        let mut artifact_limits = BTreeMap::new();
+        if let Some(value) = read_artifacts {
+            let entries = DictRef::from_value(value).context("read_artifacts must be a dict")?;
+            anyhow::ensure!(
+                entries.len() <= 64,
+                "read_artifacts accepts at most 64 paths"
+            );
+            for (key, value) in entries.iter() {
+                let path = key
+                    .unpack_str()
+                    .context("read_artifacts paths must be strings")?;
+                anyhow::ensure!(
+                    inputs.iter().any(|input| input == path),
+                    "read_artifacts path `{path}` must be a declared input"
+                );
+                let limit = value
+                    .unpack_i32()
+                    .filter(|limit| *limit > 0)
+                    .context("read_artifacts limits must be positive integers")?
+                    .unsigned_abs();
+                artifact_limits.insert(path.to_owned(), limit);
+            }
+            crate::analysis::store::validate_artifact_limits(&artifact_limits)?;
+        }
         let args = args
             .to_json_value()
             .context("action planner arguments must be serializable data")?;
@@ -82,6 +107,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
                         implementation: implementation.to_string(),
                         args,
                         build_dir: store.build_dir.clone(),
+                        read_artifacts: artifact_limits,
                     }),
                     argv: Vec::new().into(),
                     arg_files: Vec::new(),

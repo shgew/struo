@@ -89,7 +89,7 @@ impl ResourceLimits {
     /// so an undeclared action cannot bypass memory admission or the buffer
     /// bounds derived from its reservation. A zero configured default falls
     /// back to the generic estimate, capped by a memory budget when one is set.
-    pub(crate) fn undeclared_memory_bytes(&self) -> u64 {
+    pub fn undeclared_memory_bytes(&self) -> u64 {
         let configured = match self.default_action_memory_bytes {
             0 => DEFAULT_ACTION_MEMORY_BYTES,
             configured => configured,

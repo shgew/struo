@@ -74,6 +74,58 @@ pub(crate) fn raw_size_from_header(header: &[u8]) -> Option<u64> {
         .flatten()
 }
 
+pub(crate) fn read_bounded(
+    mut file: File,
+    expected: &Digest,
+    limit: usize,
+    stop: &AtomicBool,
+) -> io::Result<Option<Vec<u8>>> {
+    let mut header = Vec::with_capacity(ZSTD_BLOB_HEADER_LEN);
+    (Stoppable {
+        input: &mut file,
+        stop,
+    })
+    .take(ZSTD_BLOB_HEADER_LEN as u64)
+    .read_to_end(&mut header)?;
+    let corrupt = |reason: &str| CorruptBlob::io_error(*expected, reason);
+    let mut bytes = Vec::new();
+    if header.starts_with(ZSTD_BLOB_MAGIC) {
+        let size =
+            raw_size_from_header(&header).ok_or_else(|| corrupt("truncated zstd blob header"))?;
+        if size > limit as u64 {
+            return Ok(None);
+        }
+        let encoded_limit = (limit as u64).saturating_add(64 * 1024);
+        if file.metadata()?.len() > encoded_limit.saturating_add(ZSTD_BLOB_HEADER_LEN as u64) {
+            return Ok(None);
+        }
+        let mut encoded = Stoppable { input: file, stop }.take(encoded_limit.saturating_add(1));
+        let mut decoder = zstd::stream::read::Decoder::new(&mut encoded)?;
+        decoder.window_log_max(23)?;
+        let result = decoder.take(size.saturating_add(1)).read_to_end(&mut bytes);
+        if encoded.limit() == 0 {
+            return Ok(None);
+        }
+        result?;
+        if bytes.len() as u64 != size {
+            return Err(corrupt("zstd blob decoded size mismatch"));
+        }
+    } else {
+        if file.metadata()?.len() > limit as u64 {
+            return Ok(None);
+        }
+        file.rewind()?;
+        Stoppable { input: file, stop }
+            .take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
+            return Ok(None);
+        }
+    }
+    integrity::verify(expected, &Digest::of_bytes(&bytes))?;
+    Ok(Some(bytes))
+}
+
 pub(crate) fn decode_file<T>(
     stored_path: &Path,
     output_path: &Path,

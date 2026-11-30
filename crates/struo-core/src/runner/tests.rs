@@ -1183,6 +1183,128 @@ async fn remove_path_and_ensure_dir_run_uncached() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn cancelled_private_artifact_capture_keeps_execroot_until_co_output_finishes() {
+    assert_cancelled_private_artifact_capture("out").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelled_private_artifact_capture_keeps_admission_through_receipt_storage() {
+    assert_cancelled_private_artifact_capture("artifact").await;
+}
+
+#[cfg(unix)]
+async fn assert_cancelled_private_artifact_capture(gated_output: &str) {
+    let workspace = TempDir::new().unwrap();
+    let (_storage, cas) = fresh_cas();
+    let cache = CacheProvider::Local(cas.clone());
+    let root = workspace.path().to_owned();
+    let start = root.join("start");
+    let sandbox_roots = root.join(".struo/sandboxes");
+    let path = |value: &str| WorkspacePath::try_from(value).unwrap();
+    let mut action = echo_action("unused");
+    if let Action::RunCommand {
+        argv,
+        outputs,
+        sandbox,
+        timeout_ms,
+        ..
+    } = &mut action
+    {
+        *argv = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "while [ ! -f \"$1\" ]; do sleep 0.01; done; printf artifact > artifact; printf output > out".into(),
+            "test".into(),
+            start.to_str().unwrap().into(),
+        ];
+        *outputs = vec![path("artifact"), path("out")];
+        *sandbox = SandboxMode::CopiedInputs;
+        *timeout_ms = Some(5_000);
+    }
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 1 << 30)));
+    let resources = ExecutorResources::new(pool.clone());
+    let request = action.resource_request().clone();
+    let lease = resources.acquire(Executor::Local, &request).await;
+    let receipts = Arc::new(std::sync::OnceLock::new());
+    let observer = tokio::spawn({
+        let root = root.clone();
+        let receipts = receipts.clone();
+        async move {
+            Runner::run_uncached_admitted_with_setup(
+                &action,
+                &root,
+                &cache,
+                false,
+                None,
+                lease,
+                &[],
+                &[],
+                &[],
+                &[],
+                crate::OutputCapture::PrivateArtifacts {
+                    limits: &BTreeMap::from([(path("artifact"), 32)]),
+                    receipts: &receipts,
+                },
+            )
+            .await
+        }
+    });
+    let sandbox = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(entry) = std::fs::read_dir(&sandbox_roots)
+                .ok()
+                .and_then(|mut entries| entries.next())
+            {
+                break entry.unwrap().path();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let output = sandbox.join("execroot").join(gated_output);
+    let (arrival, release) = crate::outputs::producer_tests::pause_capture(output.clone());
+    std::fs::write(start, b"").unwrap();
+    tokio::time::timeout(Duration::from_secs(5), arrival)
+        .await
+        .unwrap()
+        .unwrap();
+    observer.abort();
+    assert!(observer.await.unwrap_err().is_cancelled());
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            pool.acquire_required(request.clone())
+        )
+        .await
+        .is_err(),
+        "cancelled capture released active action admission"
+    );
+    if gated_output == "out" {
+        assert_eq!(std::fs::read(&output).unwrap(), b"output");
+    }
+    assert!(!root.join("out").exists());
+    assert!(!root.join("artifact").exists());
+    assert!(receipts.get().is_none());
+
+    release.send(()).unwrap();
+    let _next = tokio::time::timeout(Duration::from_secs(5), pool.acquire_required(request))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!sandbox.exists());
+    assert!(!root.join("out").exists());
+    assert!(!root.join("artifact").exists());
+    assert!(receipts.get().is_none());
+    assert_eq!(
+        cas.has_blob(&Digest::of_bytes(b"artifact")).await.unwrap(),
+        gated_output == "out",
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn input_sandbox_setup_is_private_and_restores_explicit_overlays() {
     for sandbox in [SandboxMode::Inputs, SandboxMode::CopiedInputs] {
         for capture in [crate::OutputCapture::Store, crate::OutputCapture::Leave] {

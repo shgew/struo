@@ -27,7 +27,7 @@ pub enum WorkspacePathError {
 /// Stored as a forward-slash-joined `String` regardless of host OS so
 /// that the on-the-wire form (and therefore the action digest) is
 /// portable across Linux, macOS, and Windows.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct WorkspacePath(String);
 

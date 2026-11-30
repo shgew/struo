@@ -3487,6 +3487,26 @@ artifacts it hashes or inspects. A cached dependency can leave those files in
 the cache rather than on disk; the planning barrier restores only declared
 inputs before calling the callback.
 
+Use `read_artifacts = {path: byte_limit}` for generated UTF-8 text that must
+come from a successful command rather than from a workspace file reopened
+during planning. Each path must be a canonical declared input and an exact
+output of a preceding command in the same target. This currently requires
+an uncached local command with sandbox off and unrestricted network, without
+intermediate outputs, stream redirects, argument files, or an inherited parent
+environment. All its declared outputs, including co-outputs not read by the
+planner, must be regular files. Commands that produce directory or symlink
+outputs should use a separate action for the planner artifact. Struo runs the
+selected producer's command and filesystem setup in a fresh execution directory
+with copied inputs. This stages inputs and outputs but does not provide
+OS-enforced filesystem isolation. The producer and its descendants must finish
+writing before the command exits. Struo bounds and checks the captured file
+before storing it, then verifies the local blob against the capture digest before
+passing `ctx["artifacts"][path] = {"digest": hex_digest, "text": text}` to
+the callback. Each barrier accepts up to 64 files and 8 MiB in total. When
+barriers share a producer, Struo budgets capture across their combined files
+using the largest requested limit for each file. Each barrier still enforces
+its own limits. These limits do not constrain how much the command writes to disk.
+
 The callback receives `ctx.args`, `ctx.inputs`, `ctx.outputs`, `ctx.build_dir`,
 and `ctx.label` (`id` and `package`). It declares ordinary actions and returns
 `None` on success, or one structured diagnostic with `code`, `message`,

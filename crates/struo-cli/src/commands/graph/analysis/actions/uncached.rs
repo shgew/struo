@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -17,7 +18,40 @@ pub(super) async fn execute_declared(
     action: &Action,
     declared: &struo_frontend::analysis::DeclaredAction,
     lease: &struo_core::ExecutionPermit,
+    requested: &BTreeMap<String, u32>,
+    artifacts: &mut BTreeMap<String, Digest>,
 ) -> Result<ActionResult> {
+    if !requested.is_empty() {
+        let limits = requested
+            .iter()
+            .map(|(path, &limit)| Ok((WorkspacePath::try_from(path.as_str())?, limit)))
+            .collect::<Result<_>>()?;
+        let receipts = std::sync::OnceLock::new();
+        let result = super::provider::execute(
+            action,
+            context.workspace,
+            context.cache,
+            None,
+            lease.clone(),
+            &declared.clean_paths,
+            &declared.create_dirs,
+            &declared.arg_files,
+            struo_core::OutputCapture::PrivateArtifacts {
+                limits: &limits,
+                receipts: &receipts,
+            },
+            false,
+        )
+        .await?;
+        if let Some(receipts) = receipts.into_inner() {
+            artifacts.extend(
+                receipts
+                    .into_iter()
+                    .map(|(path, digest)| (path.as_str().to_owned(), digest)),
+            );
+        }
+        return Ok(result);
+    }
     if matches!(
         action,
         Action::RunCommand {
@@ -71,6 +105,8 @@ pub(super) async fn execute_declared(
                 declared.intermediate,
                 Some(lease.clone()),
                 Some((context.producers, context.identifier)),
+                requested,
+                artifacts,
             )),
         )
         .await;
@@ -115,11 +151,13 @@ pub(super) async fn run_uncached_action(
         false,
         None,
         None,
+        &BTreeMap::new(),
+        &mut BTreeMap::new(),
     )
     .await
 }
 
-pub(super) async fn run_uncached_action_admitted(
+async fn run_uncached_action_admitted(
     action: &Action,
     workspace: &Path,
     cache: &CacheProvider,
@@ -127,6 +165,8 @@ pub(super) async fn run_uncached_action_admitted(
     intermediate: bool,
     lease: Option<struo_core::ExecutionPermit>,
     producers: Option<(&Producers, &str)>,
+    requested: &BTreeMap<String, u32>,
+    artifacts: &mut BTreeMap<String, Digest>,
 ) -> Result<ActionResult> {
     match action {
         Action::RunCommand {
@@ -185,6 +225,22 @@ pub(super) async fn run_uncached_action_admitted(
             struo_core::inherit_workspace_execution_lease(workspace, &mut command)?;
             command.kill_on_drop(true);
 
+            if !requested.is_empty() {
+                let workspace = workspace.to_path_buf();
+                let paths = requested.keys().cloned().collect::<Vec<_>>();
+                capture_step(lease.as_ref(), move || {
+                    for path in paths {
+                        validate_artifact_parent(&workspace, &path)?;
+                        match std::fs::symlink_metadata(workspace.join(&path)) {
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(error) => return Err(error).with_context(|| format!("checking planner output `{path}` before launch")),
+                            Ok(_) => anyhow::bail!("planner output `{path}` already exists before launch; declare it in clean_paths"),
+                        }
+                    }
+                    Ok(())
+                })
+                .await??;
+            }
             let mut result = if stdout_path.is_some() || stderr_path.is_some() {
                 run_uncached_redirected(
                     command,
@@ -202,12 +258,14 @@ pub(super) async fn run_uncached_action_admitted(
                 return Err(render_execution_error(error, cache).await);
             }
             if result.exit_code == 0 {
-                result.outputs = capture_uncached_outputs_admitted(
+                result.outputs = capture_outputs(
                     outputs,
                     workspace,
                     cache,
                     lease.as_ref(),
                     producers,
+                    requested,
+                    artifacts,
                 )
                 .await?;
             }
@@ -388,14 +446,61 @@ pub(super) async fn capture_uncached_outputs_admitted(
     lease: Option<&struo_core::ExecutionPermit>,
     producers: Option<(&Producers, &str)>,
 ) -> Result<BTreeMap<String, Digest>> {
+    capture_outputs(
+        outputs,
+        workspace,
+        cache,
+        lease,
+        producers,
+        &BTreeMap::new(),
+        &mut BTreeMap::new(),
+    )
+    .await
+}
+
+pub(super) fn validate_artifact_parent(workspace: &Path, path: &str) -> Result<()> {
+    let mut parent = workspace.to_path_buf();
+    let (components, _) = path.rsplit_once('/').unwrap_or(("", path));
+    for component in Path::new(components).components() {
+        parent.push(component);
+        match std::fs::symlink_metadata(&parent) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => anyhow::bail!("planner output `{path}` has a symlink or non-directory parent"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("checking parent of planner output `{path}`"))
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn capture_outputs(
+    outputs: &[WorkspacePath],
+    workspace: &Path,
+    cache: &CacheProvider,
+    lease: Option<&struo_core::ExecutionPermit>,
+    producers: Option<(&Producers, &str)>,
+    requested: &BTreeMap<String, u32>,
+    artifacts: &mut BTreeMap<String, Digest>,
+) -> Result<BTreeMap<String, Digest>> {
     let mut captured = BTreeMap::new();
     for output in outputs {
         let absolute = output.resolve(workspace);
+        let limit = requested.get(output.as_str()).copied();
+        let artifact_parent = limit.map(|_| (workspace.to_path_buf(), output.as_str().to_owned()));
         let metadata = match capture_step(lease, {
             let absolute = absolute.clone();
-            move || std::fs::symlink_metadata(absolute)
+            let artifact_parent = artifact_parent.clone();
+            move || {
+                if let Some((workspace, path)) = artifact_parent {
+                    validate_artifact_parent(&workspace, &path)?;
+                }
+                Ok::<_, anyhow::Error>(std::fs::symlink_metadata(absolute))
+            }
         })
-        .await?
+        .await??
         {
             Ok(metadata) => metadata,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -410,6 +515,13 @@ pub(super) async fn capture_uncached_outputs_admitted(
                 });
             }
         };
+        if artifact_parent.is_some() {
+            anyhow::ensure!(
+                metadata.is_file(),
+                "planner output `{}` is not a regular file",
+                output.as_str()
+            );
+        }
         if metadata.file_type().is_symlink() || metadata.is_dir() {
             let fingerprint = capture_step(lease, {
                 let absolute = absolute.clone();
@@ -435,6 +547,9 @@ pub(super) async fn capture_uncached_outputs_admitted(
             output.as_str()
         );
         let file = capture_step(lease, move || {
+            if let Some((workspace, path)) = artifact_parent {
+                validate_artifact_parent(&workspace, &path)?;
+            }
             let mut options = std::fs::OpenOptions::new();
             options.read(true);
             #[cfg(unix)]
@@ -448,10 +563,26 @@ pub(super) async fn capture_uncached_outputs_admitted(
         })
         .await?
         .with_context(|| format!("opening declared action output `{}`", output.as_str()))?;
-        captured.insert(
-            output.as_str().to_string(),
-            cache.put_stream(tokio::fs::File::from_std(file)).await?,
-        );
+        let digest = if let Some(limit) = limit {
+            let bytes = capture_step(lease, move || {
+                let mut bytes = Vec::new();
+                file.take(u64::from(limit) + 1).read_to_end(&mut bytes)?;
+                Ok::<_, std::io::Error>(bytes)
+            })
+            .await??;
+            anyhow::ensure!(
+                bytes.len() <= limit as usize,
+                "planner output `{}` exceeds its {limit} byte limit",
+                output.as_str()
+            );
+            std::str::from_utf8(&bytes).context("planner output is not UTF-8")?;
+            let digest = cache.local_tier().put_blob(&bytes).await?;
+            artifacts.insert(output.as_str().to_owned(), digest);
+            digest
+        } else {
+            cache.put_stream(tokio::fs::File::from_std(file)).await?
+        };
+        captured.insert(output.as_str().to_string(), digest);
     }
     Ok(captured)
 }

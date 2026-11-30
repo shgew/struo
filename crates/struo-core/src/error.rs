@@ -4,6 +4,10 @@ use crate::WorkspacePathError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("private artifact capture needs at least {required} bytes of admitted memory")]
+    PrivateArtifactMemory { required: u64 },
+    #[error("private artifact `{path}` exceeds its {limit} byte limit")]
+    PrivateArtifactSize { path: String, limit: u32 },
     #[error("action filesystem contract violated: {violations:?}")]
     ContractViolation {
         violations: Vec<crate::ContractViolation>,

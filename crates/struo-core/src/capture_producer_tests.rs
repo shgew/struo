@@ -25,7 +25,7 @@ pub(crate) fn pause_capture(
     (arrival, release)
 }
 
-pub(super) fn before_capture(path: &Path) {
+pub(crate) fn before_capture(path: &Path) {
     let gate = CAPTURE_GATES.lock().unwrap().remove(path);
     if let Some((arrived, gate)) = gate {
         let _ = arrived.send(());

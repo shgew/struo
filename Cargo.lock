@@ -6602,6 +6602,7 @@ dependencies = [
  "hex",
  "http-body",
  "httparse",
+ "libc",
  "object_store",
  "prost",
  "reqwest 0.13.5",

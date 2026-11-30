@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use struo_cas::{CacheProvider, Digest};
-use struo_core::{ActionOutputObserver, ResourcePool, ResourceRequest, SandboxMode};
-use struo_frontend::analysis::{AnalysisResult, DeclaredActionOperation};
+use struo_core::{ActionOutputObserver, ResourcePool, ResourceRequest, SandboxMode, WorkspacePath};
+use struo_frontend::analysis::{AnalysisResult, DeclaredAction, DeclaredActionOperation};
 use struo_frontend::GraphTarget;
 
 use super::{
@@ -15,6 +15,58 @@ use super::{
     BuildOutcome, DeclaredActionRun, DeclaredActionsState, Producers, Repair, SourceDigestCache,
     WorkerLease, EVIDENCE_FLUSH_BATCH_SIZE,
 };
+
+fn artifact_limits(
+    actions: &[DeclaredAction],
+    sandbox: SandboxMode,
+    local: bool,
+) -> Result<VecDeque<BTreeMap<String, u32>>> {
+    let mut limits = VecDeque::from(vec![BTreeMap::<String, u32>::new(); actions.len()]);
+    let has_output = |action: &DeclaredAction, path: &str| {
+        action.outputs.iter().any(|output| {
+            WorkspacePath::try_from(output.as_str()).is_ok_and(|output| output.as_str() == path)
+        })
+    };
+    for (index, action) in actions.iter().enumerate() {
+        let Some(DeclaredActionOperation::ExpandActions { read_artifacts, .. }) = &action.operation
+        else {
+            continue;
+        };
+        for (path, limit) in read_artifacts {
+            anyhow::ensure!(
+                action.inputs.iter().any(|input| input == path),
+                "planner artifact `{path}` must be a declared input"
+            );
+            let producer = actions[..index]
+                .iter()
+                .rposition(|producer| has_output(producer, path))
+                .with_context(|| {
+                    format!("planner artifact `{path}` has no eligible preceding producer")
+                })?;
+            limits[producer]
+                .entry(path.clone())
+                .and_modify(|current| *current = (*current).max(*limit))
+                .or_insert(*limit);
+        }
+    }
+    for (action, limits) in actions.iter().zip(&limits) {
+        if let Some(path) = limits.keys().next() {
+            anyhow::ensure!(
+                    local && !action.cacheable && !action.intermediate && action.operation.is_none()
+                        && super::lowering::effective_sandbox(action.sandbox.as_deref(), sandbox)? == SandboxMode::Off
+                        && !super::lowering::effective_network(action.network.as_deref())?.is_denied()
+                        && action.stdout.is_none() && action.stderr.is_none() && action.arg_files.is_empty() && !action.inherit_parent_env,
+                    "planner artifact `{path}` needs an eligible uncached local command with sandbox off, unrestricted network, and no intermediate outputs, redirects, argument files, or inherited environment"
+                );
+        }
+    }
+    Ok(limits)
+}
+
+fn planner_artifact_request(limits: &BTreeMap<String, u32>) -> ResourceRequest {
+    let bytes = limits.values().map(|&n| u64::from(n)).sum::<u64>();
+    ResourceRequest::new(1, 8 * 1024 * 1024 + 8 * bytes)
+}
 
 /// [`run_declared_actions_with`] with producers known only to this target.
 #[cfg(test)]
@@ -120,6 +172,29 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
             provider,
             ..
         } = analysis;
+        let local_tools = producers
+            .execution()
+            .map(struo_core::Executor::from_binding)
+            .transpose()?
+            .is_none_or(|executor| executor == struo_core::Executor::Local);
+        let mut artifact_limits = artifact_limits(&actions, sandbox, local_tools)?;
+        for action in &actions {
+            if let Some(DeclaredActionOperation::ExpandActions { read_artifacts, .. }) =
+                &action.operation
+            {
+                if !read_artifacts.is_empty() {
+                    let request = planner_artifact_request(read_artifacts);
+                    let budget = resources.limits().memory_bytes;
+                    if budget != 0 && request.memory_bytes > budget {
+                        return Err(struo_core::Error::PrivateArtifactMemory {
+                            required: request.memory_bytes,
+                        }
+                        .into());
+                    }
+                    producers.ensure_memory_admission(resources, &request)?;
+                }
+            }
+        }
         if let Some(pipeline) = pipeline {
             pipeline.register(
                 &target.label.id,
@@ -129,11 +204,6 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 workspace_local,
             )?;
         }
-        let local_tools = producers
-            .execution()
-            .map(struo_core::Executor::from_binding)
-            .transpose()?
-            .is_none_or(|executor| executor == struo_core::Executor::Local);
         if local_tools {
             expose_target_tools(workspace, target, &mut actions, Some(tool_paths)).await?;
         }
@@ -156,36 +226,82 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
             });
 
         let mut pending = VecDeque::from(actions);
+        let mut producer_artifacts = BTreeMap::<String, Digest>::new();
         let mut planner = analyzer.cloned();
         let mut index = 0;
         while let Some(declared) = pending.pop_front() {
-            if matches!(
-                declared.operation,
-                Some(DeclaredActionOperation::ExpandActions { .. })
-            ) {
+            if let Some(DeclaredActionOperation::ExpandActions { read_artifacts, .. }) =
+                &declared.operation
+            {
+                artifact_limits.pop_front();
+                for path in read_artifacts.keys() {
+                    anyhow::ensure!(
+                        producer_artifacts.contains_key(path),
+                        "planner input `{path}` has no successful local regular file capture"
+                    );
+                }
+                let workspace_inputs = || {
+                    declared
+                        .inputs
+                        .iter()
+                        .filter(|path| !read_artifacts.contains_key(*path))
+                };
                 if let Some(pipeline) = pipeline {
                     state.available_inputs.extend(
                         pipeline
-                            .inputs(&target.label.id, declared.inputs.iter().map(String::as_str))
+                            .inputs(&target.label.id, workspace_inputs().map(String::as_str))
                             .await?,
                     );
                 }
                 if let Some(inputs) =
-                    super::unmaterialized_inputs_for(&declared, &state.available_inputs)
+                    super::unmaterialized_input_paths(workspace_inputs(), &state.available_inputs)
                 {
                     repair.restore(&inputs).await?;
                 }
-                let permit = resources.acquire(ResourceRequest::default()).await;
+                let permit = if read_artifacts.is_empty() {
+                    resources.acquire(ResourceRequest::default()).await
+                } else {
+                    let request = planner_artifact_request(read_artifacts);
+                    producers.ensure_memory_admission(resources, &request)?;
+                    resources.acquire_required(request).await?
+                };
                 if planner.is_none() {
                     anyhow::bail!("deferred actions require the target's analysis engine");
                 }
                 let engine = planner.take().context("missing action planner")?;
                 let expansion_target = target.clone();
                 let expansion_workspace = workspace.to_path_buf();
+                let mut artifacts = BTreeMap::new();
+                let CacheProvider::Local(local) = cache.local_tier() else {
+                    unreachable!()
+                };
+                for (path, limit) in read_artifacts {
+                    let digest = producer_artifacts.get(path).with_context(|| {
+                        format!(
+                            "planner input `{path}` has no successful local regular file capture"
+                        )
+                    })?;
+                    let bytes = local
+                        .get_blob_bounded(digest, *limit as usize, permit.clone())
+                        .await
+                        .with_context(|| format!("verifying captured planner input `{path}`"))?
+                        .with_context(|| {
+                            format!(
+                                "captured planner input `{path}` exceeds its {limit} byte limit"
+                            )
+                        })?;
+                    let text = String::from_utf8(bytes)
+                        .with_context(|| format!("captured planner input `{path}` is not UTF-8"))?;
+                    artifacts.insert(path.clone(), (digest.to_string(), text));
+                }
                 let (engine, expansion) = tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    let result =
-                        engine.expand_actions(&expansion_target, &expansion_workspace, &declared);
+                    let result = engine.expand_actions_with_artifacts(
+                        &expansion_target,
+                        &expansion_workspace,
+                        &declared,
+                        &artifacts,
+                    );
                     (engine, result)
                 })
                 .await?;
@@ -203,6 +319,7 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 }
                 for action in expanded.into_iter().rev() {
                     pending.push_front(action);
+                    artifact_limits.push_front(BTreeMap::new());
                 }
                 continue;
             }
@@ -211,6 +328,7 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 &mut pending,
                 resources.limits().max_parallel_actions(),
             );
+            let batch_limits = artifact_limits.drain(..batch.len()).collect::<Vec<_>>();
             if let Some(pipeline) = pipeline {
                 let inputs = pipeline
                     .inputs(
@@ -253,6 +371,7 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 futures::future::join_all(batch.into_iter().zip(&input_digests).enumerate().map(
                     |(offset, (declared, input_action_digests))| {
                         let available_inputs = &state.available_inputs;
+                        let artifact_paths = &batch_limits[offset];
                         Box::pin(async move {
                             let start_at = crate::bus_events::now_ms();
                             let started = std::time::Instant::now();
@@ -294,6 +413,7 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                                 source_digest_cache,
                                 prior_cached_results,
                                 record_success_evidence,
+                                artifact_paths,
                                 sandbox,
                                 resources,
                                 output_observer,
@@ -392,6 +512,18 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
             for outcome in outcomes {
                 match outcome {
                     Ok((outcome, retained, policy)) => {
+                        producer_artifacts.retain(|path, _| {
+                            !policy
+                                .touched
+                                .iter()
+                                .any(|touched| touched.conflicts_with_artifact(path))
+                        });
+                        producer_artifacts.extend(
+                            outcome
+                                .artifacts
+                                .iter()
+                                .map(|(path, digest)| (path.clone(), *digest)),
+                        );
                         if let Some(pipeline) = pipeline {
                             pipeline
                                 .action_complete(

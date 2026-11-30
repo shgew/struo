@@ -18,6 +18,12 @@ pub enum DeclaredActionOperation {
         implementation: String,
         args: serde_json::Value,
         build_dir: String,
+        #[serde(
+            default,
+            skip_serializing_if = "BTreeMap::is_empty",
+            deserialize_with = "deserialize_artifact_limits"
+        )]
+        read_artifacts: BTreeMap<String, u32>,
     },
     WriteFile {
         path: String,
@@ -126,6 +132,40 @@ pub enum DeclaredActionOperation {
         source: String,
         destination: String,
     },
+}
+
+fn deserialize_artifact_limits<'de, D>(
+    deserializer: D,
+) -> std::result::Result<BTreeMap<String, u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let limits = BTreeMap::deserialize(deserializer)?;
+    validate_artifact_limits(&limits).map_err(serde::de::Error::custom)?;
+    Ok(limits)
+}
+
+pub(super) fn validate_artifact_limits(limits: &BTreeMap<String, u32>) -> Result<()> {
+    anyhow::ensure!(
+        limits.len() <= 64,
+        "read_artifacts accepts at most 64 paths"
+    );
+    anyhow::ensure!(
+        limits.values().all(|limit| *limit > 0),
+        "read_artifacts limits must be positive integers"
+    );
+    anyhow::ensure!(
+        limits.values().map(|&limit| u64::from(limit)).sum::<u64>() <= 8 * 1024 * 1024,
+        "read_artifacts total limit exceeds 8 MiB"
+    );
+    for path in limits.keys() {
+        let normalized = struo_core::WorkspacePath::try_from(path.as_str())?;
+        anyhow::ensure!(
+            !path.is_empty() && normalized.as_str() == path,
+            "read_artifacts requires canonical workspace path `{path}`"
+        );
+    }
+    Ok(())
 }
 
 impl DeclaredActionOperation {

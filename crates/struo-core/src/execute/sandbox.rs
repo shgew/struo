@@ -10,6 +10,7 @@
 //! lease, so a cancelled action keeps its reservation until its filesystem
 //! work and cleanup have finished.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -41,7 +42,7 @@ pub(super) struct SandboxPolicy<'a> {
     /// Audit the execroot against the declaration once the child exits.
     pub validate_contract: bool,
     /// Whether outputs are stored in the cache before they are copied back.
-    pub capture: super::OutputCapture,
+    pub capture: super::OutputCapture<'a>,
     /// The action's admission, held by the sandbox's blocking work.
     pub lease: Option<&'a ExecutionPermit>,
     pub setup: crate::remote::CommandFilesystemSetup<'a>,
@@ -82,6 +83,26 @@ pub(super) async fn execute_sandboxed_command(
     };
     let mut invocation = invocation;
     invocation.trace = wrapper.as_ref();
+    if let super::OutputCapture::PrivateArtifacts { limits, .. } = policy.capture {
+        for path in limits.keys() {
+            let absolute =
+                checked_setup_path(&execroot, path, false).map_err(|source| Error::ReadOutput {
+                    path: path.as_str().to_owned(),
+                    source,
+                })?;
+            match absolute.symlink_metadata() {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => {
+                    return Err(Error::ReadOutput {
+                        path: path.as_str().to_owned(),
+                        source: std::io::Error::other(
+                            "private artifact must be absent before execution",
+                        ),
+                    })
+                }
+            }
+        }
+    }
     let result = if let Some(observer) = observer {
         local::execute_command_observed(invocation, &execroot, cache, stream_to_parent, observer)
             .await
@@ -92,6 +113,69 @@ pub(super) async fn execute_sandboxed_command(
     };
 
     let mut result = result?;
+    let mut private_digests = None;
+    let mut sandbox = sandbox;
+    if let super::OutputCapture::PrivateArtifacts { limits, receipts } = policy.capture {
+        if action.accepts_exit_code(result.exit_code) {
+            let limits = limits.clone();
+            let outputs = policy.outputs.to_vec();
+            let capture_root = execroot.clone();
+            let (dir, captured) = spawn_admitted(policy.lease, move || {
+                let captured = limits
+                    .into_iter()
+                    .map(|(path, limit)| {
+                        let bytes = read_private_artifact(&capture_root, &path, limit)?;
+                        Ok((path, bytes))
+                    })
+                    .collect::<Result<Vec<_>>>()
+                    .and_then(|captured| {
+                        for path in outputs {
+                            let check = || {
+                                let absolute = checked_setup_path(&capture_root, &path, false)?;
+                                if !absolute.symlink_metadata()?.is_file() {
+                                    return Err(std::io::Error::other(
+                                        "private capture co-output is not a regular file",
+                                    ));
+                                }
+                                Ok(())
+                            };
+                            check().map_err(|source| Error::ReadOutput {
+                                path: path.as_str().to_owned(),
+                                source,
+                            })?;
+                        }
+                        Ok(captured)
+                    });
+                (sandbox.dir, captured)
+            })
+            .await
+            .map_err(|source| Error::FileAction {
+                action: "capture_private_artifacts",
+                path: execroot.display().to_string(),
+                source: std::io::Error::other(source),
+            })?;
+            let mut digests = std::collections::BTreeMap::new();
+            let local = cache.local_tier();
+            for (path, bytes) in captured? {
+                #[cfg(test)]
+                let capture_path = path.resolve(&execroot);
+                let digest = local
+                    .put_produced_sized(
+                        policy.lease.cloned(),
+                        Some(bytes.len() as u64),
+                        move |writer| {
+                            #[cfg(test)]
+                            outputs::producer_tests::before_capture(&capture_path);
+                            writer.write_all(&bytes)
+                        },
+                    )
+                    .await?;
+                digests.insert(path, digest);
+            }
+            sandbox.dir = dir;
+            private_digests = Some((receipts, digests));
+        }
+    }
     if policy.validate_contract {
         let violations = contract::audit_filesystem(
             &execroot,
@@ -150,8 +234,49 @@ pub(super) async fn execute_sandboxed_command(
         })?;
         result.outputs = captured?;
         copy_sandbox_outputs(policy.outputs, dir, workspace_root, policy.lease).await?;
+        if let Some((receipts, digests)) = private_digests {
+            let _ = receipts.set(digests);
+        }
     }
     Ok(result)
+}
+
+fn read_private_artifact(root: &Path, path: &WorkspacePath, limit: u32) -> Result<Vec<u8>> {
+    let read = || {
+        let absolute = checked_setup_path(root, path, false)?;
+        if !absolute.symlink_metadata()?.is_file() {
+            return Err(std::io::Error::other(
+                "private artifact is not a regular file",
+            ));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = options.open(absolute)?;
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::other(
+                "private artifact is not a regular file",
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(u64::from(limit) + 1).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let bytes = read().map_err(|source| Error::ReadOutput {
+        path: path.as_str().to_owned(),
+        source,
+    })?;
+    if bytes.len() > limit as usize {
+        return Err(Error::PrivateArtifactSize {
+            path: path.as_str().to_owned(),
+            limit,
+        });
+    }
+    Ok(bytes)
 }
 
 /// Owns one execution's sandbox directory and removes it when dropped.

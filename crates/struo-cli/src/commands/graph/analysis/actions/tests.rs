@@ -1147,6 +1147,750 @@ demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
     }
 }
 
+#[cfg(unix)]
+async fn run_deferred_artifact_test(
+    workspace: &Path,
+    producer: &str,
+    after_producer: &str,
+    limit: u32,
+) -> anyhow::Result<super::BuildOutcome> {
+    run_nested_deferred_artifact_test(
+        workspace,
+        producer,
+        after_producer,
+        limit,
+        "scan.txt",
+        "cacheable = False",
+    )
+    .await
+}
+
+#[cfg(unix)]
+async fn run_nested_deferred_artifact_test(
+    workspace: &Path,
+    producer: &str,
+    after_producer: &str,
+    limit: u32,
+    path: &str,
+    options: &str,
+) -> anyhow::Result<super::BuildOutcome> {
+    run_deferred_artifact_with(
+        workspace,
+        producer,
+        after_producer,
+        limit,
+        path,
+        options,
+        &[],
+        test_resources(),
+    )
+    .await
+}
+
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+async fn run_deferred_artifact_with(
+    workspace: &Path,
+    producer: &str,
+    after_producer: &str,
+    limit: u32,
+    path: &str,
+    options: &str,
+    co_outputs: &[&str],
+    resources: &Arc<ResourcePool>,
+) -> anyhow::Result<super::BuildOutcome> {
+    let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.join("cache")));
+    let outputs = co_outputs.iter().copied().chain([path]).collect::<Vec<_>>();
+    let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(
+        r#"
+def finish(ctx):
+    artifact = ctx["artifacts"][{path:?}]
+    write_path("result.txt", artifact["digest"] + "\n" + artifact["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", {producer:?}], outputs = {outputs:?}, {options})
+    run_action(argv = ["/bin/sh", "-c", {after_producer:?}], cacheable = False)
+    expand_actions(implementation = "finish", inputs = [{path:?}], outputs = ["result.txt"], args = {{}}, read_artifacts = {{{path:?}: {limit}}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#
+    ))?;
+    run_deferred_artifact_engine(workspace, &cache, &engine, resources).await
+}
+
+#[cfg(unix)]
+async fn run_deferred_artifact_engine(
+    workspace: &Path,
+    cache: &CacheProvider,
+    engine: &struo_frontend::analysis::AnalysisEngine,
+    resources: &Arc<ResourcePool>,
+) -> anyhow::Result<super::BuildOutcome> {
+    run_deferred_artifact_engine_with_producers(
+        workspace,
+        cache,
+        engine,
+        resources,
+        &super::Producers::default(),
+    )
+    .await
+}
+
+#[cfg(unix)]
+async fn run_deferred_artifact_engine_with_producers(
+    workspace: &Path,
+    cache: &CacheProvider,
+    engine: &struo_frontend::analysis::AnalysisEngine,
+    resources: &Arc<ResourcePool>,
+    producers: &super::Producers,
+) -> anyhow::Result<super::BuildOutcome> {
+    let target = cached_test_target();
+    let analysis = engine.analyze_target(&target, workspace, &[])?;
+    super::runner::run_declared_actions_with(
+        Some(engine),
+        workspace,
+        cache,
+        module_digest(),
+        &target,
+        "build",
+        analysis,
+        &[],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+        SandboxMode::Off,
+        resources,
+        None,
+        None,
+        test_workers(),
+        producers,
+        None,
+    )
+    .await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_retained_memory_before_running_the_producer() {
+    use crate::commands::test_schedule::DiscoveryHandoff;
+
+    for (default_mib, retained_mib, limit, expected_mib) in [
+        (None, 16, 32, 250),
+        (Some(48), 224, 32, 48),
+        (Some(16), 196, 8 << 20, 72),
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        let marker = workspace.path().join("started");
+        let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cache")));
+        let mut limits = struo_core::ResourceLimits::new(2, 256 << 20);
+        if let Some(default_mib) = default_mib {
+            limits = limits.with_default_action_memory_bytes(default_mib << 20);
+        }
+        let resources = Arc::new(ResourcePool::new(limits));
+        let _retained = resources.try_reserve_memory(retained_mib << 20).unwrap();
+        let producers = super::Producers::default();
+        producers.set_discovery_admission(
+            DiscoveryHandoff::default()
+                .admission(&resources, &struo_frontend::LoadingInputs::default())
+                .unwrap(),
+        );
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", "touch '{}'; printf x > scan.txt"], outputs = ["scan.txt"], cacheable = False)
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"scan.txt": {limit}}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#, marker.display())).unwrap();
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            run_deferred_artifact_engine_with_producers(
+                workspace.path(),
+                &cache,
+                &engine,
+                &resources,
+                &producers,
+            ),
+        )
+        .await
+        .expect("retained state must not deadlock")
+        .err()
+        .expect("request exceeds retained capacity");
+        assert!(
+            format!("{error:#}").contains(&format!(
+                "required memory estimate of {} bytes cannot fit beside retained",
+                expected_mib << 20
+            )),
+            "{error:#}"
+        );
+        assert!(!marker.exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_waits_for_transient_memory_and_charges_the_command_default() {
+    use crate::commands::test_schedule::DiscoveryHandoff;
+    use std::time::Duration;
+
+    for (custom_default, expected_mib) in [(None, 250_u64), (Some(48), 48)] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(root.join("cache")));
+        let mut limits = struo_core::ResourceLimits::new(2, 256 << 20);
+        if let Some(mib) = custom_default {
+            limits = limits.with_default_action_memory_bytes(mib << 20);
+        }
+        let resources = Arc::new(ResourcePool::new(limits));
+        let producers = super::Producers::default();
+        producers.set_discovery_admission(
+            DiscoveryHandoff::default()
+                .admission(&resources, &struo_frontend::LoadingInputs::default())
+                .unwrap(),
+        );
+        let held = resources
+            .try_reserve_memory((257 - expected_mib) << 20)
+            .unwrap();
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", "touch '{0}/started'; while [ ! -f '{0}/ready' ]; do sleep 0.01; done; printf x > scan.txt"], outputs = ["scan.txt"], cacheable = False, timeout_ms = 5000)
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"scan.txt": 32}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#, root.display())).unwrap();
+        let run = run_deferred_artifact_engine_with_producers(
+            root, &cache, &engine, &resources, &producers,
+        );
+        tokio::pin!(run);
+        assert!(tokio::time::timeout(Duration::from_millis(50), &mut run)
+            .await
+            .is_err());
+        assert!(!root.join("started").exists());
+        drop(held);
+        let probe = async {
+            while !root.join("started").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let remaining = (256 - expected_mib) << 20;
+            assert!(tokio::time::timeout(
+                Duration::from_millis(20),
+                resources.acquire_required(struo_core::ResourceRequest::new(1, remaining + 1))
+            )
+            .await
+            .is_err());
+            drop(
+                tokio::time::timeout(
+                    Duration::from_secs(1),
+                    resources.acquire_required(struo_core::ResourceRequest::new(1, remaining)),
+                )
+                .await
+                .unwrap()
+                .unwrap(),
+            );
+            std::fs::write(root.join("ready"), b"").unwrap();
+        };
+        let (result, ()) =
+            tokio::time::timeout(Duration::from_secs(6), async { tokio::join!(run, probe) })
+                .await
+                .unwrap();
+        result.unwrap();
+        assert_eq!(std::fs::read(root.join("result.txt")).unwrap(), b"x");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_waits_for_transient_planner_memory_after_capture() {
+    use std::time::Duration;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(root.join("cache")));
+    let resources = Arc::new(ResourcePool::new(
+        struo_core::ResourceLimits::new(2, 256 << 20).with_default_action_memory_bytes(16 << 20),
+    ));
+    let held = resources.try_reserve_memory(200 << 20).unwrap();
+    let engine = struo_frontend::analysis::AnalysisEngine::from_source(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", "printf x > scan.txt"], outputs = ["scan.txt"], cacheable = False)
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {}, read_artifacts = {"scan.txt": 8388608})
+    return {}
+demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
+"#).unwrap();
+    let run = run_deferred_artifact_engine(root, &cache, &engine, &resources);
+    tokio::pin!(run);
+    tokio::select! {
+        result = &mut run => panic!("run completed with only 56 MiB free: {:?}", result.err()),
+        result = tokio::time::timeout(Duration::from_secs(5), async {
+            while !root.join("scan.txt").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }) => result.expect("producer must fit while the planner is blocked"),
+    }
+    assert_eq!(std::fs::read(root.join("scan.txt")).unwrap(), b"x");
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut run)
+        .await
+        .is_err());
+    assert!(!root.join("result.txt").exists());
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(root.join("result.txt")).unwrap(), b"x");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_uses_a_static_producer_only_if_it_is_the_last_writer() {
+    for child_first in [true, false] {
+        let workspace = tempfile::tempdir().unwrap();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cache")));
+        let child = r#"    expand_actions(implementation = "child", inputs = [], outputs = ["child.txt"], args = {})"#;
+        let producer = r#"    run_action(argv = ["/bin/sh", "-c", "printf static > scan.txt"], outputs = ["scan.txt"], cacheable = False)"#;
+        let (first, second) = if child_first {
+            (child, producer)
+        } else {
+            (producer, child)
+        };
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def child(ctx):
+    write_path("child.txt", "child ran")
+    write_path("scan.txt", "child")
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+{first}
+{second}
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"scan.txt": 32}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#)).unwrap();
+        let result =
+            run_deferred_artifact_engine(workspace.path(), &cache, &engine, test_resources()).await;
+        let output = workspace.path().join("result.txt");
+        if child_first {
+            result.unwrap();
+            assert_eq!(std::fs::read(output).unwrap(), b"static");
+        } else {
+            let error = result
+                .err()
+                .expect("the child superseded the captured output");
+            assert!(
+                format!("{error:#}").contains("no successful local regular file capture"),
+                "{error:#}"
+            );
+            assert!(!output.exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_uses_each_barriers_limit_after_shared_capture() {
+    for first_body in ["x", "xy"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cache")));
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path(ctx["outputs"][0], ctx["artifacts"]["a.txt"]["text"] + ctx["artifacts"]["b.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", "printf {first_body} > a.txt; printf z > b.txt"], outputs = ["a.txt", "b.txt"], cacheable = False)
+    expand_actions(implementation = "finish", inputs = ["a.txt", "b.txt"], outputs = ["first.txt"], args = {{}}, read_artifacts = {{"a.txt": 7340032, "b.txt": 1048576}})
+    expand_actions(implementation = "finish", inputs = ["a.txt", "b.txt"], outputs = ["second.txt"], args = {{}}, read_artifacts = {{"a.txt": {second_limit}, "b.txt": 7340032}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#, second_limit = if first_body == "x" { 1048576 } else { 1 })).unwrap();
+        let result =
+            run_deferred_artifact_engine(workspace.path(), &cache, &engine, test_resources()).await;
+        if first_body == "x" {
+            result.unwrap();
+            assert_eq!(
+                std::fs::read(workspace.path().join("second.txt")).unwrap(),
+                b"xz"
+            );
+        } else {
+            let error = result
+                .err()
+                .expect("second barrier must enforce its own limit");
+            assert!(
+                format!("{error:#}").contains("exceeds its 1 byte limit"),
+                "{error:#}"
+            );
+            assert!(!workspace.path().join("second.txt").exists());
+        }
+        assert_eq!(
+            std::fs::read_to_string(workspace.path().join("first.txt")).unwrap(),
+            format!("{first_body}z")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_uses_the_producers_bytes_not_the_workspace_copy() {
+    let workspace = tempfile::TempDir::new().unwrap();
+    run_deferred_artifact_test(
+        workspace.path(),
+        "printf 'producer bytes' > scan.txt",
+        "rm scan.txt; printf replacement > scan.txt",
+        14,
+    )
+    .await
+    .unwrap();
+    let digest = Digest::of_bytes(b"producer bytes");
+    assert_eq!(
+        std::fs::read(workspace.path().join("scan.txt")).unwrap(),
+        b"replacement"
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("result.txt")).unwrap(),
+        format!("{digest}\nproducer bytes")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_a_valid_blob_under_the_wrong_digest() {
+    let workspace = tempfile::TempDir::new().unwrap();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cache")));
+    let replacement = cache.put_blob(b"tampered bytes").await.unwrap().to_hex();
+    let expected = Digest::of_bytes(b"producer bytes").to_hex();
+    let replace = format!(
+        "cp cache/cas/{}/{} cache/cas/{}/{}",
+        &replacement[..2],
+        &replacement[2..],
+        &expected[..2],
+        &expected[2..],
+    );
+    let error = run_deferred_artifact_test(
+        workspace.path(),
+        "printf 'producer bytes' > scan.txt",
+        &replace,
+        14,
+    )
+    .await
+    .err()
+    .expect("a well-formed blob under the wrong digest must stop expansion");
+    assert!(
+        format!("{error:#}").contains("content hashes to"),
+        "{error:#}"
+    );
+    assert!(!workspace.path().join("result.txt").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_nonregular_oversized_or_non_utf8_output() {
+    for (producer, limit, message) in [
+        ("mkdir scan.txt", 32, "regular file"),
+        ("ln -s elsewhere scan.txt", 32, "regular file"),
+        ("printf 'producer bytes' > scan.txt", 13, "limit"),
+        ("printf '%b' '\\0377' > scan.txt", 32, "UTF-8"),
+    ] {
+        let workspace = tempfile::TempDir::new().unwrap();
+        let error = run_deferred_artifact_test(workspace.path(), producer, ":", limit)
+            .await
+            .err()
+            .expect("invalid artifact should not reach the planner");
+        assert!(
+            format!("{error:#}").contains(message),
+            "{producer}: {error:#}"
+        );
+        assert!(!workspace.path().join("result.txt").exists());
+        if limit == 13 {
+            let cache = struo_cas::Cas::open(workspace.path().join("cache"));
+            assert!(!cache
+                .has_blob(&Digest::of_bytes(b"producer bytes"))
+                .await
+                .unwrap());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_does_not_consume_output_left_by_a_failed_producer() {
+    let workspace = tempfile::TempDir::new().unwrap();
+    let error = run_deferred_artifact_test(
+        workspace.path(),
+        "printf 'producer bytes' > scan.txt; exit 17",
+        ":",
+        14,
+    )
+    .await
+    .err()
+    .expect("a failed producer must stop expansion");
+    assert!(format!("{error:#}").contains("17"), "{error:#}");
+    assert!(!workspace.path().join("scan.txt").exists());
+    assert!(!workspace.path().join("result.txt").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_a_preexisting_file_left_by_a_noop_producer() {
+    let workspace = tempfile::TempDir::new().unwrap();
+    std::fs::write(workspace.path().join("scan.txt"), b"stale bytes").unwrap();
+    let error = run_deferred_artifact_test(workspace.path(), ":", ":", 32)
+        .await
+        .err()
+        .expect("successful exit does not make a preexisting file a fresh output");
+    assert!(format!("{error:#}").contains("scan.txt"), "{error:#}");
+    assert_eq!(
+        std::fs::read(workspace.path().join("scan.txt")).unwrap(),
+        b"stale bytes"
+    );
+    assert!(!workspace.path().join("result.txt").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_symlinked_parents_before_spawn_and_capture() {
+    for existing in [true, false] {
+        let workspace = tempfile::TempDir::new().unwrap();
+        let external = tempfile::TempDir::new().unwrap();
+        let producer = if existing {
+            std::os::unix::fs::symlink(external.path(), workspace.path().join("report")).unwrap();
+            "printf redirected > report/scan.txt".to_owned()
+        } else {
+            std::fs::write(
+                external.path().join("scan.txt"),
+                "preexisting external bytes",
+            )
+            .unwrap();
+            format!(
+                "rmdir report && ln -s '{}' report",
+                external.path().display()
+            )
+        };
+        let error = run_nested_deferred_artifact_test(
+            workspace.path(),
+            &producer,
+            ":",
+            32,
+            "report/scan.txt",
+            "cacheable = False",
+        )
+        .await
+        .err()
+        .expect("a symlinked parent must not establish producer provenance");
+        assert!(format!("{error:#}").contains("symlink"), "{error:#}");
+        assert_eq!(external.path().join("scan.txt").exists(), !existing);
+        assert!(!workspace.path().join("result.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_ineligible_producers_before_side_effects() {
+    for options in [
+        "cacheable = True",
+        "cacheable = False, sandbox = 'inputs'",
+        "cacheable = False, stdout = 'log'",
+        "cacheable = False, inherit_parent_env = True",
+        "cacheable = False, intermediate = True",
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("scan.txt", workspace.path().join("log")).unwrap();
+        let producer = format!("touch '{}'; :", workspace.path().join("started").display());
+        let error = run_nested_deferred_artifact_test(
+            workspace.path(),
+            &producer,
+            ":",
+            32,
+            "scan.txt",
+            options,
+        )
+        .await
+        .err()
+        .expect("unsupported producer must fail");
+        assert!(
+            format!("{error:#}").contains("eligible"),
+            "{options}: {error:#}"
+        );
+        assert!(!workspace.path().join("started").exists(), "{options}");
+        assert!(!workspace.path().join("scan.txt").exists(), "{options}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_validates_all_setup_paths_before_cleanup() {
+    let workspace = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(external.path(), workspace.path().join("alias")).unwrap();
+    std::fs::write(external.path().join("sentinel"), "external").unwrap();
+    std::fs::write(workspace.path().join("early"), "local").unwrap();
+    let error = run_nested_deferred_artifact_test(
+        workspace.path(),
+        ":",
+        ":",
+        32,
+        "scan.txt",
+        "cacheable = False, clean_paths = ['early', 'alias/sentinel']",
+    )
+    .await
+    .err()
+    .expect("setup through an alias must fail");
+    assert!(format!("{error:#}").contains("parent"), "{error:#}");
+    assert!(workspace.path().join("early").exists());
+    assert_eq!(
+        std::fs::read(external.path().join("sentinel")).unwrap(),
+        b"external"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_nonregular_co_outputs_before_storing_or_publishing() {
+    for co_output in ["mkdir ordinary", "ln -s scan.txt ordinary"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let error = run_deferred_artifact_with(
+            root,
+            &format!("printf 'producer bytes' > scan.txt; {co_output}"),
+            ":",
+            32,
+            "scan.txt",
+            "cacheable = False",
+            &["ordinary"],
+            test_resources(),
+        )
+        .await
+        .err()
+        .expect("all declared outputs must be regular files");
+        assert!(
+            format!("{error:#}").contains("co-output is not a regular file"),
+            "{error:#}"
+        );
+        for path in ["scan.txt", "ordinary", "result.txt"] {
+            assert_eq!(
+                root.join(path).symlink_metadata().unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
+        let cache = struo_cas::Cas::open(root.join("cache"));
+        assert!(!cache
+            .has_blob(&Digest::of_bytes(b"producer bytes"))
+            .await
+            .unwrap());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_checks_limit_before_capturing_hardlinked_co_output() {
+    let workspace = tempfile::tempdir().unwrap();
+    let error = run_deferred_artifact_with(
+        workspace.path(),
+        "printf 'producer bytes' > scan.txt; ln scan.txt ordinary.txt",
+        ":",
+        13,
+        "scan.txt",
+        "cacheable = False",
+        &["ordinary.txt"],
+        test_resources(),
+    )
+    .await
+    .err()
+    .expect("oversized artifact must fail");
+    assert!(format!("{error:#}").contains("limit"), "{error:#}");
+    let cache = struo_cas::Cas::open(workspace.path().join("cache"));
+    assert!(!cache
+        .has_blob(&Digest::of_bytes(b"producer bytes"))
+        .await
+        .unwrap());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_a_buffer_larger_than_the_memory_budget_before_spawn() {
+    let workspace = tempfile::tempdir().unwrap();
+    let resources = Arc::new(ResourcePool::new(struo_core::ResourceLimits::new(
+        2,
+        1024 * 1024,
+    )));
+    let marker = workspace.path().join("started");
+    let command = format!("touch '{}'; printf x > scan.txt", marker.display());
+    let error = run_deferred_artifact_with(
+        workspace.path(),
+        &command,
+        ":",
+        8 * 1024 * 1024,
+        "scan.txt",
+        "cacheable = False",
+        &[],
+        &resources,
+    )
+    .await
+    .err()
+    .expect("request must not be clamped below artifact overhead");
+    assert!(format!("{error:#}").contains("memory"), "{error:#}");
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_does_not_attribute_a_concurrent_workspace_write_to_the_producer() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    std::fs::write(root.join("CASE-CHECK"), b"").unwrap();
+    let other_spelling = if root.join("case-check").exists() {
+        "SCAN.TXT"
+    } else {
+        "scan.txt"
+    };
+    let producer = format!(
+        "touch '{0}/started'; while [ ! -f '{0}/ready' ]; do sleep 0.01; done",
+        root.display()
+    );
+    let (result, writer) = tokio::join!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            run_deferred_artifact_test(root, &producer, ":", 32)
+        ),
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !root.join("started").exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            std::fs::write(root.join(other_spelling), b"other producer").unwrap();
+            std::fs::write(root.join("ready"), b"").unwrap();
+        }),
+    );
+    writer.unwrap();
+    assert!(
+        result.unwrap().is_err(),
+        "the selected producer never produced an artifact"
+    );
+    assert!(!root.join("result.txt").exists());
+}
+
+#[test]
+fn deferred_artifact_rejects_invalid_limits_from_serialized_analysis() {
+    for limits in [
+        serde_json::json!({"scan.txt": 0}),
+        serde_json::json!({"a.txt": 4_194_305, "b.txt": 4_194_304}),
+        serde_json::json!({"./scan.txt": 10}),
+    ] {
+        let operation = serde_json::json!({
+            "kind": "expand_actions",
+            "implementation": "finish",
+            "args": {},
+            "build_dir": ".struo/out",
+            "read_artifacts": limits,
+        });
+        let error =
+            serde_json::from_value::<struo_frontend::analysis::DeclaredActionOperation>(operation)
+                .expect_err(
+                    "invalid declarations must not reach the runner through the analysis memo",
+                );
+        assert!(error.to_string().contains("read_artifacts"), "{error}");
+    }
+}
+
 fn cached_test_analysis(dependency_path: &str) -> AnalysisResult {
     AnalysisResult {
         actions: vec![DeclaredAction {

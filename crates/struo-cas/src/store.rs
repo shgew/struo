@@ -254,6 +254,69 @@ impl Cas {
         }
     }
 
+    /// Read a verified local blob without materializing an intermediate file.
+    /// Returns `None` without verifying contents if the decoded payload exceeds
+    /// `limit` or its compressed body exceeds `limit` plus 64 KiB.
+    /// The blocking reader retains `guard` until it finishes, even on cancellation.
+    pub async fn get_blob_bounded<G: Send + 'static>(
+        &self,
+        digest: &Digest,
+        limit: usize,
+        guard: G,
+    ) -> Result<Option<Vec<u8>>> {
+        use std::sync::{atomic::AtomicBool, Arc};
+
+        let path = self.blob_path(digest);
+        let source_path = path.clone();
+        let expected = *digest;
+        let stop = Arc::new(AtomicBool::new(false));
+        let _stop = blob::StopOnDrop(Arc::clone(&stop));
+        let result = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            }
+            let file = match options.open(&source_path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    return Err(Error::BlobNotFound(expected))
+                }
+                Err(source) => {
+                    return Err(Error::Io {
+                        path: source_path,
+                        source,
+                    })
+                }
+            };
+            let read = || {
+                if !file.metadata()?.is_file() {
+                    return Err(io::Error::other("CAS entry is not a regular file"));
+                }
+                blob::read_bounded(file, &expected, limit, &stop)
+            };
+            read().map_err(|source| Error::Io {
+                path: source_path,
+                source,
+            })
+        })
+        .await
+        .map_err(|error| Error::Io {
+            path: path.clone(),
+            source: io::Error::other(error),
+        })?;
+        if result
+            .as_ref()
+            .is_err_and(|error| error.kind() == crate::ErrorKind::Corrupt)
+        {
+            self.quarantine(digest, &path).await;
+        }
+        result
+    }
+
     /// True if a content-addressed blob exists at `digest`.
     pub async fn has_blob(&self, digest: &Digest) -> Result<bool> {
         let path = self.blob_path(digest);

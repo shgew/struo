@@ -15,7 +15,7 @@ pub(super) async fn execute(
     clean_paths: &[String],
     create_dirs: &[String],
     arg_files: &[struo_frontend::analysis::DeclaredArgFile],
-    capture: struo_core::OutputCapture,
+    capture: struo_core::OutputCapture<'_>,
     leave_outputs: bool,
 ) -> Result<ActionResult> {
     let result = if (struo_core::Executor::resolve(action)? != struo_core::Executor::Local

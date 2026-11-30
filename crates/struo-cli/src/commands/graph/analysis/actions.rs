@@ -12,7 +12,7 @@ use struo_core::{
     validate_action_contract_with_options, workspace_mise_command, workspace_prepared_tool_env,
     workspace_tool_env_with_executables, Action, ActionContractOptions, ActionOutputObserver,
     EvidenceCacheState, EvidenceRecord, EvidenceSubject, FilesystemOperation, InputDigestBuilder,
-    InputFingerprintComponent, InputFingerprintManifest, ResourcePool, SandboxMode,
+    InputFingerprintComponent, InputFingerprintManifest, ResourcePool, SandboxMode, WorkspacePath,
 };
 use struo_frontend::analysis::{
     AnalysisResult, DeclaredAction, DeclaredActionOperation, DeclaredArgFile,
@@ -77,6 +77,7 @@ struct DeclaredActionRun<'a> {
     source_digest_cache: Option<&'a SourceDigestCache>,
     prior_cached_results: PendingResults<'a>,
     record_success_evidence: bool,
+    artifact_paths: &'a BTreeMap<String, u32>,
     sandbox: SandboxMode,
     resources: &'a Arc<ResourcePool>,
     output_observer: Option<&'a dyn ActionOutputObserver>,
@@ -91,6 +92,7 @@ struct DeclaredActionOutcome {
     input_fingerprint: InputFingerprintManifest,
     cache_state: EvidenceCacheState,
     result: ActionResult,
+    artifacts: BTreeMap<String, Digest>,
     evidence_record: Option<EvidenceRecord>,
     restored_outputs: pending_outputs::Restoration,
     /// Wall time spent hashing inputs and building the action digest
@@ -600,6 +602,21 @@ pub(super) enum TouchedPath {
 }
 
 impl TouchedPath {
+    fn conflicts_with_artifact(&self, pending: &str) -> bool {
+        let (path, replaces) = match self {
+            Self::Replaced(path) => (path, true),
+            Self::Created(path) => (path, false),
+        };
+        WorkspacePath::try_from(path.as_str()).is_ok_and(|path| {
+            let path = path.as_str();
+            if replaces {
+                path.is_empty() || paths_overlap(pending, path)
+            } else {
+                pending == path || contains(pending, path)
+            }
+        })
+    }
+
     /// Whether restoring `pending` after the action ran would undo some of
     /// what the action did.
     fn conflicts_with(&self, pending: &str) -> bool {
@@ -921,6 +938,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         source_digest_cache,
         prior_cached_results,
         record_success_evidence,
+        artifact_paths,
         sandbox,
         resources,
         output_observer,
@@ -1081,7 +1099,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         run_cacheable_declared_action(context, action, &declared).await
     } else {
         let restored_outputs = preparation::restore(&context, &declared).await?;
-        run_uncacheable_declared_action(context, action, &declared)
+        run_uncacheable_declared_action(context, action, &declared, artifact_paths)
             .await
             .map(|mut outcome| {
                 outcome.restored_outputs = restored_outputs;
@@ -1240,6 +1258,7 @@ async fn run_cacheable_declared_action(
         input_fingerprint: context.input_fingerprint,
         cache_state,
         result: outcome.result,
+        artifacts: BTreeMap::new(),
         evidence_record,
         restored_outputs,
         // The outer `run_declared_action` fills these in after
@@ -1697,9 +1716,14 @@ fn unmaterialized_inputs_for(
     declared: &DeclaredAction,
     available_inputs: &BTreeMap<String, AvailableInput>,
 ) -> Option<ActionResult> {
-    let outputs = declared
-        .inputs
-        .iter()
+    unmaterialized_input_paths(declared.inputs.iter(), available_inputs)
+}
+
+fn unmaterialized_input_paths<'a>(
+    inputs: impl Iterator<Item = &'a String>,
+    available_inputs: &BTreeMap<String, AvailableInput>,
+) -> Option<ActionResult> {
+    let outputs = inputs
         .filter_map(|input| enclosing_available_output(available_inputs, input))
         .filter(|(_, input)| !input.materialized)
         .map(|(path, input)| (path.clone(), input.blob_digest))
@@ -1757,19 +1781,46 @@ async fn restore_outputs(
 
 async fn run_uncacheable_declared_action(
     context: DeclaredActionContext<'_>,
-    action: Action,
+    mut action: Action,
     declared: &DeclaredAction,
+    artifact_paths: &BTreeMap<String, u32>,
 ) -> Result<DeclaredActionOutcome> {
     action.validate_execution_policy()?;
-    let action_digest = action.digest();
     let resources = context.producers.executors(context.resources)?;
     let executor = struo_core::Executor::resolve(&action)?;
+    let requested: BTreeMap<_, _> = declared
+        .outputs
+        .iter()
+        .filter_map(|path| WorkspacePath::try_from(path.as_str()).ok())
+        .filter_map(|path| {
+            Some((
+                path.as_str().to_owned(),
+                *artifact_paths.get(path.as_str())?,
+            ))
+        })
+        .collect();
+    let mut request = action.resource_request().clone();
+    if !requested.is_empty() {
+        let required = 8 * 1024 * 1024 + 4 * requested.values().map(|&n| u64::from(n)).sum::<u64>();
+        if request.memory_bytes == 0 {
+            request.memory_bytes = context.resources.limits().undeclared_memory_bytes();
+        }
+        request.memory_bytes = request.memory_bytes.max(required);
+        let budget = context.resources.limits().memory_bytes;
+        if budget != 0 && request.memory_bytes > budget {
+            return Err(struo_core::Error::PrivateArtifactMemory { required }.into());
+        }
+        if let Action::RunCommand { sandbox, .. } = &mut action {
+            *sandbox = sandbox.stronger(SandboxMode::CopiedInputs);
+        }
+    }
     if executor.resource_domain() == struo_core::ResourceDomain::Host {
         context
             .producers
-            .ensure_memory_admission(context.resources, action.resource_request())?;
+            .ensure_memory_admission(context.resources, &request)?;
     }
-    let run = || {
+    let action_digest = action.digest();
+    let run = |requested: BTreeMap<String, u32>| {
         recovery::with_action_lock_and_permit(
             context.workspace,
             action_digest,
@@ -1778,28 +1829,60 @@ async fn run_uncacheable_declared_action(
                 .iter()
                 .chain(&declared.clean_paths)
                 .map(String::as_str),
-            action.resource_request(),
-            || resources.acquire(executor, action.resource_request()),
+            &request,
+            || resources.acquire(executor, &request),
             |lease| {
                 let context = &context;
                 let action = &action;
                 async move {
                     context.claim_worker().await;
+                    if !requested.is_empty() {
+                        let paths = declared
+                            .outputs
+                            .iter()
+                            .chain(&declared.clean_paths)
+                            .chain(&declared.create_dirs)
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        let workspace = context.workspace.to_path_buf();
+                        lease
+                            .run_blocking(move || {
+                                for path in paths {
+                                    let path = WorkspacePath::try_from(path.as_str())?;
+                                    uncached::validate_artifact_parent(&workspace, path.as_str())?;
+                                }
+                                Ok::<_, anyhow::Error>(())
+                            })
+                            .await??;
+                    }
                     preparation::setup(context, action, declared, &lease).await?;
-                    uncached::execute_declared(context, action, declared, &lease).await
+                    let mut artifacts = BTreeMap::new();
+                    let result = uncached::execute_declared(
+                        context,
+                        action,
+                        declared,
+                        &lease,
+                        &requested,
+                        &mut artifacts,
+                    )
+                    .await?;
+                    Ok((result, artifacts))
                 }
             },
         )
     };
     // An action without outputs exists for its side effect, so each
     // declaration runs it.
-    let result = if declared.outputs.is_empty() {
-        run().await
+    let (result, artifacts) = if declared.outputs.is_empty() || !requested.is_empty() {
+        run(requested).await
     } else {
         context
             .producers
-            .run_uncached_once(context.workspace, action_digest, run)
+            .run_uncached_once(context.workspace, action_digest, || async {
+                run(requested).await.map(|(result, _)| result)
+            })
             .await
+            .map(|result| (result, BTreeMap::new()))
     }
     .with_context(|| {
         format!(
@@ -1844,6 +1927,7 @@ async fn run_uncacheable_declared_action(
         input_fingerprint: context.input_fingerprint,
         cache_state: EvidenceCacheState::Bypass,
         result,
+        artifacts,
         evidence_record,
         restored_outputs: pending_outputs::Restoration::default(),
         prepare_ms: 0,

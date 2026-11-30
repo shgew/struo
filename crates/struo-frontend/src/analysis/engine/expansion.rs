@@ -7,10 +7,21 @@ impl AnalysisEngine {
         workspace: &Path,
         action: &DeclaredAction,
     ) -> Result<AnalysisResult> {
+        self.expand_actions_with_artifacts(target, workspace, action, &BTreeMap::new())
+    }
+
+    pub fn expand_actions_with_artifacts(
+        &self,
+        target: &GraphTarget,
+        workspace: &Path,
+        action: &DeclaredAction,
+        artifacts: &BTreeMap<String, (String, String)>,
+    ) -> Result<AnalysisResult> {
         let super::super::DeclaredActionOperation::ExpandActions {
             implementation,
             args,
             build_dir,
+            read_artifacts,
         } = action
             .operation
             .as_ref()
@@ -18,6 +29,15 @@ impl AnalysisEngine {
         else {
             anyhow::bail!("expected an action expansion");
         };
+        anyhow::ensure!(
+            artifacts.len() == read_artifacts.len()
+                && artifacts.iter().all(|(path, (_, text))| {
+                    read_artifacts
+                        .get(path)
+                        .is_some_and(|limit| text.len() <= *limit as usize)
+                }),
+            "action planner artifacts do not match declared paths and limits"
+        );
         let mut store = AnalysisStore::with_host_cache(
             workspace.to_path_buf(),
             target.label.package.clone(),
@@ -35,7 +55,7 @@ impl AnalysisEngine {
                     .with_context(|| format!("reading action planner `{implementation}`"))?;
                 let callback = module.heap().access_owned_frozen_value(&callback);
                 let mut eval = Evaluator::new(&module);
-                let context = serde_json::json!({
+                let mut context = serde_json::json!({
                     "args": args,
                     "inputs": action.inputs.to_vec(),
                     "outputs": action.outputs,
@@ -43,6 +63,19 @@ impl AnalysisEngine {
                     "label": {"id": target.label.id, "package": target.label.package},
                     "execution": self.options.execution,
                 });
+                if !artifacts.is_empty() {
+                    context["artifacts"] = serde_json::Value::Object(
+                        artifacts
+                            .iter()
+                            .map(|(path, (digest, text))| {
+                                (
+                                    path.clone(),
+                                    serde_json::json!({"digest": digest, "text": text}),
+                                )
+                            })
+                            .collect(),
+                    );
+                }
                 let context = json_to_value(eval.heap(), &context);
                 let returned = eval
                     .eval_function(callback, &[context], &[])
