@@ -212,6 +212,15 @@ fn resident_worker(pool: &Arc<ResourcePool>, workers: &IdleWorkers) -> Process {
 
 #[tokio::test]
 async fn one_process_serves_two_private_stages() {
+    assert_private_stage_handoff(false).await;
+}
+
+#[tokio::test]
+async fn handoff_reaps_an_adapter_still_waiting_for_work() {
+    assert_private_stage_handoff(true).await;
+}
+
+async fn assert_private_stage_handoff(keep_alive: bool) {
     let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
     let resources = ResourceRequest::new(1, 4096);
     let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
@@ -221,28 +230,32 @@ import json, os, pathlib, sys
 for _ in range(2):
     size = int.from_bytes(sys.stdin.buffer.read(4), 'big')
     request = json.loads(sys.stdin.buffer.read(size))
-    pathlib.Path(request['root'], request['outputs'][0]).write_text(request['arguments'][0])
+    value = pathlib.Path(request['root'], request['inputs'][0]['path']).read_text()
+    pathlib.Path(request['root'], request['outputs'][0]).write_text(value + request['arguments'][0])
     response = json.dumps(dict(version=1, request_id=request['request_id'], exit_code=0, diagnostics=str(os.getpid()))).encode()
     sys.stdout.buffer.write(len(response).to_bytes(4, 'big') + response)
     sys.stdout.buffer.flush()
-"]);
+if sys.argv[1] == 'true':
+    sys.stdin.buffer.read(1)
+"]).arg(keep_alive.to_string());
     let mut process = workers
         .start(&mut command, 2560, ResourceRequest::new(1, 1536))
         .await
         .unwrap();
     let mut pid = None;
     for (index, value) in ["first result", "second result"].into_iter().enumerate() {
-        let stage = tempfile::tempdir().unwrap();
-        std::fs::create_dir(stage.path().join("root")).unwrap();
-        std::fs::create_dir(stage.path().join("scratch")).unwrap();
+        let digest = Digest::of_bytes(value.as_bytes()).to_string();
         let completed = process
-            .exchange(
-                stage,
+            .exchange_staged(
                 ".",
-                &[value],
-                &[],
+                &["!"],
+                &[struo_core::persistent_worker::Input {
+                    path: "input",
+                    digest: &digest,
+                }],
                 &["out"],
                 Instant::now() + Duration::from_secs(3),
+                move |stage| std::fs::write(stage.join("root/input"), value),
             )
             .await
             .unwrap();
@@ -250,7 +263,7 @@ for _ in range(2):
         assert_eq!(reply.exit_code, 0);
         assert_eq!(
             std::fs::read_to_string(completed.stage().join("root/out")).unwrap(),
-            value
+            format!("{value}!")
         );
         assert_eq!(
             pid.get_or_insert(reply.diagnostics.clone()),
@@ -260,24 +273,29 @@ for _ in range(2):
         let stage_path = completed.stage().to_owned();
         if index == 1 {
             let proc = std::path::Path::new("/proc").join(pid.unwrap());
-            tokio::time::timeout(Duration::from_secs(2), async {
-                loop {
-                    if std::fs::read_to_string(proc.join("stat")).is_ok_and(|stat| {
-                        stat.rsplit_once(") ")
-                            .is_some_and(|(_, rest)| rest.starts_with("Z "))
-                    }) {
-                        break;
+            if keep_alive {
+                let stat = std::fs::read_to_string(proc.join("stat")).unwrap();
+                assert!(!stat.rsplit_once(") ").unwrap().1.starts_with("Z "));
+            } else {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        if std::fs::read_to_string(proc.join("stat")).is_ok_and(|stat| {
+                            stat.rsplit_once(") ")
+                                .is_some_and(|(_, rest)| rest.starts_with("Z "))
+                        }) {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(1)).await;
                     }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-            })
-            .await
-            .unwrap();
+                })
+                .await
+                .unwrap();
+            }
             let stopped = completed.stop().unwrap();
             assert!(!proc.exists());
             assert_eq!(
                 std::fs::read_to_string(stopped.stage().join("root/out")).unwrap(),
-                value
+                format!("{value}!")
             );
             assert!(
                 futures::poll!(Box::pin(pool.acquire_required(ResourceRequest::new(1, 0))))

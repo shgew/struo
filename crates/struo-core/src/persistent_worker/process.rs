@@ -3,7 +3,7 @@ use std::{
     io,
     path::Path,
     process::{Command, Stdio},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Condvar, Mutex, PoisonError},
 };
 
 use tempfile::TempDir;
@@ -123,9 +123,74 @@ struct Owner(Option<Owned>, Arc<Teardown>);
 pub(super) struct Teardown {
     fatal: watch::Sender<Option<Arc<io::Error>>>,
     retained: Mutex<Vec<Owned>>,
+    preparations: Mutex<Preparations>,
+    drained: Condvar,
+}
+
+#[derive(Default)]
+struct Preparations {
+    closed: bool,
+    active: usize,
+}
+
+struct Preparation(Arc<Teardown>);
+
+struct Preparing {
+    // Dispose of the worker (and publish any failure) before completing the token.
+    worker: Process,
+    registration: Preparation,
+}
+
+struct QueuedPreparation(Arc<Mutex<Option<Preparing>>>);
+
+impl Drop for QueuedPreparation {
+    fn drop(&mut self) {
+        let unstarted = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        drop(unstarted);
+    }
+}
+
+impl Drop for Preparation {
+    fn drop(&mut self) {
+        let mut state = self
+            .0
+            .preparations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.active -= 1;
+        if state.active == 0 {
+            self.0.drained.notify_all();
+        }
+    }
 }
 
 impl Teardown {
+    fn register_preparation(self: &Arc<Self>) -> io::Result<Preparation> {
+        self.check()?;
+        let mut state = self
+            .preparations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.closed {
+            return Err(io::Error::other("worker invocation is shutting down"));
+        }
+        state.active += 1;
+        Ok(Preparation(Arc::clone(self)))
+    }
+
+    pub(super) fn drain_preparations(&self) {
+        let mut state = self
+            .preparations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.closed = true;
+        drop(
+            self.drained
+                .wait_while(state, |state| state.active != 0)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
     pub(super) fn check(&self) -> io::Result<()> {
         self.fatal.borrow().as_ref().map_or(Ok(()), |error| {
             Err(io::Error::new(error.kind(), Arc::clone(error)))
@@ -343,10 +408,101 @@ impl Process {
         outputs: &[&str],
         deadline: Instant,
     ) -> io::Result<CompletedRequest> {
+        self.owned.get_mut().stage = Some(stage);
+        self.exchange_attached(cwd, arguments, inputs, outputs, deadline)
+            .await
+    }
+
+    /// Prepare a private request root under the worker's admission, then
+    /// exchange a frame under the same deadline. A cancelled or timed-out
+    /// blocking preparation keeps the worker, stage and charges until it ends.
+    /// The preparation callback must finish all writes before returning.
+    ///
+    /// # Errors
+    /// Returns preparation, transport, teardown or timeout errors.
+    /// # Panics
+    /// Requires the spawning Tokio runtime with its time driver enabled.
+    pub async fn exchange_staged(
+        self,
+        cwd: &str,
+        arguments: &[&str],
+        inputs: &[Input<'_>],
+        outputs: &[&str],
+        deadline: Instant,
+        prepare: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<CompletedRequest> {
+        self.prepare_stage(deadline, prepare)
+            .await?
+            .exchange_attached(cwd, arguments, inputs, outputs, deadline)
+            .await
+    }
+
+    async fn prepare_stage(
+        self,
+        deadline: Instant,
+        prepare: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<Self> {
         let teardown = Arc::clone(&self.owned.1);
-        let owned = self.owned.get_mut();
-        owned.stage = Some(stage);
-        let stage = owned.stage.as_ref().expect("stage attached");
+        teardown.check()?;
+        if Instant::now() >= deadline {
+            self.retire()?;
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let registration = teardown.register_preparation()?;
+        let queued = QueuedPreparation(Arc::new(Mutex::new(Some(Preparing {
+            worker: self,
+            registration,
+        }))));
+        let slot = Arc::clone(&queued.0);
+        let work = tokio::task::spawn_blocking(move || -> io::Result<Preparing> {
+            let Some(mut preparing) = slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+            else {
+                return Err(io::ErrorKind::Interrupted.into());
+            };
+            preparing.worker.owned.1.check()?;
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let stage = preparing
+                .worker
+                .owned
+                .get_mut()
+                .stage
+                .insert(tempfile::tempdir()?);
+            std::fs::create_dir(stage.path().join("root"))?;
+            std::fs::create_dir(stage.path().join("scratch"))?;
+            prepare(stage.path())?;
+            Ok(preparing)
+        });
+        let result = teardown.run(timeout_at(deadline, work)).await;
+        drop(queued);
+        teardown.check()?;
+        let result = result?;
+        if Instant::now() >= deadline {
+            drop(result);
+            teardown.check()?;
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let Preparing {
+            worker,
+            registration,
+        } = result
+            .map_err(|error| io::Error::new(io::ErrorKind::TimedOut, error))?
+            .map_err(io::Error::other)??;
+        drop(registration);
+        Ok(worker)
+    }
+
+    async fn exchange_attached(
+        mut self,
+        cwd: &str,
+        arguments: &[&str],
+        inputs: &[Input<'_>],
+        outputs: &[&str],
+        deadline: Instant,
+    ) -> io::Result<CompletedRequest> {
+        let teardown = Arc::clone(&self.owned.1);
+        let stage = self.owned.get_mut().stage.as_ref().expect("stage attached");
         let result = teardown
             .run(timeout_at(deadline, async {
                 let root = stage.path().join("root");
@@ -431,6 +587,213 @@ mod tests {
     use super::*;
     use crate::{persistent_worker::IdleWorkers, ResourceLimits, ResourceRequest};
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn cancelled_preparation_keeps_stage_and_admission_until_io_finishes() {
+        let pool = Arc::new(ResourcePool::new(ResourceLimits::new(2, 4096)));
+        let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+        let worker = workers
+            .start(
+                Command::new("sleep").arg("600"),
+                2048,
+                ResourceRequest::new(1, 1024),
+            )
+            .await
+            .unwrap();
+        let (started, mut writing) = tokio::sync::oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        let mut work =
+            Box::pin(
+                worker.exchange_staged(".", &[], &[], &[], deadline, move |stage| {
+                    started.send(stage.to_path_buf()).unwrap();
+                    gate.recv().unwrap();
+                    std::fs::write(stage.join("root/input"), b"copied")
+                }),
+            );
+        let stage = tokio::select! {
+            path = &mut writing => path.unwrap(),
+            _ = &mut work => panic!("preparation completed before the writer was released"),
+        };
+        drop(work);
+        assert!(matches!(
+            futures::poll!(Box::pin(
+                pool.acquire_required(ResourceRequest::new(1, 1024))
+            )),
+            std::task::Poll::Ready(Ok(_))
+        ));
+        assert!(futures::poll!(Box::pin(
+            pool.acquire_required(ResourceRequest::new(2, 1024))
+        ))
+        .is_pending());
+        assert!(futures::poll!(Box::pin(
+            pool.acquire_required(ResourceRequest::new(1, 2048))
+        ))
+        .is_pending());
+        let mut admission = Box::pin(pool.acquire_required(ResourceRequest::new(2, 4096)));
+        assert!(futures::poll!(&mut admission).is_pending());
+        assert!(stage.is_dir());
+        release.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), admission)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!stage.exists());
+        workers.shutdown().unwrap();
+    }
+
+    #[tokio::test]
+    async fn shutdown_waits_for_detached_preparation_to_publish_its_failure() {
+        let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+        let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+        let worker = workers
+            .start(
+                Command::new("sleep").arg("600"),
+                2048,
+                ResourceRequest::new(1, 2048),
+            )
+            .await
+            .unwrap();
+        let teardown = Arc::clone(&worker.owned.1);
+        let (started, mut writing) = tokio::sync::oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        let mut work = Box::pin(
+            worker.exchange_staged(".", &[], &[], &[], deadline, move |_| {
+                started.send(()).unwrap();
+                gate.recv().unwrap();
+                FAIL_WAIT.set(true);
+                Ok(())
+            }),
+        );
+        tokio::select! {
+            value = &mut writing => value.unwrap(),
+            _ = &mut work => panic!("preparation completed before release"),
+        }
+        drop(work);
+        let release_after_close = std::thread::spawn({
+            let teardown = Arc::clone(&teardown);
+            move || {
+                let start = std::time::Instant::now();
+                while !teardown.preparations.lock().unwrap().closed {
+                    assert!(
+                        start.elapsed() < std::time::Duration::from_secs(2),
+                        "shutdown never closed registration"
+                    );
+                    std::thread::yield_now();
+                }
+                release.send(()).unwrap();
+            }
+        });
+        let result = workers.shutdown();
+        release_after_close.join().unwrap();
+        assert!(
+            matches!(result, Err(error) if error.to_string() == "injected worker wait failure")
+        );
+        assert!(pool.try_reserve_memory(1).is_none());
+        teardown.recover_for_test();
+    }
+
+    #[test]
+    fn shutdown_does_not_depend_on_a_cancelled_queued_preparation() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+            let workers = IdleWorkers::new(Arc::clone(&pool)).unwrap();
+            let (release, gate) = std::sync::mpsc::channel();
+            let (done, finished) = std::sync::mpsc::channel();
+            runtime.spawn_blocking(move || {
+                let result = gate.recv_timeout(std::time::Duration::from_secs(3));
+                done.send(result.is_ok()).unwrap();
+            });
+            let worker = workers
+                .start(
+                    Command::new("sleep").arg("600"),
+                    2048,
+                    ResourceRequest::new(1, 2048),
+                )
+                .await
+                .unwrap();
+            let mut work = Box::pin(worker.exchange_staged(
+                ".",
+                &[],
+                &[],
+                &[],
+                Instant::now() + std::time::Duration::from_secs(6),
+                |_| panic!("cancelled queued preparation must not run"),
+            ));
+            assert!(futures::poll!(&mut work).is_pending());
+            drop(work);
+            workers.shutdown().unwrap();
+            let _ = release.send(());
+            assert!(
+                finished.recv().unwrap(),
+                "shutdown waited for the blocking slot"
+            );
+        });
+    }
+
+    #[test]
+    fn expired_preparation_does_not_return_an_ordinary_error() {
+        tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(check_preparation_deadline());
+    }
+
+    async fn check_preparation_deadline() {
+        for late in [false, true] {
+            let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 4096)));
+            let workers = IdleWorkers::new(pool).unwrap();
+            let worker = workers
+                .start(
+                    Command::new("sleep").arg("600"),
+                    2048,
+                    ResourceRequest::new(1, 2048),
+                )
+                .await
+                .unwrap();
+            let deadline = Instant::now() + std::time::Duration::from_secs(2);
+            let (started, mut writing) = tokio::sync::oneshot::channel();
+            let (release, gate) = std::sync::mpsc::channel();
+            let mut work =
+                Box::pin(
+                    worker.exchange_staged(".", &[], &[], &[], deadline, move |_| {
+                        started.send(()).unwrap();
+                        gate.recv().unwrap();
+                        Err(io::Error::from(io::ErrorKind::InvalidData))
+                    }),
+                );
+            tokio::select! {
+                value = &mut writing => value.unwrap(),
+                _ = &mut work => panic!("preparation completed before release"),
+            }
+            if late {
+                tokio::time::sleep_until(deadline).await;
+            }
+            release.send(()).unwrap();
+            // The sole blocking slot cannot run this barrier before preparation completes.
+            tokio::task::spawn_blocking(|| {}).await.unwrap();
+            let Err(error) = work.await else {
+                panic!("invalid preparation succeeded")
+            };
+            assert_eq!(
+                error.kind(),
+                if late {
+                    io::ErrorKind::TimedOut
+                } else {
+                    io::ErrorKind::InvalidData
+                }
+            );
+            workers.shutdown().unwrap();
+        }
+    }
 
     #[tokio::test]
     async fn direct_worker_drop_notifies_its_invocation_and_withdraws_the_waiter() {

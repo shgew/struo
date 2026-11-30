@@ -202,6 +202,7 @@ impl IdleWorkers {
         let Some(reaper) = self.reaper.take() else {
             return Ok(());
         };
+        self.teardown.drain_preparations();
         self.cache.evict();
         let _ = self.cache.retire.send(Retirement::Stop);
         let joined = reaper.join();
