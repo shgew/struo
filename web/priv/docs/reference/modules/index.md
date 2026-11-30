@@ -509,6 +509,41 @@ repository policy, native evaluation restrictions and verification limits.
 
 ## JavaScript workspace builds
 
+Plain pnpm workspaces are discovered from `pnpm-workspace.yaml` and member
+`package.json` files. Struo exposes nonempty `build` and `test` scripts even
+before installation. Running scripts requires Node.js, pnpm, and a supported
+`pnpm-lock.yaml`, but does not require a checkout-local `node_modules`.
+If `package.json` pins pnpm, that version must already be on `PATH`.
+Same-script workspace dependencies run first, including through members that
+do not define the script. A test does not implicitly run a build.
+
+Declare build products in the workspace's `struo.toml`. Paths are relative to
+the workspace root and keyed by package name. Use `test_builds` for tests that
+read generated products. Use `build_deps` for ordering not implied by package
+dependencies, such as a generated tool shared through the workspace root by
+several sibling packages. `data` adds shared source globs.
+
+```toml
+[[target]]
+name = "pnpm"
+kind = "pnpm_workspace"
+
+[target.attrs.build_outputs]
+library = ["packages/library/dist"]
+
+[target.attrs.test_builds]
+app = ["library__build"]
+```
+
+Struo stages declared products for consumers and restores them from cache in
+the target's output directory, not in the source checkout. Each `test` script
+runs as one suite with cached normalized results and logs. Struo does not
+guess product paths or fall back to uncached script execution. Turborepo, Nx,
+and React Native Builder Bob keep ownership of their workspaces. An explicitly
+declared `javascript_dependencies` target takes precedence over automatic pnpm
+discovery in the same directory. An explicit `pnpm_workspace` can coexist with
+it and uses that target's dependency layouts.
+
 `javascript_dependencies` is an experimental frozen-lock dependency reader.
 Declare it next to the workspace's `package.json` and native lockfile:
 
@@ -1011,10 +1046,12 @@ native = native_project(
   Marker files and directories both count. Without a containing marker, the
   invocation directory remains the boundary. Existing `struo.toml` manifests
   take priority. The default is `[]`, preserving ordinary workspace discovery.
-- `claimed_by` lists authored target kinds without a resolver that already
-  describe the project. An authored target of one of these kinds whose `srcs`
-  cover the first marker suppresses the discovered seed. Authored targets whose
-  kind has a resolver claim covered markers without being listed.
+- `claimed_by` lists target kinds that already describe the project. A target
+  of one of these kinds whose sources or resolver inputs cover the first marker
+  suppresses the discovered seed. A native seed in the same package can make
+  this claim regardless of discovery order. Only seeds that survive selection
+  claim other seeds, and cyclic claims are rejected. Authored targets whose kind
+  has a resolver claim covered markers without being listed.
 - `package_claimed_by` lists authored target kinds that own a project in their
   exact package without requiring their sources or resolver inputs to cover its
   marker. This suppresses that package's discovered seed only. Parent, child,

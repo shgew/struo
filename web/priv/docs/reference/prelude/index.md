@@ -185,6 +185,9 @@ you already have.
   frozen package-manager installations for JavaScript builds
 - [`javascript_build`](/reference/prelude/javascript_build): package scripts
   with locked workspace dependencies and declared build products
+- [`pnpm_workspace`](/reference/prelude/pnpm_workspace): discovery for plain
+  pnpm workspaces, with [`pnpm_build`](/reference/prelude/pnpm_build) and
+  [`pnpm_test`](/reference/prelude/pnpm_test) script targets
 - [`vitest_test`](/reference/prelude/vitest_test): Vitest suites with exact
   case execution and automatic batching
 - [`jest_test`](/reference/prelude/jest_test): Jest suites with exact case
