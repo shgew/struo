@@ -170,6 +170,21 @@ pub(super) fn prepare_declared_action_with_inputs(
         source_digest_cache,
     )?;
     let input_digest = input_fingerprint.input_digest;
+    let action = match &declared.operation {
+        None => lower_command(declared, Some(input_digest), sandbox_override)?,
+        Some(operation) => operation_to_action(operation.clone(), input_digest)?,
+    };
+    Ok(PreparedDeclaredAction {
+        action,
+        input_fingerprint,
+    })
+}
+
+pub(super) fn lower_command(
+    declared: &DeclaredAction,
+    input_digest: Option<Digest>,
+    sandbox_override: SandboxMode,
+) -> Result<Action> {
     let inputs = declared_action_inputs(declared)?;
     let outputs = declared
         .outputs
@@ -191,41 +206,34 @@ pub(super) fn prepare_declared_action_with_inputs(
         .map(|path| workspace_path(path, "run_action stderr path"))
         .transpose()?
         .map(Box::new);
-    let action = match &declared.operation {
-        None => Action::RunCommand {
-            argv: declared
-                .argv
-                .iter()
-                .map(|value| struo_core::portable_host_value(value))
-                .collect(),
-            env: declared
-                .env
-                .iter()
-                .map(|(key, value)| (key.clone(), struo_core::portable_host_value(value)))
-                .collect(),
-            cwd: declared
-                .cwd
-                .as_deref()
-                .map(|cwd| workspace_path(cwd, "run_action cwd"))
-                .transpose()?,
-            input_digest: Some(input_digest),
-            inputs,
-            outputs,
-            stdout_path,
-            stderr_path,
-            output_symlink_mode: OutputSymlinkMode::default(),
-            resources: declared.resources.clone(),
-            sandbox: effective_sandbox(declared.sandbox.as_deref(), sandbox_override)?,
-            network: effective_network(declared.network.as_deref())?,
-            timeout_ms: declared.timeout_ms,
-            success_exit_codes: declared.success_exit_codes.clone(),
-            remote: None,
-        },
-        Some(operation) => operation_to_action(operation.clone(), input_digest)?,
-    };
-    Ok(PreparedDeclaredAction {
-        action,
-        input_fingerprint,
+    Ok(Action::RunCommand {
+        argv: declared
+            .argv
+            .iter()
+            .map(|value| struo_core::portable_host_value(value))
+            .collect(),
+        env: declared
+            .env
+            .iter()
+            .map(|(key, value)| (key.clone(), struo_core::portable_host_value(value)))
+            .collect(),
+        cwd: declared
+            .cwd
+            .as_deref()
+            .map(|cwd| workspace_path(cwd, "run_action cwd"))
+            .transpose()?,
+        input_digest,
+        inputs,
+        outputs,
+        stdout_path,
+        stderr_path,
+        output_symlink_mode: OutputSymlinkMode::default(),
+        resources: declared.resources.clone(),
+        sandbox: effective_sandbox(declared.sandbox.as_deref(), sandbox_override)?,
+        network: effective_network(declared.network.as_deref())?,
+        timeout_ms: declared.timeout_ms,
+        success_exit_codes: declared.success_exit_codes.clone(),
+        remote: None,
     })
 }
 
@@ -862,6 +870,9 @@ pub(super) fn push_declared_action_metadata(
     )
     .context("serializing declared action arguments")?;
     builder.push_bytes(canonical_argv.as_bytes());
+    if declared.private_artifact_outputs {
+        builder.push_bytes_component("command", "workspace-private-artifacts", b"v1");
+    }
     if !declared.argv.is_empty() {
         builder.record_bytes("command", "arguments", canonical_argv.as_bytes());
     }

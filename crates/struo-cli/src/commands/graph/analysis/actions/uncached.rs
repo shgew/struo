@@ -28,6 +28,17 @@ pub(super) async fn execute_declared(
             .map(|(path, &limit)| Ok((WorkspacePath::try_from(path.as_str())?, limit)))
             .collect::<Result<_>>()?;
         let receipts = std::sync::OnceLock::new();
+        let capture = if declared.private_artifact_outputs {
+            struo_core::OutputCapture::WorkspacePrivateArtifacts {
+                limits: &limits,
+                receipts: &receipts,
+            }
+        } else {
+            struo_core::OutputCapture::PrivateArtifacts {
+                limits: &limits,
+                receipts: &receipts,
+            }
+        };
         let result = super::provider::execute(
             action,
             context.workspace,
@@ -37,10 +48,7 @@ pub(super) async fn execute_declared(
             &declared.clean_paths,
             &declared.create_dirs,
             &declared.arg_files,
-            struo_core::OutputCapture::PrivateArtifacts {
-                limits: &limits,
-                receipts: &receipts,
-            },
+            capture,
             false,
         )
         .await?;

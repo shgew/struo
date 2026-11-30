@@ -3051,7 +3051,17 @@ and includes its identity in the action's cache key.
   environment values or `cwd` with `sandbox = "read-only-workspace"`, or in
   `host_command` with `read_only_workspace = True`. Struo expands it only when
   launching that command; it is not a stable host path or an observed input.
-  Other command modes reject the marker. For a declared output, pass
+  `private_artifact_outputs = True` also accepts `private_path(output)` as
+  a whole non-executable argument for a bounded file selected by a following
+  `expand_actions(read_artifacts = ...)`. This mode keeps the workspace and
+  working directory writable and unchanged. It requires an uncached local
+  command with sandbox off, unrestricted network, `success_exit_codes = [0]`,
+  and no intermediate outputs, argument files or inherited environment.
+  The only other outputs may be declared non-overlapping stream redirects.
+  On success, Struo captures the report from fresh private staging, installs
+  it, and makes its captured bytes available to the planner. A failed command
+  can still leave workspace side effects and redirected diagnostics; this is
+  not a sandbox. Other command modes reject the marker. For a declared output, pass
   `private_path(output)` so the child writes the mirrored path that Struo
   imports after successful execution. Private `cwd` and declared output parent
   directories are created before execution. Arbitrary executable metadata

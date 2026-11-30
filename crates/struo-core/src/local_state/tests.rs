@@ -276,6 +276,7 @@ async fn writer_owner_subprocess() {
                 redirect: crate::local::Redirect::default(),
                 network: crate::NetworkPolicy::Unrestricted,
                 read_only_workspace: false,
+                workspace_artifacts: None,
                 outputs: &[],
                 success_exit_codes: &[0],
                 lease: None,

@@ -54,6 +54,7 @@ pub(super) fn test_action_globals(builder: &mut GlobalsBuilder) {
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some(format!("merge_test_coverage:{target}")),
             display_name: Some(format!("Collect test coverage · {target}")),

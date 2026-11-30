@@ -9,6 +9,7 @@ use crate::{Error, RemoteIoLimits, Result, WorkspacePath};
 mod lock;
 mod private;
 pub(crate) use private::import as import_private_outputs;
+pub(crate) use private::import_with_receipts as import_workspace_private_outputs;
 mod publish;
 mod snapshots;
 pub(crate) use snapshots::restore as restore_output_snapshots;

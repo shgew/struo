@@ -71,6 +71,25 @@ impl Runner {
         execute::prepare_path(path, mode, workspace_root, Some(&lease)).await
     }
 
+    /// Validate workspace-private report policy before preparing graph prerequisites.
+    pub fn validate_workspace_private_artifacts(
+        action: &Action,
+        clean_paths: &[crate::WorkspacePath],
+        create_dirs: &[crate::WorkspacePath],
+        limits: &std::collections::BTreeMap<crate::WorkspacePath, u32>,
+    ) -> Result<()> {
+        crate::local::validate_workspace_artifacts(
+            action,
+            crate::remote::CommandFilesystemSetup {
+                clean_paths,
+                create_dirs,
+                post_setup_inputs: &[],
+                inline_files: &[],
+            },
+            limits,
+        )
+    }
+
     /// Execute a caller-admitted command with explicit workspace setup.
     /// Graph callers must include setup in their own command/cache identity.
     /// Docker applies it after staging inputs; native unsandboxed execution

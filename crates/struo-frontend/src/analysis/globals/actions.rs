@@ -127,6 +127,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
                     inherit_parent_env: false,
                     depends_on_prior_actions: true,
                     intermediate: false,
+                    private_artifact_outputs: false,
                     toolchain_identity: None,
                     identifier: Some(format!("expand_actions:{implementation}")),
                     display_name: None,
@@ -243,6 +244,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] display_name: Option<String>,
         #[starlark(require = named)] source_files: Option<Value<'v>>,
         #[starlark(require = named)] intermediate: Option<bool>,
+        #[starlark(require = named)] private_artifact_outputs: Option<bool>,
         #[starlark(require = named)] resources: Option<Value<'v>>,
         #[starlark(require = named)] input_discovery: Option<Value<'v>>,
         #[starlark(require = named)] timeout_ms: Option<i64>,
@@ -339,6 +341,19 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         }
         success_exit_codes.sort_unstable();
         success_exit_codes.dedup();
+        let private_artifact_outputs = private_artifact_outputs.unwrap_or(false);
+        if private_artifact_outputs {
+            anyhow::ensure!(
+                !cacheable && !inherit_parent_env && !intermediate.unwrap_or(false)
+                    && sandbox.as_deref().is_none_or(|mode| mode == "off")
+                    && argv.arg_files.is_empty(),
+                "private_artifact_outputs requires an uncached command with sandbox off and no intermediate outputs, inherited environment, or argument files"
+            );
+            anyhow::ensure!(
+                success_exit_codes == [0],
+                "private_artifact_outputs requires success_exit_codes = [0]"
+            );
+        }
         let input_discovery = input_discovery
             .filter(|value| !value.is_none())
             .map(|value| unpack_input_discovery(value, &inputs, &outputs))
@@ -404,6 +419,7 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
             inherit_parent_env,
             depends_on_prior_actions: depends_on_prior_actions.unwrap_or(true),
             intermediate: intermediate.unwrap_or(false),
+            private_artifact_outputs,
             toolchain_identity,
             identifier,
             display_name,

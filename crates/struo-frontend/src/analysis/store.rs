@@ -307,6 +307,8 @@ pub struct DeclaredAction {
     /// needs them, instead of restoring them when the target finishes.
     #[serde(default, skip_serializing_if = "is_false")]
     pub intermediate: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub private_artifact_outputs: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toolchain_identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

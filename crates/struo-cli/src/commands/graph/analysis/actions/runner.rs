@@ -50,13 +50,18 @@ fn artifact_limits(
         }
     }
     for (action, limits) in actions.iter().zip(&limits) {
+        anyhow::ensure!(
+            !action.private_artifact_outputs || !limits.is_empty(),
+            "private_artifact_outputs requires selection by expand_actions(read_artifacts = ...)"
+        );
         if let Some(path) = limits.keys().next() {
             anyhow::ensure!(
                     local && !action.cacheable && !action.intermediate && action.operation.is_none()
                         && super::lowering::effective_sandbox(action.sandbox.as_deref(), sandbox)? == SandboxMode::Off
                         && !super::lowering::effective_network(action.network.as_deref())?.is_denied()
-                        && action.stdout.is_none() && action.stderr.is_none() && action.arg_files.is_empty() && !action.inherit_parent_env,
-                    "planner artifact `{path}` needs an eligible uncached local command with sandbox off, unrestricted network, and no intermediate outputs, redirects, argument files, or inherited environment"
+                        && (action.private_artifact_outputs || action.stdout.is_none() && action.stderr.is_none())
+                        && action.arg_files.is_empty() && !action.inherit_parent_env,
+                    "planner artifact `{path}` needs an eligible uncached local command with sandbox off, unrestricted network, and no intermediate outputs, unsupported redirects, argument files, or inherited environment"
                 );
         }
     }
@@ -313,6 +318,10 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                         .iter()
                         .all(|action| action.ready_outputs.is_empty()),
                     "ready_outputs must be declared during target analysis, not deferred expansion"
+                );
+                anyhow::ensure!(
+                    expanded.iter().all(|action| !action.private_artifact_outputs),
+                    "private_artifact_outputs must be selected during target analysis, not deferred expansion"
                 );
                 if local_tools {
                     expose_target_tools(workspace, target, &mut expanded, Some(tool_paths)).await?;

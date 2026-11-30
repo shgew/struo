@@ -16,8 +16,21 @@ pub(crate) async fn import(
     cache: &CacheProvider,
     lease: Option<&ExecutionPermit>,
 ) -> Result<BTreeMap<String, Digest>> {
+    import_with_receipts(scratch, outputs, workspace, cache, lease, None)
+        .await
+        .map(|(outputs, _)| outputs)
+}
+
+pub(crate) async fn import_with_receipts(
+    scratch: Arc<tempfile::TempDir>,
+    outputs: &[WorkspacePath],
+    workspace: &Path,
+    cache: &CacheProvider,
+    lease: Option<&ExecutionPermit>,
+    receipt_limits: Option<&BTreeMap<WorkspacePath, u32>>,
+) -> Result<(BTreeMap<String, Digest>, BTreeMap<WorkspacePath, Digest>)> {
     if outputs.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok((BTreeMap::new(), BTreeMap::new()));
     }
     let limits = lease.map_or_else(RemoteIoLimits::default, ExecutionPermit::io_limits);
     let limits = crate::resource_scope::current().map_or(limits, |permit| {
@@ -26,8 +39,11 @@ pub(crate) async fn import(
     let phase = crate::remote::phase_permit(lease, limits.max_staging_bytes).await?;
     let roots = crate::remote::output_roots(outputs);
     let copy_roots = roots.clone();
+    let copy_limits = receipt_limits.cloned();
     let workspace_path = workspace.to_path_buf();
     let phase_owner = phase.clone();
+    #[cfg(test)]
+    let scratch_path = scratch.path().to_path_buf();
     let staging = crate::execute::spawn_admitted(lease, move || {
         let _phase = phase_owner;
         let source = Directory::open(scratch.path())
@@ -38,10 +54,12 @@ pub(crate) async fn import(
             bytes: 0,
             entries: 0,
             metadata: 0,
+            report_limit: None,
             #[cfg(test)]
             before_open: None,
         };
         for output in &copy_roots {
+            budget.report_limit = copy_limits.as_ref().map(|limits| u64::from(limits[output]));
             copy(
                 &source,
                 &staging.files_dir,
@@ -63,8 +81,48 @@ pub(crate) async fn import(
         )
     })??;
     let (staging, phase, snapshots) = staging.capture_owned(&roots, outputs, cache, phase).await?;
+    let mut receipts = BTreeMap::new();
+    if let Some(receipt_limits) = receipt_limits {
+        let local = cache.local_tier();
+        let staging = Arc::new(staging);
+        for (path, &limit) in receipt_limits {
+            let owner = Arc::clone(&staging);
+            let file_path = path.clone();
+            #[cfg(test)]
+            let capture_path = path.resolve(&scratch_path);
+            let digest = local
+                .put_produced_sized(phase.clone(), None, move |writer| {
+                    #[cfg(test)]
+                    crate::outputs::producer_tests::before_capture(&capture_path);
+                    let file = owner.files_dir.open_file(Path::new(file_path.as_str()))?;
+                    if file.metadata()?.len() > u64::from(limit) {
+                        return Err(io::Error::other(format!(
+                            "private artifact `{file_path}` exceeds {limit} bytes"
+                        )));
+                    }
+                    let copied = io::copy(&mut file.take(u64::from(limit) + 1), writer)?;
+                    if copied > u64::from(limit) {
+                        return Err(io::Error::other(format!(
+                            "private artifact `{file_path}` exceeds {limit} bytes"
+                        )));
+                    }
+                    writer.flush()
+                })
+                .await?;
+            receipts.insert(path.clone(), digest);
+        }
+        let staging = Arc::try_unwrap(staging).map_err(|_| {
+            host_error(
+                "capture_private_artifacts",
+                Path::new(""),
+                io::Error::other("receipt writer still owns staging"),
+            )
+        })?;
+        staging.install_admitted(&roots, workspace, phase).await?;
+        return Ok((snapshots, receipts));
+    }
     staging.install_admitted(&roots, workspace, phase).await?;
-    Ok(snapshots)
+    Ok((snapshots, receipts))
 }
 
 struct Budget {
@@ -72,6 +130,7 @@ struct Budget {
     bytes: u64,
     entries: usize,
     metadata: u64,
+    report_limit: Option<u64>,
     #[cfg(test)]
     before_open: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -101,8 +160,11 @@ fn copy(
     }
     let metadata = source.metadata(path)?;
     if metadata.is_dir() {
+        if budget.report_limit.is_some() {
+            return Err(io::Error::other("private artifact is not a regular file"));
+        }
         let directory = source.descend(path, false)?;
-        validate_mode(&directory.filesystem_metadata()?, true)?;
+        validate_mode(&directory.filesystem_metadata()?, true, false)?;
         destination.descend(path, true)?;
         destination.set_directory_mode(path, 0o755)?;
         for name in directory.entries()? {
@@ -115,16 +177,23 @@ fn copy(
         }
         let file = source.open_file(path)?;
         let metadata = file.metadata()?;
-        let mode = validate_mode(&metadata, false)?;
+        let mode = validate_mode(&metadata, false, budget.report_limit.is_some())?;
         let limit = budget
             .limits
             .max_archive_bytes
             .min(budget.limits.max_staging_bytes / 2);
-        let remaining = limit.saturating_sub(budget.bytes);
+        if let Some(limit) = budget.report_limit.filter(|&limit| metadata.len() > limit) {
+            return Err(io::Error::other(format!(
+                "private artifact exceeds {limit} bytes"
+            )));
+        }
+        let remaining = limit
+            .saturating_sub(budget.bytes)
+            .min(budget.report_limit.unwrap_or(u64::MAX));
         let mut output = destination.create_file(path, mode)?;
         let copied = io::copy(&mut file.take(remaining.saturating_add(1)), &mut output)?;
         budget.bytes = budget.bytes.saturating_add(copied);
-        if copied != metadata.len() || budget.bytes > limit {
+        if copied != metadata.len() || copied > remaining {
             return Err(invalid());
         }
     } else {
@@ -134,13 +203,15 @@ fn copy(
 }
 
 #[cfg(unix)]
-fn validate_mode(metadata: &std::fs::Metadata, directory: bool) -> io::Result<u32> {
+fn validate_mode(metadata: &std::fs::Metadata, directory: bool, report: bool) -> io::Result<u32> {
     use std::os::unix::fs::MetadataExt;
     let mode = metadata.mode() & 0o7777;
     if if directory {
         !metadata.is_dir() || mode != 0o755
     } else {
-        !metadata.is_file() || metadata.nlink() != 1 || !matches!(mode, 0o644 | 0o755)
+        !metadata.is_file()
+            || metadata.nlink() != 1
+            || !(matches!(mode, 0o644 | 0o755) || report && mode == 0o600)
     } {
         return Err(invalid());
     }
@@ -148,7 +219,7 @@ fn validate_mode(metadata: &std::fs::Metadata, directory: bool) -> io::Result<u3
 }
 
 #[cfg(not(unix))]
-fn validate_mode(_: &std::fs::Metadata, _: bool) -> io::Result<u32> {
+fn validate_mode(_: &std::fs::Metadata, _: bool, _: bool) -> io::Result<u32> {
     Err(invalid())
 }
 
@@ -156,6 +227,60 @@ fn validate_mode(_: &std::fs::Metadata, _: bool) -> io::Result<u32> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn cancelled_workspace_report_holds_staging_admission_and_is_not_installed() {
+        let scratch = Arc::new(tempfile::tempdir().unwrap());
+        let workspace = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let cache = CacheProvider::open_local(storage.path());
+        let root = workspace.path().to_path_buf();
+        let path = WorkspacePath::try_from("report").unwrap();
+        std::fs::write(path.resolve(scratch.path()), b"fresh").unwrap();
+        std::fs::write(path.resolve(&root), b"old").unwrap();
+        let (arrival, release) =
+            crate::outputs::producer_tests::pause_capture(path.resolve(scratch.path()));
+        let pool = Arc::new(crate::ResourcePool::new(crate::ResourceLimits::new(
+            1,
+            1024 * 1024 * 1024,
+        )));
+        let resources = crate::ExecutorResources::new(pool);
+        let lease = resources
+            .acquire(crate::Executor::Local, &crate::ResourceRequest::default())
+            .await;
+        let task_lease = lease.clone();
+        let task_root = root.clone();
+        let task_path = path.clone();
+        let task = tokio::spawn(async move {
+            import_with_receipts(
+                scratch,
+                std::slice::from_ref(&task_path),
+                &task_root,
+                &cache,
+                Some(&task_lease),
+                Some(&BTreeMap::from([(task_path.clone(), 16)])),
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), arrival)
+            .await
+            .unwrap()
+            .unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), lease.acquire_staging(1))
+                .await
+                .is_err()
+        );
+        release.send(()).unwrap();
+        let _stage = tokio::time::timeout(Duration::from_secs(5), lease.acquire_staging(1))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(path.resolve(&root)).unwrap(), b"old");
+    }
 
     #[allow(unsafe_code)]
     fn fifo(path: &Path) {
@@ -186,6 +311,7 @@ mod tests {
                 bytes: 0,
                 entries: 0,
                 metadata: 0,
+                report_limit: None,
                 before_open: Some(Box::new(move || match defect {
                     "ancestor" => {
                         std::fs::rename(&tree, &moved).unwrap();

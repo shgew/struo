@@ -119,6 +119,11 @@ pub enum OutputCapture<'a> {
         limits: &'a BTreeMap<WorkspacePath, u32>,
         receipts: &'a std::sync::OnceLock<BTreeMap<WorkspacePath, struo_cas::Digest>>,
     },
+    /// Capture explicit private file arguments without relocating the workspace.
+    WorkspacePrivateArtifacts {
+        limits: &'a BTreeMap<WorkspacePath, u32>,
+        receipts: &'a std::sync::OnceLock<BTreeMap<WorkspacePath, struo_cas::Digest>>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -624,7 +629,19 @@ async fn execute_command(
         unreachable!("execute_command only accepts command actions")
     };
 
-    action.validate_execution_policy()?;
+    let workspace_artifacts =
+        if let OutputCapture::WorkspacePrivateArtifacts { limits, receipts } = capture {
+            local::validate_workspace_artifacts(action, setup, limits)?;
+            if validate_contract || receipts.get().is_some() {
+                return Err(Executor::Local.unsupported(
+                    "workspace private artifact capture with auditing or reused receipts",
+                ));
+            }
+            Some((limits, receipts))
+        } else {
+            action.validate_execution_policy()?;
+            None
+        };
     if *sandbox == SandboxMode::ReadOnlyWorkspace
         && (!setup.clean_paths.is_empty()
             || !setup.create_dirs.is_empty()
@@ -647,6 +664,7 @@ async fn execute_command(
         },
         network: *network,
         read_only_workspace: *sandbox == SandboxMode::ReadOnlyWorkspace,
+        workspace_artifacts,
         outputs,
         success_exit_codes,
         lease: lease.as_ref(),
@@ -671,6 +689,10 @@ async fn execute_command(
         {
             return Err(executor.unsupported("private artifact capture for this command"));
         }
+    }
+    if let OutputCapture::PrivateArtifacts { limits, .. }
+    | OutputCapture::WorkspacePrivateArtifacts { limits, .. } = capture
+    {
         let required =
             8 * 1024 * 1024 + 4 * limits.values().map(|&limit| u64::from(limit)).sum::<u64>();
         if lease
@@ -681,6 +703,11 @@ async fn execute_command(
         }
     }
     if executor == Executor::Local && *sandbox == SandboxMode::Off {
+        if workspace_artifacts.is_some() {
+            for path in stdout_path.iter().chain(stderr_path.iter()) {
+                local::validate_redirect(path, workspace_root)?;
+            }
+        }
         for (paths, mode) in [
             (setup.clean_paths, PreparePathMode::Remove),
             (setup.create_dirs, PreparePathMode::Directory),
@@ -783,7 +810,9 @@ async fn execute_command(
     }?;
     Ok((
         result,
-        executor == Executor::Tuist || *sandbox == SandboxMode::ReadOnlyWorkspace,
+        executor == Executor::Tuist
+            || *sandbox == SandboxMode::ReadOnlyWorkspace
+            || workspace_artifacts.is_some(),
     ))
 }
 

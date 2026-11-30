@@ -33,6 +33,7 @@ fn invocation<'a>(
         redirect: Redirect::default(),
         network,
         read_only_workspace: false,
+        workspace_artifacts: None,
         outputs: &[],
         success_exit_codes: &[0],
         lease: None,

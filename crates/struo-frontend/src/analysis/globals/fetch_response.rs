@@ -159,6 +159,7 @@ pub(super) fn fetch_response_globals(builder: &mut GlobalsBuilder) {
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some(identifier.unwrap_or_else(|| format!("fetch_response:{destination}"))),
             display_name: display_name.or_else(|| {

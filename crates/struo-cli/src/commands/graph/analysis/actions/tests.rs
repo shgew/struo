@@ -209,6 +209,7 @@ fn missing_declared_inputs_reports_only_absent_paths() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -285,6 +286,7 @@ fn declared_action_uses_direct_argv_without_creating_output_parents() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -393,6 +395,7 @@ async fn declared_command_setup_cleans_paths_and_creates_dirs() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -1007,6 +1010,7 @@ async fn single_action_outcome_preserves_streams_for_capability_evidence() {
             inherit_parent_env: false,
             depends_on_prior_actions: true,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some("one".to_string()),
             history: None,
@@ -1440,6 +1444,279 @@ demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
         .unwrap()
         .unwrap();
     assert_eq!(std::fs::read(root.join("result.txt")).unwrap(), b"x");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_preserves_workspace_reads_and_failure_diagnostics() {
+    for (body, report, succeeds) in [
+        (
+            "umask 077; cat ../.hidden sibling > \"$1\"; printf log",
+            "scan.txt",
+            true,
+        ),
+        (
+            "cat ../.hidden sibling > \"$1\"; printf log",
+            "{{struo.execution_root}}/scan.txt",
+            true,
+        ),
+        (
+            "cat ../.hidden sibling > \"$1\"; printf diagnostic; exit 17",
+            "scan.txt",
+            false,
+        ),
+        ("printf log", "scan.txt", false),
+        ("printf '%033d' 0 > \"$1\"; printf log", "scan.txt", false),
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::create_dir(root.join("suite")).unwrap();
+        std::fs::write(root.join(".hidden"), b"root:").unwrap();
+        std::fs::write(root.join("suite/sibling"), b"suite").unwrap();
+        std::fs::create_dir_all(root.join(report).parent().unwrap()).unwrap();
+        std::fs::write(root.join(report), b"stale").unwrap();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(root.join("cache")));
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"][{report:?}]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", {body:?}, "report", private_path({report:?})], cwd = "suite", outputs = [{report:?}, "run.log"], stdout = "run.log", cacheable = False, private_artifact_outputs = True)
+    expand_actions(implementation = "finish", inputs = [{report:?}], outputs = ["result.txt"], args = {{}}, read_artifacts = {{{report:?}: 32}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#)).unwrap();
+        let result = run_deferred_artifact_engine(root, &cache, &engine, test_resources()).await;
+        if succeeds {
+            result.unwrap();
+            assert_eq!(
+                std::fs::read(root.join("result.txt")).unwrap(),
+                b"root:suite"
+            );
+            assert_eq!(std::fs::read(root.join(report)).unwrap(), b"root:suite");
+            if report != "scan.txt" {
+                assert!(!root.join("scan.txt").exists());
+            }
+        } else {
+            let error = result.expect_err("failure or missing private report must stop planning");
+            let expected = if body.contains("exit 17") {
+                "17"
+            } else {
+                "scan.txt"
+            };
+            assert!(format!("{error:#}").contains(expected), "{error:#}");
+            assert_eq!(std::fs::read(root.join(report)).unwrap(), b"stale");
+            assert!(!root.join("result.txt").exists());
+        }
+        let log = if body.contains("exit 17") {
+            b"diagnostic".as_slice()
+        } else {
+            b"log"
+        };
+        assert_eq!(std::fs::read(root.join("run.log")).unwrap(), log);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_never_publishes_partial_reports() {
+    for invalid in ["oversize", "symlink", "hardlink"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::write(root.join("a"), b"old a").unwrap();
+        std::fs::write(root.join("b"), b"old b").unwrap();
+        std::fs::write(root.join("outside"), b"outside").unwrap();
+        let cache = CacheProvider::open_local(root.join("cache"));
+        let write_b = match invalid {
+            "oversize" => "printf '%017d' 0 > \"$2\"",
+            "symlink" => "ln -s \"$PWD/outside\" \"$2\"",
+            _ => "ln \"$PWD/outside\" \"$2\"",
+        };
+        let command = format!("printf 'fresh a' > \"$1\"; {write_b}");
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["a"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", {command:?}, "report", private_path("a"), private_path("b")], outputs = ["a", "b"], cacheable = False, private_artifact_outputs = True)
+    expand_actions(implementation = "finish", inputs = ["a", "b"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"a": 16, "b": 16}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#)).unwrap();
+        let error = run_deferred_artifact_engine(root, &cache, &engine, test_resources())
+            .await
+            .expect_err("a bad second report must reject the whole set");
+        assert!(
+            format!("{error:#}").contains("copy_private_outputs"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(root.join("a")).unwrap(), b"old a");
+        assert_eq!(std::fs::read(root.join("b")).unwrap(), b"old b");
+        assert_eq!(std::fs::read(root.join("outside")).unwrap(), b"outside");
+        assert!(!cache.has_blob(&Digest::of_bytes(b"fresh a")).await.unwrap());
+        assert!(!root.join("result.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_rejects_memo_policy_before_restoring_prerequisites() {
+    for defect in ["unselected", "serialized-cacheable", "lowered-marker"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::write(root.join("sentinel"), b"preserve").unwrap();
+        let cache = CacheProvider::open_local(root.join("cache"));
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", "printf seed > prerequisite"], outputs = ["prerequisite"], intermediate = True)
+    run_action(argv = ["/bin/sh", "-ec", "touch spawned", "report", private_path("scan.txt")], inputs = ["prerequisite"], outputs = ["scan.txt"], cacheable = False, private_artifact_outputs = True, clean_paths = ["sentinel"])
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {}, read_artifacts = {"scan.txt": 16})
+    return {}
+demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
+"#.to_owned()).unwrap();
+        let analysis = engine
+            .analyze_target(&cached_test_target(), root, &[])
+            .unwrap();
+        let mut seed = analysis.clone();
+        seed.actions.truncate(1);
+        run_chain(root, &cache, seed.clone()).await;
+        std::fs::remove_file(root.join("prerequisite")).unwrap();
+        assert_eq!(run_chain(root, &cache, seed).await.cache_tag, "hit");
+        assert!(!root.join("prerequisite").exists());
+
+        let mut memo = serde_json::to_value(&analysis).unwrap();
+        let actions = memo["actions"].as_array_mut().unwrap();
+        let expected = match defect {
+            "unselected" => {
+                actions.pop();
+                "requires selection"
+            }
+            "serialized-cacheable" => {
+                actions[1]["cacheable"] = serde_json::json!(true);
+                "eligible uncached local command"
+            }
+            _ => {
+                actions[1]["argv"][4] = serde_json::json!("--out={{struo.private_root}}/scan.txt");
+                "whole declared report arguments"
+            }
+        };
+        let invalid = AnalysisResult {
+            actions: serde_json::from_value(memo["actions"].take()).unwrap(),
+            ..analysis
+        };
+        let result = super::runner::run_declared_actions(
+            Some(&engine),
+            root,
+            &cache,
+            module_digest(),
+            &cached_test_target(),
+            "build",
+            invalid,
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+            SandboxMode::Off,
+            test_resources(),
+            None,
+            None,
+            test_workers(),
+        )
+        .await
+        .expect_err("invalid private policy must stop execution");
+        assert!(format!("{result:#}").contains(expected), "{result:#}");
+        assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"preserve");
+        assert!(!root.join("prerequisite").exists());
+        assert!(!root.join("spawned").exists());
+        assert!(!root.join("result.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_rejects_redirect_aliases_before_cleanup() {
+    for hardlink in [false, true] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::write(root.join("scan.txt"), b"stale").unwrap();
+        std::fs::write(root.join("sentinel"), b"preserve").unwrap();
+        if hardlink {
+            std::fs::hard_link(root.join("scan.txt"), root.join("run.log")).unwrap();
+        } else {
+            std::os::unix::fs::symlink("scan.txt", root.join("run.log")).unwrap();
+        }
+        let cache = CacheProvider::open_local(root.join("cache"));
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", "exit 17", "report", private_path("scan.txt")], outputs = ["scan.txt", "run.log"], stdout = "run.log", cacheable = False, private_artifact_outputs = True, clean_paths = ["sentinel"])
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {}, read_artifacts = {"scan.txt": 32})
+    return {}
+demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
+"#.to_owned()).unwrap();
+        let error = run_deferred_artifact_engine(root, &cache, &engine, test_resources())
+            .await
+            .expect_err("redirect alias must be rejected");
+        assert!(format!("{error:#}").contains("run.log"), "{error:#}");
+        assert_eq!(std::fs::read(root.join("scan.txt")).unwrap(), b"stale");
+        assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"preserve");
+        assert!(!root.join("result.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_rejects_invalid_policy_before_setup() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(root.join("cache")));
+    for (extra_arg, options, expected) in [
+        (
+            r#"private_path("report/scan.txt")"#,
+            "success_exit_codes = [0, 17]",
+            "success_exit_codes",
+        ),
+        (
+            r#""--report=" + private_path("report/scan.txt")"#,
+            "",
+            "private path",
+        ),
+        (
+            r#"private_path("report/scan.txt")"#,
+            r#"env = {"REPORT": private_path("report/scan.txt")}"#,
+            "private path",
+        ),
+        (
+            r#"private_path("report/scan.txt")"#,
+            r#"stdout = "report""#,
+            "overlap",
+        ),
+        (
+            r#"private_path("report/scan.txt")"#,
+            r#"stderr = "report/scan.txt""#,
+            "overlap",
+        ),
+    ] {
+        std::fs::write(root.join("sentinel"), b"preserve").unwrap();
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["report/scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", "touch spawned", "report", {extra_arg}], outputs = ["report/scan.txt", "report"], cacheable = False, private_artifact_outputs = True, clean_paths = ["sentinel"], {options})
+    expand_actions(implementation = "finish", inputs = ["report/scan.txt"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"report/scan.txt": 32}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#)).unwrap();
+        let error = run_deferred_artifact_engine(root, &cache, &engine, test_resources())
+            .await
+            .expect_err("invalid private report policy must fail before setup");
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"preserve");
+        assert!(!root.join("spawned").exists());
+        assert!(!root.join("report").exists());
+        assert!(!root.join("result.txt").exists());
+    }
 }
 
 #[cfg(unix)]
@@ -1907,6 +2184,7 @@ fn cached_test_analysis(dependency_path: &str) -> AnalysisResult {
             inherit_parent_env: false,
             depends_on_prior_actions: true,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some("cached".to_string()),
             history: None,
@@ -2381,6 +2659,7 @@ async fn declared_actions_record_success_evidence_per_action() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: Some(name.to_string()),
         display_name: None,
@@ -2494,6 +2773,7 @@ async fn declared_action_can_skip_prior_same_target_digests() {
                 inherit_parent_env: false,
                 depends_on_prior_actions: true,
                 intermediate: false,
+                private_artifact_outputs: false,
                 toolchain_identity: None,
                 identifier: Some("first".to_string()),
                 history: None,
@@ -2530,6 +2810,7 @@ async fn declared_action_can_skip_prior_same_target_digests() {
                 inherit_parent_env: false,
                 depends_on_prior_actions: false,
                 intermediate: false,
+                private_artifact_outputs: false,
                 toolchain_identity: None,
                 identifier: Some("second".to_string()),
                 history: None,
@@ -2663,6 +2944,7 @@ fn input_digest_changes_with_toolchain_identity() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         history: None,
         presentation: None,
         toolchain_identity: Some("id-1".to_string()),
@@ -2741,6 +3023,7 @@ fn input_fingerprint_explains_inputs_without_exposing_values() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: Some("toolchain-secret".to_string()),
         identifier: Some("compile".to_string()),
         display_name: None,
@@ -2871,6 +3154,7 @@ fn input_digest_changes_with_command_setup_paths() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -2925,6 +3209,7 @@ fn input_digest_changes_with_declared_arg_files() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -2973,6 +3258,7 @@ fn input_digest_ignores_unrelated_module_source_changes() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -3026,6 +3312,7 @@ fn same_target_generated_input_uses_its_content_digest() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -3094,6 +3381,7 @@ fn dependency_generated_input_uses_its_content_digest() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -3173,6 +3461,7 @@ fn input_digest_ignores_unconsumed_dependency_digests() {
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -3504,6 +3793,7 @@ fn shell_action(
         inherit_parent_env: false,
         depends_on_prior_actions: false,
         intermediate,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: Some(identifier.to_string()),
         history: None,

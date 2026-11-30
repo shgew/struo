@@ -18,7 +18,10 @@ pub(super) async fn execute(
     capture: struo_core::OutputCapture<'_>,
     leave_outputs: bool,
 ) -> Result<ActionResult> {
-    let result = if (struo_core::Executor::resolve(action)? != struo_core::Executor::Local
+    let result = if (matches!(
+        capture,
+        struo_core::OutputCapture::WorkspacePrivateArtifacts { .. }
+    ) || struo_core::Executor::resolve(action)? != struo_core::Executor::Local
         || matches!(
             action,
             Action::RunCommand {

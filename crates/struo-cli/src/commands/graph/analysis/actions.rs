@@ -987,6 +987,28 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
     let local_cache = cache.local_tier();
     let cache = if workspace_local { &local_cache } else { cache };
     local_reuse::scope_action(producers, target_id, &mut declared)?;
+    if declared.private_artifact_outputs {
+        let mut action = lowering::lower_command(&declared, None, sandbox)?;
+        if let Action::RunCommand { remote, .. } = &mut action {
+            *remote = producers.execution().cloned().map(Box::new);
+        }
+        let paths = |paths: &[String]| {
+            paths
+                .iter()
+                .map(|path| workspace_path(path, "private artifact setup path"))
+                .collect::<Result<Vec<_>>>()
+        };
+        let limits = artifact_paths
+            .iter()
+            .map(|(path, &limit)| Ok((workspace_path(path, "private artifact output")?, limit)))
+            .collect::<Result<_>>()?;
+        struo_core::Runner::validate_workspace_private_artifacts(
+            &action,
+            &paths(&declared.clean_paths)?,
+            &paths(&declared.create_dirs)?,
+            &limits,
+        )?;
+    }
     preparation::restore_generated_directories(
         &Repair {
             workspace,
@@ -1786,7 +1808,9 @@ async fn run_uncacheable_declared_action(
     declared: &DeclaredAction,
     artifact_paths: &BTreeMap<String, u32>,
 ) -> Result<DeclaredActionOutcome> {
-    action.validate_execution_policy()?;
+    if !declared.private_artifact_outputs {
+        action.validate_execution_policy()?;
+    }
     let resources = context.producers.executors(context.resources)?;
     let executor = struo_core::Executor::resolve(&action)?;
     let requested: BTreeMap<_, _> = declared
@@ -1811,7 +1835,9 @@ async fn run_uncacheable_declared_action(
         if budget != 0 && request.memory_bytes > budget {
             return Err(struo_core::Error::PrivateArtifactMemory { required }.into());
         }
-        if let Action::RunCommand { sandbox, .. } = &mut action {
+        if let (false, Action::RunCommand { sandbox, .. }) =
+            (declared.private_artifact_outputs, &mut action)
+        {
             *sandbox = sandbox.stronger(SandboxMode::CopiedInputs);
         }
     }
@@ -1856,7 +1882,9 @@ async fn run_uncacheable_declared_action(
                             })
                             .await??;
                     }
-                    preparation::setup(context, action, declared, &lease).await?;
+                    if !declared.private_artifact_outputs {
+                        preparation::setup(context, action, declared, &lease).await?;
+                    }
                     let mut artifacts = BTreeMap::new();
                     let result = uncached::execute_declared(
                         context,

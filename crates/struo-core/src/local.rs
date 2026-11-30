@@ -27,6 +27,7 @@ use crate::stream::ActionOutputObserver;
 use crate::{
     resolve_execution_argv, resolve_execution_env, Error, NetworkPolicy, Result, WorkspacePath,
 };
+pub(crate) use private_outputs::{validate_redirect, validate_workspace_artifacts};
 
 /// Optional per-stream file redirection for a command. When a stream is
 /// redirected, the child writes directly to the workspace-relative file
@@ -55,6 +56,7 @@ pub(crate) struct Invocation<'a> {
     pub redirect: Redirect<'a>,
     pub network: NetworkPolicy,
     pub read_only_workspace: bool,
+    pub workspace_artifacts: Option<private_outputs::WorkspaceArtifacts<'a>>,
     pub outputs: &'a [WorkspacePath],
     pub success_exit_codes: &'a [i32],
     pub lease: Option<&'a crate::ExecutionPermit>,
@@ -77,7 +79,11 @@ enum Capture<'a> {
     },
 }
 
-fn open_redirect_file(path: &WorkspacePath, workspace_root: &Path) -> Result<std::fs::File> {
+fn open_redirect_file(
+    path: &WorkspacePath,
+    workspace_root: &Path,
+    checked: bool,
+) -> Result<std::fs::File> {
     let absolute = path.resolve(workspace_root);
     if let Some(parent) = absolute.parent() {
         std::fs::create_dir_all(parent).map_err(|source| Error::FileAction {
@@ -86,7 +92,23 @@ fn open_redirect_file(path: &WorkspacePath, workspace_root: &Path) -> Result<std
             source,
         })?;
     }
-    std::fs::File::create(&absolute).map_err(|source| Error::FileAction {
+    let open = || {
+        if !checked {
+            return std::fs::File::create(&absolute);
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = options.open(&absolute)?;
+        private_outputs::check_redirect_file(&file.metadata()?)?;
+        file.set_len(0)?;
+        Ok(file)
+    };
+    open().map_err(|source| Error::FileAction {
         action: "redirect_output",
         path: path.as_str().to_string(),
         source,
@@ -97,9 +119,10 @@ fn open_redirect_file(path: &WorkspacePath, workspace_root: &Path) -> Result<std
 fn open_redirects(
     redirect: Redirect,
     workspace_root: &Path,
+    checked: bool,
 ) -> Result<(Option<std::fs::File>, Option<std::fs::File>)> {
     let stdout_file = match redirect.stdout {
-        Some(path) => Some(open_redirect_file(path, workspace_root)?),
+        Some(path) => Some(open_redirect_file(path, workspace_root, checked)?),
         None => None,
     };
     let stderr_file = match redirect.stderr {
@@ -114,7 +137,7 @@ fn open_redirects(
                     source,
                 })?
         } else {
-            open_redirect_file(path, workspace_root)?
+            open_redirect_file(path, workspace_root, checked)?
         }),
         None => None,
     };
@@ -235,16 +258,14 @@ async fn spawn_and_capture(
         trace,
         ..
     } = invocation;
-    let argv = resolve_execution_argv(argv, workspace_root);
+    let mut argv = resolve_execution_argv(argv, workspace_root);
     let mut env = resolve_execution_env(env, workspace_root);
+    let scratch = private_outputs::prepare_scratch(invocation, &mut argv)?;
+    let scratch_path = scratch.as_ref().map(|(_, path)| path);
     let (program, rest) = argv.split_first().ok_or(Error::EmptyArgv)?;
     tracing::Span::current().record("program", tracing::field::display(program));
 
-    let scratch = read_only_workspace
-        .then(|| read_only_scratch(program))
-        .transpose()?;
-    let scratch_path = scratch.as_ref().map(|(_, path)| path);
-    let mut command = if let Some(scratch) = &scratch_path {
+    let mut command = if let Some(scratch) = scratch_path.filter(|_| read_only_workspace) {
         if trace.is_some() {
             return Err(
                 crate::Executor::Local.unsupported("read-only-workspace with access tracing")
@@ -271,6 +292,7 @@ async fn spawn_and_capture(
             redirect
         },
         workspace_root,
+        invocation.workspace_artifacts.is_some(),
     )?;
     let command_cwd = private_outputs::prepare(invocation, workspace_root, scratch_path, program)?;
     command.current_dir(&command_cwd);
