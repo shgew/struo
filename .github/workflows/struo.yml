@@ -191,6 +191,11 @@ jobs:
           STRUO_BOOTSTRAP_SOURCE: source
       - name: Materialize Rust graph dependencies
         run: ./mise/tasks/release/prepare-rust-graph-deps.sh
+      - name: Provision Gradle for graph discovery
+        run: |
+          mise use --global gradle@8.14.3
+          mise bin-paths gradle@8.14.3 >> "$GITHUB_PATH"
+          mise exec -- gradle --version
       - name: Provision and verify Hex for graph discovery
         run: |
           mise exec -- mix local.hex --force
