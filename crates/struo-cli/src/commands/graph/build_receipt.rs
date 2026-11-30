@@ -1,6 +1,7 @@
 mod path_fingerprint;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -33,6 +34,8 @@ pub(super) struct BuildReceipt {
     #[serde(default)]
     inherited_environment_sha256: Option<String>,
     host_paths: BTreeMap<String, Option<PathFingerprint>>,
+    #[serde(default)]
+    allow_not_a_directory: bool,
     host_answers: AnalysisObservations,
     invocation_directory: PathBuf,
     source_digests: BTreeMap<String, Digest>,
@@ -63,7 +66,7 @@ pub(super) struct BuildReceipt {
 
 pub(super) struct Observations<'a> {
     pub environment: &'a BTreeMap<String, Option<String>>,
-    pub host_paths: &'a BTreeSet<PathBuf>,
+    pub host_paths: &'a BTreeSet<OsString>,
     pub host_answers: Option<&'a ReceiptHostObservations>,
     pub source_digests: &'a BTreeMap<String, Digest>,
     pub produced: &'a BTreeMap<String, Digest>,
@@ -221,20 +224,24 @@ pub(super) async fn store(
     let Some(executable_fingerprint) = executable_fingerprint() else {
         return;
     };
-    let mut paths = observations.host_paths.clone();
+    let mut paths = std::borrow::Cow::Borrowed(observations.host_paths);
     if host_answers.opaque_command {
-        paths.extend(
+        paths.to_mut().extend(
             host_answers
                 .answers
                 .entries()
                 .iter()
                 .filter_map(|observation| match observation {
-                    Observation::ReadDir { path, .. } => Some(invocation_directory.join(path)),
+                    Observation::ReadDir { path, .. } => {
+                        Some(invocation_directory.join(path).into_os_string())
+                    }
                     _ => None,
                 }),
         );
     }
-    let Some(host_paths) = path_fingerprint::capture(&paths) else {
+    // An opaque command can distinguish ENOTDIR from ENOENT even when a recorded answer cannot.
+    let allow_not_a_directory = !host_answers.opaque_command;
+    let Some(host_paths) = path_fingerprint::capture(&paths, allow_not_a_directory) else {
         tracing::debug!(
             target,
             "host path fingerprint failed; build receipt not stored"
@@ -252,6 +259,7 @@ pub(super) async fn store(
             .full_environment
             .then(inherited_environment_sha256),
         host_paths,
+        allow_not_a_directory,
         host_answers: host_answers.answers.clone(),
         invocation_directory,
         source_digests: observations.source_digests.clone(),
@@ -366,7 +374,7 @@ fn changed_environment(expected: &BTreeMap<String, Option<String>>) -> Vec<Strin
 }
 
 fn changed_host_paths(receipt: &BuildReceipt) -> Vec<String> {
-    let mut paths = path_fingerprint::changed(&receipt.host_paths);
+    let mut paths = path_fingerprint::changed(&receipt.host_paths, receipt.allow_not_a_directory);
     paths.extend(
         receipt
             .host_answers
@@ -706,7 +714,7 @@ mod tests {
         let host_tool = temporary.path().join("tool");
         tokio::fs::write(&host_tool, b"one").await.unwrap();
         tokio::time::sleep(struo_host_tree::SETTLE_WINDOW * 2).await;
-        let host_paths = BTreeSet::from([host_tool.clone()]);
+        let host_paths = BTreeSet::from([host_tool.clone().into_os_string()]);
         store(
             temporary.path(),
             "app",
