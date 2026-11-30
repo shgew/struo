@@ -34,6 +34,66 @@ pub(super) fn before_capture(path: &Path) {
 }
 
 #[tokio::test]
+async fn large_file_capture_only_holds_a_fourth_slot_when_eligible_and_available() {
+    use futures::FutureExt;
+    use std::time::Duration;
+
+    let threshold = 32 * 1024 * 1024;
+    for (size, slots, free) in [
+        (threshold - 1, 4, true),
+        (threshold, 3, false),
+        (threshold, 4, false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let path = workspace.join("file");
+        std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+        let cache = CacheProvider::open_local(root.path().join("cas"));
+        let output = WorkspacePath::try_from("file").unwrap();
+        let pool = Arc::new(ResourcePool::new(ResourceLimits::new(
+            slots,
+            2 * 1024 * 1024 * 1024,
+        )));
+        let base = pool.acquire(ResourceRequest::default()).await;
+        let (hash, start_producer) = pause_capture(path.clone());
+        let task = tokio::spawn(async move {
+            with_resource_permit(
+                base,
+                capture(&[output], &workspace, &cache, OutputSymlinkMode::default()),
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), hash)
+            .await
+            .unwrap()
+            .unwrap();
+        let (producing, finish_producer) = pause_capture(path);
+        start_producer.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), producing)
+            .await
+            .unwrap()
+            .unwrap();
+        let probe = || pool.acquire(ResourceRequest::new(1, 1)).now_or_never();
+        assert_eq!(probe().is_some(), free, "size {size}, slots {slots}");
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(
+            probe().is_some(),
+            free,
+            "cancelled: size {size}, slots {slots}"
+        );
+        finish_producer.send(()).unwrap();
+        let full = pool.acquire(ResourceRequest::new(slots, 1));
+        drop(
+            tokio::time::timeout(Duration::from_secs(5), full)
+                .await
+                .unwrap(),
+        );
+    }
+}
+
+#[tokio::test]
 async fn admitted_direct_capture_preserves_staged_directory_and_file_identity() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");

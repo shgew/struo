@@ -51,13 +51,21 @@ impl Cas {
         &self,
         guard: G,
         expected: u64,
+        workers: u32,
         produce: W,
     ) -> Result<Digest>
     where
         W: FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send + 'static,
         G: Send + 'static,
     {
-        stream::produce(self, guard, produce, stream::Mode::Parallel, Some(expected)).await
+        stream::produce(
+            self,
+            guard,
+            produce,
+            stream::Mode::Parallel(workers),
+            Some(expected),
+        )
+        .await
     }
 }
 

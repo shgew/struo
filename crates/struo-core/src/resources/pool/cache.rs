@@ -73,6 +73,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn optional_cpu_does_not_evict_idle_memory_or_jump_an_older_request() {
+        let pool = Arc::new(ResourcePool::new(
+            ResourceLimits::new(3, 4096).with_default_action_memory_bytes(1024),
+        ));
+        let cache = Arc::new(Cache::default());
+        pool.register_cache(&(cache.clone() as Arc<dyn EvictableCache>));
+        *cache.0.lock().unwrap() = Some(pool.try_reserve_memory(1536).unwrap());
+        let base = pool.acquire(ResourceRequest::new(2, 2048)).await;
+        assert!(base.try_additional_default_without_eviction().is_none());
+        assert!(cache.0.lock().unwrap().take().is_some());
+
+        let mut older = Box::pin(pool.acquire(ResourceRequest::new(2, 1024)));
+        assert!(older.as_mut().now_or_never().is_none());
+        assert!(base.try_additional_default_without_eviction().is_none());
+        drop(base);
+        let older = older.await;
+        assert!(older.try_additional_default_without_eviction().is_some());
+    }
+
+    #[tokio::test]
     async fn optional_memory_does_not_reduce_action_concurrency_or_block_full_budget_work() {
         let pool = Arc::new(ResourcePool::new(ResourceLimits::new(4, 4096)));
         let cache = Arc::new(Cache::default());

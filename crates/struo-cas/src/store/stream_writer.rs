@@ -37,8 +37,8 @@ impl Writer {
         output.encoded = Some(match mode {
             Mode::Inline => Compression::Inline(compressor),
             Mode::Pipelined => Compression::pipelined(compressor)?,
-            Mode::Parallel => {
-                if compressor.multithread(2).is_ok() {
+            Mode::Parallel(workers) => {
+                if compressor.multithread(workers).is_ok() {
                     compressor.set_parameter(zstd::zstd_safe::CParameter::JobSize(1024 * 1024))?;
                     Compression::Inline(compressor)
                 } else {

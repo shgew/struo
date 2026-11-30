@@ -9,7 +9,7 @@ async fn parallel_compression_preserves_order_and_rejects_incomplete_production(
     let temp = tempfile::tempdir().unwrap();
     let cas = Cas::open(temp.path());
     let provider = crate::CacheProvider::Local(cas.clone());
-    let permits = Arc::new(tokio::sync::Semaphore::new(3));
+    let permits = Arc::new(tokio::sync::Semaphore::new(4));
     let mut payload = ZSTD_BLOB_MAGIC.to_vec();
     for i in 0..13_u8 {
         payload.extend(std::iter::repeat_n(i, 813_973));
@@ -18,9 +18,9 @@ async fn parallel_compression_preserves_order_and_rejects_incomplete_production(
     let len = payload.len() as u64;
     for (fail_at_eof, expected) in [(true, len), (false, len + 1), (false, len)] {
         let bytes = payload.clone();
-        let guard = permits.clone().acquire_many_owned(3).await.unwrap();
+        let guard = permits.clone().acquire_many_owned(4).await.unwrap();
         let result = provider
-            .put_produced_parallel_sized(guard, expected, move |out| {
+            .put_produced_parallel_sized_with_extra(guard, expected, true, move |out| {
                 out.write_all(&bytes)?;
                 if fail_at_eof {
                     return Err(io::Error::other("producer failed at EOF"));
@@ -35,7 +35,7 @@ async fn parallel_compression_preserves_order_and_rejects_incomplete_production(
             assert_eq!(result.unwrap(), digest);
             assert_eq!(cas.get_blob(&digest).await.unwrap(), payload);
         }
-        assert_eq!(permits.available_permits(), 3);
+        assert_eq!(permits.available_permits(), 4);
         assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
     }
 }
@@ -220,7 +220,7 @@ async fn publication_failure_cleans_scratch_without_replacing_a_blocking_shard_f
 
 #[tokio::test]
 async fn cancelling_after_actual_writes_retains_worker_guard_and_cleans_scratch() {
-    for workers in [2, 3] {
+    for workers in [2, 3, 4] {
         cancel_after_actual_writes(workers).await;
     }
 }
@@ -244,9 +244,9 @@ async fn cancel_after_actual_writes(workers: u32) {
             wait.recv_timeout(Duration::from_secs(5)).unwrap();
             writer.write_all(&vec![9; 512 * 1024])
         };
-        if workers == 3 {
+        if workers >= 3 {
             cache
-                .put_produced_parallel_sized(guard, length as u64, produce)
+                .put_produced_parallel_sized(guard, length as u64, workers - 1, produce)
                 .await
         } else {
             cache.put_produced_pipelined(guard, produce).await

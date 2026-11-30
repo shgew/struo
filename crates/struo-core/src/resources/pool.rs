@@ -301,6 +301,15 @@ impl ResourcePermit {
         extra.owners.clone_from(&self.owners);
         Some(extra)
     }
+
+    pub(crate) fn try_additional_default_without_eviction(&self) -> Option<Self> {
+        use futures::FutureExt;
+        let pool = &self.reservation.pool;
+        let request = ResourceRequest::default().bounded_by(&pool.limits);
+        let mut extra = pool.admit(request, false).now_or_never()?;
+        extra.owners.clone_from(&self.owners);
+        Some(extra)
+    }
 }
 
 #[derive(Debug)]

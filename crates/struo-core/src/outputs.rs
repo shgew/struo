@@ -639,6 +639,7 @@ async fn capture_scoped(
             digest
         } else if guard.is_some() || owner.is_some() {
             let prefix = prefix.to_owned();
+            let large_file = metadata.is_file() && metadata.len() >= 32 * 1024 * 1024;
             let produce = move |mut writer: &mut dyn Write| {
                 #[cfg(test)]
                 producer_tests::before_capture(&abs);
@@ -666,11 +667,20 @@ async fn capture_scoped(
                     .filter(|_| extra.request().memory_bytes >= 32 * 1024 * 1024)
                     .and_then(|size| extra.try_additional_default().map(|second| (size, second)))
                 {
-                    tracing::trace!(output_bytes = size, "using two CAS compression workers");
+                    let third = large_file
+                        .then(|| second.try_additional_default_without_eviction())
+                        .flatten();
+                    let third_worker = third.is_some();
+                    tracing::trace!(
+                        output_bytes = size,
+                        workers = 2 + u32::from(third_worker),
+                        "using parallel CAS compression"
+                    );
                     cache
-                        .put_produced_parallel_sized(
-                            (guard, extra, second, owner.clone()),
+                        .put_produced_parallel_sized_with_extra(
+                            (guard, extra, second, third, owner.clone()),
                             size,
+                            third_worker,
                             produce,
                         )
                         .await?

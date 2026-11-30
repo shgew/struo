@@ -111,9 +111,27 @@ impl CacheProvider {
         W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
         G: Send + 'static,
     {
+        self.put_produced_parallel_sized_with_extra(guard, expected, false, produce)
+            .await
+    }
+
+    /// Internal capture path. Set `third_worker` only when `guard` covers a
+    /// fourth reservation in addition to the producer and two codec workers.
+    #[doc(hidden)]
+    pub async fn put_produced_parallel_sized_with_extra<W, G>(
+        &self,
+        guard: G,
+        expected: u64,
+        third_worker: bool,
+        produce: W,
+    ) -> Result<Digest>
+    where
+        W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
+        G: Send + 'static,
+    {
         let digest = self
             .local()
-            .put_produced_parallel_sized(guard, expected, produce)
+            .put_produced_parallel_sized(guard, expected, 2 + u32::from(third_worker), produce)
             .await?;
         self.mirror_produced(digest).await
     }

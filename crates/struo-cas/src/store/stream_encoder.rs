@@ -10,7 +10,7 @@ type Encoder = zstd::stream::write::Encoder<'static, BufWriter<File>>;
 pub(in crate::store) enum Mode {
     Inline,
     Pipelined,
-    Parallel,
+    Parallel(u32),
 }
 
 pub(super) enum Compression {
