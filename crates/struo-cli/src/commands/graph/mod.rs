@@ -779,10 +779,7 @@ async fn publish_test_results_events(
 ) {
     use struo_core::{RunEvent, TestCaseResult, TestTotals};
 
-    let now = bus_events::now_ms();
-
     let cases = results.get("cases").and_then(serde_json::Value::as_array);
-
     let case_count = cases.map_or(0, std::vec::Vec::len);
     let summary_count = |field: &str| {
         results["summary"][field]
@@ -792,7 +789,7 @@ async fn publish_test_results_events(
 
     let mut events = Vec::with_capacity(case_count + 2);
     events.push(RunEvent::TestSuiteStarted {
-        at_epoch_ms: now,
+        at_epoch_ms: bus_events::now_ms(),
         target_id: target_id.to_string(),
         planned_case_count: Some(if case_count == 0 {
             summary_count("total")
@@ -801,16 +798,7 @@ async fn publish_test_results_events(
         }),
     });
 
-    let mut totals = TestTotals {
-        unknown: 0,
-        passed: 0,
-        failed: 0,
-        skipped: 0,
-        errored: 0,
-        timed_out: 0,
-        cancelled: 0,
-    };
-
+    let mut totals = TestTotals::default();
     if let Some(cases) = cases {
         for case in cases {
             let case_id = case
@@ -843,14 +831,9 @@ async fn publish_test_results_events(
                     "passed" | "pass" | "ok" => TestCaseResult::Passed,
                     _ => TestCaseResult::Unknown,
                 };
-                let duration_ms = attempt
+                let duration = attempt
                     .get("duration_ms")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let duration_known = attempt
-                    .get("duration_ms")
-                    .and_then(serde_json::Value::as_i64)
-                    .is_some();
+                    .and_then(serde_json::Value::as_i64);
                 let failure_message = attempt
                     .get("failure")
                     .and_then(|v| v.get("message"))
@@ -873,8 +856,8 @@ async fn publish_test_results_events(
                     suite_id: suite_id.to_string(),
                     attempt: u32::try_from(idx + 1).unwrap_or(u32::MAX),
                     result,
-                    duration_ms,
-                    duration_known,
+                    duration_ms: duration.unwrap_or_default(),
+                    duration_known: duration.is_some(),
                     failure_message,
                 });
             }
