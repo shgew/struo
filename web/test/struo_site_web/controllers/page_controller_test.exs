@@ -34,6 +34,22 @@ defmodule StruoSiteWeb.PageControllerTest do
     assert response =~ ~s(<meta name="author" content="Tuist">)
   end
 
+  test "GET /productivity describes the guide as an article for search and answer engines",
+       %{conn: conn} do
+    response = conn |> get(~p"/productivity") |> html_response(200)
+
+    assert response =~ ~r{property="og:image" content="[^"]+/images/og/productivity\.jpg"}
+
+    assert response =~ "The cache costs about 12s per job."
+
+    [_, json] = Regex.run(~r{<script type="application/ld\+json">(.*?)</script>}s, response)
+    article = Enum.find(Jason.decode!(json)["@graph"], &(&1["@type"] == "Article"))
+
+    assert article["headline"] == "You might not need more compute"
+    assert article["datePublished"] == "2026-11-30T00:00:00Z"
+    assert article["author"] == %{"@id" => "https://tuist.dev/#organization"}
+  end
+
   test "permanently redirects the removed Connect a Project guide", %{conn: conn} do
     conn = get(conn, "/docs/guide/infrastructure/connect")
 

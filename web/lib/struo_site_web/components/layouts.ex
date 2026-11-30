@@ -170,6 +170,7 @@ defmodule StruoSiteWeb.Layouts do
           <a href="/docs">Documentation</a>
           <a href={~p"/blog"}>Blog</a>
           <a href={~p"/changelog"}>Changelog</a>
+          <a href={~p"/productivity"}>Productivity guide</a>
           <a href="https://github.com/tuist/struo">GitHub</a>
           <a href="https://discord.gg/fTpB5e3rRp" target="_blank" rel="noopener">Discord</a>
         </nav>
