@@ -13,7 +13,7 @@ pub(in crate::commands::graph::analysis::actions) async fn complete(
     lease: &struo_core::ExecutionPermit,
     expected: struo_cas::Digest,
 ) -> Result<()> {
-    super::validate_inputs(context, declared, expected)?;
+    super::validate_inputs(context, declared, expected, lease).await?;
     if let Some(state) = &declared.local_state {
         publish(context.workspace, state).await?;
     }
@@ -21,7 +21,7 @@ pub(in crate::commands::graph::analysis::actions) async fn complete(
         && completed_outputs::enabled(context, action, declared)
     {
         completed_outputs::capture(context, declared, result, lease).await?;
-        super::validate_inputs(context, declared, expected)?;
+        super::validate_inputs(context, declared, expected, lease).await?;
     } else if declared
         .local_state
         .as_ref()
@@ -42,7 +42,7 @@ pub(in crate::commands::graph::analysis::actions) async fn complete(
             )
             .await?,
         );
-        super::validate_inputs(context, declared, expected)?;
+        super::validate_inputs(context, declared, expected, lease).await?;
     }
     Ok(())
 }

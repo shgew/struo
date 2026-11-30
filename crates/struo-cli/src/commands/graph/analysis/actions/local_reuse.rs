@@ -130,10 +130,11 @@ pub(super) async fn execute(
     }
 }
 
-pub(super) fn validate_inputs(
+pub(super) async fn validate_inputs(
     context: &DeclaredActionContext<'_>,
     declared: &DeclaredAction,
     expected: Digest,
+    lease: &struo_core::ExecutionPermit,
 ) -> Result<()> {
     let started = std::time::Instant::now();
     let mut generated = BTreeMap::new();
@@ -167,7 +168,9 @@ pub(super) fn validate_inputs(
         );
     }
     let generated_ms = started.elapsed().as_millis();
-    let fingerprint = input_digest(context, declared)?;
+    let fingerprint =
+        struo_core::with_execution_permit(lease.clone(), async { input_digest(context, declared) })
+            .await?;
     tracing::debug!(
         target = context.target_id,
         identifier = context.identifier,

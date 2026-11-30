@@ -482,11 +482,12 @@ mod permission_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt as _;
 
-    #[test]
-    fn source_digest_changes_when_only_the_permission_bits_change() {
+    #[tokio::test]
+    async fn source_digest_changes_when_only_the_permission_bits_change() {
         let workspace = tempfile::tempdir().unwrap();
         let path = workspace.path().join("script.sh");
-        std::fs::write(&path, "echo hi\n").unwrap();
+        let mut bytes = vec![b'x'; 1024 * 1024 + 1];
+        std::fs::write(&path, &bytes).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         let plain = digest_source_path(workspace.path(), "script.sh").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -503,6 +504,22 @@ mod permission_tests {
             plain,
             digest_source_path(workspace.path(), "script.sh").unwrap()
         );
+        let pool = std::sync::Arc::new(crate::ResourcePool::new(crate::ResourceLimits::new(
+            1,
+            32 * 1024 * 1024,
+        )));
+        let permit = pool.acquire(crate::ResourceRequest::default()).await;
+        crate::with_resource_permit(permit, async {
+            let digest = || digest_source_path(workspace.path(), "script.sh").unwrap();
+            assert_eq!(digest(), plain);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o4755)).unwrap();
+            assert_eq!(digest(), setuid);
+            *bytes.last_mut().unwrap() = b'y';
+            std::fs::write(&path, &bytes).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o4755)).unwrap();
+            assert_ne!(digest(), setuid);
+        })
+        .await;
     }
 
     #[test]
