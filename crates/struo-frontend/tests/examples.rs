@@ -343,7 +343,7 @@ fn every_schema_example_loads_without_diagnostics() {
                     target.diagnostics
                 );
             }
-            let diagnostics = validate_workspace(tmp.path()).unwrap_or_else(|err| {
+            let diagnostics = validate_workspace(&root).unwrap_or_else(|err| {
                 panic!(
                     "example `{}` (target kind `{}`) failed workspace validation: {err}",
                     example.slug, schema.kind

@@ -7829,6 +7829,13 @@ swift_package_dependencies = target_kind(
             "Defines the legacy snapshot format accepted for read-only inspection. Struo does not invoke the command.",
         ),
     ],
+    examples = [
+        example(
+            "swift-package-dependencies-minimal",
+            name = "Legacy Swift package snapshot",
+            use_when = "Use this when inspecting a checked-in legacy Swift package graph without building it.",
+        ),
+    ],
 )
 
 swift_package_pin = target_kind(
@@ -8705,5 +8712,5 @@ swift_package_build_tools = target_kind(
     source_references = [
         source_reference("swift-build", "CustomTaskProducer", "https://github.com/swiftlang/swift-build/blob/main/Sources/SWBTaskConstruction/TaskProducers/OtherTaskProducers/CustomTaskProducer.swift", "Models build-tool commands with explicit inputs, outputs, environment, and working directory."),
     ],
-    examples = [example("swift-package-build-tools", name = "Swift package source generator", use_when = "A package target uses a build-tool plugin to generate Swift sources.", platforms = ["macos"])],
+    examples = [example("swift-package-build-tools", name = "Swift package source generator", use_when = "A package target uses a build-tool plugin to generate Swift sources.", platforms = ["macos"], entrypoint = "swift_package_workspace")],
 )

@@ -5206,6 +5206,7 @@ rust_binary = target_kind(
             name = "Rust binary with Cargo dependencies",
             use_when = "Use this when a binary consumes external crates resolved from Cargo.toml and Cargo.lock.",
             path = "examples/cargo-workspace-with-crate",
+            entrypoint = "cargo_workspace",
         ),
     ],
     impl = _rust_binary_impl,

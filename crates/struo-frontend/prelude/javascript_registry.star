@@ -418,6 +418,6 @@ javascript_lockfile = target_kind(
     deps = [dep("deps", ["javascript_resolution"], "Registry observations or converged member locks retained as explicit resolution provenance.")],
     providers = ["javascript_resolution"],
     capabilities = [capability("build", ["default"])],
-    examples = [example("javascript-resolution-pnpm", name = "Proposed native lock", use_when = "Inspect native-compatible dependency resolution without mutating source locks.")],
+    examples = [example("javascript-resolution-pnpm", name = "Proposed native lock", use_when = "Inspect native-compatible dependency resolution without mutating source locks.", entrypoint = "javascript_dependencies")],
     impl = _javascript_lockfile_impl,
 )

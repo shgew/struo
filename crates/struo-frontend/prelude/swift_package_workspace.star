@@ -139,6 +139,6 @@ swift_package_catalog = target_kind(
     attrs = [attr("_default_test_roots", "list<string>", default = "[]", configurable = False)],
     deps = [dep("deps", ["apple_application", "apple_executable", "apple_linkable", "apple_test_bundle", "native_linkable"])],
     providers = ["swift_package_catalog"], capabilities = [capability("build", ["default"])],
-    examples = [example("swift-package-workspace-native-project", name = "Swift package product catalog", use_when = "Discover products and tests from a native Swift manifest.", platforms = ["macos"])],
+    examples = [example("swift-package-workspace-native-project", name = "Swift package product catalog", use_when = "Discover products and tests from a native Swift manifest.", platforms = ["macos"], entrypoint = "swift_package_workspace")],
     impl = _swiftpm_catalog_impl,
 )
