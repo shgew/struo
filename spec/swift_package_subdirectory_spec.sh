@@ -74,13 +74,14 @@ JSON
   }
 
   # A Linux host with a registered Darwin SDK, reduced to what graph loading
-  # asks of it: compiler discovery, SDK configuration, and the manifest dump
+  # asks of it: compiler discovery, SDK and native configuration, and the manifest dump
   # the real `swift package dump-package` would print for the Package.swift
   # the package writer created.
   install_stub_darwin_toolchain() {
     toolchain="$SPEC_ROOT/toolchain"
     sdk="$toolchain/sdk/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
     resources="$toolchain/sdk/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift"
+    jq_bin="$(command -v jq)"
     mkdir -p "$toolchain/bin" "$toolchain/lib/swift" "$sdk" "$resources" "$toolchain/sdk/toolset/bin"
     cat > "$toolchain/bin/swift" <<SH
 #!/bin/sh
@@ -89,6 +90,15 @@ case "\$1 \$2" in
   '--version '*) echo 'Stub Swift version 6.3' ;;
   'sdk list') echo darwin ;;
   'sdk configure') printf 'sdkRootPath: %s\nswiftResourcesPath: %s\n' '$sdk' '$resources' ;;
+  '-module-cache-path '*)
+    [ "\$3" = -e ] || exit 1
+    printf '%s\n' "\$STRUO_SWIFT_NATIVE_OBSERVATION_REQUEST" | '$jq_bin' -ce --arg home '$SPEC_ROOT' '
+      def missing: map({key: sub("^\u0000home"; \$home), value: null}) | from_entries;
+      select(.operation == "registry")
+      | {locations: {schema: 1, home: \$home, library: null, cache: null},
+         files: ((.fallback.files + .common_files) | missing),
+         directories: (.fallback.directories | missing)}'
+    ;;
   'package '*) cat '$SPEC_ROOT/dump-package.json' ;;
   *) echo "unexpected swift invocation: \$*" >&2; exit 1 ;;
 esac
