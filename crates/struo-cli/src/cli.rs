@@ -301,6 +301,11 @@ pub enum Cmd {
         #[usage(long, conflicts = "target")]
         all: bool,
 
+        /// Include the complete, concrete graph from this build invocation
+        /// in its JSON result. Fails if any definitions remain deferred.
+        #[usage(long, requires = "target", conflicts = "verify_reproducible")]
+        graph_inventory: bool,
+
         /// Target id, such as `services/api/Api` or `./Api`. Omit it to
         /// build every workspace-owned build target discovered in the graph.
         target: Option<String>,

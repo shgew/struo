@@ -207,6 +207,205 @@ fn build_demand_runs_selected_children_before_the_consumer_definition_is_ready()
 }
 
 #[test]
+fn build_inventory_reports_concrete_uncached_definitions_without_enabling_replay() {
+    let module = MODULE
+        .replace("printf slow >", "printf run >> uncached-runs; printf slow >")
+        .replace(
+            "\"deps\": ctx[\"after\"]",
+            "\"deps\": ctx[\"after\"] + ctx[\"after\"], \"dependencies\": {\"tools\": ctx[\"after\"]}",
+        )
+        .replace(
+            "deps = [dep(\"deps\", [\"metadata\"])]",
+            "deps = [dep(\"deps\", [\"metadata\"]), dep(\"tools\", [\"metadata\"])]",
+        );
+    let workspace = Workspace::new(&module);
+    let output = workspace.invoke(&["--cpu-limit", "2", "build", "app", "--graph-inventory"]);
+    succeeds(output.clone());
+    let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        record["graph_inventory"],
+        serde_json::json!({
+            "complete": true,
+            "targets": [
+                {"id": "app", "kind": "project", "deps": ["fast", "slow"]},
+                {"id": "fast", "kind": "compiled", "deps": ["fast-metadata"]},
+                {"id": "fast-metadata", "kind": "metadata", "deps": []},
+                {"id": "slow", "kind": "compiled", "deps": ["slow-metadata"]},
+                {"id": "slow-metadata", "kind": "metadata", "deps": []}
+            ]
+        })
+    );
+    assert!(!workspace
+        .root
+        .path()
+        .join(".struo/deferred-graph.json")
+        .exists());
+    assert!(!workspace.invoke(&["query", "targets"]).status.success());
+    assert_eq!(workspace.text("uncached-runs"), "run");
+    let output = workspace.invoke(&["build", "app"]);
+    succeeds(output.clone());
+    let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(record.get("graph_inventory").is_none());
+    assert_eq!(workspace.text("uncached-runs"), "runrun");
+}
+
+#[test]
+fn build_inventory_rejects_unresolved_unrelated_definitions() {
+    let workspace = Workspace::new(BUILD_DEMAND);
+    let progress = workspace.root.path().join("progress.jsonl");
+    let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+        .arg("-C")
+        .arg(workspace.root.path())
+        .args([
+            "--format",
+            "json",
+            "--cpu-limit",
+            "4",
+            "build",
+            "selected",
+            "--graph-inventory",
+        ])
+        .env("HOME", workspace.home.path())
+        .env("XDG_CACHE_HOME", workspace.home.path().join("cache"))
+        .env("XDG_STATE_HOME", workspace.home.path().join("state"))
+        .env("STRUO_CHANGE_TRACKER", "0")
+        .env("STRUO_CACHE_PROVIDER", "local")
+        .env("STRUO_PROGRESS", &progress)
+        .env_remove("TUIST_TOKEN")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("graph inventory is incomplete"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    let snapshots = std::fs::read_to_string(progress).unwrap();
+    let terminal: serde_json::Value =
+        serde_json::from_str(snapshots.lines().last().unwrap()).unwrap();
+    assert_eq!(terminal["state"], "failed");
+    assert!(!workspace.root.path().join("unused-compiled").exists());
+}
+
+#[test]
+fn build_inventory_remains_available_after_a_cached_build() {
+    let module = MODULE.replace("cacheable = False", "cacheable = True");
+    let workspace = Workspace::new(&module);
+    succeeds(workspace.invoke_with_tracking(&["--cpu-limit", "2", "build", "app"], true));
+    let mut prior = None;
+    for _ in 0..2 {
+        let output = workspace.invoke_with_tracking(&["build", "app", "--graph-inventory"], true);
+        succeeds(output.clone());
+        let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(record["graph_inventory"]["complete"], true);
+        assert_eq!(
+            record["graph_inventory"]["targets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(record["graph_inventory"]["targets"][0]["id"], "app");
+        if let Some(prior) = prior {
+            assert_eq!(record["graph_inventory"], prior);
+        }
+        prior = Some(record["graph_inventory"].clone());
+    }
+    let changed = module.replacen("\"targets\": [", "\"targets\": [{\"name\": \"z-extra\", \"kind\": \"metadata\", \"attrs\": {\"slow\": False}},", 1);
+    std::fs::write(workspace.root.path().join("modules/graph.star"), changed).unwrap();
+    let output = workspace.invoke_with_tracking(&["build", "app", "--graph-inventory"], true);
+    succeeds(output.clone());
+    let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut expected = prior.unwrap();
+    expected["targets"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"id": "z-extra", "kind": "metadata", "deps": []}));
+    assert_eq!(record["graph_inventory"], expected);
+}
+
+#[test]
+fn build_inventory_requires_json_and_an_explicit_target_before_execution() {
+    let workspace = Workspace::new(MODULE);
+    for args in [
+        vec!["--format", "human", "build", "app", "--graph-inventory"],
+        vec!["build", "--graph-inventory"],
+        vec!["build", "--all", "--graph-inventory"],
+        vec!["build", "app", "--graph-inventory", "--verify-reproducible"],
+    ] {
+        let output = workspace.invoke(&args);
+        assert!(!output.status.success());
+        assert!(!workspace.root.path().join("fast-compiled").exists());
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn build_inventory_rejects_invalid_unrelated_targets_without_partial_output() {
+    let module = r#"
+def _noop(ctx):
+    return {}
+project = target_kind(deps = [dep("deps", ["project"])], capabilities = [capability("build", ["default"])], impl = _noop)
+"#;
+    for invalid in ["deps = [\"missing\"]", "kind = \"unknown\""] {
+        let workspace = Workspace::new(module);
+        let manifest = workspace.text("struo.toml")
+            + "\n[[target]]\nname = \"unrelated\"\n"
+            + if invalid.starts_with("deps") {
+                "kind = \"project\"\n"
+            } else {
+                ""
+            }
+            + invalid
+            + "\n";
+        std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
+        succeeds(workspace.invoke(&["build", "app"]));
+        let output = workspace.invoke(&["build", "app", "--graph-inventory"]);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("graph inventory is incomplete"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn build_inventory_output_failure_reports_failed_progress() {
+    let workspace = Workspace::new(
+        "def _noop(ctx):\n    return {}\nproject = target_kind(capabilities = [capability(\"build\", [\"default\"])], impl = _noop)\n",
+    );
+    let progress = workspace.root.path().join("progress.jsonl");
+    let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+        .arg("-C")
+        .arg(workspace.root.path())
+        .args(["--format", "json", "build", "app", "--graph-inventory"])
+        .env("HOME", workspace.home.path())
+        .env("XDG_CACHE_HOME", workspace.home.path().join("cache"))
+        .env("XDG_STATE_HOME", workspace.home.path().join("state"))
+        .env("STRUO_CHANGE_TRACKER", "0")
+        .env("STRUO_CACHE_PROVIDER", "local")
+        .env("STRUO_PROGRESS", &progress)
+        .env_remove("TUIST_TOKEN")
+        .stdout(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let snapshots = std::fs::read_to_string(progress).unwrap();
+    let terminal: serde_json::Value =
+        serde_json::from_str(snapshots.lines().last().unwrap()).unwrap();
+    assert_eq!(terminal["state"], "failed");
+}
+
+#[test]
 fn build_demand_children_do_not_become_definition_prerequisites() {
     let module = BUILD_DEMAND
         .replace("\"gate\": True", "\"gate\": False")

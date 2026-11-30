@@ -151,6 +151,7 @@ pub async fn build(
     sandbox: SandboxMode,
     resource_limits: ResourceLimits,
     resolved: &configuration::ResolvedConfiguration,
+    graph_inventory: bool,
 ) -> Result<ExitCode> {
     let started_at = Instant::now();
     let bus = RunEventBus::new(EVENT_BUS_CAPACITY);
@@ -179,8 +180,11 @@ pub async fn build(
     let bus_observer: std::sync::Arc<dyn struo_core::ActionOutputObserver> =
         BusOutputObserver::new(bus.clone(), target_id.to_string());
     let xdg = struo_core::Xdg::from_env();
-    let stored_receipt =
-        build_receipt::read(workspace, target_id, sandbox, &resolved.path_suffix).await;
+    let stored_receipt = if graph_inventory {
+        None
+    } else {
+        build_receipt::read(workspace, target_id, sandbox, &resolved.path_suffix).await
+    };
     let receipt_position = stored_receipt.as_ref().map(build_receipt::position);
     // Two things want to know what moved and they were last written at
     // different moments: this target's receipt, and the workspace's recorded
@@ -268,6 +272,19 @@ pub async fn build(
                 return Err(error);
             }
         };
+    let inventory = if graph_inventory {
+        match session.prepare_build_inventory(&record) {
+            Ok(inventory) => Some(inventory),
+            Err(error) => {
+                bus_events::run_completed(&bus, 1);
+                finish_live_reporter(live_reporter).await;
+                finish_reporter(reporter).await;
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
     record_capability_run(workspace, &record).await;
     // Dependencies can perform mandatory uncached work even when the root's
     // own actions are cache hits. A receipt must never skip that work.
@@ -278,16 +295,24 @@ pub async fn build(
             .as_millis()
             .try_into()
             .unwrap_or(u64::MAX);
-        bus_events::target_finished(
-            &bus,
-            target_id,
-            duration_ms,
-            &record.cache,
-            record.result.exit_code,
-        );
-        write_record(output, &record).await?;
+        let written = match inventory {
+            Some(inventory) => inventory.write().await,
+            None => write_record(output, &record).await,
+        };
+        if written.is_ok() {
+            bus_events::target_finished(
+                &bus,
+                target_id,
+                duration_ms,
+                &record.cache,
+                record.result.exit_code,
+            );
+        } else {
+            bus_events::run_completed(&bus, 1);
+        }
         finish_live_reporter(live_reporter).await;
         finish_reporter(reporter).await;
+        written?;
         return Ok(ExitCode::SUCCESS);
     }
     // Where the journal stands, not where it will stand once the platform has
@@ -342,11 +367,19 @@ pub async fn build(
     // The scheduler already fired `TargetCompleted` for the top-level
     // target from `build_one`; publish only the outer `RunCompleted`
     // here to avoid a duplicate completion line.
-    bus_events::run_completed(&bus, record.result.exit_code);
-    write_record(output, &record).await?;
-    emit_capability_completion_sounds(&record);
+    let written = match inventory {
+        Some(inventory) => inventory.write().await,
+        None => write_record(output, &record).await,
+    };
+    if written.is_ok() {
+        bus_events::run_completed(&bus, record.result.exit_code);
+        emit_capability_completion_sounds(&record);
+    } else {
+        bus_events::run_completed(&bus, 1);
+    }
     finish_live_reporter(live_reporter).await;
     finish_reporter(reporter).await;
+    written?;
     Ok(ExitCode::SUCCESS)
 }
 

@@ -224,9 +224,14 @@ async fn run_command(
             verify_reproducible,
             config,
             all,
+            graph_inventory,
             remote,
             compute,
         } => {
+            anyhow::ensure!(
+                !graph_inventory || output.format == crate::cli::Format::Json,
+                "--graph-inventory requires --format json"
+            );
             let mut resolved = resolve_configuration(&config)?;
             if remote {
                 let execution =
@@ -263,6 +268,7 @@ async fn run_command(
                 sandbox,
                 resource_limits,
                 resolved,
+                graph_inventory,
             )
             .await
         }
@@ -534,6 +540,7 @@ async fn dispatch_build(
     sandbox: SandboxMode,
     resource_limits: &ResourceLimits,
     resolved: commands::graph::ResolvedConfiguration,
+    graph_inventory: bool,
 ) -> Result<ExitCode> {
     let targets = resolve_build_targets(workspace, target, all)?;
     let cache = crate::cache_provider::resolve(workspace, xdg)?;
@@ -552,6 +559,7 @@ async fn dispatch_build(
             sandbox,
             resource_limits.clone(),
             &resolved,
+            graph_inventory,
         ))
         .await?;
     }

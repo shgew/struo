@@ -21,6 +21,7 @@ mod cache_record;
 mod deferred_replay;
 mod definitions;
 mod graph_tools;
+mod inventory;
 mod materialization;
 mod output_state;
 mod pipeline;

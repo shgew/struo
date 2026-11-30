@@ -51,6 +51,32 @@ discovered target can sit beside explicit targets you declare for exceptional
 build boundaries. An explicit target of the same kind takes precedence in its
 package; unrelated targets do not hide the native integration.
 
+### Inspect the graph from a build
+
+To include the final graph inventory in a build's JSON result, pass an explicit
+target and `--graph-inventory`:
+
+```sh
+struo --format json build <target> --graph-inventory
+```
+
+The result adds `graph_inventory` with `complete: true` and a `targets` array.
+Each target contains only `id`, `kind`, and `deps`. Targets are sorted by ID;
+direct dependencies, including definition producers and dependency roles, are
+sorted and deduplicated. An empty dependency list is `[]`.
+
+This inventory comes from that build invocation, including definitions produced
+by uncached actions. It is not a replay record and does not make those actions
+cacheable. The receipt shortcut is bypassed so the inventory describes the
+current invocation; normal action and analysis caches still apply.
+
+The request fails if the inventory is empty, contains any deferred definition
+or target diagnostic, or refers to a missing dependency. Struo does not resolve
+unrelated definitions just to complete the report. Build a resolver root that
+settles the needed graph. A complete inventory describes concrete definitions,
+not a claim that every listed target was built. Lockfiles and artifacts remain
+on disk. Without the flag, build output is unchanged.
+
 An Xcode project or Swift package resolves into Apple applications,
 frameworks, libraries, resource bundles, and test bundles, so you can build a
 native target by name:
