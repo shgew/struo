@@ -231,6 +231,11 @@ def run(request, destination):
         if outcome.get("configured_outputs_version") == 1:
             outcome["configured_outputs"] = True
         if code == 0 and request["operation"] == "aquery":
+            outcome["analysis_paths"] = {
+                "execution_root": str(output_base / "execroot" / "_main"),
+                "output_base": str(output_base),
+                "workspace": str(workspace),
+            }
             outputs = output_base / "struo-configured-outputs.json"
             if outcome.get("projection_error"):
                 raise ValueError("Bazel configured output projection failed: " + outcome["projection_error"])

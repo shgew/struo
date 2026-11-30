@@ -49,7 +49,7 @@ jobs:
           rust_ci=false
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/struo.yml|Cargo.toml|Cargo.lock|mise.toml|struo.toml|crates/*|spec/*|fixtures/*|mise/tasks/*|.cargo/*)
+              .github/workflows/struo.yml|Cargo.toml|Cargo.lock|mise.toml|struo.toml|crates/*|spec/*|fixtures/*|mise/tasks/*|packages/bazel/*|.cargo/*)
                 rust_ci=true
                 ;;
             esac
@@ -337,6 +337,51 @@ jobs:
         run: mise exec -- target/release/struo exec -e HOME="$HOME" -e PATH="$PATH" -e RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN" -e MISE_TRUSTED_CONFIG_PATHS="$MISE_TRUSTED_CONFIG_PATHS" -- cargo check --workspace
         env:
           STRUO_CACHE_PROVIDER: local
+
+  bazel-starter:
+    name: Bazel starter (${{ matrix.os }})
+    needs: [changes, release-build]
+    if: needs.changes.outputs.rust_ci == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.runners) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v4
+        with:
+          version: "2026.11.10"
+          install_args: "github:bazelbuild/bazelisk jq"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev bubblewrap
+      - uses: actions/download-artifact@v8
+        with:
+          name: struo-${{ matrix.os }}
+          path: target/release
+      - run: chmod +x target/release/struo
+      - name: Build the pinned bridge and exercise the deferred starter
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          export STRUO_BAZEL_INSTALL_BASE="$scratch/install"
+          export STRUO_BAZEL_BRIDGE_CLASSPATH="$scratch/bridge.jar"
+          export STRUO_BAZEL_DRIVER="$PWD/packages/bazel/driver.py"
+          export STRUO_BAZEL_PYTHON="$(command -v python3)"
+          USE_BAZEL_VERSION=9.3.3 mise exec -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
+          "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"
+          mise exec -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo"
+          "$STRUO_BAZEL_PYTHON" packages/bazel/check_runfiles.py "$PWD/target/release/struo"
 
   tuist-cache-smoke:
     name: tuist cache smoke

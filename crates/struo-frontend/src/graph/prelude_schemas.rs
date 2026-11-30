@@ -488,6 +488,7 @@ pub(super) fn example_from_value(
         slug,
         use_when,
         platforms,
+        entrypoint: optional_non_empty_field_string(value, path, "entrypoint")?,
         source,
     })
 }

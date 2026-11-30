@@ -224,6 +224,66 @@ result = repr([first[0]["outputs"], first[1]["inputs"], second[1]["inputs"], loo
 }
 
 #[test]
+fn bazel_selected_outputs_only_choose_test_runner_for_test_status_roots() {
+    let prelude = all_prelude_source();
+    let source = format!(
+        r#"{prelude}
+actions = [
+    {{"mnemonic": "FileWrite", "inputs": [], "outputs": ["test"]}},
+    {{"mnemonic": "RunfilesTree", "inputs": ["test"], "outputs": ["test.runfiles"]}},
+    {{"mnemonic": "TestRunner", "inputs": ["test.runfiles"], "outputs": ["test.log", "test.xml"]}},
+    {{"mnemonic": "TestRunner", "inputs": [], "outputs": ["unrelated.log"]}},
+]
+build = _bazel_required_actions(actions, ["test", "test.runfiles"], selected_outputs_only = True)
+test = _bazel_required_actions(actions, ["test.log"], selected_outputs_only = True)
+result = repr([[action["mnemonic"] for action in build], [action["mnemonic"] for action in test]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["FileWrite", "RunfilesTree"], ["FileWrite", "RunfilesTree", "TestRunner"]]"#,
+    );
+}
+
+#[test]
+fn bazel_runfiles_manifest_uses_only_declared_inputs() {
+    let prelude = all_prelude_source();
+    let source = format!(
+        r#"{prelude}
+paths = {{"execution_root": "/native/execroot/_main", "output_base": "/native", "workspace": "/staged", "staged_repositories": {{"repo": True}}}}
+result = repr(_bazel_graph_runfiles_entries(
+    " _main/data\\sfile /staged/data\\sfile\n_main/app /native/execroot/_main/bazel-out/bin/app\nrepo/file /native/external/repo/file\nrepo/staged /staged/repos/repo/external/repo/file\n_main/empty \n",
+    paths,
+    ["data file", "bazel-out/bin/app", "external/repo/file"],
+))
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["_main/data file", "data file"], ["_main/app", "bazel-out/bin/app"], ["repo/file", "external/repo/file"], ["repo/staged", "external/repo/file"], ["_main/empty", ""]]"#,
+    );
+    for (manifest, diagnostic) in [
+        ("_main/../outside /staged/ok\n", "normalized relative path"),
+        ("_main/input /native/not-the-execroot/ok\n", "outside"),
+        ("_main/input /staged/undeclared\n", "not a declared input"),
+        ("manifest /staged/ok\n", "reserved"),
+        ("_main/Data /staged/ok\n_main/data/child \n", "overlapping"),
+        ("_main/Data/one \n_main/data/two \n", "overlapping"),
+        ("_main/café \n", "not portable ASCII"),
+        (
+            "_main/input /staged/ok\n_main/input/child \n",
+            "overlapping",
+        ),
+    ] {
+        let source = format!(
+            "{prelude}\nresult = _bazel_graph_runfiles_entries({manifest:?}, {{\"execution_root\": \"/native/execroot/_main\", \"output_base\": \"/native\", \"workspace\": \"/staged\"}}, [\"ok\"])"
+        );
+        let error = eval_prelude_source_to_repr(source).unwrap_err();
+        assert!(error.contains(diagnostic), "{error}");
+    }
+}
+
+#[test]
 fn bazel_settles_delegation_before_the_aquery_payload_and_keeps_native_flags() {
     // A required template expansion has no argv, so Struo delegates without
     // the payload. The same action in an unused output group does not count.

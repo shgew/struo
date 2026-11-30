@@ -202,6 +202,102 @@ fn every_schema_example_materializes() {
     assert!(examples > 0, "no bundled examples found");
 }
 
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+#[derive(serde::Deserialize)]
+struct ExampleTarget {
+    id: String,
+    kind: String,
+    deps: Vec<String>,
+    srcs: Option<Vec<String>>,
+    attrs: Option<BTreeMap<String, AttrValue>>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct ExampleProjection<'a> {
+    srcs: bool,
+    attrs: &'a [&'a str],
+}
+
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+fn build_deferred_example(
+    root: &Path,
+    build_target: &str,
+    check_lockfiles: impl FnOnce(&Path),
+) -> Vec<ExampleTarget> {
+    build_deferred_example_projected(
+        root,
+        build_target,
+        ExampleProjection::default(),
+        check_lockfiles,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn build_deferred_example_projected(
+    root: &Path,
+    build_target: &str,
+    projection: ExampleProjection<'_>,
+    check_lockfiles: impl FnOnce(&Path),
+) -> Vec<ExampleTarget> {
+    #[derive(serde::Deserialize)]
+    struct Inventory {
+        complete: bool,
+        targets: Vec<ExampleTarget>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Record {
+        graph_inventory: Inventory,
+    }
+    let executable = std::env::var_os("STRUO_EXAMPLE_BIN")
+        .or_else(|| option_env!("CARGO_BIN_EXE_struo").map(Into::into))
+        .expect("set STRUO_EXAMPLE_BIN to the Struo executable built from this checkout");
+    let mut command = Command::new(executable);
+    command.arg("-C").arg(root).args([
+        "--format",
+        "json",
+        "build",
+        build_target,
+        "--graph-inventory",
+    ]);
+    if projection.srcs {
+        command.arg("--graph-inventory-srcs");
+    }
+    for key in projection.attrs {
+        command.args(["--graph-inventory-attr", key]);
+    }
+    let output = command
+        .env("STRUO_CACHE_PROVIDER", "local")
+        .output()
+        .expect("execute Struo for deferred example");
+    assert!(
+        output.status.success(),
+        "struo build {build_target} failed: {}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let record: Record =
+        serde_json::from_slice(&output.stdout).expect("decode same-invocation target inventory");
+    let Inventory { complete, targets } = record.graph_inventory;
+    assert!(complete && targets.iter().any(|target| target.id == build_target));
+    for target in &targets {
+        assert!(
+            !projection.srcs || target.srcs.is_some(),
+            "missing sources for {}",
+            target.id
+        );
+        assert!(
+            projection.attrs.is_empty() || target.attrs.is_some(),
+            "missing attributes for {}",
+            target.id
+        );
+    }
+    check_lockfiles(root);
+    targets
+}
+
 fn every_schema_example_loads_without_diagnostics() {
     let schemas = built_in_target_kind_schemas_result().expect("built-in target kind schemas load");
     for schema in &schemas {
@@ -260,16 +356,31 @@ fn every_schema_example_loads_without_diagnostics() {
                 example.slug,
                 schema.kind
             );
-            let example_targets = graph
-                .iter()
-                .filter(|target| target.kind == schema.kind)
-                .count();
-            assert!(
-                example_targets > 0,
-                "example `{}` declares no target of target kind `{}`",
-                example.slug,
-                schema.kind
-            );
+            if let Some(entrypoint) = &example.entrypoint {
+                assert!(
+                    graph.iter().any(|target| target.kind == entrypoint.as_str()
+                        && target.deferred.is_none()
+                        && target
+                            .capabilities
+                            .iter()
+                            .any(|capability| capability.name == "build")
+                        && graph.iter().any(|promised| promised
+                            .deferred
+                            .as_ref()
+                            .is_some_and(|expansion| expansion.owner == target.label))),
+                    "example `{}` has no `{entrypoint}` target that owns a deferred expansion",
+                    example.slug,
+                );
+            } else {
+                assert!(
+                    graph
+                        .iter()
+                        .any(|target| target.kind == schema.kind && target.deferred.is_none()),
+                    "example `{}` declares no target of target kind `{}`",
+                    example.slug,
+                    schema.kind
+                );
+            }
         }
     }
 }

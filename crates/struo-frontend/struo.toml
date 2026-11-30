@@ -79,6 +79,9 @@ deps = [
 ]
 srcs = ["tests/examples.rs", "../../fixtures/xcode_asset_symbols/**"]
 
+[target.dependencies]
+bin_deps = ["crates/struo-cli/struo"]
+
 [target.attrs]
 crate_name = "examples"
 crate_root = "tests/examples.rs"

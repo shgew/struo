@@ -57,7 +57,7 @@ def tool(name, executables = []):
         "executables": executables or [name],
     }
 
-def example(slug, name, use_when, path = None, platforms = None):
+def example(slug, name, use_when, path = None, platforms = None, entrypoint = None):
     return {
         "_struo_example": True,
         "slug": slug,
@@ -65,6 +65,7 @@ def example(slug, name, use_when, path = None, platforms = None):
         "use_when": use_when,
         "path": path or ("examples/" + slug),
         "platforms": platforms or [],
+        "entrypoint": entrypoint,
     }
 
 def source_reference(system, symbol, url, use_when, content_digest = None):

@@ -152,6 +152,8 @@ graph-owned module selection instead of native Bazel selection. Configure
 `driver` and real `python` interpreter. The corresponding
 `STRUO_BAZEL_INSTALL_BASE`, `STRUO_BAZEL_BRIDGE_CLASSPATH`, `STRUO_BAZEL_DRIVER`
 and `STRUO_BAZEL_PYTHON` environment variables fill missing entries.
+If a workspace supplies a local `bazel_tools` module, the graph can load
+without the bridge, but native analysis still requires all four settings.
 `native_flags` accepts `--host_platform`, `--platforms`, `--cpu`,
 `--compilation_mode`, `--repo_env` and `--action_env`, each with `=value`.
 Output protocol flags are controller-owned and rejected. Nonempty package
@@ -220,8 +222,12 @@ Bazel owned actions use declared inputs, outputs and environments. Complete
 `toolchain_inputs` fingerprint implicit host toolchain dependencies before
 enabling spawn caching. Fresh spawns remove their declared outputs before
 execution, matching native Bazel; cache hits restore them instead.
-Aliases and manifest-mapped runfiles are materialized
-by value and remain cacheable. Graph-owned test, run and coverage execution
+Graph-owned Bazel builds materialize runfiles as relative symlinks and retain
+absolute locations in `MANIFEST` for consumers that resolve entries from
+other working directories. Runfiles-consuming spawns can reuse cached results
+in the same checkout when the manifest and referents are unchanged. Identical
+inputs in another checkout use a different key because the manifest contains
+that checkout's paths. Graph-owned test, run and coverage execution
 remain unsupported, including when `coverage_per_test` is enabled. Required
 unsupported native actions fail explicitly instead of delegating to native
 dependency selection. These declarations do not provide hermetic remote
@@ -1972,10 +1978,13 @@ Use examples when a caller should be able to discover the target kind, choose a
 starter by intent, and materialize a working target without reading
 prose docs.
 
-`example(slug, name, use_when, path = None)` defaults `path` to
+`example(slug, name, use_when, path = None, platforms = None, entrypoint = None)` defaults `path` to
 `examples/<slug>`. Paths are resolved relative to the module package,
 validated during schema loading, and loaded only when a caller requests
-that specific example.
+that specific example. If the advertised kind only appears after a build
+settles a deferred expansion, set `entrypoint` to the kind of the starter's
+concrete seed target. The starter must still validate before execution and
+exercise the advertised kind in an execution check.
 
 ```python
 apple_library = target_kind(

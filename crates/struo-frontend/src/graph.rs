@@ -228,6 +228,10 @@ pub struct TargetKindExample {
     /// [`std::env::consts::OS`] values such as `macos`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<String>,
+    /// Kind of the concrete starter target to build when the documented kind
+    /// is only materialized by deferred execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entrypoint: Option<String>,
     /// Where the starter file tree lives. The wire schema omits this so
     /// discovery remains independent from local package layout.
     #[serde(skip_serializing)]

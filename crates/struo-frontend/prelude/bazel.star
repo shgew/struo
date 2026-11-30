@@ -292,14 +292,15 @@ def _bazel_input_producer(path, producers):
             return None
     return None
 
-def _bazel_required_actions(actions, outputs):
+def _bazel_required_actions(actions, outputs, selected_outputs_only = False):
     producers = {output: index for index in range(len(actions)) for output in actions[index]["outputs"]}
     needed = {}
     pending = list(outputs)
-    for index in range(len(actions)):
-        if actions[index]["mnemonic"] == "TestRunner" or not actions[index]["outputs"]:
-            needed[index] = True
-            pending.extend(actions[index]["inputs"])
+    if not selected_outputs_only:
+        for index in range(len(actions)):
+            if actions[index]["mnemonic"] == "TestRunner" or not actions[index]["outputs"]:
+                needed[index] = True
+                pending.extend(actions[index]["inputs"])
     for _ in range(len(actions) + 1):
         if not pending:
             break
@@ -447,6 +448,10 @@ def _bazel_manifest_entries(content, prep, workspace_abs):
             source = source[len(prep["output_base"]) + 1:]
         elif source.startswith(workspace_abs + "/"):
             source = source[len(workspace_abs) + 1:]
+            if source.startswith("repos/"):
+                repository, _, path = source[len("repos/"):].partition("/")
+                if repository in prep.get("staged_repositories", {}) and path.startswith("external/" + repository + "/"):
+                    source = path
         elif source.startswith("/"):
             fail("Bazel runfiles source is outside the declared execution root: " + source)
         entries.append([name, source])
@@ -782,6 +787,7 @@ _BAZEL_TARGET_ATTRS = [
     attr("_graph_actions", "string", docs = "Resolver-owned native JSON action graph from selected-graph analysis.", configurable = False),
     attr("_graph_outputs", "list<string>", default = "[]", docs = "Resolver-owned default, hidden and validation outputs selecting the required action closure.", configurable = False),
     attr("_graph_repositories", "map<string,string>", default = "{}", docs = "Resolver-owned immutable repository producer trees.", configurable = False),
+    attr("_graph_analysis_paths", "map<string,string>", default = "{}", docs = "Resolver-owned native analysis paths used to normalize runfiles manifests.", configurable = False),
     attr("bazel_label", "string", required = True, docs = "Fully qualified Bazel label of the underlying rule, for example `//src:kura`.", configurable = False),
     attr("bazel_rule_kind", "string", required = True, docs = "Bazel rule class reported by `bazel query --output=label_kind`, for example `rust_binary`.", configurable = False),
     attr("bazel", "string", default = "\"bazel\"", docs = "Bazel executable name or workspace-relative executable path forwarded from bazel_workspace.", configurable = False),
@@ -791,14 +797,6 @@ _BAZEL_TARGET_ATTRS = [
     attr("coverage_per_test", "bool", default = "false", docs = "Legacy atomic native coverage setting. Graph-owned test and coverage execution is unsupported and never delegates to native selection.", configurable = False),
     attr("coverage_sources", "list<string>", default = "[]", docs = "Product source globs that must appear in the native instrumentation universe.", configurable = False),
     attr("_bazel_resolved", "bool", default = "false", docs = "Resolver-owned marker preventing direct manifest authoring.", configurable = False),
-]
-
-_BAZEL_EXAMPLES = [
-    example(
-        "bazel-workspace-native-project",
-        name = "Bazel native integration seed",
-        use_when = "Use this when a MODULE.bazel workspace should expose supported native-analysis action closures for Struo execution.",
-    ),
 ]
 
 bazel_workspace = target_kind(
@@ -825,7 +823,7 @@ bazel_workspace = target_kind(
     providers = ["bazel_workspace"],
     capabilities = [capability("build", [])],
     tools = [_BAZEL_TOOL],
-    examples = _BAZEL_EXAMPLES,
+    examples = [_bazel_workspace_example()],
     source_references = [
         source_reference(
             "Bazel",
@@ -856,7 +854,7 @@ bazel_target = target_kind(
     providers = ["bazel_target"],
     capabilities = [capability("build", [])],
     tools = [_BAZEL_TOOL],
-    examples = _BAZEL_EXAMPLES,
+    examples = _BAZEL_GENERATED_EXAMPLES,
     impl = _bazel_target_impl,
 )
 
@@ -867,7 +865,7 @@ bazel_test = target_kind(
     providers = ["bazel_test", "bazel_target", "struo_test_info"],
     capabilities = [capability("build", []), capability("test", []), capability("test-discovery", ["test_inventory"])],
     tools = [_BAZEL_TOOL],
-    examples = _BAZEL_EXAMPLES,
+    examples = _BAZEL_GENERATED_EXAMPLES,
     impl = _bazel_test_impl,
 )
 
@@ -878,7 +876,7 @@ bazel_binary = target_kind(
     providers = ["bazel_binary", "bazel_target"],
     capabilities = [capability("build", []), capability("run", [])],
     tools = [_BAZEL_TOOL],
-    examples = _BAZEL_EXAMPLES,
+    examples = _BAZEL_GENERATED_EXAMPLES,
     impl = _bazel_binary_impl,
 )
 

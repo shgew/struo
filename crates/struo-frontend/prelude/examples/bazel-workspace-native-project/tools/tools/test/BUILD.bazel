@@ -1,0 +1,12 @@
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["runfile.txt"])
+
+filegroup(name = "runtime", srcs = ["test-setup.sh"])
+filegroup(name = "test_setup", srcs = ["test-setup.sh"])
+filegroup(name = "test_xml_generator", srcs = ["test-setup.sh"])
+filegroup(name = "test_wrapper", srcs = ["test-setup.sh"])
+filegroup(name = "xml_writer", srcs = ["test-setup.sh"])
+filegroup(name = "coverage_support")
+filegroup(name = "collect_coverage", srcs = ["test-setup.sh"])
+filegroup(name = "coverage_report_generator", srcs = ["test-setup.sh"])

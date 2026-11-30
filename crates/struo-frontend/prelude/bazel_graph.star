@@ -3,9 +3,11 @@ def _bazel_graph_tool(ctx):
     for key, variable in [("install_base", "STRUO_BAZEL_INSTALL_BASE"), ("bridge", "STRUO_BAZEL_BRIDGE_CLASSPATH"), ("driver", "STRUO_BAZEL_DRIVER"), ("python", "STRUO_BAZEL_PYTHON")]:
         if not tool.get(key):
             tool[key] = host_env(variable) or ""
+    return tool
+
+def _bazel_require_graph_tool(tool):
     if not all([tool.get(key) for key in ["install_base", "bridge", "driver", "python"]]):
         _diagnostic_fail("bazel_analysis_tool_required", "native_tool", "Graph-owned Bazel analysis requires the pinned Bazel 9.3.3 analysis tool", "Configure native_tool with install_base, bridge, driver and python; native dependency selection is never a fallback")
-    return tool
 
 def _bazel_graph_module_defaults(module):
     if module["name"] == "bazel_tools" or any([dep["name"] == "bazel_tools" for dep in module["deps"]]):
@@ -31,6 +33,7 @@ def _bazel_graph_prepare_modules(ctx, root, graph):
     sources = {}
     overrides = dict(root["overrides"])
     if root["name"] != "bazel_tools" and "bazel_tools" not in overrides:
+        _bazel_require_graph_tool(graph["tool"])
         path = graph["tool"]["install_base"] + "/embedded_tools"
         source = host_file_read(path + "/MODULE.bazel")
         available["bazel_tools@"] = _bazel_graph_module_defaults(_bazel_evaluate_module(source, evaluate_starlark, "9.3.3"))
@@ -102,6 +105,7 @@ def _bazel_graph_native_context(graph, document, catalog):
 
 def bazel_workspace_selection_ready(ctx):
     graph = ctx["args"]
+    _bazel_require_graph_tool(graph["tool"])
     selected = json_decode(_bazel_graph_file(ctx, "./" + graph["name"] + "_selected", "selection.json"))
     catalog = _bazel_analysis_extension_catalog(selected)
     catalog = [entry if entry["calls"] else dict(entry, repositories = sorted({name: True for usage in entry["usages"] for name in usage["imports"].values()}.keys())) for entry in catalog]
@@ -305,10 +309,11 @@ def bazel_workspace_actions_ready(ctx):
         outputs = [line for line in output_record["files"]["stdout.txt"].split("\n") if line]
     else:
         outputs = json_decode(record["files"]["configured-outputs.json"])[label]
-    actions = _bazel_required_actions(_bazel_parse_aquery(record["files"]["stdout.txt"]), outputs)
+    actions = _bazel_required_actions(_bazel_parse_aquery(record["files"]["stdout.txt"]), outputs, selected_outputs_only = True)
     sources = sorted({path: True for action in actions for path in action["inputs"] if not path.startswith("external/") and not path.startswith("bazel-out/")}.keys())
     attrs = {key: value for key, value in graph["attrs"].items() if key in ["env", "toolchain_inputs", "test_env", "coverage_per_test", "coverage_sources"]}
     attrs.update({"bazel_label": graph["rule"]["label"], "bazel_rule_kind": graph["rule"]["kind"], "_bazel_resolved": True, "_graph_actions": record["files"]["stdout.txt"], "_graph_outputs": outputs, "_graph_repositories": json_decode(_bazel_graph_file(ctx, "./" + graph["analysis"], "repositories.json"))})
+    attrs["_graph_analysis_paths"] = outcome.get("analysis_paths", {})
     return {"targets": [{"name": graph["target"], "kind": _bazel_kind_for_rule(graph["rule"]["kind"]), "deps": ["./" + graph["analysis"]] + extra, "srcs": sources, "attrs": attrs}]}
 
 def _bazel_graph_local_source(ctx):
@@ -328,15 +333,69 @@ def _bazel_graph_local_source(ctx):
 def _bazel_resolved_graph_impl(ctx):
     return {"bazel_workspace": True, "bazel_target": True, "label_id": ctx["label"]["id"], "targets": ctx["deps"]}
 
+def _bazel_graph_runfiles_entries(content, paths, inputs):
+    if not all([paths.get(key) for key in ["execution_root", "output_base", "workspace"]]):
+        fail("Bazel analysis did not publish the paths needed to normalize its runfiles manifest")
+    allowed = {path: True for path in inputs}
+    entries = _bazel_manifest_entries(content, paths, paths["workspace"])
+    destinations = {"manifest": True}
+    spellings = {}
+    for name, source in entries:
+        key = _bazel_native_relative(name).lower()
+        if any([character != "\n" and (character < " " or character > "~") for character in name.elems()]):
+            fail("Bazel runfiles destination is not portable ASCII: " + name)
+        if key in destinations:
+            fail("Duplicate or reserved Bazel runfiles destination: " + name)
+        destinations[key] = True
+        if source and _bazel_native_relative(source) not in allowed:
+            fail("Bazel runfiles source is not a declared input: " + source)
+    for name, _ in entries:
+        parts = name.split("/")
+        for index in range(1, len(parts)):
+            prefix = "/".join(parts[:index])
+            key = prefix.lower()
+            if key in destinations or spellings.get(key, prefix) != prefix:
+                fail("Bazel runfiles contains overlapping destinations: " + name)
+            spellings[key] = prefix
+    return entries
+
+def _bazel_graph_runfiles(actions, paths):
+    producers = {output: action for action in actions for output in action["outputs"]}
+    trees = {}
+    for action in actions:
+        if action["mnemonic"] != "RunfilesTree":
+            continue
+        tree = _bazel_native_relative(action["outputs"][0])
+        manifest = tree + "_manifest"
+        source = producers.get(manifest)
+        links = producers.get(tree + "/MANIFEST")
+        if (not tree.endswith(".runfiles") or source == None or source["mnemonic"] != "SourceSymlinkManifest" or source["file_contents"] == None or
+            links == None or links["mnemonic"] != "SymlinkTree" or links["inputs"] != [manifest] or tree + "/MANIFEST" not in action["inputs"]):
+            fail("Unsupported Bazel runfiles action layout: " + tree)
+        trees[tree] = _bazel_graph_runfiles_entries(source["file_contents"], paths, action["inputs"])
+    return trees
+
 def _bazel_graph_actions_impl(ctx, providers):
-    actions = _bazel_required_actions(_bazel_parse_aquery(ctx["attr"]["_graph_actions"]), ctx["attr"]["_graph_outputs"])
+    actions = _bazel_required_actions(_bazel_parse_aquery(ctx["attr"]["_graph_actions"]), ctx["attr"]["_graph_outputs"], selected_outputs_only = True)
     if ctx["capability"] not in ["build", "metadata"]:
         _diagnostic_fail("bazel_graph_capability_pending", None, "Graph-owned Bazel test and run lowering is not implemented", "Build the target without invoking native dependency selection")
     if ctx["capability"] == "metadata":
         return {"label_id": ctx["label"]["id"], providers[0]: True}
     classes = [_bazel_classify_action(action) for action in actions]
-    for cls in classes:
-        if cls not in ["spawn", "write", "empty_write", "symlink"]:
+    repositories = ctx["attr"]["_graph_repositories"]
+    paths = dict(ctx["attr"].get("_graph_analysis_paths", {}), staged_repositories = repositories)
+    trees = _bazel_graph_runfiles(actions, paths)
+    tree_manifests = {tree + "_manifest": entries for tree, entries in trees.items()}
+    tree_links = {tree + "/MANIFEST": True for tree in trees}
+    tree_inputs = {tree: [tree + "_manifest"] + [source for _, source in entries if source] for tree, entries in trees.items()}
+    for index in range(len(actions)):
+        cls = classes[index]
+        action = actions[index]
+        if cls == "spawn" and any([path in tree_links for path in action["inputs"]]):
+            _diagnostic_fail("bazel_graph_action_pending", None, "A Bazel spawn declares a runfiles MANIFEST without its tree as the producer", "Direct runfiles MANIFEST edges are not supported by graph-owned lowering")
+        if cls not in ["spawn", "write", "empty_write", "symlink"] and not (
+            cls == "symlink_tree" and (action["outputs"][0] in trees or action["outputs"][0] in tree_links)
+        ):
             _diagnostic_fail("bazel_graph_action_pending", None, "Unsupported graph-owned Bazel action contract: " + cls, "Native build delegation is unavailable for a graph-resolved workspace")
     shadow = declare_output("execroot")
     producers = {path: True for action in actions for path in action["outputs"]}
@@ -344,7 +403,7 @@ def _bazel_graph_actions_impl(ctx, providers):
     for path in sources:
         if path.startswith("external/"):
             repository, _, relative = path[len("external/"):].partition("/")
-            root = ctx["attr"]["_graph_repositories"].get(repository)
+            root = repositories.get(repository)
             if not root:
                 fail("Bazel action input has no resolved repository producer: " + repository)
             copy_path(root + "/" + relative, shadow + "/" + path)
@@ -357,18 +416,47 @@ def _bazel_graph_actions_impl(ctx, providers):
         action = actions[index]
         cls = classes[index]
         if cls == "spawn":
-            _bazel_emit_spawn_action(ctx, action, index, shadow, identity)
+            inputs = list(action["inputs"])
+            for path in action["inputs"]:
+                inputs.extend(_bazel_input_producer(path, tree_inputs) or [])
+            _bazel_emit_spawn_action(ctx, dict(action, inputs = _unique(inputs)), index, shadow, identity)
         elif cls == "symlink":
             _bazel_emit_symlink_action(ctx, action, index, shadow)
         elif cls == "write":
-            _bazel_emit_write_action(ctx, action, index, shadow)
+            output = action["outputs"][0]
+            if output in tree_manifests:
+                write_path(shadow + "/" + output, _bazel_manifest_content(tree_manifests[output], workspace_root() + "/" + shadow))
+            else:
+                _bazel_emit_write_action(ctx, action, index, shadow)
+        elif cls == "symlink_tree":
+            tree = action["outputs"][0]
+            if tree in trees:
+                destination = shadow + "/" + tree
+                prepare_path(destination, kind = "remove")
+                for name, source in trees[tree]:
+                    if source:
+                        link_path(shadow + "/" + source, destination + "/" + name)
+                    else:
+                        write_path(destination + "/" + name, "")
+                link_path(destination + "_manifest", destination + "/MANIFEST")
         else:
             _bazel_emit_empty_write_action(ctx, action, index, shadow)
     return {"label_id": ctx["label"]["id"], "execution_mode": "own", "action_count": len(actions), providers[0]: True}
+
+def _bazel_workspace_example(entrypoint = None):
+    return example(
+        "bazel-workspace-native-project",
+        name = "Bazel native integration seed",
+        use_when = "With the pinned Bazel 9.3.3 analysis bridge configured, build `bazel` to discover rules and execute their build actions.",
+        entrypoint = entrypoint,
+    )
+
+_BAZEL_GENERATED_EXAMPLES = [_bazel_workspace_example("bazel_workspace")]
 
 bazel_resolved_graph = target_kind(
     docs = "Graph-resolved Bazel workspace build roots. Native tools do not select its module versions.",
     attrs = [attr("_default_test_roots", "list<string>", default = "[]", docs = "Resolver-owned test roots.", configurable = False)],
     deps = [dep("deps", ["bazel_target"])], providers = ["bazel_workspace", "bazel_target"],
     capabilities = [capability("build", [])], impl = _bazel_resolved_graph_impl,
+    examples = _BAZEL_GENERATED_EXAMPLES,
 )

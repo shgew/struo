@@ -38,6 +38,8 @@ struct Example {
     slug: String,
     use_when: String,
     platforms: Vec<String>,
+    #[serde(default)]
+    entrypoint: Option<String>,
     source: TargetKindExampleSource,
 }
 

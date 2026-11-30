@@ -1,10 +1,8 @@
-load(":rules.bzl", "example_binary", "example_test")
+load(":rules.bzl", "example_binary", "example_file", "example_test")
 
-genrule(
-    name = "hello",
-    outs = ["hello.txt"],
-    cmd = "echo hello > $@",
-)
+platform(name = "host", tags = ["manual"])
+
+example_file(name = "hello")
 
 example_binary(
     name = "hello_binary",
