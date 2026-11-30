@@ -246,13 +246,47 @@ result = repr([[action["mnemonic"] for action in build], [action["mnemonic"] for
 }
 
 #[test]
+fn bazel_legacy_test_lowers_a_bazel_8_middleman_runfiles_edge() {
+    let workspace = TempDir::new().unwrap();
+    let source = format!(
+        r#"{}
+def host_command(argv, cwd = None, env = None):
+    return '{{"rule": {{}}}}' if argv[1] == "query" else "{{}}"
+def host_which_optional(name):
+    return "/tools/timeout" if name == "timeout" else None
+runner = {{"arguments": ["test-setup.sh", "bin/app"], "inputs": ["middleman"], "outputs": ["logs/test.log"], "env": {{}}}}
+middleman = {{"mnemonic": "Middleman", "arguments": [], "inputs": ["bin/app.runfiles/MANIFEST"], "outputs": ["middleman"]}}
+ctx = {{"label": {{"package": ""}}, "attr": {{"bazel_label": "//:app"}}}}
+_bazel_emit_empty_write_action(ctx, middleman, 0, "shadow")
+_bazel_emit_test_action(ctx, "/tools/bazel", runner, "shadow", {{"bin/app.runfiles_manifest": [["_main/bin/app", "/native/bin/app"]]}}, [middleman])
+result = _bazel_classify_action(middleman)
+"#,
+        all_prelude_source(),
+    );
+    let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(result.unwrap(), "empty_write");
+    let action = store.actions.last().unwrap();
+    assert_eq!(action.env["TEST_SRCDIR"], "bin/app.runfiles");
+    assert!(action
+        .inputs
+        .iter()
+        .any(|input| input == "shadow/middleman"));
+    assert!(action
+        .inputs
+        .iter()
+        .any(|input| input == "shadow/bin/app.runfiles/_main/bin/app"));
+}
+
+#[test]
 fn bazel_runfiles_manifest_uses_only_declared_inputs() {
     let prelude = all_prelude_source();
     let source = format!(
         r#"{prelude}
-paths = {{"execution_root": "/native/execroot/_main", "output_base": "/native", "workspace": "/staged", "staged_repositories": {{"repo": True}}}}
+paths = {{"execution_root": "/cafÃ©/native/execroot/_main", "output_base": "/cafÃ©/native", "workspace": "/cafÃ©/staged", "staged_repositories": {{"repo": True}}}}
 result = repr(_bazel_graph_runfiles_entries(
-    " _main/data\\sfile /staged/data\\sfile\n_main/app /native/execroot/_main/bazel-out/bin/app\nrepo/file /native/external/repo/file\nrepo/staged /staged/repos/repo/external/repo/file\n_main/empty \n",
+    " _main/data\\sfile /cafÃ©/staged/data\\sfile\n_main/app /cafÃ©/native/execroot/_main/bazel-out/bin/app\nrepo/file /cafÃ©/native/external/repo/file\nrepo/staged /cafÃ©/staged/repos/repo/external/repo/file\n_main/empty \n",
     paths,
     ["data file", "bazel-out/bin/app", "external/repo/file"],
 ))

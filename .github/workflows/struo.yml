@@ -526,7 +526,24 @@ jobs:
       - run: mise exec -- mix local.hex --force
       # The Rebar compile-hook specs skip without Mix's local Rebar 3.
       - run: mise exec -- mix local.rebar --force
-      - run: mise exec -- shellspec
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Run ShellSpec with the pinned Bazel bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          export STRUO_BAZEL_INSTALL_BASE="$scratch/install"
+          export STRUO_BAZEL_BRIDGE_CLASSPATH="$scratch/bridge.jar"
+          export STRUO_BAZEL_DRIVER="$PWD/packages/bazel/driver.py"
+          export STRUO_BAZEL_PYTHON="$(command -v python3)"
+          env -i "$STRUO_BAZEL_PYTHON" --version
+          USE_BAZEL_VERSION=9.3.3 mise exec -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
+          "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"
+          mise exec -- shellspec
 
   ios-sdk-check:
     name: iOS SDK check

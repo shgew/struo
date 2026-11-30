@@ -231,10 +231,13 @@ def run(request, destination):
         if outcome.get("configured_outputs_version") == 1:
             outcome["configured_outputs"] = True
         if code == 0 and request["operation"] == "aquery":
+            # Native SourceSymlinkManifest spells filesystem bytes as Latin-1.
             outcome["analysis_paths"] = {
-                "execution_root": str(output_base / "execroot" / "_main"),
-                "output_base": str(output_base),
-                "workspace": str(workspace),
+                name: os.fsencode(path).decode("latin-1") for name, path in {
+                    "execution_root": output_base / "execroot" / "_main",
+                    "output_base": output_base,
+                    "workspace": workspace,
+                }.items()
             }
             outputs = output_base / "struo-configured-outputs.json"
             if outcome.get("projection_error"):
@@ -242,14 +245,6 @@ def run(request, destination):
             if outputs.is_file():
                 read_json(outputs)
                 shutil.copyfile(outputs, destination / "configured-outputs.json")
-            # SourceSymlinkManifest exposes filesystem bytes as Latin-1 strings in aquery.
-            outcome["analysis_roots"] = {
-                name: os.fsencode(path).decode("latin-1") for name, path in {
-                    "execution_root": output_base / "execroot" / "_main",
-                    "output_base": output_base,
-                    "workspace": workspace,
-                }.items()
-            }
         if code == 0 and request["operation"] == "repository":
             source = (output_base / "external" / name).resolve(strict=True)
             if not source.is_relative_to(output_base / "external") and not source.is_relative_to(workspace):

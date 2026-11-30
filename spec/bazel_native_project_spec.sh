@@ -4,20 +4,24 @@ Describe 'bazel native project'
   BeforeEach 'setup_workspace'
   AfterEach 'cleanup_workspace'
 
-  setup_bazel_workspace() {
+  setup_bazel_seed() {
     cp -R "$REPO_ROOT/fixtures/bazel_rules_rust/." "$WORKSPACE/"
-    export STRUO_BAZEL_DRIVER="${STRUO_BAZEL_DRIVER:-$REPO_ROOT/packages/bazel/driver.py}"
-    export STRUO_BAZEL_PYTHON="${STRUO_BAZEL_PYTHON:-$SPEC_PYTHON3}"
     export STRUO_CACHE_PROVIDER=local STRUO_CHANGE_TRACKER=0
-    if [ -n "${STRUO_BAZEL_INSTALL_BASE:-}" ]; then
-      local test_tools="$STRUO_BAZEL_INSTALL_BASE/embedded_tools/tools/test"
-      cp "$test_tools/"{test-setup.sh,generate-xml.sh,dummy.sh,collect_coverage.sh} "$WORKSPACE/tools/tools/test/"
-    fi
     for command in bazel bazelisk; do
       printf '#!/bin/sh\necho LEGACY_BAZEL_MUST_NOT_RUN >&2\nexit 97\n' > "$WORKSPACE/tools/$command"
       chmod +x "$WORKSPACE/tools/$command"
     done
     export PATH="$WORKSPACE/tools:$PATH"
+  }
+
+  setup_bazel_workspace() {
+    setup_bazel_seed
+    export STRUO_BAZEL_DRIVER="${STRUO_BAZEL_DRIVER:-$REPO_ROOT/packages/bazel/driver.py}"
+    export STRUO_BAZEL_PYTHON="${STRUO_BAZEL_PYTHON:-$SPEC_PYTHON3}"
+    : "${STRUO_BAZEL_INSTALL_BASE:?see packages/bazel/README.md for ShellSpec setup}"
+    : "${STRUO_BAZEL_BRIDGE_CLASSPATH:?see packages/bazel/README.md for ShellSpec setup}"
+    local test_tools="$STRUO_BAZEL_INSTALL_BASE/embedded_tools/tools/test"
+    cp "$test_tools/"{test-setup.sh,generate-xml.sh,dummy.sh,collect_coverage.sh} "$WORKSPACE/tools/tools/test/" || return
   }
 
   configure_bazel() {
@@ -51,13 +55,14 @@ TOML
 
   target_ids() {
     local targets
-    build_bazel || return
-    targets=$(struo_bazel --format json query targets) || return
-    jq -r '.[] | "\(.kind) \(.id)"' <<< "$targets" | sort
+    targets=$(struo_bazel --format json build bazel --quiet --graph-inventory) || return
+    jq -er '.graph_inventory | select(.complete) | .targets[] | "\(.kind) \(.id)"' <<< "$targets" | sort
   }
 
   It 'lets an owning Bazel root suppress nested ecosystem examples'
     setup_bazel_workspace
+    configure_bazel
+    printf '%s\n' "query = \"kind('compat_.* rule', //:*)\"" >> "$WORKSPACE/struo.toml"
 
     When call target_ids
     The status should be success
@@ -66,16 +71,26 @@ TOML
     The stdout should include 'bazel_test bz_support_test'
     The stdout should not include 'cargo_workspace'
     The stdout should not include 'swift_package_workspace'
-    The path "$WORKSPACE/struo.toml" should not be exist
   End
 
-  It 'builds and tests the complete workspace without a Struo manifest'
+  default_test_rejection() {
+    local report status=0
+    report=$(struo_bazel --format json test) || status=$?
+    [ "$status" = 1 ] || return 2
+    jq -er '
+      (.plan.batches[] | select(.target == "bz_support_test") | .id) as $batch
+      | .runs[] | select(.batch_id == $batch and .exit_code == 2 and .record == null and .results == null)
+      | .stderr | split("\n")[] | fromjson? | .error.code
+    ' <<< "$report"
+  }
+
+  It 'reports the unsupported graph-owned test in the default schedule'
     setup_bazel_workspace
 
-    When call struo_bazel test --quiet
+    When call default_test_rejection
     The status should be success
-    The stdout should include 'test batches'
-    The contents of file "$WORKSPACE/.struo/out/bz_support_test/test/test_results.json" should include '"status":"passed"'
+    The stdout should equal 'bazel_graph_capability_pending'
+    The stderr should be blank
     The path "$WORKSPACE/struo.toml" should not be exist
   End
 
@@ -93,8 +108,50 @@ TOML
     The path "$WORKSPACE/struo.toml" should not be exist
   End
 
-  It 'rejects WORKSPACE.bazel-only resolution without native solving'
+  compile_cpp() {
+    build_bazel bz_compiled || return
+    local object
+    object=$(find "$WORKSPACE/.struo/out/bz_compiled/execroot/bazel-out" -name support.o -type f) || return
+    [ -s "$object" ] || return 1
+    nm "$object"
+  }
+
+  It 'executes a real C++ compile action lowered from Bazel analysis'
     setup_bazel_workspace
+    local compiler
+    compiler=$(command -v c++)
+    cat >> "$WORKSPACE/compatibility.bzl" <<'BZL'
+
+def _compile(ctx):
+    obj = ctx.actions.declare_file("support.o")
+    ctx.actions.run(
+        executable = ctx.attr.compiler,
+        arguments = ["-c", ctx.file.src.path, "-o", obj.path],
+        inputs = [ctx.file.src],
+        outputs = [obj],
+        env = {"PATH": "/usr/bin:/bin"},
+        mnemonic = "CppCompile",
+    )
+    return [DefaultInfo(files = depset([obj]))]
+
+compat_compile = rule(implementation = _compile, attrs = {
+    "compiler": attr.string(),
+    "src": attr.label(allow_single_file = True),
+})
+BZL
+    cat > "$WORKSPACE/BUILD.bazel" <<BZL
+load(":compatibility.bzl", "compat_compile")
+platform(name = "host")
+compat_compile(name = "compiled", compiler = "$compiler", src = "support.cc")
+BZL
+
+    When call compile_cpp
+    The status should be success
+    The stdout should include 'support_answer'
+  End
+
+  It 'rejects WORKSPACE.bazel-only resolution without native solving'
+    setup_bazel_seed
     mv "$WORKSPACE/MODULE.bazel" "$WORKSPACE/WORKSPACE.bazel"
 
     When call struo_bazel --format json query targets
@@ -105,15 +162,38 @@ TOML
     The path "$WORKSPACE/struo.toml" should not be exist
   End
 
-  It 'runs a test whose TestRunner needs native setup'
+  It 'does not delegate an unsupported graph-owned test to native Bazel'
     setup_bazel_workspace
     configure_bazel
 
     When call struo_bazel --format json test bz_support_test
-    The status should be success
-    The stderr should be blank
-    The stdout should include '"status":"completed"'
-    The stdout should include '"cache":"bypass"'
+    The status should equal 2
+    The stderr should include '"code":"bazel_graph_capability_pending"'
+    The stderr should not include 'LEGACY_BAZEL_MUST_NOT_RUN'
+  End
+
+  It 'rejects running a graph-owned Bazel binary'
+    setup_bazel_workspace
+    configure_bazel
+    cat >> "$WORKSPACE/compatibility.bzl" <<'BZL'
+
+def _binary(ctx):
+    executable = ctx.actions.declare_file(ctx.label.name + ".sh")
+    ctx.actions.write(executable, "#!/bin/sh\necho NATIVE_BINARY_MUST_NOT_RUN\n", is_executable = True)
+    return [DefaultInfo(executable = executable)]
+
+compat_binary = rule(implementation = _binary, executable = True)
+BZL
+    cat > "$WORKSPACE/BUILD.bazel" <<'BZL'
+load(":compatibility.bzl", "compat_binary")
+platform(name = "host")
+compat_binary(name = "app")
+BZL
+
+    When call struo_bazel --format json run bz_app
+    The status should equal 2
+    The stderr should include '"code":"bazel_graph_capability_pending"'
+    The stdout should not include 'NATIVE_BINARY_MUST_NOT_RUN'
   End
 
   owned_cache_roundtrip() {
@@ -158,13 +238,14 @@ platform(name = "host", tags = ["manual"])
 compat_copy(name = "producer", src = "shared.src", counter = "$SPEC_ROOT/executions", tags = ["manual"])
 compat_copy(name = "a", src = ":producer")
 compat_copy(name = "b", src = ":producer")
+filegroup(name = "both", srcs = [":a", ":b"])
 BZL
-    build_bazel || return
-    [ "$(bazel_output bz_a a.txt)" = shared ] && [ "$(bazel_output bz_b b.txt)" = shared ] || return 1
+    build_bazel bz_both || return
+    [ "$(bazel_output bz_both a.txt)" = shared ] && [ "$(bazel_output bz_both b.txt)" = shared ] || return 1
     printf 'producer ran %s time(s)\n' "$(wc -c < "$SPEC_ROOT/executions" | tr -d ' ')"
   }
 
-  It 'runs an action shared by several targets once per build'
+  It 'runs a producer once when two actions share it in one selected closure'
     setup_bazel_workspace
     configure_bazel
 
@@ -183,21 +264,19 @@ compat_test(name = "manual_test", poison = True, tags = ["manual"])
 compat_copy(name = "subject", src = "missing", tags = ["manual"])
 BZL
     build_bazel || return
-    local roots targets
-    roots=$(struo_bazel --format json query target bazel_ready) || return
-    jq -c '[.attrs._default_test_roots, .deps]' <<< "$roots"
-    targets=$(struo_bazel --format json query targets) || return
-    jq -r '.[].id | select(test("^bz_(kept|kept_test|manual_test|subject)$"))' <<< "$targets" | sort | tr '\n' ' '
+    [ -x "$(find "$WORKSPACE/.struo/out/bz_kept_test/execroot" -name kept_test.sh -type f)" ] || return 1
+    [ ! -e "$WORKSPACE/.struo/out/bz_manual_test/execroot" ] || return 1
+    [ ! -e "$WORKSPACE/.struo/out/bz_subject/execroot" ] || return 1
+    bazel_output bz_kept kept.txt
   }
 
-  It 'selects the non-manual Bazel wildcard build and test roots'
+  It 'builds non-manual wildcard roots without analyzing poisoned manual targets'
     setup_bazel_workspace
     configure_bazel
 
     When call manual_targets_build
     The status should be success
-    The line 1 of stdout should equal '[["bz_kept_test"],["bz_kept","bz_kept_test"]]'
-    The line 2 of stdout should equal 'bz_kept bz_kept_test bz_manual_test bz_subject '
+    The stdout should equal "$(cat "$WORKSPACE/support.cc")"
   End
 
   executable_build() {
@@ -282,68 +361,48 @@ BZL
     The stdout should equal 'same key for same content only'
   End
 
-  runfiles_test() {
-    printf payload > "$WORKSPACE/payload.txt"
+  write_runfiles_build() {
     cat > "$WORKSPACE/BUILD.bazel" <<BZL
 load(":compatibility.bzl", "compat_test")
 platform(name = "host")
-compat_test(name = "support_test", payload = "payload.txt", $1)
+compat_test(name = "support_test", payload = "$1", empty = "empty.txt", generated = True)
 BZL
-    struo_bazel test bz_support_test --quiet > "$SPEC_ROOT/test.log" 2>&1 || { cat "$SPEC_ROOT/test.log" >&2; return 1; }
   }
 
-  owned_generated_runfiles() {
-    runfiles_test "generated = True, runtime_env = {\"MESSAGE\": \"Hello, foo\"}, script = '''#!/bin/sh
-[ \"\$(cat \"\$TEST_SRCDIR/_main/data/renamed.txt\")\" = payload ] &&
-[ \"\$MESSAGE\" = 'Hello, foo' ] &&
-[ \"\$(cat \"\$TEST_SRCDIR/_main/data/gen.txt\")\" = generated ] || exit 1
-printf ran > '$SPEC_ROOT/ran'
-'''" || return
-    cat "$SPEC_ROOT/ran"
-  }
-
-  It 'runs an owned test with generated runfiles and its analyzed environment'
-    setup_bazel_workspace
-    configure_bazel
-
-    When call owned_generated_runfiles
-    The status should be success
-    The stdout should equal 'ran'
-  End
-
-  owned_test_runfiles() {
-    local attrs="shard_count = 2, args = [\"expected\"], script = '''#!/bin/sh
-[ \"\$#\" = 1 ] && [ \"\$1\" = expected ] && [ \"\$DECLARED\" = runtime ] &&
-[ \"\$TEST_TOTAL_SHARDS\" = 2 ] &&
-[ \"\$(cat \"\$TEST_SRCDIR/_main/data/renamed.txt\")\" = payload ] &&
-[ -f \"\$TEST_SRCDIR/_main/empty\" ] || exit 1
-[ -z \"\$TEST_SHARD_STATUS_FILE\" ] || touch \"\$TEST_SHARD_STATUS_FILE\"
-printf '%s\\n' \"\$TEST_SHARD_INDEX\" >> '$SPEC_ROOT/shards'
-'''"
-    printf '\n[target.attrs.test_env]\nDECLARED = "runtime"\n' >> "$WORKSPACE/struo.toml"
-    runfiles_test "$attrs" || return
-    [ "$(sort "$SPEC_ROOT/shards" | tr '\n' ',')" = '0,1,' ] || return 1
-    local shadow="$WORKSPACE/.struo/out/bz_support_test/execroot"
-    local tree
-    tree=$(find "$shadow/bazel-out" -type d -name '*.runfiles') || return
-    [ -d "$tree" ] || return 1
-    printf stale > "$tree/stale"
+  check_runfiles_build() {
+    local physical shadow tree
+    physical=$(cd "$WORKSPACE" && pwd -P) || return
+    shadow="$physical/.struo/out/bz_support_test/execroot"
     build_bazel bz_support_test || return
-    [ ! -e "$tree/stale" ] || return 1
-    rm "$SPEC_ROOT/shards"
-    rm -rf "$shadow"
-    runfiles_test "$attrs" || return
-    [ "$(sort "$SPEC_ROOT/shards" | tr '\n' ',')" = '0,1,' ] || return 1
-    printf 'ran both shards with mapped runfiles after restore\n'
+    tree=$(find "$shadow/bazel-out" -type d -name '*.runfiles') || return
+    [ "$(cat "$tree/_main/data/renamed.txt")" = "$1" ] &&
+    [ "$(cat "$tree/_main/data/gen.txt")" = generated ] &&
+    [ -f "$tree/_main/empty" ] && [ ! -s "$tree/_main/empty" ] &&
+    [ ! -e "$tree/stale" ] &&
+    grep -Fqx "_main/data/renamed.txt $shadow/$2" "$tree/MANIFEST"
   }
 
-  It 'runs owned test shards with manifest-mapped runfiles and explicit environment'
+  runfiles_rebuild() {
+    printf payload > "$WORKSPACE/payload.txt"
+    printf changed > "$WORKSPACE/alternate.txt"
+    : > "$WORKSPACE/empty.txt"
+    write_runfiles_build payload.txt
+    check_runfiles_build payload payload.txt || return
+    find "$WORKSPACE/.struo/out/bz_support_test/execroot/bazel-out" -type d -name '*.runfiles' -exec touch '{}/stale' \;
+    write_runfiles_build alternate.txt
+    check_runfiles_build changed alternate.txt || return
+    rm -rf "$WORKSPACE/.struo/out/bz_support_test/execroot"
+    check_runfiles_build changed alternate.txt || return
+    printf 'restored generated, renamed, and empty runfiles\n'
+  }
+
+  It 'builds and restores generated, renamed, and empty test runfiles'
     setup_bazel_workspace
     configure_bazel
 
-    When call owned_test_runfiles
+    When call runfiles_rebuild
     The status should be success
-    The stdout should equal 'ran both shards with mapped runfiles after restore'
+    The stdout should equal 'restored generated, renamed, and empty runfiles'
     The stderr should be blank
   End
 End

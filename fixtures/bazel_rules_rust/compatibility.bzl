@@ -46,9 +46,8 @@ def _test(ctx):
     symlinks = {}
     if ctx.file.payload:
         symlinks["data/renamed.txt"] = ctx.file.payload
-        empty = ctx.actions.declare_file("empty")
-        ctx.actions.write(empty, "")
-        symlinks["empty"] = empty
+        if ctx.file.empty:
+            symlinks["empty"] = ctx.file.empty
         if ctx.attr.generated:
             generated = ctx.actions.declare_file("generated.txt")
             ctx.actions.write(generated, "generated")
@@ -64,6 +63,7 @@ compat_test = rule(
     attrs = {
         "script": attr.string(default = "#!/bin/sh\nexit 0\n"),
         "payload": attr.label(allow_single_file = True),
+        "empty": attr.label(allow_single_file = True),
         "generated": attr.bool(),
         "runtime_env": attr.string_dict(),
         "poison": attr.bool(),

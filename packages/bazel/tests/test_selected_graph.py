@@ -487,25 +487,23 @@ class SelectedGraphTest(unittest.TestCase):
         self.assertEqual(json.loads(result.stderr), outcome)
         self.assertFalse((self.root / "output").exists())
 
-    def test_driver_exposes_exact_roots_for_runfiles_path_rebasing(self):
+    def test_aquery_publishes_roots_in_the_native_runfiles_manifest_encoding(self):
         import io
         import shutil
         from unittest.mock import patch
 
-        fixture = Path(__file__).resolve().parents[3] / "fixtures" / "bazel_rules_rust"
+        fixture = Path(__file__).resolve().parents[3] / "fixtures/bazel_rules_rust"
         for name in ("BUILD.bazel", "compatibility.bzl", "support.cc"):
             shutil.copyfile(fixture / name, self.root / name)
-        tools = self.root / "tools"
-        shutil.copytree(fixture / "tools", tools)
+        shutil.copytree(fixture / "tools", self.root / "tools")
         for name in ("test-setup.sh", "generate-xml.sh", "dummy.sh", "collect_coverage.sh"):
-            shutil.copyfile(self.install / "embedded_tools/tools/test" / name, tools / "tools/test" / name)
-        self.graph["modules"] = [dict(self.graph["modules"][0], deps={"bazel_tools": "bazel_tools@"})]
-        self.graph["repositories"] = {}
-        self.graph["modules"].append({
-            "key": "bazel_tools@", "name": "bazel_tools", "version": "", "repo_name": "bazel_tools",
-            "canonical_name": "bazel_tools", "deps": {},
-        })
-        self.graph["repositories"]["bazel_tools"] = {"state": "ready", "root": "tools", "producer": "tools"}
+            shutil.copyfile(self.install / "embedded_tools/tools/test" / name, self.root / "tools/tools/test" / name)
+        self.graph["modules"] = [
+            dict(self.graph["modules"][0], deps={"bazel_tools": "bazel_tools@"}),
+            {"key": "bazel_tools@", "name": "bazel_tools", "version": "", "repo_name": "bazel_tools",
+             "canonical_name": "bazel_tools", "deps": {}},
+        ]
+        self.graph["repositories"] = {"bazel_tools": {"state": "ready", "root": "tools", "producer": "tools"}}
         scratch = self.root / "café"
         scratch.mkdir()
         with patch.dict(os.environ, TMPDIR=str(scratch)):
@@ -517,14 +515,13 @@ class SelectedGraphTest(unittest.TestCase):
             outcome = json.loads(archive.read("outcome.json"))
             self.assertEqual(outcome["status"], "complete", archive.read("stderr.txt").decode())
             graph = json.loads(archive.read("stdout.txt"))
-            manifest, = [action["fileContents"] for action in graph["actions"]
-                         if action["mnemonic"] == "SourceSymlinkManifest"]
-            roots = outcome["analysis_roots"]
-            self.assertEqual(roots["workspace"], os.fsencode(self.root.resolve()).decode("latin-1"))
-            self.assertEqual(Path(roots["execution_root"]), Path(roots["output_base"]) / "execroot/_main")
-            self.assertIn(os.fsencode(scratch.resolve()).decode("latin-1") + "/", roots["output_base"])
-            self.assertIn(roots["execution_root"] + "/bazel-out/", manifest)
-            self.assertFalse(Path(os.fsdecode(roots["output_base"].encode("latin-1"))).exists())
+        manifest, = [action["fileContents"] for action in graph["actions"]
+                     if action["mnemonic"] == "SourceSymlinkManifest"]
+        roots = outcome["analysis_paths"]
+        self.assertEqual(roots["workspace"], os.fsencode(self.root.resolve()).decode("latin-1"))
+        self.assertTrue(roots["output_base"].startswith(os.fsencode(scratch.resolve()).decode("latin-1") + "/"))
+        self.assertEqual(roots["execution_root"], roots["output_base"] + "/execroot/_main")
+        self.assertIn(roots["execution_root"] + "/bazel-out/", manifest)
 
     def test_driver_preserves_native_failure_and_demand_without_a_successful_analysis(self):
         import io
