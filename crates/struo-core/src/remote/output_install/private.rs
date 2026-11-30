@@ -41,11 +41,10 @@ pub(crate) async fn import_with_receipts(
     let copy_roots = roots.clone();
     let copy_limits = receipt_limits.cloned();
     let workspace_path = workspace.to_path_buf();
-    let phase_owner = phase.clone();
     #[cfg(test)]
     let scratch_path = scratch.path().to_path_buf();
-    let staging = crate::execute::spawn_admitted(lease, move || {
-        let _phase = phase_owner;
+    let (staging, phase) = crate::execute::spawn_admitted(lease, move || {
+        let phase = phase;
         let source = Directory::open(scratch.path())
             .map_err(|error| host_error("open_private_outputs", Path::new(""), error))?;
         let staging = OutputStaging::create_limited(&workspace_path, limits)?;
@@ -70,7 +69,9 @@ pub(crate) async fn import_with_receipts(
                 host_error("copy_private_outputs", Path::new(output.as_str()), error)
             })?;
         }
-        Ok::<_, crate::Error>(staging)
+        #[cfg(test)]
+        crate::outputs::producer_tests::before_capture(scratch.path());
+        Ok::<_, crate::Error>((staging, phase))
     })
     .await
     .map_err(|error| {
@@ -84,17 +85,17 @@ pub(crate) async fn import_with_receipts(
     let mut receipts = BTreeMap::new();
     if let Some(receipt_limits) = receipt_limits {
         let local = cache.local_tier();
-        let staging = Arc::new(staging);
+        let staging = Arc::new((staging, phase));
         for (path, &limit) in receipt_limits {
             let owner = Arc::clone(&staging);
             let file_path = path.clone();
             #[cfg(test)]
             let capture_path = path.resolve(&scratch_path);
             let digest = local
-                .put_produced_sized(phase.clone(), None, move |writer| {
+                .put_produced_sized(Arc::clone(&staging), None, move |writer| {
                     #[cfg(test)]
                     crate::outputs::producer_tests::before_capture(&capture_path);
-                    let file = owner.files_dir.open_file(Path::new(file_path.as_str()))?;
+                    let file = owner.0.files_dir.open_file(Path::new(file_path.as_str()))?;
                     if file.metadata()?.len() > u64::from(limit) {
                         return Err(io::Error::other(format!(
                             "private artifact `{file_path}` exceeds {limit} bytes"
@@ -111,7 +112,7 @@ pub(crate) async fn import_with_receipts(
                 .await?;
             receipts.insert(path.clone(), digest);
         }
-        let staging = Arc::try_unwrap(staging).map_err(|_| {
+        let (staging, phase) = Arc::try_unwrap(staging).map_err(|_| {
             host_error(
                 "capture_private_artifacts",
                 Path::new(""),

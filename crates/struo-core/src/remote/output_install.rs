@@ -154,11 +154,36 @@ impl OutputStaging {
         _workspace_root: &Path,
         lease: PhasePermit,
     ) -> Result<()> {
+        self.install_before(outputs, lease, None).await
+    }
+
+    pub(super) async fn install_before(
+        self,
+        outputs: &[WorkspacePath],
+        lease: PhasePermit,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<()> {
         let outputs = outputs.to_vec();
-        tokio::task::spawn_blocking(move || {
+        let (interest, observer) = tokio::sync::oneshot::channel::<()>();
+        let result = tokio::task::spawn_blocking(move || {
             let _lease = lease;
             let staging = self;
             lock::with_output_lock(&staging.workspace_dir, || {
+                if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+                    return Err(host_error(
+                        "install_remote_outputs",
+                        Path::new(".struo/tmp"),
+                        std::io::ErrorKind::TimedOut.into(),
+                    ));
+                }
+                // This is the commit point. Cancellation after it cannot undo publication.
+                if interest.is_closed() {
+                    return Err(host_error(
+                        "install_remote_outputs",
+                        Path::new(".struo/tmp"),
+                        std::io::ErrorKind::Interrupted.into(),
+                    ));
+                }
                 publish::install_outputs(
                     &staging.files_dir,
                     &staging.backup_dir,
@@ -177,7 +202,9 @@ impl OutputStaging {
                 Path::new(".struo/tmp"),
                 std::io::Error::other(source.to_string()),
             )
-        })?
+        })?;
+        drop(observer);
+        result
     }
 }
 

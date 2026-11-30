@@ -65,20 +65,25 @@ fn many_replaced_outputs_fit_a_small_descriptor_budget() {
         });
 }
 
+fn restore_lock(workspace: &Path) -> fd_lock::RwLock<std::fs::File> {
+    std::fs::create_dir_all(workspace.join(".struo/locks")).unwrap();
+    fd_lock::RwLock::new(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(workspace.join(".struo/locks/output-restore.lock"))
+            .unwrap(),
+    )
+}
+
 #[tokio::test]
 async fn installer_uses_the_existing_output_restore_lock() {
     let workspace = tempfile::tempdir().unwrap();
     let staging = OutputStaging::create(workspace.path()).unwrap();
     std::fs::write(staging.files().join("out"), b"new").unwrap();
-    std::fs::create_dir_all(workspace.path().join(".struo/locks")).unwrap();
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(workspace.path().join(".struo/locks/output-restore.lock"))
-        .unwrap();
-    let mut lock = fd_lock::RwLock::new(file);
+    let mut lock = restore_lock(workspace.path());
     let guard = lock.write().unwrap();
     let root = workspace.path().to_path_buf();
     let install = tokio::spawn(async move {
@@ -91,6 +96,40 @@ async fn installer_uses_the_existing_output_restore_lock() {
     drop(guard);
     install.await.unwrap().unwrap();
     assert_eq!(std::fs::read(workspace.path().join("out")).unwrap(), b"new");
+}
+
+#[test]
+fn private_install_does_not_publish_after_cancellation_or_deadline_at_restore_lock() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build().unwrap().block_on(async {
+            for cancel in [true, false] {
+                let workspace = tempfile::tempdir().unwrap();
+                let staging = OutputStaging::create(workspace.path()).unwrap();
+                let stage = staging.root.clone();
+                std::fs::write(staging.files().join("out"), b"new").unwrap();
+                std::fs::write(workspace.path().join("out"), b"old").unwrap();
+                let mut lock = restore_lock(workspace.path());
+                let guard = lock.write().unwrap();
+                let outputs = [WorkspacePath::try_from("out").unwrap()];
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(60);
+                let mut install = Box::pin(staging.install_before(&outputs, PhasePermit::default(), (!cancel).then_some(deadline)));
+                assert!(futures::poll!(&mut install).is_pending());
+                tokio::time::sleep_until(deadline).await;
+                assert_eq!(std::fs::read(workspace.path().join("out")).unwrap(), b"old");
+                if cancel {
+                    drop(install);
+                    drop(guard);
+                    tokio::task::spawn_blocking(|| {}).await.unwrap();
+                } else {
+                    drop(guard);
+                    assert!(matches!(install.await, Err(Error::FileAction { source, .. }) if source.kind() == std::io::ErrorKind::TimedOut));
+                }
+                assert!(!stage.exists());
+                assert_eq!(std::fs::read(workspace.path().join("out")).unwrap(), b"old");
+            }
+        });
 }
 
 #[tokio::test]
@@ -259,6 +298,63 @@ fn cancelled_capture_keeps_staging_and_transfer_budget_until_producer_finishes()
 }
 
 #[test]
+fn abandoned_private_copy_removes_staging_before_releasing_action_owner() {
+    struct ObserveDrop(PathBuf, std::sync::mpsc::Sender<bool>);
+    impl Drop for ObserveDrop {
+        fn drop(&mut self) {
+            let empty = std::fs::read_dir(&self.0).unwrap().next().is_none();
+            let _ = self.1.send(empty);
+        }
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let workspace = tempfile::tempdir().unwrap();
+        let scratch = Arc::new(tempfile::tempdir().unwrap());
+        let storage = tempfile::tempdir().unwrap();
+        let cache = struo_cas::CacheProvider::open_local(storage.path());
+        std::fs::write(scratch.path().join("out"), b"private").unwrap();
+        let (arrival, release) =
+            crate::outputs::producer_tests::pause_capture(scratch.path().into());
+        let (observed, observation) = std::sync::mpsc::channel();
+        let resources =
+            ExecutorResources::new(Arc::new(ResourcePool::new(ResourceLimits::new(1, 0))));
+        let lease = resources
+            .acquire(Executor::Local, &ResourceRequest::default())
+            .await
+            .with_lifetime_owner(ObserveDrop(workspace.path().join(".struo/tmp"), observed));
+        let root = workspace.path().to_owned();
+        let task = tokio::spawn(async move {
+            private::import(
+                scratch,
+                &[WorkspacePath::try_from("out").unwrap()],
+                &root,
+                &cache,
+                Some(&lease),
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), arrival)
+            .await
+            .unwrap()
+            .unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(observation.try_recv().is_err());
+        release.send(()).unwrap();
+        tokio::task::spawn_blocking(|| {}).await.unwrap();
+        assert!(
+            observation.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "action owner dropped before private copy staging"
+        );
+        assert!(!workspace.path().join("out").exists());
+    });
+}
+
+#[test]
 fn cancelled_installer_keeps_staging_and_admission_until_blocking_work_finishes() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -313,9 +409,9 @@ fn cancelled_installer_keeps_staging_and_admission_until_blocking_work_finishes(
         )
         .await
         .unwrap();
-        assert_eq!(
-            std::fs::read(workspace.path().join("out")).unwrap(),
-            b"complete"
+        assert!(
+            !workspace.path().join("out").exists(),
+            "cancelled install published"
         );
         assert!(!staging_path.exists());
     });
