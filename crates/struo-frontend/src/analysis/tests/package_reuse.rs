@@ -298,8 +298,6 @@ fn cached_discovery_revalidates_warm_inputs_with_a_shared_host_cache() {
 
 #[test]
 fn path_executable_lookup_ignores_overrides_and_preserves_relative_candidates() {
-    use std::os::unix::ffi::OsStringExt;
-
     const CHILD: &str = "STRUO_TEST_PATH_LOOKUP";
     if let Some(root) = std::env::var_os(CHILD) {
         let root = PathBuf::from(root);
@@ -382,18 +380,24 @@ fn path_executable_lookup_ignores_overrides_and_preserves_relative_candidates() 
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let invalid = root.join(std::ffi::OsString::from_vec(vec![0xff]));
-    std::fs::create_dir(&invalid).unwrap();
-    executable(&invalid.join("probe"), "#!/bin/sh\nexit 0\n");
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "analysis::tests::package_reuse::path_executable_lookup_ignores_overrides_and_preserves_relative_candidates", "--nocapture"])
-        .env(CHILD, root).env("STRUO_TEST_PATH_INVALID", "1").env("PATH", &invalid)
-        .output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    // Apple filesystems reject non-UTF-8 names before executable lookup can run.
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        use std::os::unix::ffi::OsStringExt;
+
+        let invalid = root.join(std::ffi::OsString::from_vec(vec![0xff]));
+        std::fs::create_dir(&invalid).unwrap();
+        executable(&invalid.join("probe"), "#!/bin/sh\nexit 0\n");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "analysis::tests::package_reuse::path_executable_lookup_ignores_overrides_and_preserves_relative_candidates", "--nocapture"])
+            .env(CHILD, root).env("STRUO_TEST_PATH_INVALID", "1").env("PATH", &invalid)
+            .output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
 }
 
 #[test]

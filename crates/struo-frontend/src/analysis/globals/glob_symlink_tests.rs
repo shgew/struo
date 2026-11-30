@@ -53,6 +53,7 @@ fn nested_package_globs_distinguish_ancestor_matches_and_excluded_link_trees() {
 
 #[test]
 fn literal_package_names_select_fresh_entries_without_descending() {
+    #[cfg(not(target_vendor = "apple"))]
     use std::os::unix::ffi::OsStringExt;
     let workspace = TempDir::new().unwrap();
     let outside = TempDir::new().unwrap();
@@ -60,6 +61,8 @@ fn literal_package_names_select_fresh_entries_without_descending() {
     std::fs::create_dir_all(package.join("unrelated")).unwrap();
     std::fs::write(package.join("package.json"), "manifest").unwrap();
     std::fs::write(package.join("yarn.lock"), "excluded").unwrap();
+    // Apple filesystems reject non-UTF-8 names before glob selection can run.
+    #[cfg(not(target_vendor = "apple"))]
     std::fs::write(
         package
             .join("unrelated")
@@ -96,6 +99,7 @@ fn literal_package_names_select_fresh_entries_without_descending() {
 
 #[test]
 fn runtime_selection_does_not_walk_unrelated_runtime_state() {
+    #[cfg(not(target_vendor = "apple"))]
     use std::os::unix::ffi::OsStringExt;
     let workspace = TempDir::new().unwrap();
     std::fs::create_dir_all(workspace.path().join(".struo/selected")).unwrap();
@@ -106,6 +110,7 @@ fn runtime_selection_does_not_walk_unrelated_runtime_state() {
         "selected",
     )
     .unwrap();
+    #[cfg(not(target_vendor = "apple"))]
     std::fs::write(
         workspace
             .path()
