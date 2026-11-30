@@ -48,6 +48,7 @@ pub(super) struct SandboxPolicy<'a> {
     pub setup: crate::remote::CommandFilesystemSetup<'a>,
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn execute_sandboxed_command(
     action: &Action,
     invocation: local::Invocation<'_>,

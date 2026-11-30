@@ -1194,6 +1194,7 @@ async fn cancelled_private_artifact_capture_keeps_admission_through_receipt_stor
 }
 
 #[cfg(unix)]
+#[allow(clippy::too_many_lines)]
 async fn assert_cancelled_private_artifact_capture(gated_output: &str) {
     let workspace = TempDir::new().unwrap();
     let (_storage, cas) = fresh_cas();
