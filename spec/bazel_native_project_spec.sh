@@ -393,16 +393,16 @@ BZL
     check_runfiles_build changed alternate.txt || return
     rm -rf "$WORKSPACE/.struo/out/bz_support_test/execroot"
     check_runfiles_build changed alternate.txt || return
-    printf 'restored generated, renamed, and empty runfiles\n'
+    printf 'reconstructed generated, renamed, and empty runfiles\n'
   }
 
-  It 'builds and restores generated, renamed, and empty test runfiles'
+  It 'reconstructs generated, renamed, and empty test runfiles after removal'
     setup_bazel_workspace
     configure_bazel
 
     When call runfiles_rebuild
     The status should be success
-    The stdout should equal 'restored generated, renamed, and empty runfiles'
+    The stdout should equal 'reconstructed generated, renamed, and empty runfiles'
     The stderr should be blank
   End
 End

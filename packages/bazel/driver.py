@@ -86,7 +86,7 @@ def native_command(request, output_base, scratch):
     return command, workspace
 
 
-def capture(command, workspace, destination):
+def capture(command, workspace, destination, env):
     process = None
     readers = []
     failures = []
@@ -122,7 +122,7 @@ def capture(command, workspace, destination):
                 if callable(handler):
                     handlers[signum] = handler
                     signal.signal(signum, lambda number, frame: pending.append((number, frame)))
-            process = subprocess.Popen(command, cwd=workspace, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            process = subprocess.Popen(command, cwd=workspace, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                        start_new_session=True)
         finally:
             for signum, handler in handlers.items():
@@ -216,7 +216,10 @@ def run(request, destination):
                 not isinstance(name, str) or not name or name in (".", "..") or "/" in name or "\\" in name):
             raise ValueError("invalid Bazel repository canonical name")
         command, workspace = native_command(request, output_base, scratch)
-        code = capture(command, workspace, destination)
+        # Java uses the native locale to encode filesystem paths and argv.
+        java_env = {"LANG": "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8"}
+        java_env.update(request.get("client_env", {}))
+        code = capture(command, workspace, destination, java_env)
         try:
             outcome = read_json(output_base / "struo-outcome.json")
         except FileNotFoundError as error:

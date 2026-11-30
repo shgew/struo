@@ -162,8 +162,9 @@ LD_LIBRARY_PATH = "/opt/python/3.13/lib"
 ```
 
 This map overrides corresponding `env` entries for the bridge launcher only.
-It does not change Bazel's client environment or the environment of owned
-spawn actions. Install the interpreter, its libraries, the bridge, and the
+It does not change the Bazel JVM, Bazel's client environment, or the environment
+of owned spawn actions. The JVM uses the declared `env` with a UTF-8 locale
+by default. Install the interpreter, its libraries, the bridge, and the
 pinned Bazel installation on the same host at readable paths. Native evaluation
 is uncached. If an owned spawn also uses these files, declare them separately
 in `toolchain_inputs` for the spawn's cache key.

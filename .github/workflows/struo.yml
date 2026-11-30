@@ -364,8 +364,9 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: actions/setup-python@v6
+        if: runner.os == 'Linux'
         with:
-          python-version: "3.13"
+          python-version: "3.13.18"
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev bubblewrap
       - uses: actions/download-artifact@v8
@@ -382,7 +383,12 @@ jobs:
           export STRUO_BAZEL_INSTALL_BASE="$scratch/install"
           export STRUO_BAZEL_BRIDGE_CLASSPATH="$scratch/bridge.jar"
           export STRUO_BAZEL_DRIVER="$PWD/packages/bazel/driver.py"
-          export STRUO_BAZEL_PYTHON="$(command -v python3)"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            STRUO_BAZEL_PYTHON="$pythonLocation/bin/python3"
+          else
+            STRUO_BAZEL_PYTHON=$(mise exec python@3.13.18 -- python3 -c 'import sys; print(sys.executable)')
+          fi
+          export STRUO_BAZEL_PYTHON
           USE_BAZEL_VERSION=9.3.3 mise exec -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
           "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -391,6 +397,7 @@ jobs:
             mise exec -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo"
           fi
           "$STRUO_BAZEL_PYTHON" packages/bazel/check_runfiles.py "$PWD/target/release/struo"
+          "$STRUO_BAZEL_PYTHON" -m unittest discover -s packages/bazel/tests
 
   tuist-cache-smoke:
     name: tuist cache smoke
@@ -539,7 +546,7 @@ jobs:
           export STRUO_BAZEL_INSTALL_BASE="$scratch/install"
           export STRUO_BAZEL_BRIDGE_CLASSPATH="$scratch/bridge.jar"
           export STRUO_BAZEL_DRIVER="$PWD/packages/bazel/driver.py"
-          export STRUO_BAZEL_PYTHON="$(command -v python3)"
+          export STRUO_BAZEL_PYTHON="$(mise exec python@3.13.18 -- python3 -c 'import sys; print(sys.executable)')"
           env -i "$STRUO_BAZEL_PYTHON" --version
           USE_BAZEL_VERSION=9.3.3 mise exec -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
           "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"

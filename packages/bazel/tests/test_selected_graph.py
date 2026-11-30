@@ -391,6 +391,18 @@ class SelectedGraphTest(unittest.TestCase):
                        + "); import driver; " + bootstrap + "; driver.main()", str(request), destination]
         return subprocess.run(command, capture_output=True, timeout=30)
 
+    def test_driver_does_not_pass_launcher_environment_to_java(self):
+        import io
+
+        result = self.invoke_driver("query", bootstrap=(
+            "import os; os.environ['JDK_JAVA_OPTIONS'] = '--invalid-launcher-only-option'; "
+            "run = driver.run; driver.run = lambda r,d: run(dict(r, client_env={"
+            "'JDK_JAVA_OPTIONS': '-Dstruo.declared=true'}),d)"))
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(json.loads(result.stderr)["status"], "complete")
+        with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
+            self.assertIn(b"Picked up JDK_JAVA_OPTIONS: -Dstruo.declared=true", archive.read("stderr.txt"))
+
     def test_aquery_reports_configured_outputs_for_the_requested_alias(self):
         import io
 
@@ -720,7 +732,7 @@ class SelectedGraphTest(unittest.TestCase):
                         expected = RuntimeError if interruption == "reader_failure" else driver.Cancelled
                         with patch.object(driver.subprocess, "Popen", spawn), patch.object(driver.threading.Thread, "start", start):
                             with self.assertRaises(expected):
-                                driver.capture([sys.executable, "-c", "import time; time.sleep(30)"], self.root, self.root)
+                                driver.capture([sys.executable, "-c", "import time; time.sleep(30)"], self.root, self.root, {})
                         for child in children:
                             self.assertIsNotNone(child.poll(), "interrupted startup left the native process alive")
                         self.assertIs(signal.getsignal(signal.SIGTERM), cancel)
