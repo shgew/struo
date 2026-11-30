@@ -160,12 +160,11 @@ fn select_native_package_seeds(
     };
     let mut selected = BTreeSet::new();
     let mut pending = (0..candidates.len()).collect::<BTreeSet<_>>();
-    for id in 0..candidates.len() {
+    for (id, (_, schema, _)) in candidates.iter().enumerate() {
         if selected.iter().any(|&owner| claims(owner, id)) {
             pending.remove(&id);
             continue;
         }
-        let (_, schema, _) = candidates[id];
         if pending.range(..id).any(|&owner| claims(owner, id))
             || (!schema.claimed_by.is_empty()
                 && pending.range(id + 1..).any(|&owner| claims(owner, id)))
@@ -919,12 +918,12 @@ generated = native_project("owner", ["generated.project"], target_name = "genera
         );
         write(
             &root.join("defs.star"),
-            r#"project_kind = target_kind(attrs = [])
+            r"project_kind = target_kind(attrs = [])
 a = native_project('project_kind', ['a.marker'], target_name = 'a', claimed_by = ['project_kind'])
 b = native_project('project_kind', ['b.marker'], target_name = 'b', inputs = ['a.marker'], claimed_by = ['project_kind'])
 c = native_project('project_kind', ['c.marker'], target_name = 'c', inputs = ['b.marker'], claimed_by = ['project_kind'])
 d = native_project('project_kind', ['d.marker'], target_name = 'd', inputs = ['c.marker'], claimed_by = ['project_kind'])
-"#,
+",
         );
         for marker in ["a.marker", "b.marker", "c.marker", "d.marker"] {
             write(&root.join(marker), "");
