@@ -320,8 +320,9 @@ fn every_schema_example_loads_without_diagnostics() {
                 )
             });
             let tmp = TempDir::new().expect("tempdir");
-            materialize(tmp.path(), &bundle);
-            let graph = struo_frontend::load_graph_workspace(tmp.path()).unwrap_or_else(|err| {
+            let root = tmp.path().canonicalize().expect("canonical tempdir");
+            materialize(&root, &bundle);
+            let graph = struo_frontend::load_graph_workspace(&root).unwrap_or_else(|err| {
                 panic!(
                     "example `{}` (target kind `{}`) failed to load: {err}",
                     example.slug, schema.kind

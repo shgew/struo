@@ -929,12 +929,12 @@ fn host_file_read_rejects_files_above_the_analysis_limit() {
 fn host_file_read_bounds_streams_even_when_metadata_reports_zero_length() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("stream");
-    rustix::fs::mkfifoat(
-        rustix::fs::CWD,
-        &path,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-    )
-    .unwrap();
+    assert!(std::process::Command::new("mkfifo")
+        .args(["-m", "600"])
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
     let writer_path = path.clone();
     let writer = std::thread::spawn(move || {
         use std::io::Read;

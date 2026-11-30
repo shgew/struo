@@ -14,7 +14,7 @@ EOF
     cat > "$WORKSPACE/pkg/struo.toml" <<'EOF'
 [[target]]
 name = "lib"
-kind = "library"
+kind = "rust_library"
 srcs = ["lib.rs"]
 EOF
     printf '%s\n' 'fn lib() {}' > "$WORKSPACE/pkg/lib.rs"
@@ -58,7 +58,7 @@ EOF
     cat > "$WORKSPACE/struo.toml" <<'EOF'
 [[target]]
 name = "lib"
-kind = "library"
+kind = "rust_library"
 srcs = ["**/*"]
 EOF
     struo query graph-fingerprint --format json > "$SPEC_ROOT/before" || return

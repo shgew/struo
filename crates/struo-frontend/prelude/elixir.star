@@ -4401,6 +4401,7 @@ mix_repository_metadata = target_kind(
     docs = "Observes the host Hex repository policy when a Mix dependency graph needs external acquisition.",
     capabilities = [capability("build", ["default"])],
     tools = _ELIXIR_TOOLS,
+    examples = [example("mix-acquisition-minimal", name = "Hex repository policy", use_when = "Inspect the configured Hex repository policy before acquiring dependencies.")],
     impl = _mix_repository_metadata_impl,
 )
 
