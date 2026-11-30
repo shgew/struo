@@ -1977,7 +1977,47 @@ def _xcode_extension_clang_language(path):
             return language
     return ""
 
-def _xcode_classic_phase_files(ctx, objects, target, file_paths, platform = ""):
+def _xcode_classic_phase_path(ctx, file_paths, ref_id, file_ref, project_dir, subs, resource = False):
+    if file_paths.get(ref_id):
+        return file_paths[ref_id]
+    authored = file_ref.get("path")
+    if not authored or file_ref.get("isa") != "PBXFileReference" or file_ref.get("sourceTree") not in ["SOURCE_ROOT", "SRCROOT"]:
+        return _xcode_file_ref_path(ctx, file_ref)
+    # Expand roots as absolute paths so an authored root isn't anchored twice.
+    path = _xcode_resolve_vars(authored, subs)
+    if not path or "$(" in path or "${" in path:
+        return ""
+    if not path.startswith("/"):
+        source_root = subs.get("SRCROOT") or ""
+        if ("$(" in authored or "${" in authored) and source_root.startswith("/") and _xcode_workspace_relative(source_root).startswith("/"):
+            return authored
+        normalized = _xcode_normalize_path(path)
+        if normalized.startswith(".struo/out/"):
+            return normalized
+        path = _xcode_workspace_relative(_xcode_join(project_dir, path))
+        # Escapes keep their legacy spelling for package-relative consumers.
+        return authored if path == ".." or path.startswith("../") or path.startswith("/") else path
+    if authored == path:
+        return authored
+    if resource and path.rstrip("/").endswith(".bundle") and ("$(" in authored or "${" in authored):
+        # The bundle pipeline filters the expanded spelling before resolving symlinks.
+        return authored
+    normalized = _xcode_workspace_relative(_xcode_normalize_path(path))
+    return authored if normalized.startswith("/") else normalized
+
+def _xcode_phase_path_included(path, phase_filter):
+    if not phase_filter:
+        return True
+    if "$(" in path or "${" in path:
+        path = _xcode_script_path(path, phase_filter["subs"])
+    base = _basename(path)
+    return not _xcode_matches_any(phase_filter["excluded"], path, base) or _xcode_matches_any(phase_filter["included"], path, base)
+
+def _xcode_filter_classic_phase_path(ctx, path, ref_id, file_ref, file_paths, phase_filter):
+    legacy = file_paths.get(ref_id) or _xcode_file_ref_path(ctx, file_ref)
+    return path if _xcode_phase_path_included(legacy, phase_filter) else ""
+
+def _xcode_classic_phase_files(ctx, objects, target, file_paths, platform = "", project_dir = "", subs = {}, phase_filter = None):
     # Classic projects list PBXBuildFile entries per phase. Resolve each back
     # to its PBXFileReference's full package-relative path (through the group
     # tree), falling back to the leaf path when the reference is not rooted in
@@ -2008,31 +2048,41 @@ def _xcode_classic_phase_files(ctx, objects, target, file_paths, platform = ""):
                 candidates = []
                 for child_id in file_ref.get("children") or []:
                     child = objects.get(child_id) or {}
-                    child_path = file_paths.get(child_id) or _xcode_file_ref_path(ctx, child)
-                    if child_path and _xcode_is_intent_definition(child_path):
-                        candidates.append({"name": child.get("name") or "", "path": child_path})
-                selected = ""
+                    legacy = file_paths.get(child_id) or _xcode_file_ref_path(ctx, child)
+                    if _xcode_is_intent_definition(legacy):
+                        candidates.append({"name": child.get("name") or "", "id": child_id})
+                selected = None
                 for candidate in candidates:
                     if candidate["name"] == "Base":
-                        selected = candidate["path"]
+                        selected = candidate
                         break
                 if not selected and candidates:
-                    selected = candidates[0]["path"]
+                    selected = candidates[0]
                 if selected:
-                    intent_definitions.append(selected)
+                    child_id = selected["id"]
+                    child = objects[child_id]
+                    path = _xcode_classic_phase_path(ctx, file_paths, child_id, child, project_dir, subs)
+                    path = _xcode_filter_classic_phase_path(ctx, path, child_id, child, file_paths, phase_filter)
+                    if path:
+                        intent_definitions.append(path)
                 continue
             if isa == "PBXResourcesBuildPhase" and file_ref.get("isa") == "PBXVariantGroup":
                 for child_id in file_ref.get("children") or []:
                     child = objects.get(child_id) or {}
-                    child_path = file_paths.get(child_id) or _xcode_file_ref_path(ctx, child)
+                    child_path = _xcode_classic_phase_path(ctx, file_paths, child_id, child, project_dir, subs, resource = True)
+                    child_path = _xcode_filter_classic_phase_path(ctx, child_path, child_id, child, file_paths, phase_filter)
                     if not child_path:
                         continue
-                    if _xcode_is_asset_catalog(child_path):
+                    if _xcode_is_asset_catalog(file_paths.get(child_id) or _xcode_file_ref_path(ctx, child)):
                         asset_catalogs.append(child_path)
                     else:
                         resources.append(child_path)
                 continue
-            path = file_paths.get(file_ref_id) or _xcode_file_ref_path(ctx, file_ref)
+            if isa in ["PBXSourcesBuildPhase", "PBXResourcesBuildPhase", "PBXHeadersBuildPhase"]:
+                path = _xcode_classic_phase_path(ctx, file_paths, file_ref_id, file_ref, project_dir, subs, resource = isa == "PBXResourcesBuildPhase")
+                path = _xcode_filter_classic_phase_path(ctx, path, file_ref_id, file_ref, file_paths, phase_filter)
+            else:
+                path = file_paths.get(file_ref_id) or _xcode_file_ref_path(ctx, file_ref)
             if not path:
                 continue
             if isa == "PBXSourcesBuildPhase":
@@ -2053,7 +2103,7 @@ def _xcode_classic_phase_files(ctx, objects, target, file_paths, platform = ""):
             elif isa == "PBXResourcesBuildPhase":
                 if file_ref.get("sourceTree") == "BUILT_PRODUCTS_DIR":
                     continue
-                if _xcode_is_asset_catalog(path):
+                if _xcode_is_asset_catalog(file_paths.get(file_ref_id) or _xcode_file_ref_path(ctx, file_ref)):
                     asset_catalogs.append(path)
                 else:
                     resources.append(path)
@@ -2104,9 +2154,11 @@ def _xcode_classic_phase_files(ctx, objects, target, file_paths, platform = ""):
         "vendored_archives": _unique(vendored_archives),
     }
 
-def _xcode_target_files(ctx, objects, target, file_paths, project_dir, path_maps, platform = "", group_walk_cache = None):
-    classic = _xcode_classic_phase_files(ctx, objects, target, file_paths, platform)
+def _xcode_target_files(ctx, objects, target, file_paths, project_dir, path_maps, subs, platform = "", group_walk_cache = None, phase_filter = None):
+    classic = _xcode_classic_phase_files(ctx, objects, target, file_paths, platform, project_dir = project_dir, subs = subs, phase_filter = phase_filter)
     synced = _xcode_synced_group_files(ctx, objects, target, project_dir, path_maps, group_walk_cache = group_walk_cache)
+    if phase_filter:
+        synced = {kind: [path for path in paths if _xcode_phase_path_included(path, phase_filter)] for kind, paths in synced.items()}
     project_header_dirs = []
     for path in file_paths.values():
         if _xcode_is_header(path) and _parent_dir(path):
@@ -6447,29 +6499,27 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     subs["CODE_SIGN_IDENTITY"] = signing_identity
     subs["EXPANDED_CODE_SIGN_IDENTITY"] = signing_identity
 
-    files = _xcode_target_files(ctx, objects, target, file_paths, project_dir, path_maps, platform, group_walk_cache = group_walk_cache)
+    absolute_root_subs = dict(subs, PROJECT_DIR = _xcode_normalize_path(_xcode_abs(subs["PROJECT_DIR"])), SRCROOT = _xcode_normalize_path(_xcode_abs(subs["SRCROOT"])))
+    excluded = _xcode_setting_to_list(settings.get("EXCLUDED_SOURCE_FILE_NAMES"))
+    phase_filter = {"subs": subs, "excluded": excluded, "included": _xcode_setting_to_list(settings.get("INCLUDED_SOURCE_FILE_NAMES"))} if excluded else None
+    files = _xcode_target_files(ctx, objects, target, file_paths, project_dir, path_maps, absolute_root_subs, platform, group_walk_cache = group_walk_cache, phase_filter = phase_filter)
     use_headermap = _xcode_resolve_vars(_xcode_scalar(settings.get("USE_HEADERMAP")), subs).upper()
     files["project_quote_headers"] = (path_maps.get("synced_project_headers") or []) if use_headermap not in ["NO", "0", "FALSE"] else []
     shell_scripts = _xcode_shell_script_phases(ctx, objects, target, subs, project_dir, target_name, output_name)
-    files["resources"] = _unique(files["resources"] + shell_scripts["resource_inputs"])
-    files["structured_resources"] = _unique(files["structured_resources"] + shell_scripts["structured_resource_inputs"])
+    files["resources"] = _unique(files["resources"] + [path for path in shell_scripts["resource_inputs"] if _xcode_phase_path_included(path, phase_filter)])
+    files["structured_resources"] = _unique(files["structured_resources"] + [path for path in shell_scripts["structured_resource_inputs"] if _xcode_phase_path_included(path, phase_filter)])
     phase_resources = files.get("phase_resources") or {}
-    resource_subs = dict(subs, PROJECT_DIR = _xcode_normalize_path(_xcode_abs(subs["PROJECT_DIR"])), SRCROOT = _xcode_normalize_path(_xcode_abs(subs["SRCROOT"])))
     absolute_resource_bundles = {}
     for file_kind in ["sources", "headers", "exported_headers", "private_visibility_headers", "resources", "structured_resources", "asset_catalogs", "intent_definitions"]:
         paths = files[file_kind]
         expanded = [_xcode_script_path(path, subs) if "$(" in path or "${" in path else path for path in paths]
-        included = _xcode_filter_excluded_files(expanded, settings)
         if file_kind not in ["resources", "structured_resources"] or not phase_resources:
-            files[file_kind] = included
+            files[file_kind] = expanded
             continue
-        included = {path: True for path in included}
         resolved = []
         for path, expanded_path in zip(paths, expanded):
-            if expanded_path not in included:
-                continue
             if path in phase_resources:
-                bundle = (_xcode_resolve_vars(path, resource_subs) if "$(" in path or "${" in path else path).rstrip("/")
+                bundle = (_xcode_resolve_vars(path, absolute_root_subs) if "$(" in path or "${" in path else path).rstrip("/")
                 if bundle.startswith("/") and bundle.endswith(".bundle") and "$(" not in bundle and "${" not in bundle:
                     if bundle not in absolute_resource_bundles:
                         source = host_path_canonicalize(bundle) if host_path_exists(bundle) else _xcode_normalize_path(bundle)

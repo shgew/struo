@@ -17379,18 +17379,32 @@ objects = {{
     "FR": {{"isa": "PBXFileReference", "name": "fr", "path": "fr.lproj/Actions.intentdefinition"}},
     "BASE": {{"isa": "PBXFileReference", "name": "Base", "path": "Base.lproj/Actions.intentdefinition"}},
 }}
+target = {{"buildPhases": ["SOURCES"]}}
 files = _xcode_classic_phase_files(
     {{}},
     objects,
-    {{"buildPhases": ["SOURCES"]}},
+    target,
     {{"FR": "App/fr.lproj/Actions.intentdefinition", "BASE": "App/Base.lproj/Actions.intentdefinition"}},
 )
-result = repr(files["intent_definitions"])
+objects["BASE"].update({{"sourceTree": "SOURCE_ROOT", "path": "$(BASE_INTENT)"}})
+subs = {{"BASE_INTENT": "App/Base.lproj/Actions.intentdefinition"}}
+phase_filter = {{"subs": subs, "excluded": ["App/Base.lproj/Actions.intentdefinition"], "included": []}}
+fallback = _xcode_classic_phase_files(
+    {{}}, objects, target, {{"FR": "App/fr.lproj/Actions.intentdefinition"}},
+    subs = subs,
+    phase_filter = phase_filter,
+)
+excluded_grouped_base = _xcode_classic_phase_files(
+    {{}}, objects, target,
+    {{"FR": "App/fr.lproj/Actions.intentdefinition", "BASE": "App/Base.lproj/Actions.intentdefinition"}},
+    phase_filter = phase_filter,
+)
+result = repr([files["intent_definitions"], fallback["intent_definitions"], excluded_grouped_base["intent_definitions"]])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["App/Base.lproj/Actions.intentdefinition"]"#
+        r#"[["App/Base.lproj/Actions.intentdefinition"], ["App/fr.lproj/Actions.intentdefinition"], []]"#
     );
 }
 

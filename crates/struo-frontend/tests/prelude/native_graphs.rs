@@ -3207,6 +3207,187 @@ result = repr([app["srcs"], _package_relative(target, app["attrs"]["info_plist"]
     );
 }
 
+const UNGROUPED_SOURCE_ROOT_PBXPROJ: &str = r#"{
+        "rootObject": "PROJECT",
+        "objects": {
+            "PROJECT": {"isa": "PBXProject", "mainGroup": "MAIN", "buildConfigurationList": "CONFIGS", "targets": ["DEMO", "OTHER", "ASSETS"]},
+            "MAIN": {"isa": "PBXGroup", "sourceTree": "<group>", "children": ["GROUPED"]},
+            "GROUPED": {"isa": "PBXGroup", "sourceTree": "<group>", "path": "Grouped", "children": ["ORDINARY", "GROUPED_ROOT", "PUBLIC_HEADER"]},
+            "ORDINARY": {"isa": "PBXFileReference", "sourceTree": "<group>", "path": "ordinary.c"},
+            "GROUPED_ROOT": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "grouped_root.c"},
+            "DETACHED": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "Ignored/../detached.c"},
+            "DETACHED_ALIAS": {"isa": "PBXFileReference", "sourceTree": "SRCROOT", "path": "alias.c"},
+            "VARIABLE_ROOT": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(PROJECT_DIR)/../Sibling/a.c", "explicitFileType": "sourcecode.c.objc"},
+            "GENERATED": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(GEN_DIR)/Generated.c"},
+            "GENERATED_DOT": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(DOT_DIR)/Demo/FromDot.c"},
+            "GENERATED_LITERAL": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": ".struo/out/Demo/Generated.swift"},
+            "COMPOSED": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(SRCROOT)/$(DOT_DIR)/Composed.c"},
+            "SKIP_SOURCE": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "Sources/Skip.c"},
+            "KEEP_SOURCE": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "Sources/Keep.c"},
+            "GROUP_FALLBACK": {"isa": "PBXFileReference", "sourceTree": "<group>", "path": "unanchored.c"},
+            "MAC_HEADER": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(SRCROOT)/Mac/Flags.h"},
+            "PRIVATE_HEADER": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "Grouped/Shadow.h"},
+            "PUBLIC_HEADER": {"isa": "PBXFileReference", "sourceTree": "<group>", "path": "Shadow.h"},
+            "ARCHIVE": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "Vendor/libFoo.a"},
+            "IOS_HEADER": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "Extra/Flags.h"},
+            "EXTERNAL": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(SRCROOT)/../../Shared/icon.png"},
+            "EXCLUDED": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(SRCROOT)/Assets/Skip.bundle"},
+            "REENTERED": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(ASSET_DIR)/icon.png"},
+            "LINKED": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "/workspace/nested/Link/../Foo.bundle"},
+            "CATALOG": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(CATALOG_PATH)"},
+            "ICON": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "AppIcon.icon"},
+            "FOLDER": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "$(PAYLOAD)", "explicitFileType": "folder"},
+            "ORDINARY_BUILD": {"isa": "PBXBuildFile", "fileRef": "ORDINARY"},
+            "DETACHED_BUILD": {"isa": "PBXBuildFile", "fileRef": "DETACHED"},
+            "GROUPED_ROOT_BUILD": {"isa": "PBXBuildFile", "fileRef": "GROUPED_ROOT"},
+            "DETACHED_ALIAS_BUILD": {"isa": "PBXBuildFile", "fileRef": "DETACHED_ALIAS"},
+            "VARIABLE_BUILD": {"isa": "PBXBuildFile", "fileRef": "VARIABLE_ROOT", "settings": {"COMPILER_FLAGS": "-DLOCAL"}},
+            "GENERATED_BUILD": {"isa": "PBXBuildFile", "fileRef": "GENERATED"},
+            "GENERATED_DOT_BUILD": {"isa": "PBXBuildFile", "fileRef": "GENERATED_DOT"},
+            "GENERATED_LITERAL_BUILD": {"isa": "PBXBuildFile", "fileRef": "GENERATED_LITERAL"},
+            "COMPOSED_BUILD": {"isa": "PBXBuildFile", "fileRef": "COMPOSED"},
+            "SKIP_SOURCE_BUILD": {"isa": "PBXBuildFile", "fileRef": "SKIP_SOURCE"},
+            "KEEP_SOURCE_BUILD": {"isa": "PBXBuildFile", "fileRef": "KEEP_SOURCE"},
+            "FALLBACK_BUILD": {"isa": "PBXBuildFile", "fileRef": "GROUP_FALLBACK"},
+            "MAC_HEADER_BUILD": {"isa": "PBXBuildFile", "fileRef": "MAC_HEADER", "platformFilters": ["macos"]},
+            "PRIVATE_HEADER_BUILD": {"isa": "PBXBuildFile", "fileRef": "PRIVATE_HEADER", "settings": {"ATTRIBUTES": ["Private"]}},
+            "PUBLIC_HEADER_BUILD": {"isa": "PBXBuildFile", "fileRef": "PUBLIC_HEADER", "settings": {"ATTRIBUTES": ["Public"]}},
+            "ARCHIVE_BUILD": {"isa": "PBXBuildFile", "fileRef": "ARCHIVE"},
+            "IOS_HEADER_BUILD": {"isa": "PBXBuildFile", "fileRef": "IOS_HEADER", "platformFilters": ["ios"]},
+            "EXTERNAL_BUILD": {"isa": "PBXBuildFile", "fileRef": "EXTERNAL"},
+            "EXCLUDED_BUILD": {"isa": "PBXBuildFile", "fileRef": "EXCLUDED"},
+            "REENTERED_BUILD": {"isa": "PBXBuildFile", "fileRef": "REENTERED"},
+            "LINKED_BUILD": {"isa": "PBXBuildFile", "fileRef": "LINKED"},
+            "CATALOG_BUILD": {"isa": "PBXBuildFile", "fileRef": "CATALOG"},
+            "ICON_BUILD": {"isa": "PBXBuildFile", "fileRef": "ICON"},
+            "FOLDER_BUILD": {"isa": "PBXBuildFile", "fileRef": "FOLDER"},
+            "GENERATOR": {"isa": "PBXShellScriptBuildPhase", "shellScript": "generate", "outputPaths": ["$(DERIVED_FILE_DIR)/Generated.swift", "$(SRCROOT)/$(DOT_DIR)/Composed.c"]},
+            "SOURCES": {"isa": "PBXSourcesBuildPhase", "files": ["DETACHED_BUILD", "ORDINARY_BUILD", "GROUPED_ROOT_BUILD", "DETACHED_ALIAS_BUILD", "VARIABLE_BUILD", "GENERATED_BUILD", "GENERATED_DOT_BUILD", "GENERATED_LITERAL_BUILD", "COMPOSED_BUILD", "FALLBACK_BUILD", "SKIP_SOURCE_BUILD", "KEEP_SOURCE_BUILD"]},
+            "OTHER_SOURCES": {"isa": "PBXSourcesBuildPhase", "files": ["ORDINARY_BUILD"]},
+            "HEADERS": {"isa": "PBXHeadersBuildPhase", "files": ["IOS_HEADER_BUILD", "MAC_HEADER_BUILD", "PRIVATE_HEADER_BUILD", "PUBLIC_HEADER_BUILD"]},
+            "FRAMEWORKS": {"isa": "PBXFrameworksBuildPhase", "files": ["ARCHIVE_BUILD"]},
+            "RESOURCES": {"isa": "PBXResourcesBuildPhase", "files": ["EXTERNAL_BUILD", "EXCLUDED_BUILD", "REENTERED_BUILD", "LINKED_BUILD", "CATALOG_BUILD", "ICON_BUILD", "FOLDER_BUILD"]},
+            "CONFIGS": {"isa": "XCConfigurationList", "buildConfigurations": ["DEBUG"], "defaultConfigurationName": "Debug"},
+            "DEBUG": {"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {"SDKROOT": "macosx", "GEN_DIR": "$(DERIVED_FILE_DIR)", "DOT_DIR": "./.struo/out", "ASSET_DIR": "/workspace/nested/../../workspace/Assets", "CATALOG_PATH": "$(SRCROOT)/Assets.xcassets", "PAYLOAD": "$(SRCROOT)/Payload.xcassets", "EXCLUDED_SOURCE_FILE_NAMES": "nested/Assets/Skip.bundle Assets/icon.png Sources/Skip.c Keep.c nested/Grouped/Shadow.h", "INCLUDED_SOURCE_FILE_NAMES": "Sources/Keep.c"}},
+            "DEMO": {"isa": "PBXNativeTarget", "name": "Demo", "productType": "com.apple.product-type.library.static", "buildConfigurationList": "CONFIGS", "buildPhases": ["GENERATOR", "SOURCES", "HEADERS", "FRAMEWORKS"]},
+            "OTHER": {"isa": "PBXNativeTarget", "name": "Other", "productType": "com.apple.product-type.library.static", "buildConfigurationList": "CONFIGS", "buildPhases": ["OTHER_SOURCES"]},
+            "ASSETS": {"isa": "PBXNativeTarget", "name": "Assets", "productType": "com.apple.product-type.bundle", "buildConfigurationList": "CONFIGS", "buildPhases": ["RESOURCES"]}
+        }
+    }"#;
+
+#[test]
+fn xcode_resolves_ungrouped_source_root_build_files() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+project = json_decode({UNGROUPED_SOURCE_ROOT_PBXPROJ:?})
+def workspace_root():
+    return "/workspace"
+def host_which(name):
+    return name
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    if argv == ["plutil", "-convert", "json", "-o", "-", "/workspace/nested/Demo.xcodeproj/project.pbxproj"]:
+        return _json_encode(project)
+    if argv == ["xcrun", "--sdk", "macosx", "--show-sdk-path"]:
+        return "/SDK"
+    if argv == ["xcrun", "xcodebuild", "-version"]:
+        return "Xcode 16.0"
+    fail("unexpected host command: " + repr(argv))
+def host_path_exists(path):
+    return path == "/workspace/nested/Link/../Foo.bundle"
+def host_file_exists(path):
+    return path in ["/workspace/Vendor/libFoo.a", "/workspace/nested/Vendor/libFoo.a"]
+def host_path_canonicalize(path):
+    if path == "/workspace/nested/Link/../Foo.bundle":
+        return "/workspace/real/Foo.bundle"
+    return path
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "nested/Demo.xcodeproj"}}}}
+specs = {{spec["name"]: spec for spec in _xcode_workspace_resolver(ctx)["targets"]}}
+demo = specs["Demo"]
+attrs = demo["attrs"]
+flags = {{path: json_decode(value) for path, value in attrs["per_source_clang_flags"].items()}}
+generated = json_decode(attrs["prebuild_actions"][0])["outputs"]
+bundle = specs["Assets"]["attrs"]
+project["objects"]["PROJECT"]["targets"] = ["ASSETS"]
+project["objects"]["RESOURCES"]["files"] = ["CATALOG_BUILD"]
+project["objects"]["DEBUG"]["buildSettings"].update({{"SRCROOT": "/", "CATALOG_PATH": "workspace/Shared/Assets.xcassets"}})
+overridden = _xcode_workspace_resolver(ctx)["targets"][0]["attrs"]["resources"]
+result = repr([sorted(demo["srcs"]), sorted(attrs["private_headers"]), sorted(attrs["private_header_dirs"]), flags, attrs["per_source_language"], specs["Other"]["attrs"]["private_header_dirs"], sorted(bundle["resources"]), attrs.get("exported_headers"), attrs["linkopts"], generated, bundle["structured_resources"], overridden])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[".struo/out/Demo/FromDot.c", ".struo/out/Demo/Generated.c", ".struo/out/Demo/Generated.swift", "Sibling/a.c", "nested/.struo/out/Composed.c", "nested/Grouped/ordinary.c", "nested/Sources/Keep.c", "nested/alias.c", "nested/detached.c", "nested/grouped_root.c", "unanchored.c"], ["nested/Grouped/Shadow.h", "nested/Mac/Flags.h"], [".struo/out/Demo", "Sibling", "nested", "nested/.struo/out", "nested/Grouped", "nested/Mac", "nested/Sources"], {"Sibling/a.c": ["-DLOCAL"]}, {"Sibling/a.c": "objective-c"}, ["nested/Grouped"], ["../Shared/icon.png", "nested/Assets.xcassets", "nested/Payload.xcassets", "real/Foo.bundle"], None, ["Vendor/libFoo.a"], [".struo/out/Demo/Generated.swift", "nested/.struo/out/Composed.c"], ["nested/Payload.xcassets"], ["Shared/Assets.xcassets"]]"#
+    );
+}
+
+#[test]
+fn xcode_detached_external_resources_keep_legacy_package_relative_lookup() {
+    let root = TempDir::new().unwrap();
+    let workspace = root.path().join("repo");
+    let index = workspace.join("App/Demo.xcworkspace");
+    std::fs::create_dir_all(&index).unwrap();
+    std::fs::write(
+        index.join("contents.xcworkspacedata"),
+        format!(
+            "<Workspace>\n<FileRef location=\"absolute:{}/App/Demo.xcodeproj\"/>\n</Workspace>\n",
+            workspace.display()
+        ),
+    )
+    .unwrap();
+    for (dir, contents) in [
+        (root.path().join("Shared"), "external"),
+        (workspace.join("Shared"), "in-workspace"),
+    ] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("icon.png"), contents).unwrap();
+    }
+    let pbxproj = serde_json::json!({
+        "rootObject": "PROJECT",
+        "objects": {
+            "PROJECT": {"isa": "PBXProject", "buildConfigurationList": "CONFIGS", "targets": ["BUNDLE"]},
+            "BUNDLE": {"isa": "PBXNativeTarget", "name": "Assets", "productType": "com.apple.product-type.bundle", "buildConfigurationList": "CONFIGS", "buildPhases": ["RESOURCES"]},
+            "CONFIGS": {"isa": "XCConfigurationList", "buildConfigurations": ["DEBUG"], "defaultConfigurationName": "Debug"},
+            "DEBUG": {"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {"SDKROOT": "macosx"}},
+            "RESOURCES": {"isa": "PBXResourcesBuildPhase", "files": ["BUILD_FILE"]},
+            "BUILD_FILE": {"isa": "PBXBuildFile", "fileRef": "ICON"},
+            "ICON": {"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "../../Shared/icon.png"},
+        },
+    })
+    .to_string();
+    let project = workspace.join("App/Demo.xcodeproj");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("project.pbxproj"), &pbxproj).unwrap();
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+def host_which(name):
+    return name
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    if argv == ["plutil", "-convert", "json", "-o", "-", workspace_root() + "/App/Demo.xcodeproj/project.pbxproj"]:
+        return {pbxproj:?}
+    if argv == ["xcrun", "--sdk", "macosx", "--show-sdk-path"]:
+        return "/SDK"
+    if argv == ["xcrun", "xcodebuild", "-version"]:
+        return "Xcode 16.0"
+    fail("unexpected host command: " + repr(argv))
+def resolve(project):
+    ctx = {{"label": {{"package": "App", "name": "xcode", "id": "App/xcode"}}, "attr": {{"project": project}}}}
+    bundle = [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "Assets"][0]
+    resources = bundle["attrs"]["resources"]
+    return [resources, [host_file_read(_apple_workspace_absolute(_apple_resource_path(ctx, path))) for path in resources if path]]
+result = repr([resolve("Demo.xcodeproj"), resolve("Demo.xcworkspace")])
+"#
+    );
+    let (_, result) = with_active_store(store_for(&workspace, ""), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(
+        result.unwrap(),
+        r#"[[["../../Shared/icon.png"], ["external"]], [["../../Shared/icon.png"], ["external"]]]"#
+    );
+}
+
 #[test]
 fn xcode_remote_package_header_search_paths_follow_srcroot() {
     let project_dir = "app/Tuist/.build/tuist-derived/Projects/CLib";
