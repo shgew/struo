@@ -2680,6 +2680,266 @@ result = repr([app["deps"], app["attrs"].get("watch_applications") or []])
     }
 }
 
+fn shared_framework_sdk_project(without_list: bool) -> serde_json::Map<String, serde_json::Value> {
+    let app = "com.apple.product-type.application";
+    let framework = "com.apple.product-type.framework";
+    let mut objects = native_target("PHONE", "Phone", app, &["SHARED"], &[]);
+    objects.extend(native_target("WATCH", "Watch", app, &["SHARED"], &[]));
+    objects.extend(native_target("MIRROR", "WatchMirror", app, &[], &[]));
+    objects.extend(native_target(
+        "UNRELATED",
+        "UnrelatedWatchApp",
+        app,
+        &[],
+        &[],
+    ));
+    objects.extend(native_target("SHARED", "Shared", framework, &[], &[]));
+    objects.extend(native_target("SUPPORT", "Support", framework, &[], &[]));
+    objects.extend(native_target(
+        "VENDOR_SOURCE",
+        "Vendor",
+        framework,
+        &[],
+        &[],
+    ));
+    objects["PHONE_DEBUG"]["buildSettings"]["SDKROOT"] = "iphoneos".into();
+    objects["WATCH_DEBUG"]["buildSettings"]["SDKROOT"] = "watchos".into();
+    objects["MIRROR_DEBUG"]["buildSettings"]["SDKROOT"] = "watchos".into();
+    objects["UNRELATED_DEBUG"]["buildSettings"]["SDKROOT"] = "watchos".into();
+    for id in ["SHARED_DEBUG", "SUPPORT_DEBUG", "VENDOR_SOURCE_DEBUG"] {
+        let settings = &mut objects[id]["buildSettings"];
+        settings["SDKROOT"] = "auto".into();
+        settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]"] = "PHONE_SDK".into();
+        settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=watchsimulator*]"] = "WATCH_SDK".into();
+    }
+    objects["SHARED_DEBUG"]["buildSettings"]["SUPPORTED_PLATFORMS"] =
+        serde_json::json!(["iphoneos", "iphonesimulator", "$(inherited)"]);
+    objects["SHARED_DEBUG"]["buildSettings"]["SUPPORTED_PLATFORMS[sdk=watchsimulator*]"] =
+        "$(inherited)".into();
+    let support = &mut objects["SUPPORT_DEBUG"]["buildSettings"];
+    support["SUPPORTED_PLATFORMS"] =
+        serde_json::json!(["iphoneos", "iphonesimulator", "$(WATCH_SDKS)"]);
+    support["WATCH_SDKS"] = serde_json::json!(["watchos", "watchsimulator"]);
+    objects.insert(
+        "PROJECT_CONFIGS".into(),
+        serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG"]}),
+    );
+    objects.insert(
+        "PROJECT_DEBUG".into(),
+        serde_json::json!({
+            "isa": "XCBuildConfiguration",
+            "name": "Debug",
+            "buildSettings": {"SUPPORTED_PLATFORMS": "watchos watchsimulator"},
+        }),
+    );
+    objects["SHARED"]["buildPhases"] = serde_json::json!(["SHARED_SOURCES", "SHARED_LINK"]);
+    objects["SUPPORT"]["buildPhases"] = serde_json::json!(["SUPPORT_SOURCES", "SUPPORT_LINK"]);
+    objects.insert("SUPPORT_PRODUCT".into(), serde_json::json!({"isa": "PBXFileReference", "sourceTree": "BUILT_PRODUCTS_DIR", "path": "Support.framework"}));
+    objects.insert("VENDOR".into(), serde_json::json!({"isa": "PBXFileReference", "sourceTree": "SOURCE_ROOT", "path": "Vendor.xcframework"}));
+    for (phase, file) in [
+        ("SHARED_LINK", "SUPPORT_PRODUCT"),
+        ("SUPPORT_LINK", "VENDOR"),
+    ] {
+        let build_file = format!("{phase}_BUILD_FILE");
+        objects.insert(
+            phase.into(),
+            serde_json::json!({"isa": "PBXFrameworksBuildPhase", "files": [build_file]}),
+        );
+        objects.insert(
+            build_file,
+            serde_json::json!({"isa": "PBXBuildFile", "fileRef": file}),
+        );
+    }
+    if without_list {
+        for id in ["PROJECT_DEBUG", "SHARED_DEBUG", "SUPPORT_DEBUG"] {
+            objects[id]["buildSettings"]
+                .as_object_mut()
+                .unwrap()
+                .remove("SUPPORTED_PLATFORMS");
+        }
+        objects["SHARED_DEBUG"]["buildSettings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("SUPPORTED_PLATFORMS[sdk=watchsimulator*]");
+    }
+    objects
+}
+
+#[test]
+fn xcode_shared_frameworks_follow_each_consumers_sdk() {
+    for (app_roots, consumers, products, reachable, without_list) in [
+        (
+            vec!["PHONE", "WATCH", "MIRROR"],
+            vec![
+                ("Phone", "ios"),
+                ("Watch", "watchos"),
+                ("WatchMirror", "watchos"),
+            ],
+            2,
+            2,
+            false,
+        ),
+        (vec!["PHONE"], vec![("Phone", "ios")], 1, 1, false),
+        (
+            vec!["PHONE", "UNRELATED"],
+            vec![("Phone", "ios")],
+            1,
+            1,
+            false,
+        ),
+        (
+            vec!["WATCH", "MIRROR"],
+            vec![("Watch", "watchos"), ("WatchMirror", "watchos")],
+            2,
+            1,
+            false,
+        ),
+        (
+            vec!["PHONE", "WATCH"],
+            vec![("Phone", "ios"), ("Watch", "watchos")],
+            2,
+            2,
+            true,
+        ),
+    ] {
+        let mut objects = shared_framework_sdk_project(without_list);
+        let roots: Vec<_> = app_roots
+            .into_iter()
+            .chain(["SHARED", "SUPPORT", "VENDOR_SOURCE"])
+            .collect();
+        let names: Vec<_> = consumers.iter().map(|&(name, _)| name).collect();
+        let chains: Vec<_> = consumers
+            .iter()
+            .map(|(_, platform)| {
+                let define = if *platform == "ios" {
+                    "PHONE_SDK"
+                } else {
+                    "WATCH_SDK"
+                };
+                serde_json::json!([
+                    platform,
+                    [define],
+                    platform,
+                    [define],
+                    format!("{platform}-simulator")
+                ])
+            })
+            .collect();
+        objects.insert(
+            "ROOT".into(),
+            serde_json::json!({"isa": "PBXProject", "targets": roots, "buildConfigurationList": "PROJECT_CONFIGS"}),
+        );
+        let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+        assert_eq!(
+            inspect_shared_framework_sdk_graph(&pbxproj, &names),
+            serde_json::json!([chains, products, products, reachable, reachable])
+        );
+    }
+}
+
+fn inspect_shared_framework_sdk_graph(pbxproj: &str, names: &[&str]) -> serde_json::Value {
+    let source = package_source(&format!(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_arch():
+    return "arm64"
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    if argv[-1].endswith("Vendor.xcframework/Info.plist"):
+        return _json_encode({{"AvailableLibraries": [
+            {{"SupportedPlatform": "ios", "SupportedPlatformVariant": "simulator", "SupportedArchitectures": ["arm64", "x86_64"], "LibraryIdentifier": "ios-simulator", "LibraryPath": "Vendor.framework"}},
+            {{"SupportedPlatform": "watchos", "SupportedPlatformVariant": "simulator", "SupportedArchitectures": ["arm64", "x86_64"], "LibraryIdentifier": "watchos-simulator", "LibraryPath": "Vendor.framework"}},
+        ]}})
+    if argv[0].endswith("find"):
+        return ""
+    return {pbxproj:?} if argv[0].endswith("plutil") else "/Developer/SDK"
+def _xcode_xcframework_provided_modules(spec):
+    return ["Vendor"]
+def host_file_exists(path):
+    return path.endswith(".swift") or path.endswith("Vendor.xcframework/Info.plist")
+def host_path_exists(path):
+    return False
+def host_file_read(path):
+    if path.endswith("/WatchMirror.swift"):
+        return "import Shared\n"
+    return "import Vendor\n" if path.endswith("/Support.swift") else ""
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "Example.xcodeproj"}}}}
+targets = {{spec["name"]: spec for spec in _xcode_workspace_resolver(ctx)["targets"]}}
+def dep_of_kind(spec, kind):
+    return [targets[ref[2:]] for ref in spec["deps"] if targets[ref[2:]]["kind"] == kind][0]
+def chain(consumer):
+    shared = dep_of_kind(targets[consumer], "apple_framework")
+    support = dep_of_kind(shared, "apple_framework")
+    vendor = dep_of_kind(support, "apple_xcframework_import")
+    if any([targets[ref[2:]]["kind"] == "apple_framework" for ref in support["deps"]]):
+        fail("The explicitly linked Vendor slice must take precedence over the same-named source import")
+    return [
+        shared["attrs"]["platform"],
+        shared["attrs"]["swift_defines"],
+        support["attrs"]["platform"],
+        support["attrs"]["swift_defines"],
+        _xcode_xcframework_selected_library(vendor)["LibraryIdentifier"],
+    ]
+consumers = {names:?}
+shared_refs = {{dep_of_kind(targets[consumer], "apple_framework")["name"]: True for consumer in consumers}}
+support_refs = {{dep_of_kind(targets[name], "apple_framework")["name"]: True for name in shared_refs}}
+result = repr([
+    [chain(consumer) for consumer in consumers],
+    len([t for t in targets.values() if t["attrs"].get("product_name") == "Shared"]),
+    len([t for t in targets.values() if t["attrs"].get("product_name") == "Support"]),
+    len(shared_refs),
+    len(support_refs),
+])
+        "#,
+    ));
+    let observed = eval_prelude_source_to_repr(source).unwrap();
+    serde_json::from_str(&observed).unwrap()
+}
+
+#[test]
+fn xcode_shared_framework_keeps_its_default_sdk() {
+    let mut objects = native_target(
+        "SHARED",
+        "Shared",
+        "com.apple.product-type.framework",
+        &[],
+        &[],
+    );
+    objects.insert(
+        "ROOT".into(),
+        serde_json::json!({"isa": "PBXProject", "targets": ["SHARED"]}),
+    );
+    for (supported, expected) in [
+        (
+            serde_json::json!("iphoneos iphonesimulator macosx"),
+            "macos",
+        ),
+        (
+            serde_json::json!(["iphoneos", "iphonesimulator", "macosx"]),
+            "ios",
+        ),
+    ] {
+        objects["SHARED_DEBUG"]["buildSettings"]["SUPPORTED_PLATFORMS"] = supported;
+        let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+        let source = package_source(&format!(
+            r#"
+def workspace_root():
+    return "/repo"
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return {pbxproj:?} if argv[0].endswith("plutil") else "/Developer/SDK"
+def host_file_exists(path):
+    return path.endswith(".swift")
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "Example.xcodeproj"}}}}
+result = repr([[spec["name"], spec["attrs"]["platform"]] for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["kind"] == "apple_framework"])
+"#,
+        ));
+        assert_eq!(
+            eval_prelude_source_to_repr(source).unwrap(),
+            format!(r#"[["Shared", "{expected}"]]"#),
+        );
+    }
+}
+
 fn quoted_swift_flag_project() -> String {
     let kind = "com.apple.product-type.application";
     let mut objects = native_target("APP", "ReproApp", kind, &[], &[]);
