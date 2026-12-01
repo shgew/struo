@@ -1405,6 +1405,38 @@ TOML
   End
 
   Describe 'native macOS application bundles'
+    It 'builds and runs a Swift application with requested batch mode'
+      Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+      cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "App"
+kind = "apple_application"
+srcs = ["A.swift", "main.swift"]
+
+[target.attrs]
+platform = "macos"
+bundle_id = "dev.struo.batch"
+minimum_os = "14.0"
+swift_flags = ["-enable-batch-mode", "-j1"]
+linkopts = ["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../PrivateFrameworks"]
+TOML
+      printf '%s\n' 'func a() -> Int { 7 }' > "$WORKSPACE/A.swift"
+      printf '%s\n' 'print(a())' > "$WORKSPACE/main.swift"
+
+      build_and_run_batched_app() {
+        struo --format json build App > "$SPEC_ROOT/build.json" || return
+        "$WORKSPACE/.struo/out/App/App.app/Contents/MacOS/App" || return
+        if [ ! -f "$WORKSPACE/.struo/out/App/Objects/output-file-map.json" ]; then
+          printf '%s\n' 'Swift batch mode was requested but the app link has no object output file map' >&2
+          return 1
+        fi
+      }
+
+      When call build_and_run_batched_app
+      The status should be success
+      The stdout should equal '7'
+    End
+
     It 'loads resources and a versioned framework after building, rebuilding, and restoring from cache'
       Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
 

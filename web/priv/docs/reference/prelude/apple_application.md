@@ -121,7 +121,7 @@ import inference and should not be authored manually.
 | `weak_sdk_frameworks` | list&lt;string&gt; | no | `[]` | Apple software development kit frameworks linked weakly |
 | `sdk_dylibs` | list&lt;string&gt; | no | `[]` | Apple software development kit dynamic libraries linked by name |
 | `linkopts` | list&lt;string&gt; | no | `[]` | Extra linker flags |
-| `swift_flags` | list&lt;string&gt; | no | `[]` | Extra Swift compiler flags |
+| `swift_flags` | list&lt;string&gt; | no | `[]` | Extra Swift compiler flags. On macOS, use `-enable-batch-mode` to batch Swift compilation. `-disable-batch-mode` and whole-module optimization retain Swift's normal precedence. Struo does not generate a batch output map when you supply your own map, a response file, or `-save-temps`. |
 | `clang_flags` | list&lt;string&gt; | no | `[]` | Extra Clang compiler flags for C, C++, Objective-C, and Objective-C++ sources |
 | `per_source_clang_flags` | map&lt;string,string&gt; | no | `{}` | JSON-encoded Clang compiler flag lists keyed by source path |
 | `per_source_language` | map&lt;string,string&gt; | no | `{}` | Clang language (`c`, `objective-c`, `c++`, or `objective-c++`) keyed by source path, overriding the language the file extension implies. Xcode adapters use this for files whose explicit file type differs from their extension |

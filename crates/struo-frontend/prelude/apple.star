@@ -5372,10 +5372,45 @@ def _apple_swift_emits_single_object(flags):
             thread_count = flag[len("-num-threads="):]
     return whole_module and thread_count == "0"
 
-def _apple_swift_link_flags(flags):
+def _apple_swift_link_has_response_file(flags):
+    for index, flag in enumerate(flags):
+        if not flag.startswith("@"):
+            continue
+        # Swift expands existing response files before consuming even -Xlinker
+        # operands, but leaves unmatched Darwin install-name tokens intact.
+        if (
+            index >= 3 and flags[index - 3] == "-Xlinker" and
+            flags[index - 2] in ["-rpath", "-install_name"] and flags[index - 1] == "-Xlinker" and
+            (flag.startswith("@loader_path/") or flag.startswith("@executable_path/") or flag.startswith("@rpath/")) and
+            not host_file_exists(_apple_normalize_absolute_path(_apple_workspace_absolute(flag[1:])))
+        ):
+            continue
+        return True
+    return False
+
+def _apple_swift_needs_batch_map(flags):
+    batch = False
+    whole_module = False
+    skip_value = False
+    for flag in flags:
+        if skip_value:
+            skip_value = False
+        elif flag in ["-Xcc", "-Xfrontend", "-Xlinker", "-Xllvm", "-Xclang-linker", "-file-compilation-dir", "-I", "-F", "-Fsystem", "-L", "-D", "-l", "-framework", "-weak_framework"]:
+            skip_value = True
+        elif flag.startswith("-output-file-map=") or flag in ["-output-file-map", "-save-temps", "-index-file"]:
+            return False
+        elif flag in ["-enable-batch-mode", "-disable-batch-mode"]:
+            batch = flag == "-enable-batch-mode"
+        elif flag in ["-wmo", "-whole-module-optimization", "-force-single-frontend-invocation", "-Owholemodule"]:
+            whole_module = True
+        elif flag == "-no-whole-module-optimization":
+            whole_module = False
+    return batch and not whole_module
+
+def _apple_swift_link_flags(flags, batch = False):
     # The linking driver already injects these archives. Object autolinks
     # would load them a second time when the target uses -all_load.
-    return [flag for flag in flags if flag != "-enable-batch-mode"] + [
+    return (flags if batch else [flag for flag in flags if flag != "-enable-batch-mode"]) + [
         "-disable-autolinking-runtime-compatibility",
         "-disable-autolinking-runtime-compatibility-concurrency",
         "-disable-autolinking-runtime-compatibility-dynamic-replacements",
@@ -5716,15 +5751,20 @@ def _apple_application_impl(ctx):
     for dy in dep_sdk_dylibs:
         if dy not in sdk_dylibs_attr:
             swift_argv.extend(["-l" + dy])
-    for opt in _apple_unique_linkopts(linkopts + dep_linkopts):
-        swift_argv.append(opt)
+    swift_argv.extend(_apple_unique_linkopts(linkopts + dep_linkopts))
     _apple_add_swift_plugin_args(swift_argv, plugin_dylibs, plugin_executables)
     for define in swift_defines:
         swift_argv.extend(["-D", define])
     for define in clang_defines:
         swift_argv.extend(["-Xcc", "-D" + define])
-    for flag in _apple_swift_link_flags(swift_flags):
-        swift_argv.append(flag)
+    swift_link_args = swift_argv[1:] + swift_flags
+    batch = (
+        _apple_execution_os() == "macos" and
+        bool(swift_srcs) and
+        _apple_swift_needs_batch_map(swift_link_args) and
+        not _apple_swift_link_has_response_file(swift_link_args)
+    )
+    swift_argv.extend(_apple_swift_link_flags(swift_flags, batch = batch))
     for src in swift_srcs:
         swift_argv.append(src)
     _apple_append_archives(swift_argv, dep_archives, alwayslink_archives)
@@ -5733,6 +5773,20 @@ def _apple_application_impl(ctx):
         swift_argv.append(profile_runtime)
 
     swift_inputs = list(swift_srcs)
+    swift_object_dir = ""
+    if batch:
+        # The driver can disagree with itself about temporary object paths
+        # when batching and linking in one invocation. Let Swift choose the
+        # output type (objects or LTO bitcode), and track the directory as a unit.
+        swift_object_dir = declare_output("Objects/Swift")
+        swift_object_map = {src: {
+            "object": swift_object_dir + "/" + str(index) + ".o",
+            "llvm-bc": swift_object_dir + "/" + str(index) + ".bc",
+        } for index, src in enumerate(swift_srcs)}
+        output_file_map = declare_output("Objects/output-file-map.json")
+        write_path(output_file_map, _json_encode(swift_object_map))
+        swift_argv.extend(["-output-file-map", output_file_map])
+        swift_inputs.append(output_file_map)
     if embeds_simulator_entitlements:
         swift_inputs.extend([processed_entitlements, der_entitlements])
     if bridging_header:
@@ -5976,7 +6030,9 @@ def _apple_application_impl(ctx):
     _apple_swift_action(ctx, attrs, swiftc, swift_deps,
         argv = swift_argv,
         inputs = swift_inputs,
-        outputs = [executable],
+        outputs = [executable] + ([swift_object_dir] if swift_object_dir else []),
+        clean_paths = [swift_object_dir] if swift_object_dir else [],
+        create_dirs = [swift_object_dir] if swift_object_dir else [],
         depends_on_prior_actions = False,
         resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
         env = swiftc["env"],

@@ -7724,6 +7724,11 @@ result = repr(provider["transitive_data"])
 fn prelude_apple_application_embeds_framework_self_path_output() {
     let prelude = macos_prelude_source();
     let workspace = TempDir::new().unwrap();
+    std::fs::write(
+        workspace.path().join("link.rsp"),
+        "@rpath/PrivateFrameworks -output-file-map custom.json\n",
+    )
+    .unwrap();
     let package_dir = workspace.path().join("app/Sources");
     std::fs::create_dir_all(&package_dir).unwrap();
     std::fs::write(package_dir.join("App.swift"), "import Shared\n").unwrap();
@@ -7778,6 +7783,8 @@ ctx = {{
         "sdk_variant": "simulator",
         "families": ["iphone"],
         "enable_testing": True,
+        "swift_flags": ["-enable-batch-mode", "-j1"],
+        "linkopts": ["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../PrivateFrameworks"],
         "defines": ["DEBUG"],
         "private_header_dirs": ["Sources"],
         "entitlements": "App.entitlements",
@@ -7828,6 +7835,7 @@ ctx = {{
 }}
 provider = _apple_application_impl(ctx)
 result = repr([
+    _apple_swift_link_has_response_file(["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../link.rsp"]),
     provider["app_path"],
     provider["transitive_exported_header_dirs"],
     provider["transitive_modulemaps"],
@@ -7841,6 +7849,10 @@ result = repr([
     let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
 
     let out = out.unwrap();
+    assert!(
+        out.starts_with("[True,"),
+        "Swift response file hidden behind a Darwin runpath token: {out}"
+    );
     assert!(out.contains("App.app"), "{out}");
     assert!(out.contains("app/Sources"), "{out}");
     assert!(out.contains(".struo/out/shared/module.modulemap"), "{out}");
@@ -7862,6 +7874,30 @@ result = repr([
     let generated_header = ".struo/out/shared/Headers/Shared/Shared-Swift.h";
     let compile = action_by_identifier(&store, "apple_application_compile_App");
     assert!(!compile.depends_on_prior_actions);
+    assert!(
+        compile.argv.iter().any(|arg| arg == "-enable-batch-mode"),
+        "application compilation dropped the explicitly requested Swift batch mode"
+    );
+    assert!(compile.argv.iter().any(|arg| arg.ends_with("Legacy.m.o")));
+    let link_map = ".struo/out/app/Objects/output-file-map.json";
+    let swift_objects = ".struo/out/app/Objects/Swift";
+    assert!(compile
+        .argv
+        .windows(2)
+        .any(|args| args == ["-output-file-map", link_map]));
+    assert!(compile.inputs.iter().any(|input| input == link_map));
+    assert!(compile.outputs.iter().any(|output| output == swift_objects));
+    let map_action = action_by_identifier(&store, &format!("write_path:{link_map}"));
+    let Some(DeclaredActionOperation::WriteFile { bytes, .. }) = &map_action.operation else {
+        panic!("application object map must be a file action");
+    };
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(bytes).unwrap(),
+        serde_json::json!({"app/Sources/App.swift": {
+            "object": format!("{swift_objects}/0.o"),
+            "llvm-bc": format!("{swift_objects}/0.bc"),
+        }})
+    );
     assert!(!compile.argv.iter().any(|arg| arg.contains("WidgetOnly")));
     assert!(compile.inputs.iter().any(|input| input == generated_header));
     assert!(compile
@@ -8089,8 +8125,20 @@ result = repr([
         .inputs
         .iter()
         .any(|input| input.ends_with("/SharedResources.bundle")));
-    // The launch finds or creates the simulator in the same action, so it
-    // holds the slot test batches take before they create one.
+    std::fs::create_dir(workspace.path().join("executable_path")).unwrap();
+    std::fs::copy(
+        workspace.path().join("link.rsp"),
+        workspace.path().join("executable_path/Frameworks"),
+    )
+    .unwrap();
+    let store = store_for(workspace.path(), "app");
+    let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(run_source.clone()));
+    out.unwrap();
+    let compile = action_by_identifier(&store, "apple_application_compile_App");
+    assert!(
+        !compile.argv.iter().any(|arg| arg == "-output-file-map"),
+        "application replaced an output map hidden behind its built-in runpath"
+    );
     let run_source = format!(
         "{}ctx[\"capability\"] = \"run\"\nprovider = _apple_application_impl(ctx)\nresult = repr(provider[\"app_path\"])\n",
         run_source.split("provider = _apple_application_impl(ctx)").next().unwrap()
@@ -8098,6 +8146,8 @@ result = repr([
     let store = store_for(workspace.path(), "app");
     let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(run_source));
     out.unwrap();
+    // The launch finds or creates the simulator in the same action, so it
+    // holds the slot test batches take before they create one.
     let launch = action_by_identifier(&store, "apple_application_run_App");
     assert!(
         launch.argv.last().unwrap().contains("simctl create"),
@@ -10391,6 +10441,31 @@ result = repr([
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         "[True, True, False, False]"
+    );
+}
+
+#[test]
+fn prelude_apple_swift_batch_outputs_follow_driver_modes() {
+    let prelude = apple_prelude_source();
+    let source = format!(
+        r#"{prelude}
+result = repr([
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-disable-batch-mode"]),
+    _apple_swift_needs_batch_map(["-disable-batch-mode", "-enable-batch-mode"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-force-single-frontend-invocation"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-num-threads", "2"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-no-whole-module-optimization"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-file-compilation-dir", "-wmo"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-Xfrontend", "-disable-batch-mode"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-I", "-lto=llvm-thin"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-output-file-map=custom.json"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-save-temps"]),
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        "[False, True, False, False, True, True, True, True, False, False]"
     );
 }
 
