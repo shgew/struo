@@ -600,12 +600,15 @@ SWIFT
     copy_native_package
     rm "$WORKSPACE/struo.toml"
 
-    When call /bin/sh -c '"$1" -C "$2" build --quiet && "$1" -C "$2" test --quiet' sh "$STRUO_BIN" "$WORKSPACE"
+    When call /bin/sh -c '
+      "$1" -C "$2" build --quiet && "$1" -C "$2" test --quiet &&
+        jq -e '\''.status == "passed" and .summary.total == 1 and .summary.passed == 1 and (.cases | length == 1) and .cases[0].status == "passed"'\'' \
+          "$2"/.struo/out/SwiftPackageGraph_*_StruoNativeSwiftPackage_StruoNativeSwiftPackageTests/test/test_results.json
+    ' sh "$STRUO_BIN" "$WORKSPACE"
     The status should be success
     The stdout should include 'struo: build swift_package (swift_package_workspace)'
     The stdout should include 'test batches'
     The path "$WORKSPACE/struo.toml" should not be exist
-    The path "$WORKSPACE/.struo/out/SwiftPackage_StruoNativeSwiftPackage_StruoNativeSwiftPackageTests/test/test_results.json" should be file
   End
 
   It 'tracks versioned Swift package manifests in fingerprints and test selection'
