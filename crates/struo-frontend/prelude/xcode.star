@@ -2074,6 +2074,7 @@ def _xcode_target_files(ctx, objects, target, file_paths, project_dir, path_maps
         "private_visibility_headers": classic["private_visibility_headers"],
         "resources": _unique(classic["resources"] + synced["resources"]),
         "structured_resources": _unique(classic["structured_resources"] + synced["structured_resources"]),
+        "phase_resources": {path: True for path in classic["resources"]},
         "asset_catalogs": _unique(classic["asset_catalogs"] + synced["asset_catalogs"]),
         "intent_definitions": _unique(classic["intent_definitions"] + synced["intent_definitions"]),
         "frameworks": classic["frameworks"],
@@ -2115,7 +2116,7 @@ def _xcode_target_input_path(ctx, path):
         common = index + 1
     return "/".join([".."] * (len(package_parts) - common) + path_parts[common:])
 
-def _xcode_lowered_attrs(ctx, attrs, kind):
+def _xcode_lowered_attrs(ctx, attrs, kind, absolute_resource_bundles = {}):
     # Apple libraries and frameworks consume their authored map relative to
     # the workspace; system modules consume it relative to the target package.
     if kind == "apple_system_module" and attrs.get("modulemap"):
@@ -2134,7 +2135,13 @@ def _xcode_lowered_attrs(ctx, attrs, kind):
         "structured_resources",
     ]:
         if attrs.get(key):
-            attrs[key] = [_xcode_target_input_path(ctx, path) for path in attrs[key]]
+            lowered = []
+            for path in attrs[key]:
+                if key in ["resources", "structured_resources"] and path in absolute_resource_bundles:
+                    lowered.append(path)
+                else:
+                    lowered.append(_xcode_target_input_path(ctx, path))
+            attrs[key] = lowered
     if attrs.get("per_source_clang_flags"):
         attrs["per_source_clang_flags"] = {
             _xcode_target_input_path(ctx, path): flags
@@ -6035,9 +6042,32 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     shell_scripts = _xcode_shell_script_phases(ctx, objects, target, subs, project_dir, target_name, output_name)
     files["resources"] = _unique(files["resources"] + shell_scripts["resource_inputs"])
     files["structured_resources"] = _unique(files["structured_resources"] + shell_scripts["structured_resource_inputs"])
+    phase_resources = files.get("phase_resources") or {}
+    resource_subs = dict(subs, PROJECT_DIR = _xcode_normalize_path(_xcode_abs(subs["PROJECT_DIR"])), SRCROOT = _xcode_normalize_path(_xcode_abs(subs["SRCROOT"])))
+    absolute_resource_bundles = {}
     for file_kind in ["sources", "headers", "exported_headers", "private_visibility_headers", "resources", "structured_resources", "asset_catalogs", "intent_definitions"]:
-        files[file_kind] = [_xcode_script_path(path, subs) if "$(" in path or "${" in path else path for path in files[file_kind]]
-        files[file_kind] = _xcode_filter_excluded_files(files[file_kind], settings)
+        paths = files[file_kind]
+        expanded = [_xcode_script_path(path, subs) if "$(" in path or "${" in path else path for path in paths]
+        included = _xcode_filter_excluded_files(expanded, settings)
+        if file_kind not in ["resources", "structured_resources"] or not phase_resources:
+            files[file_kind] = included
+            continue
+        included = {path: True for path in included}
+        resolved = []
+        for path, expanded_path in zip(paths, expanded):
+            if expanded_path not in included:
+                continue
+            if path in phase_resources:
+                bundle = (_xcode_resolve_vars(path, resource_subs) if "$(" in path or "${" in path else path).rstrip("/")
+                if bundle.startswith("/") and bundle.endswith(".bundle") and "$(" not in bundle and "${" not in bundle:
+                    if bundle not in absolute_resource_bundles:
+                        source = host_path_canonicalize(bundle) if host_path_exists(bundle) else _xcode_normalize_path(bundle)
+                        relative = _xcode_workspace_relative(source)
+                        absolute_resource_bundles[bundle] = bundle if relative.startswith("/") or _basename(source) != _basename(bundle) else relative
+                    resolved.append(absolute_resource_bundles[bundle])
+                    continue
+            resolved.append(expanded_path)
+        files[file_kind] = resolved
     swift_version = _xcode_scalar(settings.get("SWIFT_VERSION"))
     data_models = _xcode_datamodel_sources(ctx, files["resources"], product_name_seed, swift_version, output_name)
     intents = _xcode_intent_sources(ctx, files["intent_definitions"], output_name)
@@ -6137,7 +6167,7 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         # whose only input is JavaScript.
         return None
 
-    attrs = _xcode_lowered_attrs(ctx, attrs, spec_kind)
+    attrs = _xcode_lowered_attrs(ctx, attrs, spec_kind, absolute_resource_bundles = absolute_resource_bundles)
 
     return {
         "name": sanitized,

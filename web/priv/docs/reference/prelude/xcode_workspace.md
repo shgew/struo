@@ -50,6 +50,9 @@ script phases as prebuild actions, and lowers Swift package dependencies into
 Apple libraries.
 Synchronized groups include WAV and CAF audio and OpenType and TrueType fonts
 as bundle resources unless target membership excludes them.
+An absolute `.bundle` reference outside the workspace is copied with its
+directory structure intact when a target includes it in its Resources phase.
+Listing it in the project navigator alone does not copy it.
 
 Pointing `project` at an `.xcworkspace` resolves every `.xcodeproj` the
 workspace references and merges their targets into one graph, so dependencies

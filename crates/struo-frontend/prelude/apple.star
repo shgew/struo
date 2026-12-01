@@ -3677,7 +3677,7 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
     resources = []
     for raw in raw_resources:
         resolved = _apple_resource_path(ctx, raw)
-        if "*" in resolved or "?" in resolved or "[" in resolved:
+        if not resolved.startswith("/") and ("*" in resolved or "?" in resolved or "[" in resolved):
             resources.extend(glob([resolved]))
         elif resolved:
             resources.append(resolved)
@@ -3685,7 +3685,12 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
 
     def snapshot(path):
         if path not in external:
-            external[path] = _apple_external_input(ctx, path)
+            if path.startswith("/") and path.endswith(".bundle"):
+                output = declare_output("external-inputs/absolute/" + content_sha256(path) + "/" + _basename(path))
+                materialize_host_tree(host_path_canonicalize(path), output, display_name = "Snapshot " + _basename(path))
+                external[path] = output
+            else:
+                external[path] = _apple_external_input(ctx, path)
         return external[path]
 
     resources = _unique([snapshot(resource) for resource in resources])
