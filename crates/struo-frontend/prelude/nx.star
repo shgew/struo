@@ -84,7 +84,18 @@ if (fs.existsSync(dotenvLoader)) {
 nxRequire('../src/project-graph/project-graph').createProjectGraphAsync({ exitOnError: true }).then(graph => {
   fs.mkdirSync(path.dirname(process.argv[2]), { recursive: true });
   const { readNxJson } = nxRequire('../src/config/nx-json');
-  fs.writeFileSync(process.argv[2], JSON.stringify({ graph, namedInputs: readNxJson(process.cwd())?.namedInputs ?? {} }));
+  const resolvedOutputs = Object.create(null);
+  let getOutputs;
+  for (const [project, node] of Object.entries(graph.nodes)) {
+    for (const [target, config] of Object.entries(node.data.targets ?? {})) {
+      if (!config.outputs?.some(output => typeof output === 'string' && output.split('{').slice(1).some(part => part.split('}', 1)[0].includes('??')))) continue;
+      getOutputs ??= nxRequire('../src/tasks-runner/utils').getOutputsForTargetAndConfiguration;
+      (resolvedOutputs[project] ??= Object.create(null))[target] = getOutputs(
+        { project, target, configuration: config.defaultConfiguration }, {}, node,
+      );
+    }
+  }
+  fs.writeFileSync(process.argv[2], JSON.stringify({ graph, namedInputs: readNxJson(process.cwd())?.namedInputs ?? {}, resolvedOutputs }));
   // Nx plugin workers can keep the graph process alive after it completes.
   process.exit(0);
 }).catch(error => { console.error(error); process.exit(1); });
@@ -353,6 +364,7 @@ def _nx_workspace_resolver(ctx):
     graph_root = _nx_load_graph(ctx)
     graph = graph_root.get("graph") or graph_root
     nodes = graph.get("nodes") or {}
+    resolved_outputs = graph_root.get("resolvedOutputs") or {}
     project_dependencies = _nx_project_dependencies(graph_root)
     graph_file = _nx_attr(ctx, "graph_file", "")
     global_inputs = ["nx.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb", "tsconfig.json", "tsconfig.base.json", "struo.toml", "**/package.json", "**/project.json"] + ([graph_file] if graph_file else [])
@@ -376,15 +388,20 @@ def _nx_workspace_resolver(ctx):
         data = node_entry.get("data") or {}
         project_root = data.get("root") or ""
         node_type = node_entry.get("type") or ""
+        project_outputs = resolved_outputs.get(project_name) or {}
         for task_name, task_config in (data.get("targets") or {}).items():
             deps = _nx_dependencies_for_target(project_name, task_name, data, project_dependencies, nodes)
-            outputs = []
             options = dict(task_config.get("options") or {})
             options.update((task_config.get("configurations") or {}).get(task_config.get("defaultConfiguration")) or {})
-            for template in task_config.get("outputs") or []:
-                expanded = _nx_expand_output(project_root, project_name, template, options)
-                if expanded and "{" not in expanded:
-                    outputs.append(expanded)
+            outputs = project_outputs.get(task_name)
+            if outputs == None:
+                outputs = []
+                for template in task_config.get("outputs") or []:
+                    if graph_file and any(["??" in segment.split("}")[0] for segment in template.split("{")[1:]]):
+                        fail(project_name + ":" + task_name + ": resolve Nx output fallbacks before saving a graph snapshot: " + template)
+                    expanded = _nx_expand_output(project_root, project_name, template, options)
+                    if expanded and "{" not in expanded:
+                        outputs.append(expanded)
             workspace_outputs.extend(outputs)
             srcs = []
             if project_root:
