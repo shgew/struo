@@ -1486,7 +1486,7 @@ A tube that has cut out takes the lamps on the dial down with it.
   padding: clamp(48px, 7vw, 96px) 0 96px;
 }
 
-:is([data-part="languages"], [data-part="gaps"]) h2 {
+:is([data-part="languages"], [data-part="productivity"], [data-part="gaps"]) h2 {
   margin: 0 0 14px;
   font: var(--noora-font-display-small);
   text-wrap: balance;
@@ -1638,6 +1638,53 @@ A tube that has cut out takes the lamps on the dial down with it.
   [data-part="lang-cap"] {
     transition: none;
   }
+}
+
+/* Productivity guide ------------------------------------------------------ */
+
+/* One hardcover from the productivity guide's shelf, standing face out. It
+   reuses the guide's book styles, which size themselves to their container. */
+
+[data-part="productivity"] {
+  padding: clamp(48px, 7vw, 96px) 0 96px;
+  text-align: center;
+}
+
+[data-part="productivity-book"] {
+  position: relative;
+  width: clamp(200px, 22vw, 260px);
+  margin: 56px auto 0;
+  container-type: inline-size;
+  text-align: left;
+}
+
+[data-part="productivity-book"]::after {
+  position: absolute;
+  top: calc(100% - 6px);
+  right: -6%;
+  left: -6%;
+  z-index: -1;
+  height: 18px;
+  background: radial-gradient(closest-side, oklch(0% 0 0 / 0.75), transparent);
+  content: "";
+  transition:
+    opacity 380ms ease,
+    transform 380ms ease;
+}
+
+[data-part="productivity-book"]:has([data-part="guide-book"]:hover, [data-part="guide-book"]:focus-visible)::after {
+  opacity: 0.35;
+  transform: scaleX(1.15);
+}
+
+[data-part="productivity-book"] [data-part="guide-book"] {
+  --book-bg: var(--noora-orange-500);
+  --book-ink: var(--noora-neutral-dark-1200);
+  --book-accent: var(--noora-neutral-dark-1200);
+}
+
+[data-part="productivity-book"] [data-part="guide-book-art"] {
+  margin-bottom: 10cqi;
 }
 
 /* Find the gaps ----------------------------------------------------------- */
