@@ -946,7 +946,6 @@ _XCODE_DEFINE_SETTINGS = [_XCODE_SWIFT_CONDITIONS, _XCODE_CLANG_DEFINITIONS]
 _XCODE_LIST_SETTINGS = {
     "SWIFT_INCLUDE_PATHS": True,
     "SWIFT_LOAD_BINARY_MACROS": True,
-    "OTHER_SWIFT_FLAGS": True,
     "OTHER_LDFLAGS": True,
     "OTHER_CFLAGS": True,
     "OTHER_CPLUSPLUSFLAGS": True,
@@ -979,9 +978,15 @@ _XCODE_LINKER_OPTION_ARITY = {
     "-weak_library": 1,
 }
 
+def _xcode_xcconfig_value(value):
+    return value.get("xcconfig_value", value) if type(value) == "dict" else value
+
 def _xcode_setting_to_list(value):
+    value = _xcode_xcconfig_value(value)
     if value == None:
         return []
+    if type(value) == "dict" and "list_tokens" in value:
+        value = value["list_tokens"]
     if type(value) == "tuple":
         return list(value)
     if type(value) == type([]):
@@ -991,37 +996,199 @@ def _xcode_setting_to_list(value):
         return out
     return _xcode_split_setting(str(value))
 
-def _xcode_split_setting(value):
-    stripped = value.strip()
+def _xcode_join_flag_fragments(fragments):
+    if not any([type(fragment) == "tuple" for fragment in fragments]):
+        return "".join(fragments)
+    return (
+        "".join([fragment[0] if type(fragment) == "tuple" else fragment for fragment in fragments]),
+        "".join([fragment[1] if type(fragment) == "tuple" else fragment for fragment in fragments]),
+    )
+
+def _xcode_split_setting(value, subs = None, settings = {}, expanding = (), budget = None, as_string = False, probe_subs = None, inherited = None, outer = (), assignment = "", prefix = None):
+    stripped = value if subs != None else value.strip()
     if not stripped:
         return []
+    if budget != None:
+        budget[0] -= len(stripped) + 1
+        if budget[0] < 0:
+            fail("OTHER_SWIFT_FLAGS expansion exceeds the build-setting size limit")
     parts = []
-    current = []
+    current = [prefix] if prefix != None else []
     quote = ""
     escaped = False
-    for ch in stripped.elems():
+    skip = 0
+    scan_references = subs != None
+    for i in range(len(stripped)):
+        if i < skip:
+            continue
+        ch = stripped[i]
         if escaped:
             current.append(ch)
             escaped = False
         elif ch == "\\":
+            if as_string:
+                current.append(ch)
             escaped = True
+        elif ch == "$" and scan_references:
+            if stripped[i:i + 2] == "$$":
+                current.append("$")
+                skip = i + 2
+                continue
+            end = _xcode_flag_reference_end(stripped, i)
+            if end == None:
+                scan_references = False
+                current.append(ch)
+                continue
+            if end == i:
+                current.append(ch)
+                continue
+            reference = stripped[i:end]
+            skip = end
+            name = _xcode_resolve_vars(reference[2:-1], subs) if reference[1] in ["(", "{"] else reference[1:]
+            inherits = name == "inherited" or (assignment and name == assignment)
+            if inherits and inherited == None and not outer:
+                continue
+            if inherits or name in settings:
+                items = [reference]
+                if inherits or (name not in expanding and len([entry for entry in expanding if entry != None]) < 16):
+                    if len(expanding) >= 18:
+                        fail("OTHER_SWIFT_FLAGS expansion exceeds the build-setting inheritance depth limit")
+                    lower = inherited if inherited != None else (outer[0] if inherits else None)
+                    remaining = (outer if inherited != None else outer[1:]) if inherits else ()
+                    items = _xcode_swift_flag_items(lower if inherits else settings[name], subs, settings, expanding + (None if inherits else name,), budget = budget, as_string = as_string or bool(quote), probe_subs = probe_subs, outer = remaining, assignment = assignment if inherits else name)
+                if items:
+                    current.append(items[0])
+                    if len(items) > 1:
+                        parts.append(_xcode_join_flag_fragments(current))
+                        parts.extend(items[1:-1])
+                        current = [items[-1]]
+            else:
+                resolved = _xcode_resolve_vars(reference, subs)
+                probe = _xcode_resolve_vars(reference, probe_subs) if probe_subs != None else resolved
+                current.append(resolved if resolved == probe else (resolved, probe))
+        elif as_string:
+            current.append(ch)
         elif quote:
             if ch == quote:
                 quote = ""
             else:
                 current.append(ch)
         elif ch == '"' or ch == "'":
-            quote = ch
-        elif ch == " " or ch == "\t":
+            if subs != None and stripped[i + 1:i + 2] == ch:
+                current.append("")
+                skip = i + 2
+            else:
+                quote = ch
+        elif ch == " " or ch == "\t" or (subs != None and ch in ["\r", "\n"]):
             if current:
-                parts.append("".join(current))
-                current = []
+                parts.append(_xcode_join_flag_fragments(current))
+            current = []
         else:
             current.append(ch)
-    if escaped:
+    if escaped and not as_string:
         current.append("\\")
     if current:
-        parts.append("".join(current))
+        parts.append(_xcode_join_flag_fragments(current))
+    return parts
+
+def _xcode_flag_reference_end(text, start):
+    if start + 1 == len(text):
+        return start
+    opening = text[start + 1]
+    if opening in ["(", "{"]:
+        closing = {"(": ")", "{": "}"}
+        stack = [closing[opening]]
+        for i in range(start + 2, len(text)):
+            ch = text[i]
+            if ch in closing and text[i - 1] == "$":
+                stack.append(closing[ch])
+            elif ch == stack[-1]:
+                stack.pop()
+                if not stack:
+                    return i + 1
+        return None
+    for i in range(start + 1, len(text)):
+        ch = text[i]
+        if not ((ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_"):
+            return i if i > start + 1 else start
+    return len(text)
+
+def _xcode_swift_flag_syntax(value):
+    if value == None:
+        return []
+    if type(value) == "dict" and "list_syntax" in value:
+        value = value["list_syntax"]
+    return value if type(value) in ["list", "tuple"] else [value]
+
+def _xcode_swift_flag_items(value, subs, settings = {}, expanding = (), budget = None, as_string = False, probe_subs = None, outer = (), assignment = ""):
+    out = []
+    for i, item in enumerate(_xcode_swift_flag_syntax(value)):
+        append = type(item) == "dict" and "append" in item
+        if as_string and i and not append:
+            out.append(" ")
+        if append:
+            prefix = out.pop() if not as_string and item["join"] and out else None
+            out.extend(_xcode_split_setting(item["append"], subs, settings, expanding, budget, as_string, probe_subs, assignment = assignment, prefix = prefix))
+        elif type(item) == "dict" and "inherited" in item:
+            out.extend(_xcode_split_setting(item["text"], subs, settings, expanding, budget, as_string, probe_subs, item["inherited"], item.get("outer", ()) + outer, assignment))
+        else:
+            out.extend(_xcode_split_setting(str(item), subs, settings, expanding, budget, as_string, probe_subs, outer = outer, assignment = assignment))
+    return [_xcode_join_flag_fragments(out)] if as_string and out else out
+
+def _xcode_flag_may_inherit(text, assignment):
+    if "$" not in text:
+        return False
+    skip = 0
+    for i in range(len(text)):
+        if i < skip:
+            continue
+        if text[i] == "\\" or text[i:i + 2] == "$$":
+            skip = i + 2
+            continue
+        if text[i] != "$":
+            continue
+        end = _xcode_flag_reference_end(text, i)
+        if end == None or end == i:
+            continue
+        skip = end
+        bracketed = text[i + 1] in ["(", "{"]
+        name = text[i + 2:end - 1] if bracketed else text[i + 1:end]
+        if name in ["inherited", assignment]:
+            return True
+        marker = name.find("$")
+        if marker >= 0 and ("inherited".startswith(name[:marker]) or assignment.startswith(name[:marker])):
+            return True
+    return False
+
+def _xcode_inherited_swift_flag_syntax(value, lower, assignment):
+    reference = "$(inherited)"
+    parts = []
+    inherited = _xcode_swift_flag_syntax(lower)
+    last = inherited[-1] if inherited else ""
+    last_text = last if type(last) == "string" else last.get("append", "") if type(last) == "dict" else ""
+    # A joined suffix must not borrow a previous array element when every
+    # fragment of the lower binding expands to nothing.
+    last_emits = (type(last) == "dict" and last.get("join")) or last_text.strip()[:1] not in ["", "$", "\\", '"', "'"]
+    for part in _xcode_swift_flag_syntax(value):
+        tail = part[len(reference):] if type(part) == "string" and part.startswith(reference) else ""
+        separated = tail[:1] in [" ", "\t", "\r", "\n"]
+        joins = last_emits and tail and not separated
+        if part == reference and lower != None:
+            parts.extend(inherited or [""])
+        elif lower != None and (separated or joins) and not _xcode_flag_may_inherit(tail, assignment):
+            # Record the splice instead of recursively re-expanding the lower assignment.
+            parts.extend(inherited or [""])
+            parts.append({"append": tail, "join": joins})
+        elif type(part) == "dict" and "inherited" in part and inherited:
+            # An included file can have an open edge below its own bindings.
+            # Defer that edge until evaluation, without traversing unused settings.
+            parts.append(dict(part, outer = part.get("outer", ()) + (inherited,)))
+        elif type(part) == "string" and lower != None and "$" in part and _xcode_flag_may_inherit(part, assignment):
+            # Keep each authored assignment intact until expansion so a
+            # suffix cannot absorb a macro name or alter quoted whitespace.
+            parts.append({"text": part, "inherited": inherited})
+        else:
+            parts.append(part)
     return parts
 
 def _xcode_read_xcconfig(ctx, path, visited = None):
@@ -1105,14 +1272,16 @@ def _xcode_parse_setting(line):
     parts = key.split("[", 1)
     name = parts[0].strip()
     if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
-        if name not in _XCODE_LIST_SETTINGS and name not in _XCODE_DEFINE_SETTINGS:
-            value = value[1:-1]
+        legacy = value
+        if name != "OTHER_SWIFT_FLAGS" and name not in _XCODE_LIST_SETTINGS and name not in _XCODE_DEFINE_SETTINGS:
+            legacy = value[1:-1]
         elif name == _XCODE_CLANG_DEFINITIONS and len(parts) == 2:
             tokens = _xcode_split_setting(value)
             if len(tokens) <= 1:
                 # The outer quotes group one token, but aren't part of its
                 # scalar value. Keep multi-token strings for interpolation.
-                value = tuple(tokens)
+                legacy = tuple(tokens)
+        value = {"xcconfig_value": legacy, "list_syntax": value}
     if not key:
         return None
     return (key, value)
@@ -1188,12 +1357,17 @@ def _xcode_resolve_defines(settings, layers, parameters, sdk_names, overrides):
 
 def _xcode_apply_definition(settings, key, value):
     name = key["name"]
+    legacy = _xcode_xcconfig_value(value)
     # Keep literal qualified Clang strings intact for other settings that
     # reference them. Only the compiler's definition reader needs the tokens.
-    if name == _XCODE_CLANG_DEFINITIONS and key["conditions"] and type(value) == "string" and "$(inherited)" not in value:
+    if name == _XCODE_CLANG_DEFINITIONS and key["conditions"] and type(legacy) == "string" and "$(inherited)" not in legacy:
         settings[name] = value
     else:
-        settings[name] = tuple(_xcode_resolve_inherited_list(value, settings.get(name)))
+        lower = settings.get(name)
+        settings[name] = {
+            "list_tokens": tuple(_xcode_resolve_inherited_list(value, lower)),
+            "list_syntax": _xcode_inherited_swift_flag_syntax(value, lower, name),
+        }
 
 def _xcode_base_config_xcconfig(ctx, objects, config, path_maps):
     # Classic form: a direct file reference to the `.xcconfig`.
@@ -1213,15 +1387,38 @@ def _xcode_base_config_xcconfig(ctx, objects, config, path_maps):
     return {"settings": {}, "defines": []}
 
 def _xcode_apply_setting(settings, key, value):
-    if key in _XCODE_LIST_SETTINGS:
-        # A tuple contains parsed tokens, unlike a raw project array.
-        settings[key] = tuple(_xcode_resolve_inherited_list(value, settings.get(key)))
-    elif value == "$(inherited)":
-        settings[key] = settings.get(key, "")
-    elif type(value) == type("") and "$(inherited)" in value:
-        settings[key] = value.replace("$(inherited)", settings.get(key, ""))
+    if key == "OTHER_SWIFT_FLAGS" or key in _XCODE_LIST_SETTINGS:
+        lower = settings.get(key)
+        parts = _xcode_resolve_inherited_list(value, lower)
+        if key == "OTHER_SWIFT_FLAGS":
+            # Keep the legacy scalar substitution separate from Swift's argv.
+            parts = [
+                '"' + part.replace("\\", "\\\\").replace('"', '\\"') + '"'
+                if part.strip() != part or any([ch in part for ch in [" ", "\t", "\\", '"', "'"]]) else part
+                for part in parts
+            ]
+        else:
+            parts = tuple(parts)
+        settings[key] = {
+            "list_tokens": parts,
+            "list_syntax": _xcode_inherited_swift_flag_syntax(value, lower, key),
+        }
     else:
-        settings[key] = value
+        legacy = _xcode_xcconfig_value(value)
+        lower = settings.get(key)
+        if type(legacy) == "string" and "$(inherited)" in legacy:
+            if legacy == "$(inherited)" and legacy == value and lower != None:
+                settings[key] = lower
+            else:
+                lower_legacy = _xcode_xcconfig_value(lower if lower != None else "")
+                resolved = lower_legacy if legacy == "$(inherited)" else legacy.replace("$(inherited)", lower_legacy)
+                settings[key] = {"xcconfig_value": resolved, "list_syntax": _xcode_inherited_swift_flag_syntax(value, lower, key)}
+        elif type(value) == "dict" and "list_syntax" in value and lower != None:
+            settings[key] = dict(value, list_syntax = _xcode_inherited_swift_flag_syntax(value, lower, key))
+        elif lower != None and type(value) in ["string", "list", "tuple"] and any([type(part) == "string" and _xcode_flag_may_inherit(part, key) for part in _xcode_swift_flag_syntax(value)]):
+            settings[key] = {"xcconfig_value": legacy, "list_syntax": _xcode_inherited_swift_flag_syntax(value, lower, key)}
+        else:
+            settings[key] = value
 
 def _xcode_resolve_inherited_list(value, inherited):
     parts = _xcode_setting_to_list(value)
@@ -1404,7 +1601,7 @@ def _xcode_toolchain_version(ctx):
     _XCODE_TOOLCHAIN_VERSION_STATE["parsed"] = parsed
     return parsed
 
-def _xcode_setting_subs(ctx, target_name, product_name, sdkroot, settings = None, project_dir = "", configuration = "", project_name = "", sdk_name = "", output_name = "", sdk_settings = None):
+def _xcode_setting_subs(ctx, target_name, product_name, sdkroot, settings = None, project_dir = "", configuration = "", project_name = "", sdk_name = "", output_name = "", sdk_settings = None, swift_list_settings = None):
     package = (ctx.get("label") or {}).get("package") or ""
     target_build_dir = ".struo/out/" + ((package + "/") if package else "") + _xcode_sanitized_target_name(output_name or target_name)
     source_root = project_dir or "."
@@ -1443,6 +1640,8 @@ def _xcode_setting_subs(ctx, target_name, product_name, sdkroot, settings = None
     for key, value in (settings or {}).items():
         if key not in subs:
             subs[key] = _xcode_scalar(value)
+            if swift_list_settings != None and key not in _XCODE_SCALAR_SETTINGS:
+                swift_list_settings[key] = value
     # Xcode derives its developer, platform, and toolchain directories from
     # the selected SDK; flags such as `-L$(DT_TOOLCHAIN_DIR)/usr/lib/swift`
     # reference them. As in Xcode, `DT_TOOLCHAIN_DIR` is the default toolchain
@@ -4772,8 +4971,11 @@ def _xcode_minimum_os(settings, platform):
     return _xcode_scalar(settings.get(key))
 
 def _xcode_scalar(value):
+    value = _xcode_xcconfig_value(value)
     if value == None:
         return ""
+    if type(value) == "dict" and "list_tokens" in value:
+        value = value["list_tokens"]
     if type(value) in ["list", "tuple"]:
         return str(value[0]) if value else ""
     return str(value)
@@ -4804,13 +5006,24 @@ def _xcode_clang_defines(settings, subs = {}):
         out.append(_xcode_resolve_vars(definition, subs))
     return _xcode_clean_flags(_unique(out))
 
-def _xcode_swift_flags(settings, subs):
-    raw = _xcode_setting_to_list(settings.get("OTHER_SWIFT_FLAGS"))
-    out = []
-    for flag in raw:
-        resolved = _xcode_resolve_vars(flag, subs)
-        out.append(resolved)
-    flags = _xcode_clean_flags(out)
+def _xcode_swift_flags(settings, subs, list_settings = {}, modulemaps = None):
+    option = "-fmodule-map-file="
+    marker = "__STRUO_BUILT_PRODUCTS_DIR__"
+    probe_subs = dict(subs, BUILT_PRODUCTS_DIR = marker) if modulemaps != None else None
+    prefix = option + subs.get("BUILT_PRODUCTS_DIR", "") + "/"
+    flags = []
+    # Keep provenance attached to the argument as the real expansion splices
+    # and filters it; the marker must never determine the shape of argv.
+    for item in _xcode_swift_flag_items(settings.get("OTHER_SWIFT_FLAGS"), subs, list_settings, budget = [1024 * 1024], probe_subs = probe_subs, assignment = "OTHER_SWIFT_FLAGS"):
+        flag = item[0] if type(item) == "tuple" else item
+        if not _xcode_clean_flags([flag]):
+            continue
+        if type(item) == "tuple" and flags and flags[-1] == "-Xcc" and flag.startswith(prefix):
+            path = flag[len(prefix):]
+            parts = path.split("/")
+            if len(parts) == 3 and parts[0].endswith(".framework") and parts[1:] == ["Modules", "module.modulemap"] and item[1] == option + marker + "/" + path:
+                modulemaps[len(flags)] = path
+        flags.append(flag)
     # `SWIFT_INCLUDE_PATHS` names directories searched for binary Swift
     # modules (for example prebuilt static-library XCFramework slices), which
     # Xcode forwards to the compiler as `-I`.
@@ -4819,29 +5032,6 @@ def _xcode_swift_flags(settings, subs):
         if resolved and "$(" not in resolved:
             flags.extend(["-I", resolved])
     return flags
-
-def _xcode_build_products_modulemap_flags(flags, settings, subs):
-    # Probe variable provenance separately: several Xcode settings expand to
-    # the same Struo output directory, but only BUILT_PRODUCTS_DIR denotes
-    # the location where Xcode stages a linked XCFramework slice.
-    option = "-fmodule-map-file="
-    marker = "__STRUO_BUILT_PRODUCTS_DIR__"
-    prefix = option + subs["BUILT_PRODUCTS_DIR"] + "/"
-    probe_subs = dict(subs)
-    probe_subs["BUILT_PRODUCTS_DIR"] = marker
-    candidates = {}
-    index = 0
-    for raw_flag in _xcode_setting_to_list(settings.get("OTHER_SWIFT_FLAGS")):
-        resolved = _xcode_resolve_vars(raw_flag, subs)
-        if not _xcode_clean_flags([resolved]):
-            continue
-        if index > 0 and flags[index - 1] == "-Xcc" and resolved.startswith(prefix):
-            path = resolved[len(prefix):]
-            parts = path.split("/")
-            if len(parts) == 3 and parts[0].endswith(".framework") and parts[1:] == ["Modules", "module.modulemap"] and _xcode_resolve_vars(raw_flag, probe_subs) == option + marker + "/" + path:
-                candidates[index] = path
-        index += 1
-    return candidates
 
 def _xcode_remap_xcframework_modulemaps(flags, candidates, dependencies, imports):
     if any([dependency not in imports for dependency in dependencies]):
@@ -5304,9 +5494,6 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
     clang_defines = _xcode_clang_defines(settings, subs)
     if clang_defines:
         attrs["clang_defines"] = clang_defines
-    swift_flags = _xcode_swift_flags(settings, subs) + _xcode_swift_language_flags(settings) + _xcode_swift_compilation_flags(settings)
-    if swift_flags:
-        attrs["swift_flags"] = swift_flags
     binary_swift_plugins = _xcode_binary_swift_plugins(settings, subs)
     if binary_swift_plugins:
         attrs["binary_swift_plugins"] = binary_swift_plugins
@@ -6462,7 +6649,8 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     # Generated files land in the directory of the emitted target, which is
     # a configuration copy's own name.
     output_name = output_name or target_name
-    subs = _xcode_setting_subs(ctx, target_name, product_name_seed, resolved_sdkroot, settings, project_dir, selected_configuration, project_name, sdk_name, output_name = output_name, sdk_settings = sdk_settings)
+    swift_list_settings = {}
+    subs = _xcode_setting_subs(ctx, target_name, product_name_seed, resolved_sdkroot, settings, project_dir, selected_configuration, project_name, sdk_name, output_name = output_name, sdk_settings = sdk_settings, swift_list_settings = swift_list_settings)
     wrapper_suffix = {"test": ".xctest", "application": ".app", "extension": ".appex", "watch_app": ".app", "framework": ".framework", "bundle": ".bundle"}.get(kind) or ""
     static_library = kind == "library" or (kind == "framework" and _xcode_framework_is_static(settings, product_type))
     if static_library:
@@ -6621,7 +6809,7 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
             declarations = _xcode_setting_to_list(settings.get("SWIFT_IMPLEMENTS_MACROS_FOR_MODULE_NAMES"))
             macro_subs = dict(subs)
             for key, value in settings.items():
-                if type(value) in ["list", "tuple"] and macro_subs.get(key) == _xcode_scalar(value):
+                if (type(value) in ["list", "tuple"] or (type(value) == "dict" and "list_tokens" in value)) and macro_subs.get(key) == _xcode_scalar(value):
                     macro_subs[key] = " ".join(_xcode_setting_to_list(value))
             modules = _unique(_xcode_clean_flags(_xcode_setting_to_list([_xcode_resolve_vars(value, macro_subs) for value in declarations])))
             if modules:
@@ -6631,6 +6819,11 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
 
     if attrs.get("resources"):
         attrs["_literal_resources"] = True
+    modulemaps = {}
+    if kind != "bundle":
+        swift_flags = _xcode_swift_flags(settings, subs, swift_list_settings, modulemaps) + _xcode_swift_language_flags(settings) + _xcode_swift_compilation_flags(settings)
+        if swift_flags:
+            attrs["swift_flags"] = swift_flags
 
     authored_modulemap = attrs.get("modulemap") or ""
     if authored_modulemap and not authored_modulemap.startswith("/") and project_dir:
@@ -6666,10 +6859,8 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         "srcs": [_xcode_target_input_path(ctx, path) for path in files["sources"]],
         "attrs": attrs,
     }
-    if attrs.get("swift_flags"):
-        candidates = _xcode_build_products_modulemap_flags(attrs["swift_flags"], settings, subs)
-        if candidates:
-            spec["_build_products_modulemap_flags"] = candidates
+    if modulemaps:
+        spec["_build_products_modulemap_flags"] = modulemaps
     return spec
 
 def _xcode_renamed_deps(deps, rename):

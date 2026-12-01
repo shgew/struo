@@ -32,7 +32,13 @@ editing the Xcode project.
 
 Each `OTHER_SWIFT_FLAGS` list entry can contain multiple compiler arguments.
 Whitespace inside double quotes stays in a single argument, and Struo removes
-the grouping quotes before passing the argument to the compiler.
+the grouping quotes before passing the argument to the compiler. An unquoted
+reference to a list setting can contribute multiple arguments without splitting
+quoted paths inside its value, including values from an `.xcconfig` file.
+Scalar settings such as `EXPORTED_SYMBOLS_FILE` stay in one argument even when
+their values contain spaces. Quoting a list reference also contributes its
+string value as one argument.
+
 When an explicit Clang module-map flag refers to a linked XCFramework's
 framework under `$(BUILT_PRODUCTS_DIR)`, Struo points it at the selected
 slice's module map. Other module-map flags keep their original expansion.

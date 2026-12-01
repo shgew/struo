@@ -370,9 +370,10 @@ def _swiftpm_native_observation(swift, environment, request):
 
 fn xcode_prelude_source() -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{SWIFT_NATIVE_OBSERVATION_FIXTURE}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{SWIFT_NATIVE_OBSERVATION_FIXTURE}",
         apple_prelude_source(),
         include_str!("../prelude/swift_package_traits.star"),
+        include_str!("../prelude/xcode_setting_types.star"),
         include_str!("../prelude/xcode.star"),
         include_str!("../prelude/swift_package_resolution_manifests.star"),
         include_str!("../prelude/swift_package_resolution.star"),
@@ -18632,7 +18633,7 @@ def host_file_read(path):
     return ""
 
 flat = _xcode_read_xcconfig({{}}, "Base.xcconfig")["settings"]
-result = repr([list(flat.keys()), flat["PRODUCT_NAME"], flat["SWIFT_VERSION"], _xcode_setting_to_list(flat["OTHER_SWIFT_FLAGS"]), flat["FEATURE[sdk=macosx*]"]])
+result = repr([list(flat.keys()), _xcode_scalar(flat["PRODUCT_NAME"]), flat["SWIFT_VERSION"], _xcode_setting_to_list(flat["OTHER_SWIFT_FLAGS"]), _xcode_scalar(flat["FEATURE[sdk=macosx*]"])])
 "##
     );
     assert_eq!(
@@ -18664,7 +18665,7 @@ first = _xcode_read_xcconfig(ctx, "A.xcconfig")
 again = _xcode_read_xcconfig(ctx, "A.xcconfig")
 other_root = _xcode_read_xcconfig(ctx, "B.xcconfig")
 fresh = _xcode_read_xcconfig({{"_xcconfig_cache": {{}}}}, "A.xcconfig")
-result = repr([first["settings"]["VALUE"], again["settings"]["VALUE"], other_root["settings"]["VALUE"], fresh["settings"]["VALUE"], reads])
+result = repr([_xcode_scalar(config["settings"]["VALUE"]) for config in [first, again, other_root, fresh]] + [reads])
 "##
     );
     assert_eq!(
