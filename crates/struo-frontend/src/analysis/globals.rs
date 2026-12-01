@@ -304,8 +304,9 @@ fn parse_prepare_path_mode(kind: &str) -> Result<DeclaredPreparePathMode> {
     match kind {
         "remove" => Ok(DeclaredPreparePathMode::Remove),
         "directory" => Ok(DeclaredPreparePathMode::Directory),
+        "unlink" => Ok(DeclaredPreparePathMode::Unlink),
         other => Err(anyhow!(
-            "expected `kind` to be `remove` or `directory`, got `{other}`"
+            "expected `kind` to be `remove`, `directory`, or `unlink`, got `{other}`"
         )),
     }
 }

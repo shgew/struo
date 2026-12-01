@@ -6,6 +6,38 @@ use std::path::Path;
 
 use sha2::Digest as ShaDigest;
 
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+pub(super) fn unlink_without_following(root: &Path, path: &Path) -> std::io::Result<()> {
+    use rustix::fs::{self, AtFlags, Mode, OFlags};
+    use rustix::io::Errno;
+
+    let (parent, name) = path
+        .parent()
+        .zip(path.file_name())
+        .ok_or_else(|| std::io::Error::other("unlink requires a file path"))?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut directory = fs::open(root, flags, Mode::empty())?;
+    for component in parent.components() {
+        directory = match fs::openat(&directory, component.as_os_str(), flags, Mode::empty()) {
+            Ok(directory) => directory,
+            Err(Errno::NOENT) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+    }
+    match fs::unlinkat(&directory, name, AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+pub(super) fn unlink_without_following(_root: &Path, _path: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "no-follow unlink is supported on Linux and Apple hosts",
+    ))
+}
+
 pub(super) fn remove_path_blocking(path: &Path) -> std::io::Result<()> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,

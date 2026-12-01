@@ -356,8 +356,8 @@ async fn execute_portable_action(
             .await
         }
         Action::PreparePath { path, mode, .. } => match mode {
-            PreparePathMode::Remove => {
-                remove_path(path, workspace_root, lease).await?;
+            PreparePathMode::Remove | PreparePathMode::Unlink => {
+                prepare_path(path, *mode, workspace_root, lease).await?;
                 Ok(empty_file_action_result())
             }
             PreparePathMode::Directory => {
@@ -866,6 +866,14 @@ pub(crate) async fn prepare_path(
     match mode {
         PreparePathMode::Remove => remove_path(path, workspace_root, lease).await,
         PreparePathMode::Directory => ensure_dir(path, workspace_root, lease).await,
+        PreparePathMode::Unlink => {
+            let root = workspace_root.to_owned();
+            let relative = PathBuf::from(path.as_str());
+            file_step(lease, "unlink_path", path.as_str(), move || {
+                fs::unlink_without_following(&root, &relative)
+            })
+            .await
+        }
     }
 }
 

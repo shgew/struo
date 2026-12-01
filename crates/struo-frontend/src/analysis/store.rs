@@ -234,6 +234,7 @@ pub enum DeclaredCopyPathMode {
 pub enum DeclaredPreparePathMode {
     Remove,
     Directory,
+    Unlink,
 }
 
 /// A single action declared by a target kind impl.

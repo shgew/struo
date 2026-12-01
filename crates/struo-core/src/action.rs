@@ -617,6 +617,8 @@ pub enum PreparePathMode {
     Remove,
     /// Ensure a directory exists there.
     Directory,
+    /// Unlink a non-directory entry without following symbolic links.
+    Unlink,
 }
 
 impl Action {

@@ -2924,6 +2924,7 @@ def _apple_library_impl(ctx):
             minimum_os,
             xcode_developer_dir,
             module_name,
+            _apple_resource_script_outputs(ctx, attrs) if platform == "watchos" else [],
         ))
     transitive_resource_bundles = _apple_collect_resource_bundles(deps, own_resource_bundles)
 
@@ -3718,7 +3719,7 @@ def _apple_resource_output_prefix(source, resource_root, preserve_root):
         return parent + "/" + _basename(source)
     return _basename(source)
 
-def _apple_materialize_resources(ctx, raw_resources, destination, platform, minimum_os, xcode_developer_dir, module_name, identifier_prefix, raw_structured_resources = []):
+def _apple_materialize_resources(ctx, raw_resources, destination, platform, minimum_os, xcode_developer_dir, module_name, identifier_prefix, raw_structured_resources = [], watch_storyboards = None):
     resources = []
     literal = ctx["attr"].get("_literal_resources")
     for raw in raw_resources:
@@ -3786,6 +3787,7 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
     ibtool = None
     xcstringstool = None
     osacompile = None
+    compiled_storyboards = {}
     for resource in resources:
         if resource in resource_trees:
             output = declare_resource_output(_basename(resource), resource)
@@ -3847,7 +3849,18 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
                 source_suffix = ".storyboard" if source.endswith(".storyboard") else ".xib"
                 output_suffix = ".storyboardc" if source.endswith(".storyboard") else ".nib"
                 relative = relative[:len(relative) - len(source_suffix)] + output_suffix
-                output = declare_resource_output(relative, source)
+                link_watch_storyboard = watch_storyboards != None and source_suffix == ".storyboard"
+                if link_watch_storyboard:
+                    output = ctx["build_dir"] + "/Intermediates/WatchStoryboards/" + relative
+                    previous = compiled_storyboards.get(output)
+                    if previous:
+                        if previous != source:
+                            fail(ctx["label"]["id"] + ": storyboard output collision for `" + relative + "` between `" + previous + "` and `" + source + "`")
+                        continue
+                    compiled_storyboards[output] = source
+                    watch_storyboards.append(output)
+                else:
+                    output = declare_resource_output(relative, source)
                 argv = [
                     ibtool["path"],
                     "--errors",
@@ -3878,9 +3891,11 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
                     inputs = [source],
                     outputs = [output],
                     create_dirs = [_parent_dir(output)],
+                    clean_paths = [output] if link_watch_storyboard else [],
                     env = ibtool["env"],
                     toolchain_identity = ibtool["identity"],
-                    identifier = identifier_prefix + "_interface_" + _basename(source),
+                    intermediate = link_watch_storyboard,
+                    identifier = identifier_prefix + "_interface_" + (relative if link_watch_storyboard else _basename(source)),
                 )
                 continue
             output = declare_resource_output(relative, source)
@@ -3952,7 +3967,83 @@ def _apple_asset_catalog_root(path):
         return path[:index + len(".xcassets")]
     return path if path.endswith(".xcassets") else ""
 
-def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_name, bundle_id, platform, minimum_os, xcode_developer_dir, module_name):
+_WATCH_STORYBOARD_PLISTS = ["Interface.plist", "Interface-glance.plist", "Interface-notification.plist"]
+
+def _apple_watch_path_key(path):
+    return unicode_normalize(path.lower())
+
+def apple_watch_storyboards_link_plan(ctx):
+    args = ctx["args"]
+    bundle = ctx["outputs"][0]
+    resources = {path: _apple_watch_path_key(path) for path in args["files"]}
+    for relative in args["reserved"]:
+        output = bundle + "/" + relative
+        output_key = _apple_watch_path_key(output)
+        absolute = _apple_workspace_absolute(output)
+        for resource, resource_key in resources.items():
+            overlaps = resource_key == output_key or resource_key.startswith(output_key + "/")
+            obscures = output_key.startswith(resource_key + "/") and (not _apple_is_directory(resource) or host_path_exists(absolute) or host_symlink_target(absolute))
+            if overlaps or obscures:
+                fail(ctx["label"]["id"] + ": resource output collision for `" + relative + "` with the WatchKit storyboard linker")
+    ibtool = args["ibtool"]
+    # The linker can omit plists. Publish the sandbox's bundle tree so omitted
+    # outputs cannot survive from an old build.
+    run_action(
+        display_name = "Link WatchKit storyboards · " + args["module"],
+        argv = [ibtool["path"], "--errors", "--warnings", "--notices", "--target-device", "watch",
+                "--minimum-deployment-target", args["minimum_os"], "--output-format", "human-readable-text",
+                "--link", execution_path(bundle)] + [execution_path(storyboard) for storyboard in args["storyboards"]],
+        inputs = ctx["inputs"],
+        outputs = [bundle],
+        sandbox = "copied-inputs",
+        env = ibtool["env"],
+        toolchain_identity = ibtool["identity"],
+        identifier = "apple_resource_bundle_link_storyboards_" + args["module"],
+    )
+
+def _apple_watch_cleanup_protected(stale, protected):
+    folded = _apple_watch_path_key(stale)
+    for file, key in protected.items():
+        if file == stale or file.startswith(stale + "/") or stale.startswith(file + "/"):
+            return True
+        if key == folded or key.startswith(folded + "/") or folded.startswith(key + "/"):
+            stale_parts = stale.split("/")
+            file_parts = file.split("/")
+            depth = min(len(stale_parts), len(file_parts))
+            actual = _apple_workspace_absolute("/".join(stale_parts[:depth]))
+            declared = _apple_workspace_absolute("/".join(file_parts[:depth]))
+            if not (host_path_exists(declared) or host_symlink_target(declared)):
+                continue
+            parent = host_path_canonicalize(_parent_dir(actual))
+            if host_path_canonicalize(_parent_dir(declared)) != parent:
+                continue
+            names = host_read_dir(parent)
+            if _basename(actual) == _basename(declared) or _basename(declared) not in names:
+                return True
+    return False
+
+def apple_watch_storyboards_cleanup_plan(ctx):
+    args = ctx["args"]
+    path = args["bundle"]
+    absolute = _apple_workspace_absolute(path)
+    ancestor = ""
+    for part in path.split("/"):
+        ancestor = part if not ancestor else ancestor + "/" + part
+        if host_symlink_target(_apple_workspace_absolute(ancestor)):
+            return
+    protected = {file: _apple_watch_path_key(file) for file in args["protected"]}
+    directories = [path] + [path + "/" + entry for entry in host_read_dir(absolute) if entry.endswith(".lproj")]
+    for directory in directories:
+        if host_symlink_target(_apple_workspace_absolute(directory)):
+            continue
+        for entry in host_read_dir(_apple_workspace_absolute(directory)):
+            if entry not in _WATCH_STORYBOARD_PLISTS:
+                continue
+            stale = directory + "/" + entry
+            if not _apple_watch_cleanup_protected(stale, protected) and not _apple_is_directory(stale):
+                prepare_path(stale, kind = "unlink", identifier = "apple_resource_bundle_stale_" + stale)
+
+def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_name, bundle_id, platform, minimum_os, xcode_developer_dir, module_name, script_outputs = []):
     name = bundle_name if bundle_name.endswith(".bundle") else bundle_name + ".bundle"
     macos = platform in ("macos", "macosx")
     contents = "Contents/" if macos else ""
@@ -3963,6 +4054,7 @@ def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_n
         has_bundle_plist = host_file_exists(absolute_path + "/Contents/Info.plist")
         if has_flat_entries or not has_bundle_plist:
             prepare_path(path, kind = "remove", identifier = "apple_resource_bundle_remove_flat_" + module_name)
+    watch_storyboards = [] if platform == "watchos" else None
     files = _apple_materialize_resources(
         ctx,
         resources,
@@ -3973,6 +4065,7 @@ def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_n
         module_name,
         "apple_resource_bundle_" + module_name,
         structured_resources,
+        watch_storyboards,
     )
     info = declare_output(name + "/" + contents + "Info.plist")
     if info in files:
@@ -3989,7 +4082,46 @@ def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_n
         "CFBundleSupportedPlatforms": [_apple_supported_platform(_apple_sdk_name(platform, ctx["attr"].get("sdk_variant") or "simulator"))],
     }))
     files.append(info)
+    if platform == "watchos":
+        path_key = _apple_watch_path_key(path)
+        path_depth = len(path.split("/"))
+        for output in script_outputs:
+            if output == path or output.startswith(path + "/"):
+                files.append(output)
+            else:
+                output_key = _apple_watch_path_key(output)
+                if output_key == path_key or output_key.startswith(path_key + "/"):
+                    corrected = "/".join([path] + output.split("/")[path_depth:])
+                    fail(ctx["label"]["id"] + ": script output `" + output + "` must use the bundle path spelling `" + corrected + "`")
+        files = _unique(files)
+    if watch_storyboards:
+        bundle = declare_output(name)
+        directories = [_basename(_parent_dir(storyboard)) for storyboard in watch_storyboards]
+        prefixes = _unique([directory + "/" if directory.endswith(".lproj") else "" for directory in directories])
+        for prefix in prefixes:
+            for output in script_outputs:
+                if _apple_watch_path_key(bundle + "/" + prefix).startswith(_apple_watch_path_key(output) + "/"):
+                    fail(ctx["label"]["id"] + ": script output `" + output + "` overlaps WatchKit storyboard linking; declare the individual generated files instead")
+        expand_actions(
+            implementation = "apple_watch_storyboards_link_plan",
+            inputs = files + watch_storyboards,
+            outputs = [bundle],
+            args = {"files": files, "reserved": [prefix + plist for prefix in prefixes for plist in _WATCH_STORYBOARD_PLISTS],
+                    "storyboards": sorted(watch_storyboards), "ibtool": _resolve_ibtool(xcode_developer_dir),
+                    "minimum_os": minimum_os, "module": module_name},
+        )
+        files = [bundle]
+    elif platform == "watchos":
+        expand_actions(
+            implementation = "apple_watch_storyboards_cleanup_plan",
+            inputs = files,
+            outputs = [],
+            args = {"bundle": path, "protected": files + _apple_resource_script_outputs(ctx, ctx["attr"], ["postbuild_actions"])},
+        )
     return _apple_resource_bundle(path, files, ctx["label"]["id"], contents + "_CodeSignature/CodeResources")
+
+def _apple_resource_script_outputs(ctx, attrs, keys = ["prebuild_actions", "prepackage_actions"]):
+    return ["/".join([part for part in output.split("/") if part and part != "."]) for key in keys for encoded in attrs.get(key) or [] for output in _apple_reconcile_build_action(ctx, json_decode(encoded)).get("outputs") or []]
 
 def _apple_resource_bundle_target_impl(ctx):
     attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["bundle_name"])
@@ -4009,6 +4141,7 @@ def _apple_resource_bundle_target_impl(ctx):
         minimum_os,
         attrs.get("xcode_developer_dir") or "",
         module_name,
+        _apple_resource_script_outputs(ctx, attrs) if platform == "watchos" else [],
     )
     own_bundle["files"] = _unique(own_bundle["files"] + _apple_run_postbuild_actions(ctx, attrs, own_bundle["files"], own_bundle["path"]))
     return {

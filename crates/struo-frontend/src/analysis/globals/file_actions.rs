@@ -419,7 +419,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
     }
 
     /// Declare an uncached portable path preparation action. `kind`
-    /// must be `"remove"` or `"directory"`.
+    /// must be `"remove"`, `"directory"`, or `"unlink"`.
     fn prepare_path<'v>(
         path: &str,
         kind: &str,
@@ -433,7 +433,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         }
         let mode = parse_prepare_path_mode(kind)?;
         let outputs = match mode {
-            DeclaredPreparePathMode::Remove => Vec::new(),
+            DeclaredPreparePathMode::Remove | DeclaredPreparePathMode::Unlink => Vec::new(),
             DeclaredPreparePathMode::Directory => vec![path.to_string()],
         };
         let action = DeclaredAction {

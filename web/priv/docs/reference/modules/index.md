@@ -2683,6 +2683,8 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
 - `prepare_path(path, kind = "remove")` and
   `prepare_path(path, kind = "directory")` declare uncached cleanup and
   setup actions for workspace paths.
+- `prepare_path(path, kind = "unlink")` removes a non-directory entry on
+  Linux and Apple hosts without following symlinks in the workspace path.
 - `write_tree_digest(root, output, include_suffixes = [])` writes a
   deterministic digest listing for a workspace tree. The root is
   automatically declared as an input.
