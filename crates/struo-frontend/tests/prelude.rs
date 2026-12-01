@@ -8633,10 +8633,11 @@ ctx = {{
     }},
     "deps": [{{
         "label_id": "vendor/Binary",
+        "transitive_archives": [".struo/vendor/Binary.framework/Versions/A/Binary"],
         "transitive_link_framework_bundles": [{{
             "path": ".struo/vendor/Binary.framework",
             "module_name": "Binary",
-            "files": [".struo/vendor/Binary.framework/Binary"],
+            "files": [".struo/vendor/Binary.framework/Binary", ".struo/vendor/Binary.framework/Versions/A/Binary"],
             "label_id": "vendor/Binary",
             "linkage": "static",
         }}],
@@ -8663,6 +8664,13 @@ result = repr([
         r#"[".struo/out/framework/Plugin/Plugin.framework", [".struo/vendor"], [".struo/vendor/Binary.framework/Binary"]]"#
     );
     let compile = action_by_identifier(&store, "apple_framework_compile_Plugin");
+    let archive = ".struo/vendor/Binary.framework/Versions/A/Binary";
+    assert!(compile.inputs.iter().any(|input| input == archive));
+    assert!(compile
+        .argv
+        .windows(2)
+        .any(|pair| pair == ["-Xlinker", archive]));
+    assert!(!compile.argv.iter().any(|arg| arg == "-force_load"));
     assert!(compile
         .argv
         .windows(4)

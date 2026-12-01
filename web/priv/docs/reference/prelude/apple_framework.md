@@ -18,6 +18,9 @@ Framework links enable the native linker's reproducible-output mode.
 Independent cold-build verification still compares actual artifacts; stable
 action keys alone are not evidence of bitwise-identical framework bytes.
 
+The linker loads members of dependency archives as needed. A dependency
+marked `alwayslink` is force-loaded, even when no symbol references it.
+
 Linux builds use Swift, xtool's Darwin SDK, and `rcodesign` for ad-hoc signing.
 See [Build iOS Applications on Linux](/guide/graph/apple/linux) for toolchain
 setup and supported workflows.

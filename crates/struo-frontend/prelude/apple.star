@@ -1157,10 +1157,12 @@ def _apple_collect_alwayslink_archives(deps):
                 archives.append(archive)
     return archives
 
-def _apple_append_archives(argv, archives, alwayslink_archives):
+def _apple_append_archives(argv, archives, alwayslink_archives, linker_only = False):
     for archive in archives:
         if archive in alwayslink_archives:
             argv.extend(["-Xlinker", "-force_load", "-Xlinker", archive])
+        elif linker_only:
+            argv.extend(["-Xlinker", archive])
         else:
             argv.append(archive)
 
@@ -4819,7 +4821,8 @@ def _apple_framework_impl(ctx):
         swift_argv.append(flag)
     for src in swift_srcs:
         swift_argv.append(src)
-    _apple_append_archives(swift_argv, dep_archives, dep_archives)
+    # Keep archive paths out of explicit module scans even when they have no .a suffix.
+    _apple_append_archives(swift_argv, dep_archives, alwayslink_archives, linker_only = True)
 
     swift_inputs = list(swift_srcs)
     for ar in dep_archives:

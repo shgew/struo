@@ -457,6 +457,69 @@ SWIFT
     The stdout should include '"status":"completed"'
   End
 
+  It 'loads Swift-only framework dependency archive members on demand unless alwayslink is set'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    build_framework_with_static_dependencies() {
+      cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "First"
+kind = "apple_library"
+srcs = ["first.c", "required.c"]
+[target.attrs]
+platform = "macos"
+
+[[target]]
+name = "Second"
+kind = "apple_library"
+srcs = ["second.c", "other.c"]
+deps = ["Forced"]
+[target.attrs]
+platform = "macos"
+
+[[target]]
+name = "Forced"
+kind = "apple_library"
+srcs = ["forced.c"]
+[target.attrs]
+platform = "macos"
+alwayslink = true
+
+[[target]]
+name = "ArchiveConsumer"
+kind = "apple_framework"
+srcs = ["Answer.swift"]
+deps = ["First", "Second"]
+[target.attrs]
+platform = "macos"
+TOML
+      printf '%s\n' 'int duplicate(void) { return 1; }' > "$WORKSPACE/first.c"
+      printf '%s\n' 'int duplicate(void) { return 2; }' > "$WORKSPACE/second.c"
+      printf '%s\n' 'int required_member(void) { return 42; }' > "$WORKSPACE/required.c"
+      printf '%s\n' 'int other_member(void) { return 3; }' > "$WORKSPACE/other.c"
+      printf '%s\n' 'int forced_member(void) { return 17; }' > "$WORKSPACE/forced.c"
+      cat > "$WORKSPACE/Answer.swift" <<'SWIFT'
+@_silgen_name("required_member")
+private func required() -> CInt
+
+@_silgen_name("other_member")
+private func other() -> CInt
+
+public func answer() -> CInt { required() + other() }
+SWIFT
+
+      struo --memory-limit 5GiB --format json build ArchiveConsumer >/dev/null &&
+        xcrun nm -gjU "$WORKSPACE/.struo/out/ArchiveConsumer/ArchiveConsumer.framework/ArchiveConsumer"
+    }
+
+    When call build_framework_with_static_dependencies
+    The status should be success
+    The stdout should not include '_duplicate'
+    The stdout should include '_required_member'
+    The stdout should include '_other_member'
+    The stdout should include '_forced_member'
+  End
+
   It 'evaluates package manifests with the host SDK when building for iOS'
     Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
     ios_sdk_unavailable() { ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; }
