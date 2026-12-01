@@ -931,6 +931,36 @@ result = repr([discover(["/workspace/Packages/Local", "/workspace/Packages/Local
 }
 
 #[test]
+fn swift_package_settled_selection_is_relocatable() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return root[0]
+def settle(checkout, dependency):
+    root[0] = checkout
+    app = {"path": checkout, "root": True, "package_name": "App", "manifest": {"name": "App", "packageKind": {"root": [checkout]}, "dependencies": [{"fileSystem": [{"identity": "library", "path": checkout + "/" + dependency}]}]}}
+    library = {"path": checkout + "/" + dependency, "manifest": {"name": "Library", "packageKind": {"fileSystem": [checkout + "/" + dependency]}, "dependencies": [{"sourceControl": [{"identity": "unused", "location": {"local": [checkout + "/Unused"]}}]}]}}
+    rejected = {"path": checkout + "/Rejected"}
+    sources = {_swiftpm_source_key(app): {"path": "", "local": True}, _swiftpm_source_key(library): {"path": dependency, "local": True}, _swiftpm_source_key(rejected): {"path": "Rejected", "local": True}}
+    state = {"roots": [{"identity": "app", "requirement": {"unversioned": checkout}}], "packages": {"app": [app], "library": [library], "rejected": [dict(rejected, available = False)]}, "sources": sources, "selection_name": "selection", "tools_version": "6.4.0"}
+    payload = swift_package_resolution_round({"args": state, "label": {"package": ""}, "after": [], "inputs": {}})["targets"][0]["attrs"]["selection"]
+    selection = json_decode(payload)
+    pins = selection["pins"]
+    return (payload, [pin["path"] for pin in pins], [pin["manifest"]["packageKind"] for pin in pins], pins[0]["manifest"]["dependencies"][0]["fileSystem"][0]["path"], pins[1]["manifest"]["dependencies"][0]["sourceControl"][0]["location"]["local"], [package["path"] for package in _swiftpm_selected_package_infos(selection, selection["sources"], "Fixture")], len(selection["sources"]))
+root = [""]
+left = settle("/first/App", "A/Library")
+right = settle("/elsewhere/App", "A/Library")
+other = settle("/elsewhere/App", "B/Library")
+result = repr([left[0] == right[0], right[0] != other[0], left[1:], other[1:]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[True, True, ([".", "A/Library"], [{"root": ["."]}, {"fileSystem": ["A/Library"]}], "A/Library", ["Unused"], ["", "A/Library"], 2), ([".", "B/Library"], [{"root": ["."]}, {"fileSystem": ["B/Library"]}], "B/Library", ["Unused"], ["", "B/Library"], 2)]"#
+    );
+}
+
+#[test]
 fn registered_lowering_owns_sibling_local_targets_and_their_selected_traits() {
     let source = package_source(
         r#"
