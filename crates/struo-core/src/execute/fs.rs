@@ -85,30 +85,48 @@ pub(super) fn make_tree_removable(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn with_writable_directory(
+    path: &Path,
+    copy: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let original = std::fs::metadata(path)?.permissions();
+    let mut writable = original.clone();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        writable.set_mode(original.mode() | 0o700);
+    }
+    #[cfg(not(unix))]
+    writable.set_readonly(false);
+    if writable == original {
+        return copy();
+    }
+    std::fs::set_permissions(path, writable)?;
+    let result = copy();
+    let restore = std::fs::set_permissions(path, original);
+    result.and(restore)
+}
+
 pub(super) fn copy_tree_contents_blocking(
     source: &Path,
     destination: &Path,
 ) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(source)?;
-    if metadata.file_type().is_symlink() {
+    if metadata.file_type().is_symlink() || metadata.is_file() {
         let file_name = source.file_name().ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!("source `{}` has no file name", source.display()),
             )
         })?;
-        copy_symlink_blocking(source, &destination.join(file_name))?;
-        return Ok(());
-    }
-    if metadata.is_file() {
-        let file_name = source.file_name().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("source `{}` has no file name", source.display()),
-            )
-        })?;
-        copy_file_blocking(source, &destination.join(file_name))?;
-        return Ok(());
+        let target = destination.join(file_name);
+        return with_writable_directory(destination, || {
+            if metadata.file_type().is_symlink() {
+                copy_symlink_blocking(source, &target)
+            } else {
+                copy_file_blocking(source, &target)
+            }
+        });
     }
     if !metadata.is_dir() {
         return Ok(());
@@ -120,21 +138,30 @@ pub(super) fn copy_directory_contents_blocking(
     source: &Path,
     destination: &Path,
 ) -> std::io::Result<()> {
-    std::fs::create_dir_all(destination)?;
-    let mut children = std::fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
-    children.sort_by_key(std::fs::DirEntry::file_name);
-    for child in children {
-        let child_path = child.path();
-        let child_destination = destination.join(child.file_name());
-        let metadata = std::fs::symlink_metadata(&child_path)?;
-        if metadata.file_type().is_symlink() {
-            copy_symlink_blocking(&child_path, &child_destination)?;
-        } else if metadata.is_dir() {
-            copy_directory_contents_blocking(&child_path, &child_destination)?;
-        } else if metadata.is_file() {
-            copy_file_blocking(&child_path, &child_destination)?;
-        }
+    match std::fs::symlink_metadata(destination) {
+        Ok(metadata) if !metadata.is_dir() => remove_path_blocking(destination)?,
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
+    std::fs::create_dir_all(destination)?;
+    with_writable_directory(destination, || {
+        let mut children = std::fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
+        children.sort_by_key(std::fs::DirEntry::file_name);
+        for child in children {
+            let child_path = child.path();
+            let child_destination = destination.join(child.file_name());
+            let metadata = std::fs::symlink_metadata(&child_path)?;
+            if metadata.file_type().is_symlink() {
+                copy_symlink_blocking(&child_path, &child_destination)?;
+            } else if metadata.is_dir() {
+                copy_directory_contents_blocking(&child_path, &child_destination)?;
+            } else if metadata.is_file() {
+                copy_file_blocking(&child_path, &child_destination)?;
+            }
+        }
+        Ok(())
+    })?;
     std::fs::set_permissions(
         destination,
         std::fs::symlink_metadata(source)?.permissions(),
