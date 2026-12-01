@@ -1827,16 +1827,22 @@ A tube that has cut out takes the lamps on the dial down with it.
 /* Footer ------------------------------------------------------------------ */
 
 [data-part="site-footer"] {
+  width: min(1120px, calc(100vw - 32px));
+  margin: 0 auto;
+  padding: 48px 0 32px;
+  border-top: 1px solid var(--noora-surface-border-primary);
+  color: var(--noora-surface-label-tertiary, var(--noora-surface-label-secondary));
+  font-size: 14px;
+}
+
+[data-part="footer-bottom"] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 16px 28px;
-  width: min(1120px, calc(100vw - 32px));
-  margin: 0 auto;
-  padding: 32px 0;
+  margin-top: 48px;
+  padding-top: 24px;
   border-top: 1px solid var(--noora-surface-border-primary);
-  color: var(--noora-surface-label-tertiary, var(--noora-surface-label-secondary));
-  font-size: 14px;
 }
 
 [data-part="footer-brand"] {
@@ -1849,6 +1855,7 @@ A tube that has cut out takes the lamps on the dial down with it.
   letter-spacing: -0.03em;
   text-transform: lowercase;
   color: var(--noora-surface-label-primary);
+  text-decoration: none;
 }
 
 [data-part="footer-brand"] [data-part="brand-logo"] {
@@ -1857,14 +1864,32 @@ A tube that has cut out takes the lamps on the dial down with it.
 
 [data-part="site-footer"] p {
   margin: 0;
+}
+
+[data-part="footer-bottom"] p:first-of-type {
   flex: 1;
-  min-width: 220px;
 }
 
 [data-part="footer-nav"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px;
+}
+
+[data-part="footer-column"] h2 {
+  margin: 0 0 16px;
+  color: var(--noora-surface-label-primary);
+  font: inherit;
+  font-weight: 500;
+}
+
+[data-part="footer-column"] ul {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 [data-part="footer-nav"] a {
@@ -2510,20 +2535,15 @@ A tube that has cut out takes the lamps on the dial down with it.
   color: #fff;
 }
 
-/* Below this width the footer links drop to their own row, and the brand and
-   the credit take the two ends of the first. */
-@media (max-width: 820px) {
-  [data-part="site-footer"] {
-    justify-content: space-between;
-  }
-
-  [data-part="site-footer"] p {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-
+@media (max-width: 600px) {
   [data-part="footer-nav"] {
-    flex-basis: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px 16px;
+  }
+
+  [data-part="footer-bottom"] {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 

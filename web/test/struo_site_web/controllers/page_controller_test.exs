@@ -19,6 +19,32 @@ defmodule StruoSiteWeb.PageControllerTest do
     assert response =~ ~s(aria-label="Discord")
   end
 
+  test "GET / includes resource, community, and social links in the footer", %{conn: conn} do
+    footer =
+      conn
+      |> get(~p"/")
+      |> html_response(200)
+      |> Floki.parse_document!()
+      |> Floki.find("footer[data-part=site-footer]")
+
+    assert footer |> Floki.find("h2") |> Enum.map(&Floki.text/1) ==
+             ["Resources", "Community", "Socials"]
+
+    for {label, href} <- [
+          {"Documentation", "/docs"},
+          {"Blog", "/blog"},
+          {"Changelog", "/changelog"},
+          {"Productivity guide", "/productivity"},
+          {"GitHub", "https://github.com/tuist/struo"},
+          {"Issues", "https://github.com/tuist/struo/issues"},
+          {"Discord", "https://discord.gg/fTpB5e3rRp"},
+          {"X", "https://x.com/runstruo"},
+          {"LinkedIn", "https://www.linkedin.com/company/runstruo"}
+        ] do
+      assert footer |> Floki.find(~s(a[href="#{href}"])) |> Floki.text() == label
+    end
+  end
+
   test "GET / attributes Struo to Tuist in its structured data", %{conn: conn} do
     response = conn |> get(~p"/") |> html_response(200)
 
