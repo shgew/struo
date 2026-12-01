@@ -45,6 +45,7 @@ import inference and should not be authored manually.
 | `bundle_id` | string | no | `dev.struo.<product_name>` | Framework bundle identifier |
 | `product_name` | string | no | target name | Framework product name (not configurable) |
 | `module_name` | string | no | `product_name` | Swift module name |
+| `swift_objc_header_name` | string | no | `<module_name>-Swift.h` | Public Objective-C interface header filename for a Swift-only framework. Set an empty string to omit it. Xcode imports honor `SWIFT_INSTALL_OBJC_HEADER` and `SWIFT_OBJC_INTERFACE_HEADER_NAME` on this path. |
 | `headers` | list&lt;string&gt; | no | `[]` | Headers packaged with the framework |
 | `exported_headers` | list&lt;string&gt; | no | `[]` | Headers exported to downstream consumers |
 | `exported_header_dirs` | list&lt;string&gt; | no | `[]` | Header search directories exported to downstream consumers |
@@ -73,7 +74,7 @@ import inference and should not be authored manually.
 | `archs` | list&lt;string&gt; | no | host architecture | Target architectures (not configurable) |
 | `mac_catalyst` | boolean | no | `false` | Builds the Mac Catalyst variant (not configurable) |
 | `alwayslink` | boolean | no | `false` | Force-loads the framework's own static compilation archive into its dynamic link |
-| `exported_deps` | list&lt;string&gt; | no | `[]` | Dependency target identifiers whose module interfaces flow to consumers |
+| `exported_deps` | list&lt;string&gt; | no | `[]` | Dependency target identifiers whose module interfaces flow to consumers. For a Swift-only framework, list the dependencies used by its public Objective-C interface. |
 | `bridging_header` | string | no |  | Objective-C bridging header used by Swift sources |
 | `prefix_header` | string | no |  | Prefix header included before every C-family source |
 | `prebuild_actions` | list&lt;string&gt; | no | `[]` | Ordered serialized source-generation actions. Records may opt into caching when they declare complete inputs and outputs; always-run records remain uncached (not configurable) |

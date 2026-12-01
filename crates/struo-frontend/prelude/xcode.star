@@ -3547,16 +3547,161 @@ def _xcode_swift_package_depends_on_macro(target, identity, target_ids, product_
             return True
     return False
 
-def _xcode_swift_imports(sources):
+def _xcode_swift_bare_regex_end(source, start):
+    if start > 0 and source[start - 1] not in " \t\r\n([{=,:;" and source[start - 2:start] != "*/":
+        return 0
+    if source[start + 1:start + 2] in ["", " ", "\t", "\n", "\r", "/", "*"]:
+        return 0
+    escaped = False
+    classes = 0
+    groups = 0
+    trailing_space = False
+    for index in range(start + 1, len(source)):
+        ch = source[index]
+        if ch in "\r\n":
+            return 0
+        if escaped:
+            escaped = False
+            trailing_space = False
+        elif ch == "/":
+            return index + 1 if not classes and not groups and not trailing_space and source[index + 1:index + 2] not in ["/", "*"] else 0
+        else:
+            if ch == "[":
+                classes += 1
+            elif ch == "]" and classes:
+                classes -= 1
+            elif not classes and ch == "(":
+                groups += 1
+            elif not classes and ch == ")":
+                groups -= 1
+                if groups < 0:
+                    return 0
+            escaped = ch == "\\"
+            trailing_space = ch in " \t"
+    return 0
+
+def _xcode_swift_import_source(source):
+    if "/" not in source and '"""' not in source:
+        return source
+    parts = []
+    start = 0
+    cursor = 0
+    block_depth = 0
+    closing_quote = ""
+    escape = ""
+    hashes = ""
+    interpolations = []
+    for _ in range(len(source)):
+        if cursor >= len(source):
+            break
+        ch = source[cursor]
+        pair = source[cursor:cursor + 2]
+        if block_depth:
+            if pair in ["/*", "*/"]:
+                block_depth += 1 if pair == "/*" else -1
+                cursor += 2
+                if block_depth == 0 and not interpolations:
+                    start = cursor
+                continue
+            if ch == "\n":
+                parts.append(ch)
+        elif closing_quote:
+            if source.startswith(closing_quote, cursor):
+                cursor += len(closing_quote)
+                closing_quote = ""
+                if not interpolations:
+                    start = cursor
+                continue
+            if source.startswith(escape, cursor):
+                cursor += len(escape)
+                if not closing_quote.startswith("/") and source[cursor:cursor + 1] == "(":
+                    interpolations.append([closing_quote, escape, 1])
+                    closing_quote = ""
+                cursor += 1
+                continue
+            if ch == "\n":
+                parts.append(ch)
+        elif ch == "#":
+            hashes += ch
+        else:
+            regex_end = _xcode_swift_bare_regex_end(source, cursor) if ch == "/" and not hashes else 0
+            if regex_end:
+                if not interpolations:
+                    parts.extend([source[start:cursor], " "])
+                    start = regex_end
+                cursor = regex_end
+                continue
+            if ch == "/" and hashes:
+                if not interpolations:
+                    parts.extend([source[start:cursor - len(hashes)], " "])
+                closing_quote = "/" + hashes
+                escape = "\\"
+                hashes = ""
+            elif pair == "//":
+                if not interpolations:
+                    parts.append(source[start:cursor])
+                cursor = source.find("\n", cursor)
+                if cursor < 0:
+                    return "".join(parts)
+                if interpolations:
+                    parts.append("\n")
+                else:
+                    start = cursor
+                hashes = ""
+            elif pair == "/*":
+                if not interpolations:
+                    parts.extend([source[start:cursor], " "])
+                block_depth = 1
+                cursor += 2
+                hashes = ""
+                continue
+            elif ch == '"':
+                if not interpolations:
+                    parts.extend([source[start:cursor - len(hashes)], " "])
+                quote = '"""' if source.startswith('"""', cursor) else '"'
+                closing_quote = quote + hashes
+                escape = "\\" + hashes
+                cursor += len(quote)
+                hashes = ""
+                continue
+            elif interpolations:
+                if ch == "(":
+                    interpolations[-1][2] += 1
+                elif ch == ")":
+                    interpolations[-1][2] -= 1
+                    if interpolations[-1][2] == 0:
+                        closing_quote, escape, _depth = interpolations.pop()
+                elif ch == "\n":
+                    parts.append(ch)
+            hashes = ""
+        cursor += 1
+    if not block_depth and not closing_quote and not interpolations:
+        parts.append(source[start:])
+    return "".join(parts)
+
+def _xcode_swift_imports(sources, public_only = False):
     modules = []
     for source in sources:
         if not source.endswith(".swift") or not host_file_exists(_xcode_abs(source)):
             continue
-        for line in host_file_read(_xcode_abs(source)).split("\n"):
+        contents = host_file_read(_xcode_abs(source))
+        if "import" not in contents:
+            continue
+        if public_only:
+            contents = _xcode_swift_import_source(contents)
+        modifiers = []
+        for line in contents.split("\n"):
             words = [word for word in line.strip().replace("\t", " ").split(" ") if word]
+            if public_only and all([word in ["public", "package", "internal", "fileprivate", "private", "@_exported", "@_implementationOnly", "@preconcurrency", "@testable"] for word in words]):
+                modifiers.extend(words)
+                continue
+            prefix = modifiers
+            modifiers = []
             if "import" not in words:
                 continue
             index = words.index("import")
+            if public_only and [word for word in prefix + words[:index] if word != "@preconcurrency"] not in [[], ["public"], ["@_exported"]]:
+                continue
             module_index = index + 1
             if module_index < len(words) and words[module_index] in ["typealias", "struct", "class", "enum", "protocol", "let", "var", "func"]:
                 module_index += 1
@@ -4237,6 +4382,26 @@ def _xcode_xcframework_selected_slice(spec):
     library = _xcode_xcframework_selected_library(spec)
     return _xcode_abs(spec["attrs"]["bundle"] + "/" + library["LibraryIdentifier"]) if library != None else ""
 
+def _xcode_xcframework_selected_modules(spec):
+    attrs = spec["attrs"]
+    override = attrs.get("module_name")
+    selected = _xcode_xcframework_selected_library(spec)
+    if not selected:
+        return [override] if override else []
+    library = selected.get("LibraryPath") or selected.get("BinaryPath") or ""
+    if library.endswith(".framework"):
+        return [override or _basename(library)[:-len(".framework")]]
+    if not library:
+        return [override] if override else []
+    slice_path = _xcode_abs(attrs["bundle"] + "/" + selected["LibraryIdentifier"])
+    files = host_command([host_which("find"), "-L", slice_path, "-type", "f", "-name", "*.modulemap"]).split("\n")
+    headers = selected.get("HeadersPath")
+    modulemaps = _apple_xcframework_archive_modulemaps(files, slice_path + "/" + headers if headers else "")
+    modules = [module for path in modulemaps for module in _xcode_modulemap_declared_modules(host_file_read(path))]
+    if override:
+        modules.append(override)
+    return modules or [_apple_xcframework_static_library_name(library)]
+
 def _xcode_xcframework_selected_swiftmodules(spec):
     absolute_slice = _xcode_xcframework_selected_slice(spec)
     if not absolute_slice:
@@ -4877,7 +5042,7 @@ def _xcode_modulemap_headers(modulemap, headers):
                 resolved.append(header)
     return resolved
 
-def _xcode_modulemap_tokens(contents):
+def _xcode_modulemap_tokens(contents, structural = False):
     cleaned = []
     comment = ""
     quoted = False
@@ -4907,10 +5072,31 @@ def _xcode_modulemap_tokens(contents):
             cleaned.append(" ")
             comment = "line" if pair == "//" else "block"
             skip = index + 1
+        elif structural and ch in ["{", "}", "[", "."]:
+            cleaned.append(" " + ch + " ")
         else:
+            # Preserve a leading quote on literals so their contents cannot be structural tokens.
+            if structural and ch == '"':
+                cleaned.append('\\"')
             cleaned.append(" " if ch in ["\n", "\r"] else ch)
             quoted = ch == '"'
     return _xcode_split_setting("".join(cleaned))
+
+def _xcode_modulemap_declared_modules(contents):
+    tokens = _xcode_modulemap_tokens(contents, structural = True)
+    modules = []
+    depth = 0
+    for index, token in enumerate(tokens):
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth -= 1
+        elif depth == 0 and token == "module" and index + 2 < len(tokens):
+            name = tokens[index + 1]
+            following = tokens[index + 2]
+            if following in ["{", "["] or (index > 0 and tokens[index - 1] == "extern" and following.startswith('"')):
+                modules.append(name[1:] if name.startswith('"') else name)
+    return modules
 
 def _xcode_flag_extern_modulemaps(attrs):
     modules = {}
@@ -5697,6 +5883,8 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
         project["platforms"] = _xcode_package_platforms(ctx, project, configuration)
         workspace_platforms = _unique(workspace_platforms + project["platforms"])
     framework_graphs = _xcode_workspace_framework_graphs(ctx, projects, workspace_platforms)
+    framework_specs_by_name = {spec["name"]: spec for graph in framework_graphs.values() for spec in graph["specs"]}
+    framework_modules_by_name = {}
     comparison_imports = _xcode_unique_xcframework_imports([spec for graph in framework_graphs.values() for spec in graph["specs"]])
     # Scheme comparison happens before graph assembly. A native target only
     # shadows an import if it actually lowers to a spec.
@@ -5763,15 +5951,31 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             if ctx["attr"].get("dependency_check") == "error":
                 spec["attrs"]["_declared_deps"] = list(spec["deps"])
             dependency_modules = _unique(_xcode_swift_imports(spec["srcs"]) + _xcode_disabled_autolink_modules(spec["attrs"].get("swift_flags") or []))
-            package_edges.append({"name": spec["name"], "scope": package_graph["scope"], "products": per_target_products[target.get("name") or ""], "imports": [module for module in dependency_modules if module not in name_to_id]})
+            public_modules = _xcode_swift_imports(spec["srcs"], public_only = True) if spec["kind"] == "apple_framework" else []
+            public_name_fallbacks = {}
+            package_edges.append({"name": spec["name"], "scope": package_graph["scope"], "products": per_target_products[target.get("name") or ""], "imports": [module for module in dependency_modules if module not in name_to_id], "public_imports": public_modules, "public_name_fallbacks": public_name_fallbacks})
+            public_linked_imports = []
+            if public_modules:
+                for dependency in direct_imports:
+                    if dependency not in framework_modules_by_name:
+                        framework_modules_by_name[dependency] = _xcode_xcframework_selected_modules(framework_specs_by_name[dependency])
+                    selected_modules = framework_modules_by_name[dependency]
+                    if any([module in public_modules for module in selected_modules]) or (not selected_modules and any([xcframework_modules.get(_xcode_product_dependency_key(module)) == dependency for module in public_modules])):
+                        public_linked_imports.append("./" + dependency)
+            if public_linked_imports:
+                spec["attrs"]["exported_deps"] = _unique((spec["attrs"].get("exported_deps") or []) + public_linked_imports)
             for module in dependency_modules:
-                dep_ids = name_to_id.get(module) or package_graph["products"].get(module) or package_graph["modules"].get(module) or xcframework_modules.get(_xcode_product_dependency_key(module))
+                dep_ids = name_to_id.get(module) or package_graph["modules"].get(module) or package_graph["products"].get(module) or xcframework_modules.get(_xcode_product_dependency_key(module))
                 if dep_ids and type(dep_ids) != "list":
                     dep_ids = [dep_ids]
                 for dep_id in dep_ids or []:
+                    if dep_id != spec["name"] and module in public_modules and module not in name_to_id:
+                        spec["attrs"]["exported_deps"] = _unique((spec["attrs"].get("exported_deps") or []) + ["./" + dep_id])
                     if dep_id != spec["name"] and "./" + dep_id not in spec["deps"]:
                         spec["deps"] = spec["deps"] + ["./" + dep_id]
                         import_deps[spec["name"]] = (import_deps.get(spec["name"]) or []) + ["./" + dep_id]
+                        if module in public_modules and module in name_to_id:
+                            public_name_fallbacks[module] = _xcode_renamed_deps(["./" + dep_id], rename)[0]
             if spec["kind"] == "apple_library":
                 spec["attrs"]["exported_deps"] = list(spec["deps"])
             for field in ["exported_deps", "_declared_deps", "watch_applications"]:
@@ -5944,6 +6148,8 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
     # from an import to another platform's target is dropped.
     spec_platforms = {spec["name"]: (spec.get("attrs") or {}).get("platform", "macos") for spec in specs}
     host_tools = {spec["name"]: True for spec in specs if (spec.get("attrs") or {}).get("_xcode_host_build")}
+    package_edges_by_name = {edge["name"]: edge for edge in package_edges}
+    modules_by_id = {spec["name"]: _apple_swift_module_name(spec["attrs"].get("module_name") or spec["attrs"].get("product_name") or spec["name"]) for spec in specs if spec["kind"] in ["apple_library", "apple_framework"]}
     for spec in specs:
         platform = spec_platforms[spec["name"]]
         foreign = [dep for dep in import_deps.get(spec["name"]) or [] if spec_platforms.get(dep[2:], platform) != platform]
@@ -5964,6 +6170,16 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             spec["attrs"]["exported_deps"] = [dep for dep in spec["attrs"]["exported_deps"] if dep not in foreign]
         if spec["attrs"].get("watch_applications"):
             spec["attrs"]["watch_applications"] = [dep for dep in spec["attrs"]["watch_applications"] if dep[2:] in emitted]
+        package_edge = package_edges_by_name.get(spec["name"])
+        if package_edge and package_edge["public_imports"]:
+            inferred_deps = import_deps.get(spec["name"]) or []
+            declared_modules = {modules_by_id[dep[2:]]: True for dep in spec["deps"] if dep not in inferred_deps and dep[2:] in modules_by_id}
+            shadowed = [dep for module, dep in package_edge["public_name_fallbacks"].items() if module in declared_modules and modules_by_id.get(dep[2:]) != module]
+            spec["deps"] = [dep for dep in spec["deps"] if dep not in shadowed]
+            matching_deps = [dep for dep in spec["deps"] if modules_by_id.get(dep[2:]) in package_edge["public_imports"]]
+            spec["attrs"]["exported_deps"] = _unique((spec["attrs"].get("exported_deps") or []) + matching_deps)
+            package_edge["imports"] = [module for module in package_edge["imports"] if module not in declared_modules]
+            package_edge["public_name_fallbacks"] = {module: dep for module, dep in package_edge["public_name_fallbacks"].items() if dep in spec["deps"] and modules_by_id.get(dep[2:]) != module}
         candidates = spec.pop("_build_products_modulemap_flags", {})
         direct_imports = spec.pop("_direct_xcframework_imports", [])
         if candidates and direct_imports and all(["./" + name in spec["deps"] for name in direct_imports]):
@@ -6291,6 +6507,14 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         if product_type == "com.apple.product-type.framework" and not _xcode_framework_is_static(settings, product_type):
             attrs["product_name"] = product_name
             attrs["bundle_id"] = _xcode_bundle_id(settings, subs, product_name)
+            install_header = _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_INSTALL_OBJC_HEADER", "YES")), subs)
+            if install_header.upper() == "NO":
+                attrs["swift_objc_header_name"] = ""
+            elif "SWIFT_OBJC_INTERFACE_HEADER_NAME" in settings or "SWIFT_MODULE_NAME" in settings or "PRODUCT_MODULE_NAME" in settings:
+                header_subs = dict(subs)
+                header_subs["PRODUCT_MODULE_NAME"] = _xcode_resolve_vars(_xcode_scalar(settings.get("PRODUCT_MODULE_NAME")), subs) or _apple_swift_module_name(product_name)
+                header_subs["SWIFT_MODULE_NAME"] = _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_MODULE_NAME", "$(PRODUCT_MODULE_NAME)")), header_subs)
+                attrs["swift_objc_header_name"] = _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_OBJC_INTERFACE_HEADER_NAME", "$(SWIFT_MODULE_NAME)-Swift.h")), header_subs)
             if files["resources"]:
                 attrs["resources"] = files["resources"]
                 attrs["structured_resources"] = files["structured_resources"]

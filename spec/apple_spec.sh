@@ -520,6 +520,190 @@ SWIFT
     The stdout should include '_forced_member'
   End
 
+  It 'exposes a Swift-only framework to Swift and Objective-C consumers'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "InventedFramework"
+kind = "apple_framework"
+srcs = ["Toy.swift"]
+deps = ["./Models"]
+[target.attrs]
+platform = "macos"
+exported_deps = ["./Models"]
+
+[[target]]
+name = "Models"
+kind = "apple_library"
+srcs = ["Models.swift"]
+[target.attrs]
+platform = "macos"
+
+[[target]]
+name = "UseFramework"
+kind = "apple_library"
+srcs = ["UseFramework.m", "UseModule.m"]
+deps = ["./InventedFramework"]
+[target.attrs]
+platform = "macos"
+enable_modules = true
+
+[[target]]
+name = "UseSwift"
+kind = "apple_library"
+srcs = ["UseSwift.swift"]
+deps = ["./InventedFramework"]
+[target.attrs]
+platform = "macos"
+TOML
+    cat > "$WORKSPACE/Models.swift" <<'SWIFT'
+import Foundation
+@objc open class Value: NSObject {}
+SWIFT
+    cat > "$WORKSPACE/Toy.swift" <<'SWIFT'
+import Foundation
+import Models
+@objc public final class Toy: Value {
+    @objc public static func value() -> Int { 42 }
+    @objc public static func make() -> Value { Value() }
+}
+SWIFT
+    cat > "$WORKSPACE/UseFramework.m" <<'OBJC'
+#import <InventedFramework/InventedFramework-Swift.h>
+long value(void) { return [Toy value]; }
+OBJC
+    cat > "$WORKSPACE/UseModule.m" <<'OBJC'
+@import InventedFramework;
+long useModule(void) { return [Toy value]; }
+OBJC
+    cat > "$WORKSPACE/UseSwift.swift" <<'SWIFT'
+import InventedFramework
+public func consume() -> Int { Toy.value() }
+SWIFT
+
+    build_swift_and_objc_consumers() {
+      (cd "$WORKSPACE" && struo --format json build ./UseSwift && struo --format json build ./UseFramework)
+    }
+
+    When call build_swift_and_objc_consumers
+    The status should be success
+    The stdout should include 'UseSwift'
+    The stdout should include 'UseFramework'
+    The stderr should equal ''
+    The path "$WORKSPACE/.struo/out/InventedFramework/InventedFramework.framework/Headers/InventedFramework-Swift.h" should be file
+    The contents of file "$WORKSPACE/.struo/out/InventedFramework/InventedFramework.framework/Modules/module.modulemap" should include 'header "InventedFramework-Swift.h"'
+  End
+
+  It 'keeps private Clang module maps out of framework consumers'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    for side in Left Right; do
+      mkdir "$WORKSPACE/$side"
+      printf 'module InternalShim {}\n' > "$WORKSPACE/$side/module.modulemap"
+      printf 'public func value() -> Int { 42 }\n' > "$WORKSPACE/$side.swift"
+      cat >> "$WORKSPACE/struo.toml" <<TOML
+[[target]]
+name = "${side}Shim"
+kind = "apple_system_module"
+[target.attrs]
+modulemap = "$side/module.modulemap"
+
+[[target]]
+name = "$side"
+kind = "apple_framework"
+srcs = ["$side.swift"]
+deps = ["./${side}Shim"]
+[target.attrs]
+platform = "macos"
+TOML
+    done
+    cat >> "$WORKSPACE/struo.toml" <<'TOML'
+swift_objc_header_name = ""
+exported_deps = ["./RightShim"]
+
+[[target]]
+name = "Consumer"
+kind = "apple_library"
+srcs = ["Consumer.m"]
+deps = ["./Left", "./Right"]
+[target.attrs]
+platform = "macos"
+enable_modules = true
+TOML
+    printf '@import Left;\nlong consume(void) { return 42; }\n' > "$WORKSPACE/Consumer.m"
+
+    When call struo --format json build Consumer
+    The status should be success
+    The stdout should include '"status":"completed"'
+  End
+
+  It 'shares a Swift framework Headers directory with bundled resources'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    mkdir -p "$WORKSPACE/Headers/entry" "$WORKSPACE/Payload/Headers/nested"
+    printf 'resource data\n' > "$WORKSPACE/Headers/data.txt"
+    printf 'directory entry\n' > "$WORKSPACE/Headers/entry/child.txt"
+    printf 'overlaid data\n' > "$WORKSPACE/Payload/Headers/data.txt"
+    printf 'file entry\n' > "$WORKSPACE/Payload/Headers/entry"
+    printf 'nested resource\n' > "$WORKSPACE/Payload/Headers/nested/data.txt"
+    printf 'import Foundation\n@objc public final class Toy: NSObject {}\n' > "$WORKSPACE/Toy.swift"
+    printf '@import HeaderKit;\nToy *makeToy(void) { return [Toy new]; }\n' > "$WORKSPACE/Use.m"
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "HeaderKit"
+kind = "apple_framework"
+srcs = ["Toy.swift"]
+[target.attrs]
+platform = "macos"
+module_name = "HeaderKit"
+product_name = "DisplayKit"
+resources = ["Payload", "Headers"]
+structured_resources = ["Headers"]
+
+[[target]]
+name = "Use"
+kind = "apple_library"
+srcs = ["Use.m"]
+deps = ["./HeaderKit"]
+[target.attrs]
+platform = "macos"
+enable_modules = true
+TOML
+
+    build_named_framework_with_and_without_resources() {
+      headers="$WORKSPACE/.struo/out/HeaderKit/DisplayKit.framework/Headers"
+      chmod 555 "$WORKSPACE/Headers" || return
+      result=0
+      struo --format json build Use || result=$?
+      chmod 755 "$WORKSPACE/Headers" || return
+      test "$result" -eq 0 || return "$result"
+      test "$(stat -f '%Lp' "$headers")" = 555 || return
+      test "$(cat "$headers/data.txt")" = 'resource data' || return
+      test "$(cat "$headers/entry/child.txt")" = 'directory entry' || return
+      test -f "$headers/nested/data.txt" || return
+      rm "$WORKSPACE/Payload/Headers/nested/data.txt"
+      printf 'replacement resource\n' > "$WORKSPACE/Payload/Headers/new.txt"
+      sed 's/"Payload", "Headers"/"Headers", "Payload"/' "$WORKSPACE/struo.toml" > "$WORKSPACE/reordered.toml"
+      mv "$WORKSPACE/reordered.toml" "$WORKSPACE/struo.toml"
+      struo --format json build Use || return
+      test "$(cat "$headers/data.txt")" = 'overlaid data' || return
+      test "$(cat "$headers/entry")" = 'file entry' || return
+      test ! -e "$headers/nested/data.txt" || return
+      test -f "$headers/new.txt" || return
+      sed '/^resources = /d; /^structured_resources = /d' "$WORKSPACE/struo.toml" > "$WORKSPACE/no-resources.toml"
+      mv "$WORKSPACE/no-resources.toml" "$WORKSPACE/struo.toml"
+      printf '\n/* Rebuild the Objective-C consumer. */\n' >> "$WORKSPACE/Use.m"
+      struo --format json build Use || return
+      test ! -e "$headers/new.txt"
+    }
+
+    When call build_named_framework_with_and_without_resources
+    The status should be success
+    The stdout should include '"status":"completed"'
+    The path "$WORKSPACE/.struo/out/HeaderKit/DisplayKit.framework/Headers/HeaderKit-Swift.h" should be file
+  End
+
   It 'evaluates package manifests with the host SDK when building for iOS'
     Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
     ios_sdk_unavailable() { ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; }

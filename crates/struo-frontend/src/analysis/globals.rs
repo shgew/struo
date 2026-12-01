@@ -290,9 +290,6 @@ fn unpack_copy_sources(source: Value<'_>, mode: &DeclaredCopyPathMode) -> Result
                 "`copy_path` with kind `file` or `executable_file` requires exactly one source"
             ))
         }
-        DeclaredCopyPathMode::Tree if sources.is_empty() => Err(anyhow!(
-            "`copy_path` with kind `tree` requires at least one source"
-        )),
         DeclaredCopyPathMode::Files { .. } if sources.is_empty() => Err(anyhow!(
             "`copy_path` with kind `files` requires at least one source"
         )),

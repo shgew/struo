@@ -2660,9 +2660,11 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
 - `copy_path(source, destination, kind = "executable_file")` copies one file
   and marks the copy executable, for tools whose source file was generated
   without an executable mode.
-- `copy_path(source, destination, kind = "tree", inputs = [])` copies
-  one or more directory contents while preserving their symlink layout. Each
-  source tree is automatically hashed as an input.
+- `copy_path(source, destination, kind = "tree", inputs = [])` replaces
+  the destination with the supplied files and directory contents, preserving
+  symlinks. Each source is automatically hashed as an input. Pass `[]` as the
+  source to produce an empty directory. The destination cannot be the workspace root,
+  and its parent path cannot traverse symlinks inside the workspace.
 - `copy_path(sources, destination, kind = "files", strip_prefix = root)`
   copies a list of files into the `destination` directory as one action. Each
   file lands at its path below `strip_prefix`, and a source outside it fails

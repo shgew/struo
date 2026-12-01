@@ -971,7 +971,7 @@ def _apple_framework_compile_files(bundle):
     binary = path + "/" + module_name if path and module_name else ""
     out = []
     for file in bundle.get("files") or []:
-        is_interface = "/Headers/" in file
+        is_interface = file == path + "/Headers" or "/Headers/" in file
         is_module_file = file.endswith(".modulemap") or file.endswith(".swiftmodule") or file.endswith(".swiftinterface") or file.endswith(".swiftdoc")
         if file == binary or is_interface or is_module_file:
             out.append(file)
@@ -2587,9 +2587,9 @@ def _apple_library_impl(ctx):
             for header in authored_modulemap_headers:
                 if header not in swift_inputs:
                     swift_inputs.append(header)
-            for mmap in dep_modulemaps:
-                if mmap not in swift_inputs:
-                    swift_inputs.append(mmap)
+            for module_input in dep_modulemaps + dep_hmaps:
+                if module_input not in swift_inputs:
+                    swift_inputs.append(module_input)
             if hmap_path:
                 swift_inputs.append(hmap_path)
             for header in staged_headers:
@@ -2793,9 +2793,9 @@ def _apple_library_impl(ctx):
                 for header in authored_modulemap_headers:
                     if header not in inputs:
                         inputs.append(header)
-                for mmap in dep_modulemaps:
-                    if mmap not in inputs:
-                        inputs.append(mmap)
+                for module_input in dep_modulemaps + dep_hmaps:
+                    if module_input not in inputs:
+                        inputs.append(module_input)
                 if hmap_path:
                     inputs.append(hmap_path)
                 for header in staged_headers:
@@ -3117,7 +3117,7 @@ def _apple_xcframework_select_library(data, platform, sdk_variant, arch):
 
 def _apple_xcframework_module_name(modulemaps, fallback):
     for modulemap in modulemaps:
-        for raw_line in host_file_read(workspace_root() + "/" + modulemap).split("\n"):
+        for raw_line in host_file_read(_apple_workspace_absolute(modulemap)).split("\n"):
             parts = raw_line.strip().replace("{", " ").split()
             if len(parts) >= 2 and parts[0] == "module":
                 return parts[1]
@@ -3134,6 +3134,10 @@ def _apple_xcframework_static_library_name(path):
     if name.startswith("lib"):
         name = name[3:]
     return name
+
+def _apple_xcframework_archive_modulemaps(files, headers_dir):
+    modulemaps = [path for path in files if path.endswith(".modulemap")]
+    return ([path for path in modulemaps if path.startswith(headers_dir + "/")] if headers_dir else []) or modulemaps
 
 def _apple_prebuilt_library_provider(ctx, deps, library, module_name, files, header_dirs, modulemaps, archives):
     transitive_framework_bundles = _apple_collect_runtime_framework_bundles(deps)
@@ -3272,14 +3276,7 @@ def _apple_xcframework_import_impl(ctx):
     if not is_framework:
         headers_path = selected.get("HeadersPath") or ""
         headers_dir = slice_path + "/" + headers_path if headers_path else ""
-        modulemaps = []
-        for path in files:
-            if path.endswith(".modulemap") and (not headers_dir or path.startswith(headers_dir + "/")):
-                modulemaps.append(path)
-        if not modulemaps:
-            for path in files:
-                if path.endswith(".modulemap"):
-                    modulemaps.append(path)
+        modulemaps = _apple_xcframework_archive_modulemaps(files, headers_dir)
         module_name = attrs.get("module_name") or _apple_xcframework_module_name(modulemaps, _apple_xcframework_static_library_name(library_path))
         return _apple_prebuilt_library_provider(ctx, deps, library, module_name, files, [headers_dir] if headers_dir else [], modulemaps, [binary] if linkage == "static" else [])
     module_name = attrs.get("module_name") or _basename(library_path).replace(".framework", "")
@@ -3761,7 +3758,7 @@ def _apple_resource_output_prefix(source, resource_root, preserve_root):
         return parent + "/" + _basename(source)
     return _basename(source)
 
-def _apple_materialize_resources(ctx, raw_resources, destination, platform, minimum_os, xcode_developer_dir, module_name, identifier_prefix, raw_structured_resources = [], watch_storyboards = None):
+def _apple_materialize_resources(ctx, raw_resources, destination, platform, minimum_os, xcode_developer_dir, module_name, identifier_prefix, raw_structured_resources = [], merged_trees = {}, watch_storyboards = None):
     resources = []
     literal = ctx["attr"].get("_literal_resources")
     for raw in raw_resources:
@@ -3788,7 +3785,7 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
         resolved = _apple_resource_path(ctx, raw)
         if resolved:
             structured_resources[snapshot(resolved)] = True
-    if not resources:
+    if not resources and not merged_trees:
         return []
 
     resource_trees = {resource: True for resource in resources if resource.endswith(".bundle") or resource.endswith(".help") or resource in structured_resources or (resource.endswith(".nib") and _apple_is_directory(resource))}
@@ -3808,6 +3805,8 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
 
     output_by_path = {}
     outputs = []
+    staged_resources = {}
+    merged_resource_trees = {}
 
     def declare_resource_output(relative, source):
         output = declare_output(destination + "/" + relative)
@@ -3815,6 +3814,17 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
         if previous and previous != source:
             fail(ctx["label"]["id"] + ": resource output collision for `" + relative + "` between `" + previous + "` and `" + source + "`")
         output_by_path[output] = source
+        root, _, leaf = relative.partition("/")
+        if leaf and root in merged_trees:
+            layer = "after" if root in merged_resource_trees else "before"
+            stage = declare_output("FrameworkResources/" + layer + "/" + root)
+            if stage not in staged_resources:
+                staged_resources[stage] = []
+                copy_path([], stage, kind = "tree")
+            staged = stage + "/" + leaf
+            if staged not in staged_resources[stage]:
+                staged_resources[stage].append(staged)
+            return staged
         if output not in outputs:
             outputs.append(output)
         return output
@@ -3832,8 +3842,12 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
     compiled_storyboards = {}
     for resource in resources:
         if resource in resource_trees:
-            output = declare_resource_output(_basename(resource), resource)
-            copy_path(resource, output, kind = "tree", inputs = [resource], identifier = identifier_prefix + "_generated_tree_" + _basename(resource), source_files = _action_source_files([resource]))
+            basename = _basename(resource)
+            output = declare_resource_output(basename, resource)
+            if basename in merged_trees:
+                merged_resource_trees[basename] = resource
+            else:
+                copy_path([resource], output, kind = "tree", identifier = identifier_prefix + "_generated_tree_" + basename, source_files = _action_source_files([resource]))
             continue
         source_files = _apple_resource_tree_files(resource) if _apple_is_directory(resource) else [resource]
         for source in source_files:
@@ -3948,6 +3962,15 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
                 identifier = identifier_prefix + "_copy_" + relative.replace("/", "_"),
                 source_files = _action_source_files([source]),
             )
+
+    for basename, generated in merged_trees.items():
+        resource = merged_resource_trees.get(basename)
+        output = declare_resource_output(basename, resource or "framework interface")
+        before = declare_output("FrameworkResources/before/" + basename)
+        after = declare_output("FrameworkResources/after/" + basename)
+        sources = [stage for stage in [before, resource, after] if stage and (stage == resource or stage in staged_resources)]
+        staged = staged_resources.get(before, []) + staged_resources.get(after, [])
+        copy_path(sources + generated, output, kind = "tree", inputs = staged, source_files = _action_source_files([resource]) if resource else [])
 
     if models:
         momc = _resolve_momc(xcode_developer_dir)
@@ -4107,7 +4130,7 @@ def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_n
         module_name,
         "apple_resource_bundle_" + module_name,
         structured_resources,
-        watch_storyboards,
+        watch_storyboards = watch_storyboards,
     )
     info = declare_output(name + "/" + contents + "Info.plist")
     if info in files:
@@ -4551,6 +4574,18 @@ def _collect_dep_compile_inputs(deps, build_dir):
         plugin_executables,
     )
 
+def _apple_framework_header_name(attrs, module_name):
+    name = attrs.get("swift_objc_header_name")
+    if name == None:
+        return module_name + "-Swift.h"
+    if name != _basename(name) or name in [".", ".."] or '"' in name or any([ord(ch) < 32 or ord(ch) == 127 for ch in name.elems()]):
+        _diagnostic_fail("invalid_attr", "swift_objc_header_name", "The Swift Objective-C header name must be a file name without paths, quotes or control characters", "Use a file name such as " + module_name + "-Swift.h, or an empty string to omit the header")
+    return name
+
+def _apple_write_swift_framework_modulemap(path, module_name, header_name):
+    entry = "header " + _json_string(header_name) if header_name else "export *"
+    write_path(path, "framework module " + module_name + " {\n    " + entry + "\n}\n")
+
 def _apple_mixed_framework_impl(ctx):
     attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["product_name", "module_name"])
     platform = attrs["platform"]
@@ -4677,14 +4712,29 @@ def _apple_mixed_framework_impl(ctx):
         identifier = "apple_framework_link_" + module_name,
     )
 
+    all_srcs = _unique(glob(ctx["srcs"]) + _apple_declared_source_paths(ctx))
+    swift_only_interface = library.get("objc_header") and not (attrs.get("modulemap") or attrs.get("bridging_header") or library.get("exported_headers") or _filter_objc_sources(all_srcs) or _filter_c_sources(all_srcs) or _filter_cxx_sources(all_srcs))
     modulemap_source = library.get("modulemap") or ""
-    if modulemap_source:
+    merged_trees = {}
+    explicit_framework_map = []
+    if swift_only_interface:
+        header_name = _apple_framework_header_name(attrs, module_name)
+        staged_header = ""
+        if header_name:
+            staged_header = declare_output("SwiftInterfaceHeader/" + header_name)
+            copy_path(library["objc_header"], staged_header)
+        merged_trees["Headers"] = [staged_header] if staged_header else []
+        modulemap = declare_output(framework_dir + "/Modules/module.modulemap")
+        _apple_write_swift_framework_modulemap(modulemap, module_name, header_name)
+        framework_files.append(modulemap)
+        if module_name != product_name:
+            explicit_framework_map.append(modulemap)
+    elif modulemap_source:
         modulemap = declare_output(framework_dir + "/Modules/module.modulemap")
         if modulemap_source != modulemap:
             copy_path(modulemap_source, modulemap, inputs = [modulemap_source], identifier = "apple_framework_modulemap_" + module_name, source_files = _action_source_files([modulemap_source]))
         framework_files.append(modulemap)
 
-    all_srcs = _unique(glob(ctx["srcs"]) + _apple_declared_source_paths(ctx))
     if _filter_swift_sources(all_srcs):
         archs = attrs.get("archs") or [_apple_default_arch(platform, sdk_variant)]
         is_universal = len(archs) > 1
@@ -4705,7 +4755,7 @@ def _apple_mixed_framework_impl(ctx):
             framework_swiftmodules.append(swiftmodule)
 
     headers = list(library.get("exported_headers") or [])
-    if library.get("objc_header"):
+    if library.get("objc_header") and not swift_only_interface:
         headers.append(library["objc_header"])
     seen_header_names = {}
     for header in headers:
@@ -4744,6 +4794,7 @@ def _apple_mixed_framework_impl(ctx):
         module_name,
         "apple_framework_resource_" + module_name,
         structured_resources,
+        merged_trees,
     )
     framework_files.extend(resource_files)
 
@@ -4812,8 +4863,8 @@ def _apple_mixed_framework_impl(ctx):
         "transitive_swiftmodule_inputs": _collect_transitive([library], "transitive_swiftmodule_inputs", framework_swiftmodules),
         "transitive_exported_header_dirs": _unique(dep_header_dirs + (library.get("transitive_exported_header_dirs") or [])),
         "transitive_exported_headers": library.get("transitive_exported_headers") or [],
-        "transitive_generated_headers": library.get("transitive_generated_headers") or [],
-        "transitive_modulemaps": _unique(dep_modulemaps + (library.get("transitive_modulemaps") or [])),
+        "transitive_generated_headers": [header for header in library.get("transitive_generated_headers") or [] if not swift_only_interface or header != library["objc_header"]],
+        "transitive_modulemaps": _unique(explicit_framework_map + dep_modulemaps + [path for path in library.get("transitive_modulemaps") or [] if not swift_only_interface or path != modulemap_source]),
         "transitive_hmaps": dep_hmaps,
         "transitive_framework_search_dirs": dep_framework_search_dirs,
         "transitive_framework_files": dep_framework_files,
@@ -4886,6 +4937,11 @@ def _apple_framework_impl(ctx):
     swift_module_sidecars = _apple_swift_module_sidecars(swiftmodule)
     modulemap = declare_output(framework_dir + "/Modules/module.modulemap")
     info_plist = declare_output(framework_dir + "/Info.plist")
+    header_name = _apple_framework_header_name(attrs, module_name)
+    # Own the whole header directory so a rename or opt-out replaces stale headers, even on a cache hit.
+    headers_dir = declare_output(framework_dir + "/Headers")
+    staged_header = ctx["build_dir"] + "/SwiftInterfaceHeader/" + header_name if header_name else ""
+    compile_outputs = [dylib, swiftmodule, swiftdoc] + swift_module_sidecars
 
     deps = _apple_native_deps(ctx)
     _validate_apple_native_deps(deps, ctx["label"]["id"])
@@ -4908,6 +4964,11 @@ def _apple_framework_impl(ctx):
     dep_swiftmodule_inputs = _apple_collect_swiftmodule_inputs(deps)
     alwayslink_archives = _apple_collect_alwayslink_archives(deps)
     runtime_framework_bundles = _apple_collect_runtime_framework_bundles(deps)
+    for attribute, flags in [("swift_flags", swift_flags), ("linkopts", linkopts + dep_linkopts)]:
+        for flag in flags:
+            response_file = flag.startswith("@") and flag.split("/", 1)[0] not in ["@rpath", "@loader_path", "@executable_path"]
+            if response_file or flag == "-emit-objc-header" or flag.split("=", 1)[0] == "-emit-objc-header-path":
+                _diagnostic_fail("invalid_attr", attribute, "Swift header output flags and response files can override the framework's managed header", "Pass flags directly and use swift_objc_header_name to name or omit the public header")
 
     enable_testing = attrs.get("enable_testing") or False
     swift_testing = attrs.get("swift_testing") or False
@@ -4939,6 +5000,8 @@ def _apple_framework_impl(ctx):
         "-o",
         dylib,
     ]
+    if staged_header:
+        swift_argv.extend(["-emit-objc-header", "-emit-objc-header-path", staged_header])
     swift_argv.extend(_apple_reproducible_link_flags())
     if testing_framework_dir:
         # A framework that itself imports XCTest (Quick, Nimble, RxTest, etc.)
@@ -4997,7 +5060,7 @@ def _apple_framework_impl(ctx):
     # Keep archive paths out of explicit module scans even when they have no .a suffix.
     _apple_append_archives(swift_argv, dep_archives, alwayslink_archives, linker_only = True)
 
-    swift_inputs = list(swift_srcs)
+    swift_inputs = _unique(swift_srcs + dep_modulemaps + dep_hmaps)
     for ar in dep_archives:
         if ar not in swift_inputs:
             swift_inputs.append(ar)
@@ -5023,7 +5086,7 @@ def _apple_framework_impl(ctx):
     _apple_swift_action(ctx, attrs, swiftc, deps,
         argv = swift_argv,
         inputs = swift_inputs,
-        outputs = [dylib, swiftmodule, swiftdoc] + swift_module_sidecars,
+        outputs = compile_outputs + ([staged_header] if staged_header else []),
         resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
         env = swiftc["env"],
         toolchain_identity = swiftc["identity"],
@@ -5032,11 +5095,9 @@ def _apple_framework_impl(ctx):
         source_files = _action_source_files(swift_inputs),
     )
 
-    # No `module * { export * }` line: that requires an umbrella
-    # header declaration, and the bundled framework relies on the
-    # Swift compiler reading the `.swiftmodule` in this same Modules/
-    # directory rather than on an inferred ObjC submodule.
-    write_path(modulemap, "framework module " + module_name + " {\n    export *\n}\n")
+    copy_path([staged_header] if staged_header else [], headers_dir, kind = "tree")
+
+    _apple_write_swift_framework_modulemap(modulemap, module_name, header_name)
 
     plist_entries = {
         "CFBundleDevelopmentRegion": "en",
@@ -5055,13 +5116,15 @@ def _apple_framework_impl(ctx):
     # the embedding app loads it.
     codesign = _resolve_codesign(xcode_developer_dir)
     cs_stamp = declare_output(framework_dir + "/_CodeSignature/CodeResources")
-    prepackage_outputs = _apple_run_prepackage_actions(ctx, attrs, [dylib, info_plist, modulemap, swiftmodule, swiftdoc] + swift_module_sidecars, ctx["build_dir"] + "/" + framework_dir)
-    script_outputs = _unique(prepackage_outputs + _apple_run_postbuild_actions(ctx, attrs, [dylib, info_plist, modulemap, swiftmodule, swiftdoc] + swift_module_sidecars + prepackage_outputs, ctx["build_dir"] + "/" + framework_dir))
+    framework_contents = [info_plist, modulemap, headers_dir] + compile_outputs
+    prepackage_outputs = _apple_run_prepackage_actions(ctx, attrs, framework_contents, ctx["build_dir"] + "/" + framework_dir)
+    script_outputs = _unique(prepackage_outputs + _apple_run_postbuild_actions(ctx, attrs, framework_contents + prepackage_outputs, ctx["build_dir"] + "/" + framework_dir))
+    signing_inputs = _unique(framework_contents + script_outputs)
     run_action(
         display_name = "Sign framework · " + ctx["label"]["name"],
-        source_files = _action_source_files(_unique([dylib, info_plist, modulemap, swiftmodule] + swift_module_sidecars + script_outputs)),
+        source_files = _action_source_files(signing_inputs),
         argv = _apple_codesign_argv(codesign, ctx["build_dir"] + "/" + framework_dir),
-        inputs = _unique([dylib, info_plist, modulemap, swiftmodule] + swift_module_sidecars + script_outputs),
+        inputs = signing_inputs,
         outputs = [dylib, cs_stamp],
         env = codesign["env"],
         toolchain_identity = codesign["identity"],
@@ -5077,7 +5140,7 @@ def _apple_framework_impl(ctx):
     transitive_plugin_dylibs = _collect_transitive(deps, "transitive_plugin_dylibs", plugin_dylibs)
     transitive_plugin_executables = _collect_transitive(deps, "transitive_plugin_executables", plugin_executables)
 
-    framework_files = _unique([dylib, swiftmodule, swiftdoc] + swift_module_sidecars + [modulemap, info_plist, cs_stamp] + script_outputs)
+    framework_files = _unique(signing_inputs + [cs_stamp])
     own_framework_bundle = _apple_framework_bundle(
         ctx["build_dir"] + "/" + framework_dir,
         module_name,
@@ -5087,6 +5150,10 @@ def _apple_framework_impl(ctx):
     )
     transitive_link_framework_bundles = [own_framework_bundle]
     transitive_framework_bundles = _apple_collect_runtime_framework_bundles(deps, [own_framework_bundle])
+    public_header_deps = []
+    if header_name:
+        public_dep_ids = {_resolve_dep_ref(ref, ctx["label"]["package"]): True for ref in attrs.get("exported_deps") or []}
+        public_header_deps = [dep for dep in deps if dep.get("label_id") in public_dep_ids]
 
     return {
         "label_id": ctx["label"]["id"],
@@ -5096,6 +5163,12 @@ def _apple_framework_impl(ctx):
         "swiftmodule_dir": ctx["build_dir"] + "/" + framework_dir + "/Modules",
         "transitive_swiftmodule_dirs": transitive_swiftmodule_dirs,
         "transitive_swiftmodule_inputs": _collect_transitive(deps, "transitive_swiftmodule_inputs", [swiftmodule]),
+        "transitive_exported_headers": _collect_transitive(public_header_deps, "transitive_exported_headers", []),
+        "transitive_generated_headers": _collect_transitive(public_header_deps, "transitive_generated_headers", []),
+        "transitive_exported_header_dirs": _collect_transitive(public_header_deps, "transitive_exported_header_dirs", []),
+        "transitive_modulemaps": _collect_transitive(public_header_deps, "transitive_modulemaps", [modulemap] if module_name != product_name else []),
+        "transitive_hmaps": _collect_transitive(public_header_deps, "transitive_hmaps", []),
+        "transitive_vfs_overlays": _collect_transitive(public_header_deps, "transitive_vfs_overlays", []),
         "transitive_archives": [],
         "absorbed_static_archives": absorbed_static_archives,
         "transitive_framework_search_dirs": framework_search_dirs,
@@ -8394,6 +8467,7 @@ apple_framework = target_kind(
         attr("bundle_id", "string", docs = "Framework bundle identifier"),
         attr("product_name", "string", docs = "Framework product name. Defaults to the target name", configurable = False),
         attr("module_name", "string", docs = "Swift module name. Defaults to `product_name`"),
+        attr("swift_objc_header_name", "string", docs = "Public Objective-C interface header for a Swift-only framework. Defaults to `<module_name>-Swift.h`. An empty string omits the header."),
         attr("headers", "list<string>", default = "[]", docs = "Headers packaged with the framework"),
         attr("exported_headers", "list<string>", default = "[]", docs = "Headers exported to downstream consumers"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories made available to dependent targets"),
