@@ -321,9 +321,7 @@ result = repr([local, remote, explicit, device])
     );
 }
 
-#[test]
-fn clang_compile_uses_framework_headers_without_link_or_swift_module_inputs() {
-    let workspace = TempDir::new().unwrap();
+fn analyze_framework_consumers(workspace: &TempDir) -> AnalysisStore {
     for (path, contents) in [
         ("Seed.swift", "public func seed() -> Int { 1 }\n"),
         ("Seed.c", "int native_seed(void) { return 1; }\n"),
@@ -333,6 +331,10 @@ fn clang_compile_uses_framework_headers_without_link_or_swift_module_inputs() {
         ("Read.m", "#import <Seed/Seed-Swift.h>\n"),
         ("ViaFacade.c", "#include <Seed/Seed.h>\n"),
         ("Link.c", "int link_seed(void) { return 0; }\n"),
+        (
+            "Main.c",
+            "#include <Seed/Seed.h>\nint main(void) { return native_seed(); }\n",
+        ),
     ] {
         std::fs::write(workspace.path().join(path), contents).unwrap();
     }
@@ -366,8 +368,13 @@ opaque = {{"transitive_framework_files": ["Imported/Opaque.framework"]}}
 result = repr(_apple_library_impl(context("Consumer", ["Read.c", "Read.m"], [seed, opaque])))
 _apple_library_impl(context("Indirect", ["ViaFacade.c"], [facade]))
 _apple_framework_impl(context("Linker", ["Link.c"], [seed]))
+_apple_executable_impl(context("Tool", ["Main.c"], [seed, opaque], {{"platform": "macos"}}))
+host = _apple_application_impl(context("Host", ["Main.c", "Facade.swift"], [seed, opaque], {{"bundle_id": "dev.struo.host"}}))
+_apple_test_bundle_impl(context("Hosted", ["Read.m"], [host]))
+macro = _swift_macro_impl(context("Macro", ["Facade.swift"], [seed, opaque]))
+_apple_test_bundle_impl(context("MacroTests", ["Read.m"], [macro]))
 "#,
-        apple_prelude_source(),
+        macos_prelude_source(),
     );
     let store = AnalysisStore::new(
         workspace.path().to_path_buf(),
@@ -376,7 +383,13 @@ _apple_framework_impl(context("Linker", ["Link.c"], [seed]))
     );
     let (store, result) = with_active_store(store, || eval_prelude_source_to_repr(source));
     result.unwrap();
+    store
+}
 
+#[test]
+fn clang_compile_uses_framework_headers_without_link_or_swift_module_inputs() {
+    let workspace = TempDir::new().unwrap();
+    let store = analyze_framework_consumers(&workspace);
     let dylib = "Seed.framework/Seed";
     let swiftmodule = "Seed.swiftmodule/arm64-apple-ios-simulator.swiftmodule";
     for source in ["Read.c", "Read.m"] {
@@ -406,6 +419,50 @@ _apple_framework_impl(context("Linker", ["Link.c"], [seed]))
     ));
     assert!(!action_has_input_suffix(indirect, dylib));
     assert!(!action_has_input_suffix(indirect, swiftmodule));
+    let executable_compile = store
+        .actions
+        .iter()
+        .find(|action| action.display_name.as_deref() == Some("Compile Main.c"))
+        .unwrap();
+    assert!(!action_has_input_suffix(executable_compile, dylib));
+    assert!(!action_has_input_suffix(executable_compile, swiftmodule));
+    assert!(action_has_input_suffix(
+        executable_compile,
+        "Seed.framework/Headers/Seed.h"
+    ));
+    assert!(action_has_input_suffix(
+        executable_compile,
+        "Imported/Opaque.framework"
+    ));
+    let executable_link = store
+        .actions
+        .iter()
+        .find(|action| action.display_name.as_deref() == Some("Link C executable · Tool"))
+        .unwrap();
+    assert!(action_has_input_suffix(executable_link, dylib));
+    for (identifier, header) in [
+        ("apple_application_clang_compile_Host_Main.c", "Seed.h"),
+        (
+            "apple_test_bundle_clang_compile_Hosted_Read.m",
+            "Seed-Swift.h",
+        ),
+        (
+            "apple_test_bundle_clang_compile_MacroTests_Read.m",
+            "Seed-Swift.h",
+        ),
+    ] {
+        let compile = action_by_identifier(&store, identifier);
+        assert!(action_has_input_suffix(
+            compile,
+            &format!("Seed.framework/Headers/{header}")
+        ));
+        assert!(action_has_input_suffix(
+            compile,
+            "Imported/Opaque.framework"
+        ));
+        assert!(!action_has_input_suffix(compile, dylib));
+        assert!(!action_has_input_suffix(compile, swiftmodule));
+    }
     let (swift_and_link, link) = (
         action_by_identifier(&store, "apple_framework_compile_Facade"),
         action_by_identifier(&store, "apple_framework_link_Linker"),

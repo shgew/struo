@@ -968,7 +968,7 @@ def _apple_framework_bundle(path, module_name, files, label_id, absorbed_static_
 def _apple_framework_compile_files(bundle):
     path = bundle.get("path") or ""
     module_name = bundle.get("module_name") or ""
-    binary = bundle.get("dylib") or (path + "/" + module_name if path and module_name else "")
+    binary = bundle.get("binary") or (path + "/" + module_name if path and module_name else "")
     out = []
     for file in bundle.get("files") or []:
         is_interface = file == path + "/Headers" or "/Headers/" in file
@@ -977,21 +977,29 @@ def _apple_framework_compile_files(bundle):
             out.append(file)
     return _unique(out)
 
-def _apple_clang_framework_inputs(deps, files):
+def _apple_non_clang_framework_files(deps):
     # Only split bundles whose producer declares the dylib and interfaces
     # separately. Keep imported or opaque tree inputs as declared.
     non_clang_files = {}
     for dep in deps:
+        for file in dep.get("non_clang_framework_files") or []:
+            non_clang_files[file] = True
         for key in ["transitive_link_framework_bundles", "transitive_framework_bundles"]:
             for bundle in dep.get(key) or []:
-                dylib = bundle.get("dylib")
-                if not dylib or dylib in non_clang_files:
+                binary = bundle.get("binary")
+                if not binary:
                     continue
-                non_clang_files[dylib] = True
+                non_clang_files[binary] = True
                 modules = bundle["path"] + "/Modules/"
                 for file in bundle["files"]:
                     if file.startswith(modules) and (file.endswith(".swiftmodule") or file.endswith(".swiftinterface") or file.endswith(".swiftdoc")):
                         non_clang_files[file] = True
+    return non_clang_files
+
+def _apple_clang_framework_inputs(deps, files, extra_exclusions = []):
+    non_clang_files = _apple_non_clang_framework_files(deps)
+    for file in extra_exclusions:
+        non_clang_files[file] = True
     return [file for file in files if file not in non_clang_files] if non_clang_files else files
 
 def _apple_header_inputs(ctx, header_dirs):
@@ -3497,6 +3505,7 @@ def _swift_macro_impl(ctx):
         "transitive_plugin_header_dirs": list(dep_header_dirs),
         "transitive_plugin_framework_search_dirs": list(dep_framework_search_dirs),
         "transitive_plugin_framework_files": list(dep_framework_files),
+        "transitive_plugin_non_clang_framework_files": list(_apple_non_clang_framework_files(deps)),
         "transitive_plugin_hmaps": list(dep_hmaps),
         "transitive_plugin_vfs_overlays": list(dep_vfs_overlays),
         "transitive_plugin_archives": _unique([plugin_archive] + dep_archives),
@@ -4468,6 +4477,7 @@ _APPLE_MACRO_MODULE_KEYS = [
     "header_dirs",
     "framework_search_dirs",
     "framework_files",
+    "non_clang_framework_files",
     "hmaps",
     "vfs_overlays",
     "archives",
@@ -4869,7 +4879,7 @@ def _apple_mixed_framework_impl(ctx):
 
     absorbed_static_archives = archives
     own_bundle = _apple_framework_bundle(framework_path, module_name, framework_files, ctx["label"]["id"], absorbed_static_archives)
-    own_bundle["dylib"] = dylib
+    own_bundle["binary"] = dylib
     transitive_runtime_frameworks = _apple_collect_runtime_framework_bundles([library], [own_bundle])
     transitive_swiftmodule_dirs = dep_swiftmodule_dirs
     return {
@@ -5167,7 +5177,7 @@ def _apple_framework_impl(ctx):
         ctx["label"]["id"],
         absorbed_static_archives,
     )
-    own_framework_bundle["dylib"] = dylib
+    own_framework_bundle["binary"] = dylib
     transitive_link_framework_bundles = [own_framework_bundle]
     transitive_framework_bundles = _apple_collect_runtime_framework_bundles(deps, [own_framework_bundle])
     public_header_deps = []
@@ -6530,6 +6540,7 @@ def _apple_application_impl(ctx):
         "transitive_generated_headers": transitive_generated_headers,
         "transitive_framework_search_dirs": framework_search_dirs,
         "transitive_framework_files": dep_framework_files,
+        "non_clang_framework_files": list(_apple_non_clang_framework_files(deps)),
         "transitive_vfs_overlays": dep_vfs_overlays,
     }
     if ctx["capability"] == "artifact":
@@ -7133,7 +7144,7 @@ def _apple_test_bundle_impl(ctx):
     clang_objects = []
     if len(objc_srcs) > 0 or len(c_srcs) > 0 or len(cxx_srcs) > 0 or len(assembly_srcs) > 0:
         clang = _resolve_clang(platform, sdk_variant, xcode_developer_dir)
-        clang_framework_files = _apple_clang_framework_inputs(deps, dep_framework_files)
+        clang_framework_files = _apple_clang_framework_inputs(deps, dep_framework_files, macro_modules["non_clang_framework_files"])
 
         def compile_test_source(src, language):
             is_assembly = language == "assembler-with-cpp"
@@ -8821,7 +8832,8 @@ def _apple_executable_impl(ctx):
         prefix_header = _apple_external_input(ctx, _package_relative(ctx, attrs["prefix_header"])) if attrs.get("prefix_header") else ""
         if prefix_header:
             compile_args.extend(["-include", prefix_header])
-        compile_inputs = _unique(own_header_files + project_header_inputs + generated_headers + dep_hmaps + dep_framework_files + dep_vfs_overlays + ([prefix_header] if prefix_header else []))
+        clang_framework_files = _apple_clang_framework_inputs(deps, dep_framework_files)
+        compile_inputs = _unique(own_header_files + project_header_inputs + generated_headers + dep_hmaps + clang_framework_files + dep_vfs_overlays + ([prefix_header] if prefix_header else []))
         objects = []
         for index, src in enumerate(c_srcs):
             obj = declare_output("Objects/" + str(index) + ".o")
