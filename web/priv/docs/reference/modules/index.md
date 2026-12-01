@@ -321,10 +321,15 @@ The `apple-application-macos` starter is available through target-kind example
 discovery. Builds remain ad-hoc signed; Developer ID signing and notarization
 must operate on a private copy outside the cached graph.
 Resource `.bundle` and `.help` directories retain their complete trees, including
-when discovered inside synchronized Xcode groups. Synchronized groups also
-include CSS, HTML, and JavaScript files as bundle resources. Explicit folder
-references preserve their directory names and contents rather than compiling
-source files found inside them.
+when discovered inside synchronized Xcode groups. Ordinary files in synchronized
+groups become bundle resources even if they have an unknown extension or no
+extension. Membership exceptions and excluded or included filename settings
+still apply. Entitlements files do not become resources through implicit
+membership; explicit Resources build-phase entries are unaffected. Explicit
+folder references preserve their directory names and contents rather than
+compiling source files found inside them. The Xcode resolver marks imported
+resource paths as literal (`_literal_resources`); resource globs declared in
+Apple target manifests keep their usual meaning.
 
 Native Xcode build phases receive dependency products in `BUILT_PRODUCTS_DIR`,
 including transitive runtime frameworks and the executable from a package tool

@@ -17601,25 +17601,30 @@ result = repr(None)
 }
 
 #[test]
-fn prelude_xcode_asset_catalog_dir_recovers_catalog() {
-    // A synchronized glob yields files inside a `.xcassets`; the catalog is
-    // recovered as the directory up to `.xcassets`, and non-catalog paths yield
-    // nothing.
+fn prelude_xcode_synced_group_recovers_asset_catalog_roots() {
     let prelude = xcode_prelude_source();
     let source = format!(
         r#"{prelude}
-result = repr([
-    _xcode_asset_catalog_dir("App/Assets.xcassets/AppIcon.appiconset/icon.png"),
-    _xcode_asset_catalog_dir("App/Assets.xcassets"),
-    _xcode_asset_catalog_dir("App/AppIcon.icon/icon.json"),
-    _xcode_asset_catalog_dir("App/AppIcon.icon"),
-    _xcode_asset_catalog_dir("App/Sources/View.swift"),
-])
+def classify():
+    buckets = {{"asset_catalogs": [], "resources": [], "sources": []}}
+    for path in [
+        "App/Assets.xcassets/AppIcon.appiconset/icon.png",
+        "App/Assets.xcassets",
+        "App/AppIcon.icon/icon.json",
+        "App/AppIcon.icon",
+        "App/Resources.bundle/Nested.xcassets/Contents.json",
+        "App/Contents.docc/Excluded.xcassets/Contents.json",
+        "App/Sources/View.swift",
+    ]:
+        _xcode_classify_synced_path(path, "App", buckets, [])
+    return [_unique(buckets["asset_catalogs"]), buckets["resources"], buckets["sources"]]
+
+result = repr(classify())
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["App/Assets.xcassets", "App/Assets.xcassets", "App/AppIcon.icon", "App/AppIcon.icon", ""]"#
+        r#"[["App/Assets.xcassets", "App/AppIcon.icon"], ["App/Resources.bundle"], ["App/Sources/View.swift"]]"#
     );
 }
 
@@ -19790,14 +19795,21 @@ def glob(patterns, workspace_relative = False):
         fail("synchronized group paths are workspace-relative")
     return ["App/Main.swift", "App/Widget/WidgetData.swift", "App/Info.plist", "App/Assets.xcassets", "App/Localizable.xcstrings", "App/mul.lproj/Main.xcstrings", "App/Guide.help/Contents/Info.plist", "App/Guide.help/Contents/Resources/fr.lproj/InfoPlist.strings", "App/Data.bundle/Resource.swift", "App/core.css", "App/template.html", "App/main.js", "App/Templates/Helper.swift", "App/Templates/theme.custom", "App/Excluded/image.png"]
 
-path_maps = {{"files": {{}}, "groups": {{"G": "/workspace/App"}}, "additive": {{}}}}
+def host_path_exists(path):
+    return path == "/workspace/Shared.framework/shared.datprobe"
+
+path_maps = {{
+    "files": {{}},
+    "groups": {{"G": "/workspace/App"}},
+    "additive": {{"App": [{{"group_id": "SHARED", "base": "/workspace/Shared.framework", "relatives": ["shared.datprobe"]}}]}},
+}}
 files = _xcode_synced_group_files({{}}, objects, objects["APPTGT"], "", path_maps)
 result = repr([files["sources"], files["asset_catalogs"], files["resources"], files["structured_resources"]])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["App/Main.swift"], ["App/Assets.xcassets"], ["App/Templates", "App/Localizable.xcstrings", "App/mul.lproj/Main.xcstrings", "App/Guide.help", "App/Data.bundle", "App/core.css", "App/template.html", "App/main.js"], ["App/Templates"]]"#
+        r#"[["App/Main.swift"], ["App/Assets.xcassets"], ["App/Templates", "App/Localizable.xcstrings", "App/mul.lproj/Main.xcstrings", "App/Guide.help", "App/Data.bundle", "App/core.css", "App/template.html", "App/main.js", "Shared.framework/shared.datprobe"], ["App/Templates"]]"#
     );
 }
 

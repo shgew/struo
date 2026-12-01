@@ -1750,7 +1750,8 @@ def _xcode_filter_excluded_sources(sources, settings):
 
 _XCODE_SOURCE_EXTS = [".swift", ".m", ".mm", ".c", ".cc", ".cpp", ".cxx", ".c++", ".S"]
 _XCODE_HEADER_EXTS = [".h", ".hh", ".hpp", ".ipp", ".hxx"]
-_XCODE_RESOURCE_EXTS = [".storyboard", ".xib", ".strings", ".xcstrings", ".plist", ".json", ".css", ".html", ".js", ".bash", ".zsh", ".applescript", ".scpt", ".sdef", ".xcdatamodeld", ".xcdatamodel", ".xcmappingmodel", ".entitlements", ".wav", ".caf", ".otf", ".ttf"]
+_XCODE_SYNCED_NON_RESOURCE_EXTS = [".entitlements", ".modulemap", ".map", ".apinotes", ".pch", ".pch++", ".h++", ".hp", ".s", ".asm", ".metal", ".proto", ".tbd"]
+_XCODE_SYNCED_NON_RESOURCE_CONTAINERS = [".docc", ".framework", ".xcdatamodel", ".xcframework", ".xcodeproj", ".xcworkspace"]
 
 def _xcode_is_source(path):
     for ext in _XCODE_SOURCE_EXTS:
@@ -1770,12 +1771,6 @@ def _xcode_is_asset_catalog(path):
 def _xcode_is_intent_definition(path):
     return _ends_with(path, ".intentdefinition")
 
-def _xcode_is_resource(path):
-    for ext in _XCODE_RESOURCE_EXTS:
-        if _ends_with(path, ext):
-            return True
-    return False
-
 def _xcode_is_excluded_source_path(path):
     # Skip Xcode-derived and preview paths that live next to sources.
     lower = path.lower()
@@ -1794,26 +1789,6 @@ def _xcode_is_dependency_tree_path(path):
         if needle in lower:
             return True
     return False
-
-def _xcode_asset_catalog_dir(path):
-    # If a path is a `.xcassets` bundle or lives inside one, return the catalog
-    # directory (up to and including `.xcassets`); otherwise the empty string.
-    for marker in [".xcassets", ".icon"]:
-        index = path.find(marker + "/")
-        if index >= 0:
-            return path[:index + len(marker)]
-        if _ends_with(path, marker):
-            return path
-    return ""
-
-def _xcode_resource_bundle_dir(path):
-    for marker in [".bundle", ".help"]:
-        index = path.find(marker + "/")
-        if index >= 0:
-            return path[:index + len(marker)]
-        if path.endswith(marker):
-            return path
-    return ""
 
 def _xcode_synced_exceptions(objects, group, target_name, base):
     # Collect the package-relative paths a synchronized group excludes from the
@@ -1842,7 +1817,7 @@ def _xcode_path_excluded(path, excluded):
             return True
     return False
 
-def _xcode_classify_synced_path(path, buckets, explicit_folders = []):
+def _xcode_classify_synced_path(path, base, buckets, explicit_folders):
     if _xcode_is_excluded_source_path(path):
         return
     for folder in explicit_folders:
@@ -1850,24 +1825,36 @@ def _xcode_classify_synced_path(path, buckets, explicit_folders = []):
             buckets["resources"].append(folder)
             buckets["structured_resources"].append(folder)
             return
-    # A synchronized glob returns files inside a `.xcassets`, not the catalog
-    # directory itself, so recover the catalog from the path and skip contents.
-    catalog = _xcode_asset_catalog_dir(path)
-    resource_bundle = _xcode_resource_bundle_dir(path)
-    if resource_bundle:
-        buckets["resources"].append(resource_bundle)
-    elif catalog:
-        buckets["asset_catalogs"].append(catalog)
-    elif _xcode_is_intent_definition(path):
+    # The glob yields files, but an outer wrapper determines the route for
+    # everything beneath it, regardless of nested extensions.
+    start = len(base) + 1 if base and path.startswith(base + "/") else 0
+    end = start
+    for part in path[start:].split("/"):
+        end += len(part)
+        lower = part.lower()
+        if lower == ".git" or any([lower.endswith(ext) for ext in _XCODE_SYNCED_NON_RESOURCE_CONTAINERS]):
+            return
+        if _xcode_is_asset_catalog(part):
+            buckets["asset_catalogs"].append(path[:end])
+            return
+        if any([part.endswith(ext) for ext in [".bundle", ".help", ".nib", ".rtfd", ".xcdatamodeld"]]):
+            buckets["resources"].append(path[:end])
+            if part.endswith(".rtfd"):
+                buckets["structured_resources"].append(path[:end])
+            return
+        end += 1
+    if _xcode_is_intent_definition(path):
         buckets["intent_definitions"].append(path)
     elif _xcode_is_source(path):
         buckets["sources"].append(path)
     elif _xcode_is_header(path):
         buckets["headers"].append(path)
-    elif _xcode_is_asset_catalog(path):
-        buckets["asset_catalogs"].append(path)
-    elif _xcode_is_resource(path):
-        buckets["resources"].append(path)
+    else:
+        if path.endswith(".C") or path.endswith(".H"):
+            return
+        lower = path.lower()
+        if not any([lower.endswith(ext) for ext in _XCODE_SYNCED_NON_RESOURCE_EXTS]):
+            buckets["resources"].append(path)
 
 def _xcode_synced_group_files(ctx, objects, target, project_dir, path_maps, group_walk_cache = None):
     # Xcode 16+ file-system synchronized root groups: every file under the group
@@ -1897,7 +1884,7 @@ def _xcode_synced_group_files(ctx, objects, target, project_dir, path_maps, grou
         for path in explicit_folders + _xcode_synced_group_walk(base, group_walk_cache):
             if _xcode_path_excluded(path, excluded):
                 continue
-            _xcode_classify_synced_path(path, buckets, explicit_folders)
+            _xcode_classify_synced_path(path, base, buckets, explicit_folders)
 
     # Additive membership from synchronized groups owned by other targets,
     # looked up from the precomputed map keyed by target.
@@ -1911,7 +1898,7 @@ def _xcode_synced_group_files(ctx, objects, target, project_dir, path_maps, grou
             trimmed = relative[1:] if relative.startswith("/") else relative
             candidate = _xcode_join(base, trimmed)
             if host_path_exists(_xcode_abs(candidate)):
-                _xcode_classify_synced_path(candidate, buckets, explicit_folders)
+                _xcode_classify_synced_path(candidate, base, buckets, explicit_folders)
 
     return {
         "sources": _unique(buckets["sources"]),
@@ -6253,6 +6240,9 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         spec_kind = "apple_executable"
     else:
         return None
+
+    if attrs.get("resources"):
+        attrs["_literal_resources"] = True
 
     authored_modulemap = attrs.get("modulemap") or ""
     if authored_modulemap and not authored_modulemap.startswith("/") and project_dir:

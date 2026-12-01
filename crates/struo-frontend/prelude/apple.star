@@ -3718,9 +3718,10 @@ def _apple_resource_output_prefix(source, resource_root, preserve_root):
 
 def _apple_materialize_resources(ctx, raw_resources, destination, platform, minimum_os, xcode_developer_dir, module_name, identifier_prefix, raw_structured_resources = []):
     resources = []
+    literal = ctx["attr"].get("_literal_resources")
     for raw in raw_resources:
         resolved = _apple_resource_path(ctx, raw)
-        if not resolved.startswith("/") and ("*" in resolved or "?" in resolved or "[" in resolved):
+        if not literal and not resolved.startswith("/") and ("*" in resolved or "?" in resolved or "[" in resolved):
             resources.extend(glob([resolved]))
         elif resolved:
             resources.append(resolved)
@@ -7951,6 +7952,7 @@ apple_resource_bundle = target_kind(
         attr("bundle_name", "string", docs = "Bundle name. The `.bundle` suffix is added when omitted", configurable = False),
         attr("bundle_id", "string", docs = "Bundle identifier written to generated metadata", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Files and directory roots processed into the bundle"),
+        attr("_literal_resources", "bool", docs = "Resolver-owned marker that resource entries are literal paths, not globs", configurable = False),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the bundle"),
         attr("xcode_developer_dir", "string", docs = "Pin a specific Xcode by overriding `DEVELOPER_DIR`. Folded into the action cache key"),
     ],
@@ -8142,6 +8144,7 @@ apple_framework = target_kind(
         attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
         attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Resource glob patterns bundled into the framework"),
+        attr("_literal_resources", "bool", docs = "Resolver-owned marker that resource entries are literal paths, not globs", configurable = False),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the framework"),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalog paths compiled into the framework bundle"),
         attr("privacy_manifest", "string", docs = "Privacy manifest placed in the framework bundle"),
@@ -8562,6 +8565,7 @@ apple_application = target_kind(
         attr("product_name", "string", docs = "Application product name. Defaults to the target name", configurable = False),
         attr("module_name", "string", docs = "Swift module name. Defaults to the product name", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Resource and asset catalog glob patterns"),
+        attr("_literal_resources", "bool", docs = "Resolver-owned marker that resource entries are literal paths, not globs", configurable = False),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the application bundle"),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalog paths compiled into the application bundle"),
         attr("info_plist", "string", docs = "Info.plist template path"),
@@ -8709,6 +8713,7 @@ apple_test_bundle = target_kind(
         attr("test_host", "target", docs = "Application target hosting the test bundle"),
         attr("_xcode_test_host", "string", docs = "Resolver-owned reference to the application designated by Xcode as the test host.", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Resource glob patterns bundled into the test bundle"),
+        attr("_literal_resources", "bool", docs = "Resolver-owned marker that resource entries are literal paths, not globs", configurable = False),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the test bundle"),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalog paths compiled into the test bundle"),
         attr("info_plist", "string", docs = "Info.plist template path"),

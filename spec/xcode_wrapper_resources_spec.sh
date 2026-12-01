@@ -121,10 +121,33 @@ external'
     struo query target ThemeApp --format json | jq -cer '.attrs.resources | map(select(startswith("Media/"))) | sort'
   }
 
-  It 'includes implicitly synchronized fonts and audio without bundling documents'
+  It 'includes implicitly synchronized fonts, audio and documents'
     Skip if 'requires Xcode' xcode_unavailable
     When call synced_resources
     The status should be success
-    The output should equal '["Media/Alert.caf","Media/Chime.wav","Media/Plain.ttf","Media/Readable.otf"]'
+    The output should equal '["Media/Alert.caf","Media/Chime.wav","Media/Notes.md","Media/Plain.ttf","Media/Readable.otf"]'
+  End
+
+  build_synced_app() {
+    cp -R "$REPO_ROOT/fixtures/xcode_synced_resources/." "$WORKSPACE/" || return
+    (close_shellspec_fds; STRUO_CHANGE_TRACKER=0 struo build SyncedApp --format json) > "$SPEC_ROOT/build.json" 2> "$SPEC_ROOT/build.err" || { cat "$SPEC_ROOT/build.err" >&2; return 1; }
+    app="$(find "$WORKSPACE/.struo/out" -type d -name SyncedApp.app | head -n 1)"
+    [ -n "$app" ] || return 1
+    (cd "$app" && find . -type f ! -path './Info.plist' ! -path './PkgInfo' ! -path './SyncedApp' ! -path './_CodeSignature/CodeResources' | LC_ALL=C sort)
+  }
+
+  It 'matches Xcode bundle membership for opaque synchronized resources'
+    Skip if 'requires Xcode' xcode_unavailable
+    When call build_synced_app
+    The status should be success
+    The output should equal "./Explicit.entitlements
+./Manual.bundle/Docs.docc/Intro.md
+./NOEXT
+./arbitrary.xcconfig
+./deep.datprobe
+./pattern-restored.json
+./payload.datprobe
+./payload[1].datprobe
+./settings.json"
   End
 End
