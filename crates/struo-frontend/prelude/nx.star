@@ -67,7 +67,7 @@ def _nx_env_with_path(env, node, cwd = ".", host_path = False):
     return merged
 
 _NX_GRAPH_OUTPUT = ".nx/struo-workspace-graph.json"
-_NX_OUTPUT_TOKEN_NAMES = ["options", "project", "projectName", "projectRoot", "workspaceRoot"]
+_NX_OUTPUT_TOKEN_NAMES = ["options", "project", "projectName", "projectRoot"]
 
 _NX_PROJECT_GRAPH = """
 const fs = require('node:fs');
