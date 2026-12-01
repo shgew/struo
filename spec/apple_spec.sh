@@ -791,6 +791,90 @@ grep "simctl create\|simctl spawn" "$2/xcrun.log"' sh "$STRUO_BIN" "$WORKSPACE"
     The lines of stdout should eq 2
   End
 
+  ui_test_toolchain_unavailable() {
+    apple_toolchain_unavailable ||
+      ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1 ||
+      ! xcodebuild -version | awk 'NR == 1 { split($2, v, "."); exit !(v[1] > 26 || (v[1] == 26 && v[2] >= 4)) }'
+  }
+
+  build_ui_test_runner() {
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "App"
+kind = "apple_application"
+srcs = ["App.swift"]
+[target.attrs]
+platform = "ios"
+sdk_variant = "simulator"
+minimum_os = "17.0"
+bundle_id = "dev.struo.uitestfixture"
+
+[[target]]
+name = "UITests"
+kind = "apple_test_bundle"
+srcs = ["UITests.swift"]
+deps = ["App"]
+[target.attrs]
+platform = "ios"
+sdk_variant = "simulator"
+minimum_os = "17.0"
+ui_testing = true
+swift_testing = true
+swift_flags = ["-Xfrontend", "-enable-cross-import-overlays"]
+TOML
+    cat > "$WORKSPACE/App.swift" <<'SWIFT'
+import SwiftUI
+
+@main
+struct FixtureApp: SwiftUI.App {
+    var body: some Scene { WindowGroup { Text("UI fixture ready") } }
+}
+SWIFT
+    cat > "$WORKSPACE/UITests.swift" <<'SWIFT'
+import Testing
+import UIKit
+import XCTest
+
+final class UITests: XCTestCase {
+    @MainActor
+    func testLabel() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["UI fixture ready"].exists)
+        if #available(iOS 26.0, *) {
+            Attachment.record(app.screenshot().image, named: "label.png")
+        }
+    }
+}
+SWIFT
+    local platform_path runner frameworks framework
+    platform_path="$(xcrun --sdk iphonesimulator --show-sdk-platform-path)" || return 1
+    runner="$WORKSPACE/.struo/out/UITests/UITests-Runner.app"
+    frameworks="$runner/Frameworks"
+    if [ ! -d "$platform_path/Developer/Library/PrivateFrameworks/XCUnit.framework" ]; then
+      mkdir -p "$frameworks/XCUnit.framework" || return 1
+      printf 'stale XCUnit\n' > "$frameworks/XCUnit.framework/XCUnit"
+    fi
+    STRUO_CHANGE_TRACKER=0 struo --format json build UITests > "$WORKSPACE/build.json" || return 1
+    [ -x "$runner/UITests-Runner" ] && [ -x "$runner/PlugIns/UITests.xctest/UITests" ] || return 1
+    for framework in XCTest Testing XCUIAutomation XCTAutomationSupport XCTestCore XCTestSupport; do
+      [ -s "$frameworks/$framework.framework/$framework" ] || return 1
+    done
+    [ -s "$frameworks/libXCTestSwiftSupport.dylib" ] || return 1
+    if [ -d "$platform_path/Developer/Library/PrivateFrameworks/XCUnit.framework" ]; then
+      [ -s "$frameworks/XCUnit.framework/XCUnit" ]
+    else
+      [ ! -e "$frameworks/XCUnit.framework" ]
+    fi
+  }
+
+  It 'builds an iOS UI test runner with or without XCUnit in the selected Xcode'
+    Skip if 'requires Xcode 26.4 or newer with the iOS Simulator SDK' ui_test_toolchain_unavailable
+    When call build_ui_test_runner
+    The status should be success
+    The output should equal ''
+  End
+
   It 'tests Apple test bundle artifacts through the graph command'
     Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
     copy_apple_graph_fixture

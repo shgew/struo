@@ -7046,11 +7046,15 @@ def _apple_test_bundle_impl(ctx):
             [xctest_framework_dir + "/XCTest.framework", "XCTest.framework"],
             [xctest_framework_dir + "/XCUIAutomation.framework", "XCUIAutomation.framework"],
             [xctest_framework_dir + "/Testing.framework", "Testing.framework"],
-            [private_framework_dir + "/XCUnit.framework", "XCUnit.framework"],
             [private_framework_dir + "/XCTAutomationSupport.framework", "XCTAutomationSupport.framework"],
             [private_framework_dir + "/XCTestCore.framework", "XCTestCore.framework"],
             [private_framework_dir + "/XCTestSupport.framework", "XCTestSupport.framework"],
         ]
+        xcunit = private_framework_dir + "/XCUnit.framework"
+        if host_path_exists(xcunit):
+            runner_frameworks.append([xcunit, "XCUnit.framework"])
+        else:
+            prepare_path(runner_application_path + "/Frameworks/XCUnit.framework", kind = "remove")
         for source, name in runner_frameworks:
             destination = declare_output(runner_bundle_dir + "/Frameworks/" + name)
             materialize_host_tree(source, destination)

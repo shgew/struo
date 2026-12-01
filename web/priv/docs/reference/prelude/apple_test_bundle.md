@@ -45,7 +45,8 @@ Interface tests use the platform test-runner application. Struo packages and
 signs the runner, nests the interface-test bundle under its `PlugIns`
 directory, stages the required testing frameworks, and launches the declared
 application under test. Compilation, linking, packaging, and signing remain
-Struo build actions.
+Struo build actions. Struo embeds `XCUnit.framework` only when it is present
+in the selected Xcode's simulator platform; Xcode 27.2 no longer ships it.
 
 A bundle that depends on a Swift macro links the macro and imports its module,
 so code guarded by `canImport` of the macro module compiles. A macro only ever
