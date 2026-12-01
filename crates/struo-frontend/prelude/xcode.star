@@ -331,6 +331,10 @@ def _xcode_xcproj_split_settings_by_config(flat, configurations):
     if not flat:
         return per_config
     for key in flat.keys():
+        if key.split("[", 1)[0].strip() in _XCODE_DEFINE_SETTINGS:
+            for name in configurations:
+                per_config[name][key] = flat[key]
+            continue
         base, cfg = _xcode_xcproj_split_setting_key(key)
         if cfg:
             bucket = per_config.get(cfg)
@@ -933,12 +937,13 @@ def _xcode_xcproj_to_pbxproj(project, project_dir = ""):
 # ---------------------------------------------------------------------------
 
 _XCODE_SWIFT_CONDITIONS = "SWIFT_ACTIVE_COMPILATION_CONDITIONS"
+_XCODE_CLANG_DEFINITIONS = "GCC_PREPROCESSOR_DEFINITIONS"
+_XCODE_DEFINE_SETTINGS = [_XCODE_SWIFT_CONDITIONS, _XCODE_CLANG_DEFINITIONS]
 
 # Settings that Xcode stores as whitespace- or comma-separated lists even when
 # they look scalar in the editor. plutil surfaces these as JSON arrays when the
 # pbxproj writes them as `(a, b, c)`, and as strings otherwise.
 _XCODE_LIST_SETTINGS = {
-    "GCC_PREPROCESSOR_DEFINITIONS": True,
     "SWIFT_INCLUDE_PATHS": True,
     "SWIFT_LOAD_BINARY_MACROS": True,
     "OTHER_SWIFT_FLAGS": True,
@@ -1022,16 +1027,17 @@ def _xcode_read_xcconfig(ctx, path, visited = None):
     # An included file can flatten differently depending on its ancestors.
     cache = ctx.get("_xcconfig_cache") if visited == None else None
     if cache != None and cache.get("path") == path:
-        return cache["settings"]
+        return cache["config"]
     if not path or not host_file_exists(_xcode_abs(path)):
-        return {}
+        return {"settings": {}, "defines": []}
     visited = visited or []
     if path in visited:
-        return {}
+        return {"settings": {}, "defines": []}
     visited = visited + [path]
     base_dir = _parent_dir(path)
     content = host_file_read(_xcode_abs(path))
     flattened = {}
+    defines = []
     for raw_line in content.split("\n"):
         line = raw_line.strip()
         if not line or line.startswith("//"):
@@ -1039,16 +1045,22 @@ def _xcode_read_xcconfig(ctx, path, visited = None):
         include = _xcode_parse_include(line)
         if include != None:
             resolved = include if include.startswith("/") else _xcode_join(base_dir, include)
-            for key, value in _xcode_read_xcconfig(ctx, resolved, visited).items():
+            included = _xcode_read_xcconfig(ctx, resolved, visited)
+            for key, value in included["settings"].items():
                 _xcode_apply_setting(flattened, key, value)
+            defines.extend(included["defines"])
             continue
         pair = _xcode_parse_setting(line)
         if pair != None:
-            _xcode_apply_setting(flattened, pair[0], pair[1])
+            if pair[0].split("[", 1)[0].strip() in _XCODE_DEFINE_SETTINGS:
+                defines.append(pair)
+            else:
+                _xcode_apply_setting(flattened, pair[0], pair[1])
+    config = {"settings": flattened, "defines": defines}
     if cache != None:
         cache["path"] = path
-        cache["settings"] = flattened
-    return flattened
+        cache["config"] = config
+    return config
 
 def _xcode_parse_include(line):
     trimmed = line
@@ -1122,6 +1134,16 @@ def _xcode_conditional_setting_key(key):
         remaining = remaining[closing + 1:].strip()
     return {"name": name, "conditions": conditions} if name else None
 
+def _xcode_setting_conditions_match(conditions, parameters):
+    for parameter, pattern in conditions:
+        candidate = parameters.get(parameter)
+        if candidate == None:
+            if pattern != "*":
+                return False
+        elif not _xcode_glob_match(pattern, str(candidate)):
+            return False
+    return True
+
 def _xcode_select_conditional_settings(settings, parameters):
     selected = {}
     conditional = []
@@ -1130,36 +1152,38 @@ def _xcode_select_conditional_settings(settings, parameters):
         if parsed == None or not parsed["conditions"]:
             selected[key] = value
             continue
-        matches = True
-        for parameter, pattern in parsed["conditions"]:
-            candidate = parameters.get(parameter)
-            if candidate == None:
-                if pattern != "*":
-                    matches = False
-                    break
-            elif not _xcode_glob_match(pattern, str(candidate)):
-                matches = False
-                break
-        if matches:
+        if _xcode_setting_conditions_match(parsed["conditions"], parameters):
             conditional.append((parsed["name"], value))
     for name, value in conditional:
         selected[name] = value
     return selected
 
-def _xcode_select_configuration_swift_conditions(settings, configuration):
-    # Resolve configuration-only conditions within their own layer, so a
-    # project condition becomes the input to inheritance, not a late override.
-    selected = {}
-    matching = {}
-    for key, value in settings.items():
-        if key.startswith(_XCODE_SWIFT_CONDITIONS + "["):
-            parsed = _xcode_conditional_setting_key(key)
-            if parsed and all([parameter == "config" for parameter, _ in parsed["conditions"]]):
-                if all([_xcode_glob_match(pattern, configuration) for _, pattern in parsed["conditions"]]):
-                    matching[_XCODE_SWIFT_CONDITIONS] = value
-                continue
-        selected[key] = value
-    return _xcode_merge_settings(selected, matching) if matching else selected
+def _xcode_resolve_defines(settings, layers, parameters, sdk_names, overrides):
+    # A matching assignment inherits from earlier matches in its own layer
+    # and from lower layers, never from a nonmatching assignment.
+    for assignments in layers:
+        parsed = [(_xcode_conditional_setting_key(key), value) for key, value in assignments]
+        sdk_by_setting = {}
+        for sdk in sdk_names:
+            for key, _ in parsed:
+                if key and key["name"] not in sdk_by_setting and any([parameter == "sdk" and _xcode_glob_match(pattern, sdk) for parameter, pattern in key["conditions"]]):
+                    sdk_by_setting[key["name"]] = sdk
+        for key, value in parsed:
+            if key and _xcode_setting_conditions_match(key["conditions"], dict(parameters, sdk = sdk_by_setting.get(key["name"]))):
+                _xcode_apply_definition(settings, key, value)
+    for key, value in _xcode_define_assignments(overrides):
+        parsed = _xcode_conditional_setting_key(key)
+        if parsed and any([_xcode_setting_conditions_match(parsed["conditions"], dict(parameters, sdk = sdk)) for sdk in sdk_names or [None]]):
+            _xcode_apply_definition(settings, parsed, value)
+
+def _xcode_apply_definition(settings, key, value):
+    name = key["name"]
+    # Keep literal qualified Clang strings intact for other settings that
+    # reference them. Only the compiler's definition reader needs the tokens.
+    if name == _XCODE_CLANG_DEFINITIONS and key["conditions"] and type(value) == "string" and "$(inherited)" not in value:
+        settings[name] = value
+    else:
+        settings[name] = tuple(_xcode_resolve_inherited_list(value, settings.get(name)))
 
 def _xcode_base_config_xcconfig(ctx, objects, config, path_maps):
     # Classic form: a direct file reference to the `.xcconfig`.
@@ -1176,19 +1200,10 @@ def _xcode_base_config_xcconfig(ctx, objects, config, path_maps):
         anchor_dir = path_maps["groups"].get(anchor)
         if anchor_dir != None:
             return _xcode_read_xcconfig(ctx, _xcode_join(anchor_dir, relative))
-    return {}
-
-def _xcode_merge_settings(lower, higher):
-    merged = dict(lower)
-    for key, value in higher.items():
-        _xcode_apply_setting(merged, key, value)
-    return merged
+    return {"settings": {}, "defines": []}
 
 def _xcode_apply_setting(settings, key, value):
-    if key.split("[", 1)[0] == _XCODE_SWIFT_CONDITIONS:
-        # These tokens can contain quoted whitespace. Don't split them again.
-        settings[key] = tuple(_xcode_resolve_inherited_list(value, settings.get(key)))
-    elif key in _XCODE_LIST_SETTINGS:
+    if key in _XCODE_LIST_SETTINGS:
         parts = _xcode_resolve_inherited_list(value, settings.get(key))
         if key == "OTHER_SWIFT_FLAGS":
             # Later setting layers and Swift flag lowering tokenize these entries again.
@@ -1386,7 +1401,7 @@ def _xcode_toolchain_version(ctx):
     _XCODE_TOOLCHAIN_VERSION_STATE["parsed"] = parsed
     return parsed
 
-def _xcode_setting_subs(ctx, target_name, product_name, sdkroot, settings = None, project_dir = "", configuration = "", project_name = "", sdk_name = "", output_name = ""):
+def _xcode_setting_subs(ctx, target_name, product_name, sdkroot, settings = None, project_dir = "", configuration = "", project_name = "", sdk_name = "", output_name = "", sdk_settings = None):
     package = (ctx.get("label") or {}).get("package") or ""
     target_build_dir = ".struo/out/" + ((package + "/") if package else "") + _xcode_sanitized_target_name(output_name or target_name)
     source_root = project_dir or "."
@@ -1451,7 +1466,7 @@ def _xcode_setting_subs(ctx, target_name, product_name, sdkroot, settings = None
         subs.setdefault("DEVELOPER_DIR", developer_dir)
         subs.setdefault("TOOLCHAIN_DIR", selected_toolchain)
         subs.setdefault("DT_TOOLCHAIN_DIR", host_env("DT_TOOLCHAIN_DIR") or default_toolchain)
-    for key, value in _xcode_sdk_recommended_deployment_targets(sdkroot).items():
+    for key, value in _xcode_sdk_recommended_deployment_targets(sdk_settings if sdk_settings != None else _xcode_sdk_settings(sdkroot)).items():
         subs.setdefault(key, value)
     srcroot_override = _xcode_scalar((settings or {}).get("SRCROOT"))
     if srcroot_override:
@@ -1460,13 +1475,15 @@ def _xcode_setting_subs(ctx, target_name, product_name, sdkroot, settings = None
         subs["SRCROOT"] = _xcode_workspace_relative(_xcode_join(project_root, resolved)) or "."
     return subs
 
-def _xcode_sdk_recommended_deployment_targets(sdkroot):
+def _xcode_sdk_settings(sdkroot):
+    if "/SDKs/" not in sdkroot or not host_file_exists(sdkroot + "/SDKSettings.plist"):
+        return {}
+    return json_decode(host_command([host_which("plutil"), "-convert", "json", "-o", "-", sdkroot + "/SDKSettings.plist"]))
+
+def _xcode_sdk_recommended_deployment_targets(settings):
     # Xcode defines `RECOMMENDED_<deployment target setting>` from the SDK's
     # supported target of its own platform, falling back to the default
     # deployment target, with at least two version components.
-    if "/SDKs/" not in sdkroot or not host_file_exists(sdkroot + "/SDKSettings.plist"):
-        return {}
-    settings = json_decode(host_command([host_which("plutil"), "-convert", "json", "-o", "-", sdkroot + "/SDKSettings.plist"]))
     platform = ""
     for character in (settings.get("CanonicalName") or "").elems():
         if character.isdigit() or character == ".":
@@ -1497,20 +1514,35 @@ def _xcode_variable_names(text):
             names.append(name)
     return names
 
-def _xcode_effective_settings(ctx, objects, config_list, default_name, project_settings, target_name, path_maps, configuration = ""):
-    # Resolve the active configuration from a build configuration list, then
-    # layer project settings < target xcconfig < target settings.
+def _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps):
     configs = (config_list or {}).get("buildConfigurations") or []
-    config_id = _xcode_choose_config(objects, configs, default_name, configuration or ctx["attr"].get("configuration") or "Debug")
+    default_name = config_list.get("defaultConfigurationName") or "Release"
+    config_id = _xcode_choose_config(objects, configs, default_name, configuration)
     config = objects.get(config_id) or {}
-    selected_configuration = config.get("name") or configuration or default_name
-    xcconfig_settings = _xcode_select_configuration_swift_conditions(_xcode_base_config_xcconfig(ctx, objects, config, path_maps), selected_configuration)
-    target_settings = _xcode_select_configuration_swift_conditions(config.get("buildSettings") or {}, selected_configuration)
-    layered = _xcode_merge_settings(project_settings, xcconfig_settings)
-    layered = _xcode_merge_settings(layered, target_settings)
-    overrides = ctx["attr"].get("build_settings") or {}
+    selected_configuration = config.get("name") or configuration
+    xcconfig = _xcode_base_config_xcconfig(ctx, objects, config, path_maps)
+    settings = config.get("buildSettings") or {}
+    return {
+        "configuration": selected_configuration,
+        "settings": [xcconfig["settings"], settings],
+        "defines": [xcconfig["defines"], _xcode_define_assignments(settings)],
+    }
+
+def _xcode_define_assignments(settings):
+    # Project dictionaries use key order; xcconfig files use source order.
+    return [(key, settings[key]) for key in sorted(settings) if key.split("[", 1)[0].strip() in _XCODE_DEFINE_SETTINGS]
+
+def _xcode_merge_setting_layers(lower, layers, overrides = {}):
+    layered = dict(lower)
+    for layer in layers:
+        for key, value in layer.items():
+            if key.split("[", 1)[0].strip() not in _XCODE_DEFINE_SETTINGS:
+                _xcode_apply_setting(layered, key, value)
     layered = {key: value for key, value in layered.items() if key.split("[", 1)[0] not in overrides}
-    return _xcode_merge_settings(layered, overrides)
+    for key, value in overrides.items():
+        if key.split("[", 1)[0].strip() not in _XCODE_DEFINE_SETTINGS:
+            _xcode_apply_setting(layered, key, value)
+    return layered
 
 def _xcode_choose_config(objects, configs, default_name, wanted):
     ids = [c for c in configs]
@@ -1526,17 +1558,9 @@ def _xcode_choose_config(objects, configs, default_name, wanted):
 
 def _xcode_project_settings(ctx, objects, root, configuration, path_maps):
     config_list = objects.get((objects.get(root) or {}).get("buildConfigurationList")) or {}
-    default_name = config_list.get("defaultConfigurationName") or "Release"
-    return _xcode_effective_settings_for_list(ctx, objects, config_list, default_name, configuration, path_maps)
-
-def _xcode_effective_settings_for_list(ctx, objects, config_list, default_name, configuration, path_maps):
-    configs = (config_list or {}).get("buildConfigurations") or []
-    config_id = _xcode_choose_config(objects, configs, default_name, configuration)
-    config = objects.get(config_id) or {}
-    selected_configuration = config.get("name") or configuration
-    xcconfig_settings = _xcode_select_configuration_swift_conditions(_xcode_base_config_xcconfig(ctx, objects, config, path_maps), selected_configuration)
-    project_settings = _xcode_select_configuration_swift_conditions(config.get("buildSettings") or {}, selected_configuration)
-    return _xcode_merge_settings(xcconfig_settings, project_settings)
+    layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+    xcconfig, inline = layers["settings"]
+    return {"defines": layers["defines"], "merged": _xcode_merge_setting_layers(xcconfig, [inline])}
 
 # ---------------------------------------------------------------------------
 # File references and build phases
@@ -3985,8 +4009,9 @@ def _xcode_spm_min_os(ctx, objects, native_targets, platform, configuration, pro
     best = _xcode_scalar(project_settings.get(key))
     for target in native_targets:
         config_list = objects.get(target.get("buildConfigurationList")) or {}
-        default_name = config_list.get("defaultConfigurationName") or "Release"
-        settings = _xcode_effective_settings_for_list(ctx, objects, config_list, default_name, configuration, path_maps)
+        layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+        xcconfig, inline = layers["settings"]
+        settings = _xcode_merge_setting_layers(xcconfig, [inline])
         value = _xcode_scalar(settings.get(key))
         if value and (not best or _xcode_version_key(value) < _xcode_version_key(best)):
             best = value
@@ -4513,7 +4538,7 @@ def _xcode_swift_defines(settings, subs = {}):
 
 def _xcode_clang_defines(settings, subs = {}):
     out = []
-    for definition in _xcode_setting_to_list(settings.get("GCC_PREPROCESSOR_DEFINITIONS")):
+    for definition in _xcode_setting_to_list(settings.get(_XCODE_CLANG_DEFINITIONS)):
         out.append(_xcode_resolve_vars(definition, subs))
     return _xcode_clean_flags(_unique(out))
 
@@ -5582,7 +5607,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             per_target_products[target.get("name") or ""] = products
         package_graphs = {}
         for package_platform in project["platforms"]:
-            package_minimum_os = _xcode_spm_min_os(ctx, objects, native_targets, package_platform, configuration, project_settings, path_maps)
+            package_minimum_os = _xcode_spm_min_os(ctx, objects, native_targets, package_platform, configuration, project_settings["merged"], path_maps)
             scope = content_sha256(_json_encode([project_path, package_platform]))[:16]
             package_scopes[scope] = {"platform": package_platform, "minimum_os": package_minimum_os, "local_paths": sorted({_xcode_normalize_path(_xcode_abs(_xcode_join(project_dir, package_refs[reference]["path"]))): True for reference in project["root_project"].get("packageReferences") or [] if package_refs[reference]["kind"] == "local"})}
             package_graphs[package_platform] = {"products": {}, "modules": {}, "specs": [], "scope": scope}
@@ -5800,13 +5825,16 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
 
 def _xcode_package_platforms(ctx, project, configuration):
     platforms = []
+    project_settings = project["project_settings"]["merged"]
+    overrides = ctx["attr"].get("build_settings") or {}
+    wanted = ctx["attr"].get("configuration") or "Debug"
     for target in project["native_targets"]:
         if not _xcode_product_kind(target.get("productType") or ""):
             continue
         config_list = project["objects"].get(target.get("buildConfigurationList")) or {}
-        default_name = config_list.get("defaultConfigurationName") or "Release"
-        settings = _xcode_effective_settings(ctx, project["objects"], config_list, default_name, project["project_settings"], target.get("name") or "", project["path_maps"])
-        platform = _xcode_effective_platform(settings, project["project_settings"])
+        layers = _xcode_config_setting_layers(ctx, project["objects"], config_list, wanted, project["path_maps"])
+        settings = _xcode_merge_setting_layers(project_settings, layers["settings"], overrides)
+        platform = _xcode_effective_platform(settings, project_settings)
         if platform not in platforms:
             platforms.append(platform)
     return platforms or ["macos"]
@@ -5968,15 +5996,15 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         return None
 
     config_list = objects.get(target.get("buildConfigurationList")) or {}
-    default_name = config_list.get("defaultConfigurationName") or "Release"
-    selected_config_id = _xcode_choose_config(objects, config_list.get("buildConfigurations") or [], default_name, configuration)
-    selected_configuration = (objects.get(selected_config_id) or {}).get("name") or configuration
-    settings = _xcode_effective_settings(ctx, objects, config_list, selected_configuration, project_settings, target.get("name") or "", path_maps, configuration = selected_configuration)
+    target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+    selected_configuration = target_layers["configuration"]
+    overrides = ctx["attr"].get("build_settings") or {}
+    settings = _xcode_merge_setting_layers(project_settings["merged"], target_layers["settings"], overrides)
 
     target_name = target.get("name") or ""
     sanitized = _xcode_sanitized_target_name(target_name)
-    sdkroot = _xcode_scalar(settings.get("SDKROOT")) or _xcode_scalar(project_settings.get("SDKROOT"))
-    platform = _xcode_effective_platform(settings, project_settings)
+    sdkroot = _xcode_scalar(settings.get("SDKROOT")) or _xcode_scalar(project_settings["merged"].get("SDKROOT"))
+    platform = _xcode_effective_platform(settings, project_settings["merged"])
     sdk_variant = ctx["attr"].get("sdk_variant") or "simulator"
     sdk_name = {
         "ios": "iphonesimulator" if sdk_variant == "simulator" else "iphoneos",
@@ -5986,20 +6014,27 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         "macos": "macosx",
     }.get(platform) or sdkroot
     build_arch = _apple_default_arch(platform, sdk_variant)
-    settings = _xcode_select_conditional_settings(settings, {
+    parameters = {
         "arch": build_arch,
         "config": selected_configuration,
         "sdk": sdk_name,
         "target": target_name,
-    })
+    }
+    settings = _xcode_select_conditional_settings(settings, parameters)
+    resolved_sdkroot = host_command([host_which("xcrun"), "--sdk", sdk_name, "--show-sdk-path"], env = _developer_env(ctx["attr"].get("xcode_developer_dir") or "")).strip() if sdk_name else sdkroot
+    sdk_settings = _xcode_sdk_settings(resolved_sdkroot)
+    canonical_sdk = sdk_settings.get("CanonicalName") or sdk_name
+    sdk_names = [canonical_sdk] if canonical_sdk else []
+    if str(sdk_settings.get("IsBaseSDK", sdk_settings.get("isBaseSDK"))).lower() in ["true", "yes", "1"]:
+        sdk_names += sdk_settings.get("PropertyConditionFallbackNames") or []
+    _xcode_resolve_defines(settings, project_settings["defines"] + target_layers["defines"], parameters, sdk_names, overrides)
     product_name_seed = _xcode_resolve_vars(_xcode_scalar(settings.get("PRODUCT_NAME")), {"TARGET_NAME": target_name, "PROJECT_NAME": project_name}) or target_name
     if not product_name_seed or product_name_seed.startswith("$("):
         product_name_seed = target_name
-    resolved_sdkroot = host_command([host_which("xcrun"), "--sdk", sdk_name, "--show-sdk-path"], env = _developer_env(ctx["attr"].get("xcode_developer_dir") or "")).strip() if sdk_name else sdkroot
     # Generated files land in the directory of the emitted target, which is
     # a configuration copy's own name.
     output_name = output_name or target_name
-    subs = _xcode_setting_subs(ctx, target_name, product_name_seed, resolved_sdkroot, settings, project_dir, selected_configuration, project_name, sdk_name, output_name = output_name)
+    subs = _xcode_setting_subs(ctx, target_name, product_name_seed, resolved_sdkroot, settings, project_dir, selected_configuration, project_name, sdk_name, output_name = output_name, sdk_settings = sdk_settings)
     wrapper_suffix = {"test": ".xctest", "application": ".app", "extension": ".appex", "watch_app": ".app", "framework": ".framework", "bundle": ".bundle"}.get(kind) or ""
     static_library = kind == "library" or (kind == "framework" and _xcode_framework_is_static(settings, product_type))
     if static_library:

@@ -20,9 +20,10 @@ the project directory. Relative Objective-C bridging header paths resolve
 from the project directory as well.
 
 `SWIFT_ACTIVE_COMPILATION_CONDITIONS` accepts strings and arrays whose entries
-can contain multiple conditions. Struo keeps quoted text together and resolves
-configuration-specific project conditions before expanding `$(inherited)` in
-target settings.
+can contain multiple conditions. Struo keeps quoted text together in Swift and
+Clang definitions. It evaluates matching definitions at each project, target,
+and xcconfig layer before expanding `$(inherited)`. A simulator-only target
+assignment can append to the project definitions without changing device builds.
 
 `build_settings` supplies native command-line overrides after project, target,
 and xcconfig settings. For example, `build_settings = { MACOSX_DEPLOYMENT_TARGET = "13.0" }`

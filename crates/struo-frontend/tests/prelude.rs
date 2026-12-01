@@ -18377,7 +18377,7 @@ fn prelude_xcode_merge_settings_resolves_inherited_lists() {
         r#"{prelude}
 lower = {{"OTHER_SWIFT_FLAGS": "-DA -DB", "PRODUCT_NAME": "Base"}}
 higher = {{"OTHER_SWIFT_FLAGS": "$(inherited) -DC", "PRODUCT_NAME": "Override"}}
-merged = _xcode_merge_settings(lower, higher)
+merged = _xcode_merge_setting_layers({{}}, [lower, higher])
 result = repr([merged["OTHER_SWIFT_FLAGS"], merged["PRODUCT_NAME"]])
 "#
     );
@@ -18529,7 +18529,7 @@ def host_file_read(path):
         return "OTHER_SWIFT_FLAGS = $(inherited) -no-warnings-as-errors\nFEATURE[sdk=macosx*] = $(inherited)-User\n"
     return ""
 
-flat = _xcode_read_xcconfig({{}}, "Base.xcconfig")
+flat = _xcode_read_xcconfig({{}}, "Base.xcconfig")["settings"]
 result = repr([list(flat.keys()), flat["PRODUCT_NAME"], flat["SWIFT_VERSION"], _xcode_setting_to_list(flat["OTHER_SWIFT_FLAGS"]), flat["FEATURE[sdk=macosx*]"]])
 "##
     );
@@ -18562,7 +18562,7 @@ first = _xcode_read_xcconfig(ctx, "A.xcconfig")
 again = _xcode_read_xcconfig(ctx, "A.xcconfig")
 other_root = _xcode_read_xcconfig(ctx, "B.xcconfig")
 fresh = _xcode_read_xcconfig({{"_xcconfig_cache": {{}}}}, "A.xcconfig")
-result = repr([first["VALUE"], again["VALUE"], other_root["VALUE"], fresh["VALUE"], reads])
+result = repr([first["settings"]["VALUE"], again["settings"]["VALUE"], other_root["settings"]["VALUE"], fresh["settings"]["VALUE"], reads])
 "##
     );
     assert_eq!(

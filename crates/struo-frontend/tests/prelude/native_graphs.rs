@@ -2114,11 +2114,10 @@ project = {
         {"productType": "unsupported", "buildConfigurationList": "Watch"},
     ],
     "objects": {"Mac": {}, "Phone": {"buildConfigurations": ["PhoneDebug"]}, "PhoneDebug": {"name": "Debug", "buildSettings": {"SDKROOT": "iphoneos"}}},
-    "project_settings": {"SDKROOT": "macosx"},
     "path_maps": {},
 }
 def destinations(settings):
-    project["project_settings"] = settings
+    project["project_settings"] = {"merged": settings}
     return _xcode_package_platforms({"attr": {}}, project, "Debug")
 result = repr([destinations(settings) for settings in [{"SDKROOT": "macosx"}, {"MACOSX_DEPLOYMENT_TARGET": "13.0"}, {"SUPPORTED_PLATFORMS": "macosx"}]])
 "#,
@@ -2441,14 +2440,22 @@ fn xcode_preserves_quoted_swift_flags_across_setting_layers() {
         r#"-enable-experimental-feature "AvailabilityMacro=ReproOS 1.0: macOS 14.0, iOS 17.0""#;
     objects["APP_DEBUG"]["buildSettings"]["OTHER_SWIFT_FLAGS"] =
         serde_json::json!(["$(inherited)", macro_flag]);
+    objects["APP_DEBUG"]["buildSettings"]["GCC_PREPROCESSOR_DEFINITIONS[sdk=macosx*]"] =
+        serde_json::json!("FIRST=1 SECOND=2");
+    objects["APP_DEBUG"]["buildSettings"]["INFOPLIST_KEY_CFBundleDisplayName"] =
+        serde_json::json!("$(GCC_PREPROCESSOR_DEFINITIONS)");
     objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["APP"]}));
     objects.insert(
         "PROJECT_CONFIGS".into(),
         serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG"]}),
     );
+    objects.insert(
+        "XCCONFIG".into(),
+        serde_json::json!({"isa": "PBXFileReference", "path": "Project.xcconfig"}),
+    );
     objects.insert("PROJECT_DEBUG".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {
         "SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0", "OTHER_SWIFT_FLAGS": r#"-D PROJECT -I "Vendor/My Modules""#,
-    }}));
+    }, "baseConfigurationReference": "XCCONFIG"}));
     let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
     let source = package_source(&format!(
         r#"
@@ -2457,16 +2464,164 @@ def workspace_root():
 def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
     return {pbxproj:?}
 def host_file_exists(path):
-    return path.endswith("/ReproApp.swift")
+    return path.endswith("/ReproApp.swift") or path.endswith("/Project.xcconfig")
+def host_file_read(path):
+    return "OTHER_CFLAGS = -include '\"Generated Header.h\"'\n" if path.endswith(".xcconfig") else ""
 ctx = {{"label": {{"package": "app", "name": "xcode", "id": "app/xcode"}}, "attr": {{"project": "Repro.xcodeproj"}}}}
 app = [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "ReproApp"][0]
 flags = app["attrs"]["swift_flags"]
-result = repr(flags[:flags.index("-enable-bare-slash-regex")])
+result = repr([
+    flags[:flags.index("-enable-bare-slash-regex")],
+    app["attrs"]["clang_flags"][:2],
+    app["attrs"]["clang_defines"],
+    json_decode(app["attrs"]["info_plist_entries"]["CFBundleDisplayName"]),
+])
 "#,
     ));
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["-D", "PROJECT", "-I", "Vendor/My Modules", "-enable-experimental-feature", "AvailabilityMacro=ReproOS 1.0: macOS 14.0, iOS 17.0"]"#
+        r#"[["-D", "PROJECT", "-I", "Vendor/My Modules", "-enable-experimental-feature", "AvailabilityMacro=ReproOS 1.0: macOS 14.0, iOS 17.0"], ["-include", "Generated Header.h"], ["FIRST=1", "SECOND=2"], "FIRST=1 SECOND=2"]"#
+    );
+}
+
+#[test]
+fn xcode_resolves_sdk_qualified_defines_at_their_own_layer() {
+    let mut objects = native_target(
+        "LIB",
+        "Library",
+        "com.apple.product-type.library.static",
+        &[],
+        &[],
+    );
+    objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["LIB"]}));
+    objects.insert(
+        "PROJECT_CONFIGS".into(),
+        serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG"]}),
+    );
+    objects.insert("PROJECT_DEBUG".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {"SDKROOT": "iphoneos", "IPHONEOS_DEPLOYMENT_TARGET": "17.0"}}));
+    objects.insert(
+        "XCCONFIG".into(),
+        serde_json::json!({"isa": "PBXFileReference", "path": "Target.xcconfig"}),
+    );
+    let source = package_source(&format!(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_which(name):
+    return name
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    if argv[-1].endswith("/SDKSettings.plist"):
+        return _json_encode({{"CanonicalName": "iphonesimulator27.2", "IsBaseSDK": True, "PropertyConditionFallbackNames": ["embeddedsimulator"]}})
+    if argv[0] == "plutil":
+        return _json_encode({{"rootObject": "ROOT", "objects": objects}})
+    if argv[-1] == "--show-sdk-path" and argv[2] == "iphonesimulator":
+        return "/Developer/SDKs/iPhoneSimulator.sdk"
+    return ""
+def host_file_exists(path):
+    return path.endswith("/Library.swift") or path.endswith(".xcconfig") or path.endswith("/SDKSettings.plist")
+def host_file_read(path):
+    if path.endswith("/Target.xcconfig"):
+        return 'SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*] = $(inherited) BEFORE_INCLUDE\nGCC_PREPROCESSOR_DEFINITIONS[sdk=iphonesimulator*] = $(inherited) CLANG_BEFORE_INCLUDE\n#include "Included.xcconfig"\nSWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*] = $(inherited) AFTER_INCLUDE\nGCC_PREPROCESSOR_DEFINITIONS[sdk=iphonesimulator*] = $(inherited) CLANG_AFTER_INCLUDE\n'
+    if path.endswith("/Included.xcconfig"):
+        return 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) INCLUDED\nGCC_PREPROCESSOR_DEFINITIONS = $(inherited) CLANG_INCLUDED\n'
+    return ""
+objects = json_decode({objects:?})
+def defines(sdk_variant, project_qualifier, target_qualifier, inherited, target_base = False, xcconfig = False, override = None):
+    project = objects["PROJECT_DEBUG"]["buildSettings"]
+    config = objects["LIB_DEBUG"]
+    config["baseConfigurationReference"] = "XCCONFIG" if xcconfig else ""
+    target = config["buildSettings"]
+    overrides = {{}}
+    for key, base, extra in [
+        ("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "BASE_FEATURE", "SIMULATOR_FEATURE"),
+        ("GCC_PREPROCESSOR_DEFINITIONS", "CLANG_BASE", "CLANG_SIMULATOR"),
+    ]:
+        for settings in [project, target]:
+            for previous in settings.keys():
+                if previous.split("[", 1)[0] == key:
+                    settings.pop(previous)
+        project[key + project_qualifier] = [base]
+        target[key + target_qualifier] = (["$(inherited)"] if inherited else []) + [extra]
+        if target_base:
+            target[key] = ["$(inherited)", "TARGET_" + base]
+        if target_qualifier == "[sdk=iphonesimulator27.2]":
+            target[key + "[sdk=embeddedsimulator]"] = ["WRONG_FALLBACK"]
+        if override != None:
+            overrides[key] = override
+    ctx = {{"label": {{"package": "app", "name": "xcode", "id": "app/xcode"}}, "attr": {{"project": "Repro.xcodeproj", "configuration": "Debug", "sdk_variant": sdk_variant, "build_settings": overrides}}}}
+    attrs = _xcode_workspace_resolver(ctx)["targets"][0]["attrs"]
+    return [attrs.get("swift_defines"), attrs.get("clang_defines")]
+sdk = "[sdk=iphonesimulator*]"
+result = _json_encode({{
+    "simulator inherits": defines("simulator", "", sdk, True),
+    "device ignores qualifier": defines("device", "", sdk, True),
+    "simulator replaces": defines("simulator", "", sdk, False),
+    "target overrides qualified project": defines("simulator", sdk, "", False),
+    "qualified target inherits same-layer fallback": defines("simulator", "", sdk, True, target_base = True),
+    "override inherits qualified settings": defines("simulator", sdk, sdk, True, override = "$(inherited) COMMAND"),
+    "empty override replaces qualified settings": defines("simulator", sdk, sdk, True, override = ""),
+    "exact SDK wins over fallback": defines("simulator", sdk, "[sdk=iphonesimulator27.2]", True),
+    "fallback-only assignment": defines("simulator", sdk, "[sdk=embeddedsimulator]", True),
+    "xcconfig preserves include order": defines("simulator", "", "", True, xcconfig = True),
+}})
+"#,
+        objects = serde_json::Value::Object(objects).to_string(),
+    ));
+    let result = eval_prelude_source_to_repr(source).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&result).unwrap(),
+        serde_json::json!({
+            "simulator inherits": [["BASE_FEATURE", "SIMULATOR_FEATURE"], ["CLANG_BASE", "CLANG_SIMULATOR"]],
+            "device ignores qualifier": [["BASE_FEATURE"], ["CLANG_BASE"]],
+            "simulator replaces": [["SIMULATOR_FEATURE"], ["CLANG_SIMULATOR"]],
+            "target overrides qualified project": [["SIMULATOR_FEATURE"], ["CLANG_SIMULATOR"]],
+            "qualified target inherits same-layer fallback": [["BASE_FEATURE", "TARGET_BASE_FEATURE", "SIMULATOR_FEATURE"], ["CLANG_BASE", "TARGET_CLANG_BASE", "CLANG_SIMULATOR"]],
+            "override inherits qualified settings": [["BASE_FEATURE", "SIMULATOR_FEATURE", "COMMAND"], ["CLANG_BASE", "CLANG_SIMULATOR", "COMMAND"]],
+            "empty override replaces qualified settings": [null, null],
+            "exact SDK wins over fallback": [["BASE_FEATURE", "SIMULATOR_FEATURE"], ["CLANG_BASE", "CLANG_SIMULATOR"]],
+            "fallback-only assignment": [["BASE_FEATURE", "SIMULATOR_FEATURE"], ["CLANG_BASE", "CLANG_SIMULATOR"]],
+            "xcconfig preserves include order": [["BASE_FEATURE", "BEFORE_INCLUDE", "INCLUDED", "AFTER_INCLUDE", "SIMULATOR_FEATURE"], ["CLANG_BASE", "CLANG_BEFORE_INCLUDE", "CLANG_INCLUDED", "CLANG_AFTER_INCLUDE", "CLANG_SIMULATOR"]],
+        })
+    );
+}
+
+#[test]
+fn xcode_json_project_keeps_qualified_and_unqualified_definitions() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_which(name):
+    return name
+def host_command(argv, env = None, **kwargs):
+    return "/sdk" if argv[-1] == "--show-sdk-path" else ""
+def host_file_exists(path):
+    return path.endswith("/project.xcproj") or path.endswith("/Library.swift")
+def host_file_read(path):
+    if not path.endswith("/project.xcproj"):
+        return ""
+    return _json_encode({
+        "configurations": ["Debug", "Release"],
+        "build-settings": {
+            "SDKROOT": "iphoneos",
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "SWIFT_BASE",
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]": "$(inherited) SWIFT_DEBUG",
+            "GCC_PREPROCESSOR_DEFINITIONS[config=Debug]": "$(inherited) CLANG_DEBUG",
+            "GCC_PREPROCESSOR_DEFINITIONS": "CLANG_BASE",
+        },
+        "files": [{"path": "Library.swift", "target-membership": ["Library/compile-sources"]}],
+        "targets": [{"name": "Library", "product-type": "com.apple.product-type.library.static", "build-phases": ["compile-sources"]}],
+    })
+def defines(config):
+    ctx = {"label": {"package": "app", "name": "xcode", "id": "app/xcode"}, "attr": {"project": "Repro.xcodeproj", "configuration": config}}
+    attrs = _xcode_workspace_resolver(ctx)["targets"][0]["attrs"]
+    return [attrs["swift_defines"], attrs["clang_defines"]]
+result = repr([defines("Debug"), defines("Release")])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[["SWIFT_BASE", "SWIFT_DEBUG"], ["CLANG_BASE", "CLANG_DEBUG"]], [["SWIFT_BASE"], ["CLANG_BASE"]]]"#
     );
 }
 
