@@ -32,6 +32,7 @@ import {setupGuideShelf} from "./guide_shelf.js"
 import {setupHeroCrt} from "./hero_crt/index.js"
 import {setupLanguageKeys} from "./language_keys.js"
 import {setupMobileMenu} from "./mobile_menu.js"
+import {initPageviews} from "./pageviews.js"
 import {setupPromptCard} from "./prompt_card.js"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
@@ -57,6 +58,7 @@ window.addEventListener("pageshow", event => {
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
+initPageviews()
 
 // expose liveSocket on window for web console debug logs and latency simulation:
 // >> liveSocket.enableDebug()
