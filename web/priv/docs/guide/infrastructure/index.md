@@ -1,42 +1,40 @@
----
-prev: false
----
+# Infrastructure for Shared Cache and Remote Execution
 
-# Infrastructure
+Struo caches and runs actions locally with no setup. Add infrastructure to share
+cached results across machines, run actions remotely, or publish build artifacts.
 
-Struo works locally without configuration. Infrastructure becomes useful when
-you want to run an action on another machine or share a cached result with
-another developer or coding agent.
+Each capability is configured independently in the repository root
+`struo.toml`. A repository can store results in one provider, run actions in
+another, or use only one of them.
 
-[Artifacts](/guide/infrastructure/artifacts) describes a third
-independent capability: retain immutable build products for distribution.
-Struo publishes the content; infrastructure decides how people use it.
+Each provider guide starts with a Capabilities table listing what the provider
+supports, how you set it up, and how it authenticates.
 
-## Build an Integration
+## Share results across machines
 
-If you operate an infrastructure service, start with
-[Become an Infrastructure Provider](/guide/infrastructure/providers). It
-walks through shared caching, the adapter work required in Struo,
-authentication, validation, and the customer handoff. The
-[provider contracts](/reference/infrastructure/) give exact behavior and links
-to the implementations and tests.
+A cache provider lets another developer, CI runner, or coding agent reuse an
+action result instead of running it again. Name the provider and select it in
+the root `struo.toml`:
 
-## Create And Connect A Project
+```toml
+[infrastructures.build_cache]
+kind = "http_cache"
+url = "https://cache.example.com"
+token_env = "BUILD_CACHE_TOKEN"
 
-Provision a remote project and bind this repository to it in one command:
-
-```sh
-struo connect --provider tuist --create
+[infrastructure.cache]
+provider = "build_cache"
 ```
 
-Struo signs you in when needed, creates the project with the provider, and
-records the binding in the repository root `struo.toml`. Read
-[Connect A Project](/guide/infrastructure/connect) for account selection,
-binding an existing project, and previewing the write.
+Pick a provider that offers a shared cache from the
+[provider list](#available-providers): a
+[bucket](/guide/infrastructure/object-storage) or an
+[HTTP build cache](/guide/infrastructure/http-cache) you already run, or a
+hosted service such as [Tuist](/guide/infrastructure/tuist).
 
-## Run An Action Somewhere Else
+## Run actions on another machine
 
-Choose a named execution provider in the repository root `struo.toml`:
+Name an execution provider and select it in the root `struo.toml`:
 
 ```toml
 [infrastructures.remote_tests]
@@ -47,70 +45,71 @@ template = "vitest-node-22"
 provider = "remote_tests"
 ```
 
-Then run a literal command through that provider:
+Then run a command through it:
 
 ```sh
 struo exec --remote -- node --version
 ```
 
-Annotated scripts can select the same provider with
-`# struo remote "remote_tests"`. Struo creates a clean execution root, transfers
-only declared inputs, runs the command, retrieves declared outputs after a
-successful exit, and deletes the machine.
+Struo transfers only the declared inputs to a fresh environment, runs the
+command, retrieves the declared outputs, and deletes the environment. Read
+[Remote Execution](/guide/infrastructure/remote-execution) for scripts, build
+graphs, and limits.
 
-Read [Remote Execution](/guide/infrastructure/remote-execution) for the full
-action lifecycle and a real Vitest workflow.
+## Available providers
 
-## Share Results Across Machines
+Each guide covers prerequisites, configuration, usage, and limits.
 
-A cache provider lets another machine reuse an action result instead of
-running it again:
-
-```toml
-[infrastructures.tuist]
-kind = "tuist"
-account = "acme"
-project = "app"
-
-[infrastructure.cache]
-provider = "tuist"
-```
-
-The execution and cache capabilities are independent. A repository can run
-actions through E2B or Daytona while storing reusable results through Tuist.
-It can also use either capability on its own.
-
-## Available Providers
-
-| Provider | Capability | Environment | Best fit |
+| Provider | Shared cache | Remote execution | Environment |
 | --- | --- | --- | --- |
-| [Docker](/guide/infrastructure/docker) | Execution | Local immutable image | Validate per-action graph dispatch in fresh containers. |
-| [Microsandbox](/guide/infrastructure/microsandbox) | Execution | Local image | Validate an action boundary on the current computer. |
-| [E2B](/guide/infrastructure/e2b) | Execution | Hosted template | Start a prepared hosted environment quickly. |
-| [Daytona](/guide/infrastructure/daytona) | Execution | Hosted container image | Build a hosted environment from a familiar image. |
-| [Tuist](/guide/infrastructure/tuist) | Shared cache, artifacts | Not applicable | Reuse action results and share installable applications. |
+| [Tuist](/guide/infrastructure/tuist) | Yes | When enabled for your account | Single-use Linux workers; also artifacts and live reporting |
+| [Blaxel](/guide/infrastructure/blaxel) | No | Yes | Hosted sandbox image |
+| [Boat](/guide/infrastructure/boat) | No | Yes | Hosted saved snapshot |
+| [Cloudflare](/guide/infrastructure/cloudflare) | No | Yes, through a Worker bridge you deploy | Containers in your Cloudflare account |
+| [Daytona](/guide/infrastructure/daytona) | No | Yes | Hosted container image |
+| [Docker](/guide/infrastructure/docker) | No | Local containers | Local immutable image |
+| [E2B](/guide/infrastructure/e2b) | No | Yes | Hosted template |
+| [HTTP cache](/guide/infrastructure/http-cache) | Yes | No | Any server with `GET`, `HEAD`, and `PUT` |
+| [LangSmith](/guide/infrastructure/langsmith) | No | Yes | Hosted snapshot in your LangSmith workspace |
+| [Microsandbox](/guide/infrastructure/microsandbox) | No | Local micro-VMs | Local image |
+| [Northflank](/guide/infrastructure/northflank) | No | Yes | Service-backed sandbox image |
+| [Object storage](/guide/infrastructure/object-storage) | Yes | No | Your S3, Google Cloud Storage, or Azure bucket |
+| [OpenSandbox](/guide/infrastructure/opensandbox) | No | Yes, self-hosted | Your own sandbox service |
+| [Runloop](/guide/infrastructure/runloop) | No | Yes | Hosted Devbox Blueprint |
+| [Sprites](/guide/infrastructure/sprites) | Yes, optional retained cache | Yes | Disposable Fly.io Linux environments or a locked worker pool |
+| [Tensorlake](/guide/infrastructure/tensorlake) | No | Yes | Hosted registered image or snapshot |
+| [Together Code Sandbox](/guide/infrastructure/together) | No | Yes | Hosted snapshot |
+| [Vercel Sandbox](/guide/infrastructure/vercel) | No | Yes | Hosted runtime |
 
-## Keep A Local Escape Hatch
+[Buildkite](/guide/infrastructure/buildkite) is not a cache or execution
+provider. It is an example of CI orchestration for
+[triggers](/guide/infrastructure/triggers).
 
-The local cache remains available after a shared cache is configured. Set
-`STRUO_CACHE_PROVIDER=local` for one invocation:
+## Publish artifacts
+
+[Artifacts](/guide/infrastructure/artifacts) are a third, independent
+capability: Struo packages immutable build products and publishes them to the
+configured infrastructure, which decides how people download, install, or
+serve them.
+
+## Run locally for one invocation
+
+The local cache stays available after you configure a shared cache. Set
+`STRUO_CACHE_PROVIDER=local` to skip the shared cache for one command:
 
 ```sh
-STRUO_CACHE_PROVIDER=local ./scripts/greet.sh
+STRUO_CACHE_PROVIDER=local ./scripts/package-site.sh
 ```
 
-For execution, omit `--remote` to run on the current computer. Pass
+For execution, omit `--remote` to run on the current computer, or pass
 `--compute <provider>` with `--remote` to choose a different named execution
 provider for one invocation.
 
-## Next
+## Next steps
 
-Start with [Remote Execution](/guide/infrastructure/remote-execution), then open
-the setup guide for the provider you want to use.
-
-For CI orchestration, read
-[Event-Driven Automation](/guide/infrastructure/triggers). Declare triggers
-that select existing capabilities and let the CI service schedule workers
-without maintaining another build graph. The guide lists service integration
-status, including upcoming Tuist support and a
-[Buildkite dynamic-pipeline example](/guide/infrastructure/buildkite).
+- [Available providers](#available-providers), to choose a shared cache or
+  execution environment and follow its guide.
+- [Remote Execution](/guide/infrastructure/remote-execution), to run scripts and
+  graph actions in fresh environments.
+- [Become an Infrastructure Provider](/guide/infrastructure/providers), if you
+  operate a cache service and want to integrate it with Struo.

@@ -11,10 +11,15 @@ use struo_frontend::{
     NamedCacheProviderConfig, DEFAULT_TUIST_URL,
 };
 
+mod worker_pool;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ResolvedCacheProviderConfig {
     Local,
     Tuist(TuistCacheConfig),
+    ObjectStore(struo_frontend::ResolvedObjectStoreCacheProviderConfig),
+    HttpCache(struo_frontend::ResolvedHttpCacheProviderConfig),
+    Sprites(struo_frontend::SpritesProviderConfig),
 }
 
 const DEFAULT_EXECUTION_PROVIDER: &str = "microsandbox";
@@ -39,9 +44,8 @@ pub(crate) fn resolve_execution(
     explicit_provider: Option<&str>,
 ) -> Result<RemoteExecution> {
     let binding = resolve_execution_unresolved(workspace, xdg, explicit_provider)?;
-    Ok(bind_environment_override(binding, |name| {
-        std::env::var(name).ok()
-    }))
+    let binding = bind_environment_override(binding, |name| std::env::var(name).ok());
+    worker_pool::bind(workspace, binding)
 }
 
 /// Bind Tuist execution to the image its service runs now when the workspace
@@ -72,6 +76,28 @@ fn bind_environment_override(
     mut binding: RemoteExecution,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> RemoteExecution {
+    if binding.executor.as_deref().unwrap_or(&binding.provider) == "vercel" {
+        for (field, variable) in [
+            (&mut binding.account, "VERCEL_TEAM_ID"),
+            (&mut binding.project, "VERCEL_PROJECT_ID"),
+        ] {
+            if field.is_none() {
+                *field = lookup(variable).filter(|value| !value.trim().is_empty());
+            }
+        }
+    }
+    if binding.executor.as_deref().unwrap_or(&binding.provider) == "blaxel"
+        && !binding.properties.contains_key("workspace")
+    {
+        if let Some(workspace) = lookup("STRUO_BLAXEL_WORKSPACE")
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| lookup("BL_WORKSPACE").filter(|value| !value.trim().is_empty()))
+        {
+            binding
+                .properties
+                .insert("workspace".into(), workspace.into());
+        }
+    }
     if binding.environment.is_none() {
         let variable = match binding.executor.as_deref().unwrap_or(&binding.provider) {
             "e2b" => Some("STRUO_E2B_TEMPLATE"),
@@ -98,21 +124,15 @@ fn resolve_execution_unresolved(
                 .and_then(|infrastructure| infrastructure.execution)
                 .map(UserExecutionProviderBinding::into_execution),
         };
-        let properties = configured
-            .as_ref()
+        let binding = configured
             .filter(|binding| binding.name == provider)
-            .map(|binding| binding.properties.clone())
-            .unwrap_or_default();
-        return resolve_execution_binding(
-            xdg,
-            &workspace_config,
-            ExecutionProviderConfig {
+            .unwrap_or_else(|| ExecutionProviderConfig {
                 name: provider.to_string(),
                 account: None,
                 project: None,
-                properties,
-            },
-        );
+                properties: BTreeMap::new(),
+            });
+        return resolve_execution_binding(xdg, &workspace_config, binding);
     }
     if let Some(binding) = workspace_config.execution.clone() {
         return resolve_execution_binding(xdg, &workspace_config, binding);
@@ -207,6 +227,9 @@ fn resolve_config_with_env(
     .context("resolving cache provider")?;
     Ok(match config {
         struo_frontend::ResolvedCacheProviderConfig::Local => ResolvedCacheProviderConfig::Local,
+        struo_frontend::ResolvedCacheProviderConfig::Sprites(config) => {
+            ResolvedCacheProviderConfig::Sprites(config)
+        }
         struo_frontend::ResolvedCacheProviderConfig::Tuist(config) => {
             ResolvedCacheProviderConfig::Tuist(default_tuist_config(
                 config.provider_name,
@@ -216,17 +239,86 @@ fn resolve_config_with_env(
                 config.oauth_client_id,
             ))
         }
+        struo_frontend::ResolvedCacheProviderConfig::ObjectStore(config) => {
+            ResolvedCacheProviderConfig::ObjectStore(config)
+        }
+        struo_frontend::ResolvedCacheProviderConfig::HttpCache(config) => {
+            ResolvedCacheProviderConfig::HttpCache(config)
+        }
     })
 }
 
 fn build_provider(xdg: &Xdg, config: ResolvedCacheProviderConfig) -> Result<CacheProvider> {
     match config {
         ResolvedCacheProviderConfig::Local => Ok(CacheProvider::open_local(xdg.struo_cas())),
+        ResolvedCacheProviderConfig::Sprites(config) => {
+            let remote = struo_cas::SpritesCacheRemote::from_env(
+                &credentials_root(xdg),
+                config.cache_max_size_bytes,
+            )
+            .context("configuring Sprites cache provider")?;
+            Ok(CacheProvider::remote(
+                xdg.struo_cas(),
+                std::sync::Arc::new(remote),
+                struo_cas::RemoteAccess::from_config(config.read_only)?,
+            ))
+        }
         ResolvedCacheProviderConfig::Tuist(config) => {
             CacheProvider::tuist(xdg.struo_cas(), credentials_root(xdg), config)
                 .context("configuring Tuist cache provider")
         }
+        ResolvedCacheProviderConfig::ObjectStore(config) => {
+            let store =
+                struo_cas::ObjectStoreRemote::from_url(&config.store.url, &config.store.options)
+                    .with_context(|| {
+                        format!(
+                            "configuring cache infrastructure `{}`",
+                            config.provider_name
+                        )
+                    })?;
+            let access = struo_cas::RemoteAccess::from_config(config.store.read_only)?;
+            tracing::debug!(
+                provider = %config.provider_name,
+                ?access,
+                "using object storage cache provider"
+            );
+            Ok(CacheProvider::remote(
+                xdg.struo_cas(),
+                std::sync::Arc::new(store),
+                access,
+            ))
+        }
+        ResolvedCacheProviderConfig::HttpCache(config) => {
+            let store = http_cache_remote(&config.cache).with_context(|| {
+                format!(
+                    "configuring cache infrastructure `{}`",
+                    config.provider_name
+                )
+            })?;
+            let access = struo_cas::RemoteAccess::from_config(config.cache.read_only)?;
+            tracing::debug!(
+                provider = %config.provider_name,
+                ?access,
+                "using HTTP cache provider"
+            );
+            Ok(CacheProvider::remote(
+                xdg.struo_cas(),
+                std::sync::Arc::new(store),
+                access,
+            ))
+        }
     }
+}
+
+fn http_cache_remote(
+    config: &struo_frontend::HttpCacheProviderConfig,
+) -> struo_cas::Result<struo_cas::HttpCacheRemote> {
+    let auth = struo_cas::HttpCacheAuth::from_env(
+        config.token_env.as_deref(),
+        config.username_env.as_deref(),
+        config.password_env.as_deref(),
+    )?;
+    struo_cas::HttpCacheRemote::new(&config.url, config.key_prefix.as_deref(), auth)
 }
 
 fn take_named_user_provider(config: &mut UserConfig, name: &str) -> Option<UserCacheProvider> {
@@ -246,6 +338,7 @@ fn resolve_named_provider(
         project: binding_project,
     } = binding;
     match provider {
+        UserCacheProvider::Sprites(config) => ResolvedCacheProviderConfig::Sprites(config),
         UserCacheProvider::Tuist {
             url,
             oauth_client_id,
@@ -258,6 +351,18 @@ fn resolve_named_provider(
             binding_project.or(project),
             oauth_client_id,
         )),
+        UserCacheProvider::ObjectStore(store) => ResolvedCacheProviderConfig::ObjectStore(
+            struo_frontend::ResolvedObjectStoreCacheProviderConfig {
+                provider_name: name,
+                store,
+            },
+        ),
+        UserCacheProvider::HttpCache(cache) => ResolvedCacheProviderConfig::HttpCache(
+            struo_frontend::ResolvedHttpCacheProviderConfig {
+                provider_name: name,
+                cache,
+            },
+        ),
     }
 }
 
@@ -272,9 +377,22 @@ fn resolve_named_workspace_provider(
     } = binding;
     match provider {
         InfrastructureProviderConfig::Local => Ok(ResolvedCacheProviderConfig::Local),
+        InfrastructureProviderConfig::Sprites(config) => {
+            Ok(ResolvedCacheProviderConfig::Sprites(config))
+        }
         InfrastructureProviderConfig::Microsandbox(_)
+        | InfrastructureProviderConfig::Tensorlake { .. }
         | InfrastructureProviderConfig::E2b(_)
         | InfrastructureProviderConfig::Daytona(_)
+        | InfrastructureProviderConfig::Boat(_)
+        | InfrastructureProviderConfig::LangSmith(_)
+        | InfrastructureProviderConfig::Together(_)
+        | InfrastructureProviderConfig::Northflank(_)
+        | InfrastructureProviderConfig::Cloudflare(_)
+        | InfrastructureProviderConfig::OpenSandbox(_)
+        | InfrastructureProviderConfig::Vercel(_)
+        | InfrastructureProviderConfig::Runloop(_)
+        | InfrastructureProviderConfig::Blaxel(_)
         | InfrastructureProviderConfig::Docker(_) => {
             bail!("infrastructure `{name}` provides execution but not shared caching")
         }
@@ -287,6 +405,22 @@ fn resolve_named_workspace_provider(
                 config.oauth_client_id,
             )))
         }
+        InfrastructureProviderConfig::ObjectStore(store) => {
+            Ok(ResolvedCacheProviderConfig::ObjectStore(
+                struo_frontend::ResolvedObjectStoreCacheProviderConfig {
+                    provider_name: name,
+                    store,
+                },
+            ))
+        }
+        InfrastructureProviderConfig::HttpCache(cache) => {
+            Ok(ResolvedCacheProviderConfig::HttpCache(
+                struo_frontend::ResolvedHttpCacheProviderConfig {
+                    provider_name: name,
+                    cache,
+                },
+            ))
+        }
     }
 }
 
@@ -296,7 +430,7 @@ fn resolve_execution_binding(
     binding: ExecutionProviderConfig,
 ) -> Result<RemoteExecution> {
     if let Some(provider) = workspace_config.providers.get(&binding.name) {
-        return Ok(remote_from_workspace_provider(binding, provider.clone()));
+        return remote_from_workspace_provider(binding, provider.clone());
     }
 
     if let Some(config) = maybe_load_user_config(xdg)? {
@@ -320,7 +454,7 @@ fn resolve_execution_user_binding(
     mut config: UserConfig,
 ) -> Result<RemoteExecution> {
     if let Some(provider) = take_named_user_provider(&mut config, &binding.name) {
-        return Ok(remote_from_user_provider(binding, provider));
+        return remote_from_user_provider(binding, provider);
     }
     if is_builtin_execution_provider(&binding.name) {
         return Ok(remote_from_binding(binding));
@@ -335,76 +469,80 @@ fn resolve_execution_user_binding(
 fn remote_from_workspace_provider(
     binding: ExecutionProviderConfig,
     provider: InfrastructureProviderConfig,
-) -> RemoteExecution {
-    let ExecutionProviderConfig {
-        name,
-        account: binding_account,
-        project: binding_project,
-        properties,
-    } = binding;
-    match provider {
-        InfrastructureProviderConfig::Local => RemoteExecution {
-            provider: name,
-            properties,
-            executor: Some("local".to_string()),
-            environment: None,
-            account: binding_account,
-            project: binding_project,
-        },
-        InfrastructureProviderConfig::Microsandbox(config) => RemoteExecution {
-            provider: name,
-            properties,
-            executor: Some("microsandbox".to_string()),
-            environment: Some(config.image),
-            account: binding_account,
-            project: binding_project,
-        },
-        InfrastructureProviderConfig::E2b(config) => RemoteExecution {
-            provider: name,
-            properties,
-            executor: Some("e2b".to_string()),
-            environment: Some(config.template),
-            account: binding_account,
-            project: binding_project,
-        },
-        InfrastructureProviderConfig::Daytona(config) => RemoteExecution {
-            provider: name,
-            properties,
-            executor: Some("daytona".to_string()),
-            environment: Some(config.image),
-            account: binding_account,
-            project: binding_project,
-        },
-        InfrastructureProviderConfig::Docker(config) => RemoteExecution {
-            provider: name,
-            properties,
-            executor: Some("docker".to_string()),
-            environment: Some(config.image),
-            account: binding_account,
-            project: binding_project,
-        },
-        InfrastructureProviderConfig::Tuist(config) => RemoteExecution {
-            provider: name,
-            properties,
-            executor: Some("tuist".to_string()),
-            environment: config.execution_image,
-            account: binding_account.or(config.account),
-            project: binding_project.or(config.project),
-        },
-    }
+) -> Result<RemoteExecution> {
+    let mut remote = remote_from_binding(binding);
+    let (executor, environment) = match provider {
+        InfrastructureProviderConfig::Local => ("local", None),
+        InfrastructureProviderConfig::Microsandbox(config) => ("microsandbox", Some(config.image)),
+        InfrastructureProviderConfig::E2b(config) => ("e2b", Some(config.template)),
+        InfrastructureProviderConfig::Sprites(_) => ("sprites", None),
+        InfrastructureProviderConfig::Tensorlake {
+            environment,
+            environment_kind,
+            namespace,
+        } => {
+            remote
+                .properties
+                .insert("environment_kind".into(), environment_kind.into());
+            remote
+                .properties
+                .insert("namespace".into(), namespace.into());
+            ("tensorlake", Some(environment))
+        }
+        InfrastructureProviderConfig::Daytona(config) => ("daytona", Some(config.image)),
+        InfrastructureProviderConfig::Boat(config) => ("boat", Some(config.snapshot)),
+        InfrastructureProviderConfig::LangSmith(config) => ("langsmith", Some(config.snapshot)),
+        InfrastructureProviderConfig::Vercel(config) => ("vercel", Some(config.runtime)),
+        InfrastructureProviderConfig::Together(config) => ("together", Some(config.snapshot)),
+        InfrastructureProviderConfig::Northflank(config) => {
+            remote
+                .properties
+                .entry("deployment_plan".into())
+                .or_insert(config.deployment_plan.into());
+            ("northflank", Some(config.image))
+        }
+        InfrastructureProviderConfig::Cloudflare(config) => ("cloudflare", Some(config.image)),
+        InfrastructureProviderConfig::Docker(config) => ("docker", Some(config.image)),
+        InfrastructureProviderConfig::OpenSandbox(config) => ("opensandbox", Some(config.image)),
+        InfrastructureProviderConfig::Tuist(config) => {
+            remote.account = remote.account.or(config.account);
+            remote.project = remote.project.or(config.project);
+            ("tuist", config.execution_image)
+        }
+        InfrastructureProviderConfig::Runloop(config) => ("runloop", Some(config.blueprint)),
+        InfrastructureProviderConfig::Blaxel(config) => ("blaxel", Some(config.image)),
+        InfrastructureProviderConfig::ObjectStore(_)
+        | InfrastructureProviderConfig::HttpCache(_) => {
+            bail!(
+                "infrastructure `{}` provides shared caching but not execution",
+                remote.provider
+            )
+        }
+    };
+    remote.executor = Some(executor.into());
+    remote.environment = environment;
+    Ok(remote)
 }
 
 fn remote_from_user_provider(
     binding: ExecutionProviderConfig,
     provider: UserCacheProvider,
-) -> RemoteExecution {
+) -> Result<RemoteExecution> {
     let ExecutionProviderConfig {
         name,
         account: binding_account,
         project: binding_project,
         properties,
     } = binding;
-    match provider {
+    Ok(match provider {
+        UserCacheProvider::Sprites(_) => RemoteExecution {
+            provider: name,
+            properties,
+            executor: Some("sprites".to_string()),
+            environment: None,
+            account: binding_account,
+            project: binding_project,
+        },
         UserCacheProvider::Tuist {
             account, project, ..
         } => RemoteExecution {
@@ -415,7 +553,10 @@ fn remote_from_user_provider(
             account: binding_account.or(account),
             project: binding_project.or(project),
         },
-    }
+        UserCacheProvider::ObjectStore(_) | UserCacheProvider::HttpCache(_) => {
+            bail!("infrastructure `{name}` provides shared caching but not execution")
+        }
+    })
 }
 
 fn remote_from_binding(binding: ExecutionProviderConfig) -> RemoteExecution {
@@ -430,7 +571,24 @@ fn remote_from_binding(binding: ExecutionProviderConfig) -> RemoteExecution {
 }
 
 fn is_builtin_execution_provider(name: &str) -> bool {
-    matches!(name, "microsandbox" | "e2b" | "daytona" | "docker")
+    matches!(
+        name,
+        "microsandbox"
+            | "e2b"
+            | "daytona"
+            | "boat"
+            | "langsmith"
+            | "together"
+            | "northflank"
+            | "cloudflare"
+            | "sprites"
+            | "tensorlake"
+            | "opensandbox"
+            | "vercel"
+            | "runloop"
+            | "blaxel"
+            | "docker"
+    )
 }
 
 fn default_tuist_config(
@@ -510,6 +668,9 @@ enum UserCacheProvider {
         account: Option<String>,
         project: Option<String>,
     },
+    ObjectStore(struo_frontend::ObjectStoreCacheProviderConfig),
+    HttpCache(struo_frontend::HttpCacheProviderConfig),
+    Sprites(struo_frontend::SpritesProviderConfig),
 }
 
 fn maybe_load_user_config(xdg: &Xdg) -> Result<Option<UserConfig>> {
@@ -601,7 +762,10 @@ pub fn account(workspace: &std::path::Path) -> Option<String> {
     let xdg = struo_core::Xdg::from_env();
     match resolve_config(workspace, &xdg).ok()? {
         ResolvedCacheProviderConfig::Tuist(config) => config.account,
-        ResolvedCacheProviderConfig::Local => None,
+        ResolvedCacheProviderConfig::Local
+        | ResolvedCacheProviderConfig::Sprites(_)
+        | ResolvedCacheProviderConfig::ObjectStore(_)
+        | ResolvedCacheProviderConfig::HttpCache(_) => None,
     }
 }
 
@@ -612,7 +776,10 @@ pub fn project(workspace: &std::path::Path) -> Option<String> {
     let xdg = struo_core::Xdg::from_env();
     match resolve_config(workspace, &xdg).ok()? {
         ResolvedCacheProviderConfig::Tuist(config) => config.project,
-        ResolvedCacheProviderConfig::Local => None,
+        ResolvedCacheProviderConfig::Local
+        | ResolvedCacheProviderConfig::Sprites(_)
+        | ResolvedCacheProviderConfig::ObjectStore(_)
+        | ResolvedCacheProviderConfig::HttpCache(_) => None,
     }
 }
 
@@ -698,7 +865,7 @@ mod tests {
     fn expect_tuist(config: ResolvedCacheProviderConfig) -> struo_cas::TuistCacheConfig {
         match config {
             ResolvedCacheProviderConfig::Tuist(config) => config,
-            ResolvedCacheProviderConfig::Local => panic!("expected tuist cache provider"),
+            other => panic!("expected tuist cache provider, got {other:?}"),
         }
     }
 
@@ -1082,6 +1249,101 @@ project = "default-app"
     }
 
     #[test]
+    fn resolve_execution_uses_vercel_runtime_and_team_project_scope() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.remote_tests]
+kind = "vercel"
+runtime = "node24"
+
+[infrastructure.execution]
+provider = "remote_tests"
+account = "team-a"
+project = "prj-a"
+"#,
+        );
+        let remote = resolve_execution(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.executor.as_deref(), Some("vercel"));
+        assert_eq!(remote.environment.as_deref(), Some("node24"));
+        assert_eq!(remote.account.as_deref(), Some("team-a"));
+        assert_eq!(remote.project.as_deref(), Some("prj-a"));
+        assert_eq!(
+            struo_core::Executor::from_binding(&remote).unwrap(),
+            struo_core::Executor::Vercel
+        );
+    }
+
+    #[test]
+    fn vercel_environment_scopes_partition_action_keys_without_overriding_bindings() {
+        let mut keys = std::collections::HashSet::new();
+        for (team, project) in [
+            ("team-a", "prj-a"),
+            ("team-b", "prj-a"),
+            ("team-a", "prj-b"),
+        ] {
+            let binding =
+                bind_environment_override(RemoteExecution::provider("vercel"), |name| match name {
+                    "VERCEL_TEAM_ID" => Some(team.into()),
+                    "VERCEL_PROJECT_ID" => Some(project.into()),
+                    _ => None,
+                });
+            assert_eq!(binding.account.as_deref(), Some(team));
+            assert_eq!(binding.project.as_deref(), Some(project));
+            let action: struo_core::Action = serde_json::from_value(serde_json::json!({
+                "kind": "run_command", "argv": ["tool"], "remote": binding,
+            }))
+            .unwrap();
+            assert!(keys.insert(action.digest()));
+        }
+        let mut binding = RemoteExecution::provider("vercel");
+        binding.account = Some("explicit-team".into());
+        binding.project = Some("explicit-project".into());
+        assert_eq!(
+            bind_environment_override(binding.clone(), |_| Some("other".into())),
+            binding
+        );
+    }
+
+    #[test]
+    fn blaxel_environment_workspace_partitions_action_keys_without_overriding_bindings() {
+        let mut keys = std::collections::HashSet::new();
+        for (primary, fallback, expected) in [
+            (Some("development"), Some("production"), "development"),
+            (None, Some("production"), "production"),
+            (Some(" "), Some("staging"), "staging"),
+        ] {
+            let binding =
+                bind_environment_override(RemoteExecution::provider("blaxel"), |name| match name {
+                    "STRUO_BLAXEL_WORKSPACE" => primary.map(str::to_owned),
+                    "BL_WORKSPACE" => fallback.map(str::to_owned),
+                    _ => None,
+                });
+            assert_eq!(
+                binding.properties.get("workspace"),
+                Some(&serde_json::json!(expected))
+            );
+            let action: struo_core::Action = serde_json::from_value(serde_json::json!({
+                "kind": "run_command", "argv": ["tool"], "remote": binding,
+            }))
+            .unwrap();
+            assert!(keys.insert(action.digest()));
+        }
+        let mut binding = RemoteExecution::provider("blaxel");
+        binding
+            .properties
+            .insert("workspace".into(), "explicit-workspace".into());
+        assert_eq!(
+            bind_environment_override(binding.clone(), |_| panic!(
+                "must retain explicit workspace"
+            )),
+            binding
+        );
+    }
+
+    #[test]
     fn resolve_execution_defaults_to_microsandbox_without_config() {
         let tmp = TempDir::new().unwrap();
         let xdg = xdg_under(tmp.path());
@@ -1124,30 +1386,33 @@ kind = "local"
     }
 
     #[test]
-    fn execution_properties_follow_only_the_selected_user_provider() {
+    fn execution_binding_follows_only_the_selected_user_provider() {
         let tmp = TempDir::new().unwrap();
         let xdg = xdg_under(tmp.path());
         write_user_config(
             &xdg,
             r#"
 [infrastructure.execution]
-provider = "e2b"
+provider = "tuist"
+account = "team"
+project = "tests"
 properties = { program = "/worker/tool", version = 1 }
+
+[infrastructures.tuist]
+kind = "tuist"
 "#,
         );
         let configured = resolve_execution_unresolved(tmp.path(), &xdg, None).unwrap();
         assert_eq!(configured.properties["version"], serde_json::json!(1));
+        assert_eq!(configured.account.as_deref(), Some("team"));
+        assert_eq!(configured.project.as_deref(), Some("tests"));
         assert_eq!(
-            configured.properties,
-            resolve_execution_unresolved(tmp.path(), &xdg, Some("e2b"))
-                .unwrap()
-                .properties
+            configured,
+            resolve_execution_unresolved(tmp.path(), &xdg, Some("tuist")).unwrap()
         );
-        assert!(
-            resolve_execution_unresolved(tmp.path(), &xdg, Some("daytona"))
-                .unwrap()
-                .properties
-                .is_empty()
+        assert_eq!(
+            resolve_execution_unresolved(tmp.path(), &xdg, Some("daytona")).unwrap(),
+            RemoteExecution::provider("daytona")
         );
         assert!(resolve_config(tmp.path(), &xdg).is_ok());
     }
@@ -1209,6 +1474,27 @@ template = "vitest-v1"
     }
 
     #[test]
+    fn resolve_execution_uses_named_runloop_blueprint() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.remote_tests]
+kind = "runloop"
+blueprint = "bpt_node_tests"
+"#,
+        );
+        let remote = resolve_execution(tmp.path(), &xdg, Some("remote_tests")).unwrap();
+        assert_eq!(remote.executor.as_deref(), Some("runloop"));
+        assert_eq!(remote.environment.as_deref(), Some("bpt_node_tests"));
+        assert_eq!(
+            struo_core::Executor::from_binding(&remote).unwrap(),
+            struo_core::Executor::Runloop
+        );
+    }
+
+    #[test]
     fn resolve_execution_uses_named_daytona_image() {
         let tmp = TempDir::new().unwrap();
         let xdg = xdg_under(tmp.path());
@@ -1233,6 +1519,374 @@ image = "node:22-bookworm"
                 project: None,
                 properties: BTreeMap::new(),
             }
+        );
+    }
+
+    #[test]
+    fn resolve_execution_uses_named_blaxel_image() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.remote_tests]
+kind = "blaxel"
+image = "blaxel/base-image:version"
+
+[infrastructure.execution]
+provider = "remote_tests"
+properties.workspace = "tests"
+"#,
+        );
+        let remote = resolve_execution(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.provider, "remote_tests");
+        assert_eq!(remote.executor.as_deref(), Some("blaxel"));
+        assert_eq!(remote.properties["workspace"], "tests");
+        assert_eq!(
+            remote.environment.as_deref(),
+            Some("blaxel/base-image:version")
+        );
+        assert_eq!(
+            struo_core::Executor::from_binding(&remote).unwrap(),
+            struo_core::Executor::Blaxel
+        );
+        assert_eq!(
+            resolve_execution(tmp.path(), &xdg, Some("blaxel")).unwrap(),
+            RemoteExecution::provider("blaxel")
+        );
+    }
+
+    #[test]
+    fn resolve_execution_uses_named_langsmith_snapshot_and_rejects_cache_use() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.remote_tests]
+kind = "langsmith"
+snapshot = "node-tests:v1"
+[infrastructure.execution]
+provider = "remote_tests"
+"#,
+        );
+        let remote = resolve_execution(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.executor.as_deref(), Some("langsmith"));
+        assert_eq!(remote.environment.as_deref(), Some("node-tests:v1"));
+        assert_eq!(remote.provider, "remote_tests");
+        assert!(resolve_named_workspace_provider(
+            NamedCacheProviderConfig {
+                name: "remote_tests".into(),
+                account: None,
+                project: None
+            },
+            InfrastructureProviderConfig::LangSmith(
+                struo_frontend::LangSmithExecutionProviderConfig {
+                    snapshot: "node-tests:v1".into()
+                }
+            )
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("not shared caching"));
+    }
+
+    #[test]
+    fn resolve_execution_uses_named_boat_snapshot() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.remote_tests]
+kind = "boat"
+snapshot = "node-tests-v1"
+
+[infrastructure.execution]
+provider = "remote_tests"
+"#,
+        );
+        let remote = resolve_execution(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.executor.as_deref(), Some("boat"));
+        assert_eq!(remote.environment.as_deref(), Some("node-tests-v1"));
+        assert_eq!(remote.provider, "remote_tests");
+        assert_eq!(
+            resolve_execution(tmp.path(), &xdg, Some("boat")).unwrap(),
+            RemoteExecution::provider("boat")
+        );
+        assert!(resolve_named_workspace_provider(
+            NamedCacheProviderConfig {
+                name: "remote_tests".into(),
+                account: None,
+                project: None
+            },
+            InfrastructureProviderConfig::Boat(struo_frontend::BoatExecutionProviderConfig {
+                snapshot: "node-tests-v1".into()
+            })
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("not shared caching"));
+    }
+
+    #[test]
+    fn resolve_execution_uses_named_together_snapshot() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.remote_tests]
+kind = "together"
+snapshot = "12d5c7bb-dab3-46da-a795-445644447243"
+[infrastructure.execution]
+provider = "remote_tests"
+"#,
+        );
+        let remote = resolve_execution(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.provider, "remote_tests");
+        assert_eq!(remote.executor.as_deref(), Some("together"));
+        assert_eq!(
+            remote.environment.as_deref(),
+            Some("12d5c7bb-dab3-46da-a795-445644447243")
+        );
+        assert!(struo_core::Executor::from_binding(&remote).is_ok());
+        write_workspace(
+            tmp.path(),
+            "[infrastructures.remote_tests]\nkind = \"together\"\nsnapshot = \" \"\n",
+        );
+        assert!(resolve_execution(tmp.path(), &xdg, Some("remote_tests")).is_err());
+    }
+
+    #[test]
+    fn resolve_execution_uses_northflank_project_and_plan() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.remote_tests]
+kind = "northflank"
+image = "node:22"
+deployment_plan = "nf-compute-200"
+
+[infrastructure.execution]
+provider = "remote_tests"
+account = "team"
+project = "tests"
+"#,
+        );
+        for selected in [None, Some("remote_tests")] {
+            let remote = resolve_execution(tmp.path(), &xdg, selected).unwrap();
+            assert_eq!(remote.executor.as_deref(), Some("northflank"));
+            assert_eq!(remote.environment.as_deref(), Some("node:22"));
+            assert_eq!(remote.account.as_deref(), Some("team"));
+            assert_eq!(remote.project.as_deref(), Some("tests"));
+            assert_eq!(remote.properties["deployment_plan"], "nf-compute-200");
+            assert_eq!(
+                struo_core::Executor::from_binding(&remote).unwrap(),
+                struo_core::Executor::Northflank
+            );
+        }
+        assert_eq!(
+            resolve_execution(tmp.path(), &xdg, Some("daytona")).unwrap(),
+            RemoteExecution::provider("daytona")
+        );
+    }
+
+    #[test]
+    fn resolve_execution_uses_named_cloudflare_image() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.remote_tests]
+kind = "cloudflare"
+image = "node-pinned-v1"
+"#,
+        );
+        let remote = resolve_execution(tmp.path(), &xdg, Some("remote_tests")).unwrap();
+        assert_eq!(remote.provider, "remote_tests");
+        assert_eq!(remote.executor.as_deref(), Some("cloudflare"));
+        assert_eq!(remote.environment.as_deref(), Some("node-pinned-v1"));
+    }
+
+    #[test]
+    fn resolve_execution_uses_named_sprites_environment() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.remote_tests]
+kind = "sprites"
+[infrastructure.execution]
+provider = "remote_tests"
+"#,
+        );
+        let remote = resolve_execution(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.provider, "remote_tests");
+        assert_eq!(remote.executor.as_deref(), Some("sprites"));
+        assert!(remote.environment.is_none());
+        assert_eq!(
+            resolve_execution(tmp.path(), &xdg, Some("sprites")).unwrap(),
+            RemoteExecution::provider("sprites")
+        );
+        assert_eq!(
+            resolve_config_with_env(tmp.path(), &xdg, None).unwrap(),
+            ResolvedCacheProviderConfig::Local
+        );
+    }
+
+    #[test]
+    fn sprites_workspace_provider_resolves_both_capabilities() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.cloud]
+kind = "sprites"
+cache_max_size_bytes = 4096
+read_only = true
+[infrastructure.execution]
+name = "cloud"
+[infrastructure.cache]
+name = "cloud"
+"#,
+        );
+        assert_eq!(
+            resolve_config_with_env(tmp.path(), &xdg, None).unwrap(),
+            ResolvedCacheProviderConfig::Sprites(struo_frontend::SpritesProviderConfig {
+                cache_max_size_bytes: 4096,
+                read_only: true,
+            })
+        );
+        let remote = resolve_execution_unresolved(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.provider, "cloud");
+        assert_eq!(remote.executor.as_deref(), Some("sprites"));
+        assert!(remote.environment.is_none());
+        assert!(remote.properties.is_empty());
+    }
+
+    #[test]
+    fn sprites_personal_provider_resolves_both_capabilities() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_user_config(
+            &xdg,
+            r#"
+[infrastructures.cloud]
+kind = "sprites"
+[infrastructure.execution]
+name = "cloud"
+[infrastructure.cache]
+name = "cloud"
+"#,
+        );
+        assert_eq!(
+            resolve_config_with_env(tmp.path(), &xdg, None).unwrap(),
+            ResolvedCacheProviderConfig::Sprites(struo_frontend::SpritesProviderConfig::default())
+        );
+        let remote = resolve_execution_unresolved(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.provider, "cloud");
+        assert_eq!(remote.executor.as_deref(), Some("sprites"));
+        assert!(remote.environment.is_none());
+        assert!(remote.properties.is_empty());
+    }
+
+    #[test]
+    fn sprites_cache_rejects_zero_capacity_without_provisioning() {
+        let tmp = TempDir::new().unwrap();
+        let Err(error) = build_provider(
+            &xdg_under(tmp.path()),
+            ResolvedCacheProviderConfig::Sprites(struo_frontend::SpritesProviderConfig {
+                cache_max_size_bytes: 0,
+                read_only: false,
+            }),
+        ) else {
+            panic!("zero capacity must be rejected");
+        };
+        assert!(format!("{error:#}").contains("cache_max_size_bytes"));
+    }
+
+    #[test]
+    fn tensorlake_resolves_prepared_images_and_snapshots() {
+        for kind in ["image", "snapshot"] {
+            let tmp = TempDir::new().unwrap();
+            let xdg = xdg_under(tmp.path());
+            write_workspace(
+                tmp.path(),
+                &format!(
+                    r#"
+[infrastructures.remote_tests]
+kind = "tensorlake"
+{kind} = "node-tests-v1"
+namespace = "ns-one"
+[infrastructure.execution]
+provider = "remote_tests"
+"#
+                ),
+            );
+            let remote = resolve_execution(tmp.path(), &xdg, None).unwrap();
+            assert_eq!(remote.executor.as_deref(), Some("tensorlake"));
+            assert_eq!(remote.environment.as_deref(), Some("node-tests-v1"));
+            assert_eq!(remote.properties["namespace"], "ns-one");
+            assert_eq!(remote.properties["environment_kind"], kind);
+            assert_eq!(
+                struo_core::Executor::from_binding(&remote).unwrap(),
+                struo_core::Executor::Tensorlake
+            );
+            let roundtrip: RemoteExecution =
+                serde_json::from_slice(&serde_json::to_vec(&remote).unwrap()).unwrap();
+            assert_eq!(roundtrip, remote);
+            assert_eq!(
+                resolve_execution(tmp.path(), &xdg, Some("remote_tests")).unwrap(),
+                remote
+            );
+        }
+        for invalid in [
+            "image = 'one'\nsnapshot = 'two'\nnamespace = 'ns'",
+            "image = 'one'\nnamespace = ''",
+            "namespace = 'ns'",
+        ] {
+            let tmp = TempDir::new().unwrap();
+            write_workspace(
+                tmp.path(),
+                &format!("[infrastructures.remote_tests]\nkind = 'tensorlake'\n{invalid}"),
+            );
+            assert!(
+                resolve_execution(tmp.path(), &xdg_under(tmp.path()), Some("remote_tests"))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_execution_uses_named_opensandbox_image() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructures.self_hosted]
+kind = "opensandbox"
+image = "node:22-bookworm"
+
+[infrastructure.execution]
+provider = "self_hosted"
+properties = { secure_access = false }
+"#,
+        );
+        let remote = resolve_execution(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.provider, "self_hosted");
+        assert_eq!(remote.executor.as_deref(), Some("opensandbox"));
+        assert_eq!(remote.environment.as_deref(), Some("node:22-bookworm"));
+        assert_eq!(remote.properties["secure_access"], false);
+        assert_eq!(
+            struo_core::Executor::from_binding(&remote).unwrap(),
+            struo_core::Executor::OpenSandbox
         );
     }
 
@@ -1267,10 +1921,7 @@ image = "node:22-bookworm"
             }
         );
         let explicit = resolve_execution(tmp.path(), &xdg, Some("container_tests")).unwrap();
-        assert_eq!(explicit.executor, remote.executor);
-        assert_eq!(explicit.environment, remote.environment);
-        assert_eq!(explicit.account, None);
-        assert_eq!(explicit.project, None);
+        assert_eq!(explicit, remote);
     }
 
     #[test]

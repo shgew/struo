@@ -44,13 +44,67 @@ These tables are read only from the root manifest:
 | `[infrastructure.cache]` | Chooses the shared cache provider. |
 | `[infrastructure.execution]` | Chooses the remote execution provider. |
 | `[infrastructure.artifacts]` | Chooses the artifact publication provider. |
+| `[local_cache]` | Caps the local cache on this machine with `max_size`. See below. |
+| `[local_execution_state]` | Opts into managed workspace-local compiler state with an explicit disk budget. |
 
-Package manifests that declare `[modules]` are rejected. Keep shared module
+Package manifests that declare `[modules]`, `[reporting]`, `[local_cache]`, or `[local_execution_state]`
+are rejected. Keep shared module
 and infrastructure configuration at the workspace root so every package sees
 the same definitions.
 
 See [Modules](/reference/modules/) and [Infrastructure](/guide/infrastructure/)
 for the contracts owned by those tables.
+
+`[local_cache] max_size` sets the size the local cache is kept under. It takes
+a byte count or a size such as `"50GB"` or `"8GiB"` (KB, MB, GB, and TB are
+powers of 1000; KiB, MiB, GiB, and TiB are powers of 1024), and `0` turns
+automatic cleanup off. A value that is not a size is rejected when the
+manifest loads. It defaults to 20 GB, and the `STRUO_CACHE_MAX_SIZE`
+environment variable overrides it:
+
+```toml
+[local_cache]
+max_size = "50GB"
+```
+
+The local cache is shared by every workspace on the machine. When workspaces
+set different values, the cleanup applies the value of the workspace whose
+command started it, so prefer `STRUO_CACHE_MAX_SIZE` when one machine works
+on several workspaces with different needs. See
+[Keep the local cache bounded](/guide/scripted/caching#keep-the-local-cache-bounded).
+
+## Local execution state
+
+Opt in from the root `struo.toml`:
+
+```toml
+[local_execution_state]
+enabled = true
+max_size = "2GiB"
+```
+
+`enabled` defaults to `false`. Enabling local execution state requires an
+explicit positive `max_size`, either a byte count or a size using the same
+units as `[local_cache]`. Missing budgets, zero, invalid sizes and unknown
+fields fail manifest loading. A budget alone does not enable the feature.
+
+Struo retains mutable compiler state within the workspace under `.struo/`.
+This budget is separate from the machine-wide local cache budget. Growth
+estimates and retention cleanup do not provide a hard filesystem quota;
+compiler processes can exceed their estimates before runtime checks intervene.
+
+Stateful actions and targets that depend on their results use workspace-local
+working results, without publishing those results to the shared cache. Pure
+prerequisites remain shareable. Local-state builds wait for a producer to
+finish before releasing its dependents; independent actions still run
+concurrently within the resource pool. Struo refuses unsupported executor,
+sandbox or platform combinations rather than dropping the state contract.
+
+See [Rust and Cargo](/guide/graph/rust#local-incremental-compilation) for the
+initial compiler subset and [Modules](/reference/modules/#local-execution-state)
+for the target-kind declaration contract.
+
+## Reporting privacy
 
 Argument values are hashed by default. To allow names declared in the workspace
 graph to appear as readable values in live run telemetry, opt in explicitly:
@@ -111,14 +165,94 @@ template = "vitest-node-22"
 [infrastructures.daytona_tests]
 kind = "daytona"
 image = "node:22.18.0-bookworm"
+
+[infrastructures.boat_tests]
+kind = "boat"
+snapshot = "node-tests-v1"
+
+[infrastructures.langsmith_tests]
+kind = "langsmith"
+snapshot = "node-tests:v1"
+
+[infrastructures.together_tests]
+kind = "together"
+snapshot = "<snapshot-id>"
+
+[infrastructures.northflank_tests]
+kind = "northflank"
+image = "node:22.18.0-bookworm"
+deployment_plan = "nf-compute-200"
+
+[infrastructures.self_hosted]
+kind = "opensandbox"
+image = "node:22.18.0-bookworm"
+
+[infrastructures.vercel_tests]
+kind = "vercel"
+runtime = "node24"
+
+[infrastructures.runloop_tests]
+kind = "runloop"
+blueprint = "bpt_your_node_blueprint"
+
+[infrastructures.blaxel_tests]
+kind = "blaxel"
+image = "blaxel/base-image:latest"
 ```
+
+Northflank also requires a `project` in the execution binding. For team-scoped
+tokens, set `account` to the team ID. See [Northflank execution](/guide/infrastructure/northflank).
 
 Docker execution requires an already available, full immutable image ID in
 `image`, not a tag. See [Docker execution](/guide/infrastructure/docker) for
 image preparation and coordinator requirements.
 
-Docker, E2B, Daytona, and Microsandbox provide execution only. Tuist provides shared
-caching. Bind each capability independently when a workspace uses both.
+Together requires an existing snapshot ID and organization sandbox access. See
+[Together Code Sandbox](/guide/infrastructure/together) for setup and lifecycle.
+
+Sprites uses its standard hosted environment without an image or template:
+
+```toml
+[infrastructures.sprite_tests]
+kind = "sprites"
+```
+
+See [Sprites](/guide/infrastructure/sprites) for credentials and disposal.
+
+Tensorlake requires a prepared image or snapshot and the API key's namespace:
+
+```toml
+[infrastructures.tensorlake_tests]
+kind = "tensorlake"
+image = "node-tests-v1" # Or snapshot = "snapshot-id", not both.
+namespace = "your-project-namespace"
+```
+
+See [Tensorlake](/guide/infrastructure/tensorlake) for prerequisites and cleanup.
+
+LangSmith requires a prepared v2 snapshot and an explicit workspace UUID in the
+environment. See [LangSmith Sandboxes](/guide/infrastructure/langsmith) for
+credentials, trusted sandbox origins, and cleanup.
+
+Boat uses a saved snapshot rather than an OCI image. See
+[Boat execution](/guide/infrastructure/boat) for snapshot preparation and cleanup.
+
+Vercel selects a provider-managed runtime rather than an immutable image. See
+[Vercel Sandbox](/guide/infrastructure/vercel) for authentication and team/project scope.
+
+Runloop requires a Blueprint ID in `blueprint`. See
+[Runloop Devboxes](/guide/infrastructure/runloop) for authentication and lifecycle details.
+
+Blaxel requires a prepared image and workspace credentials. Its execution
+binding must include `properties.workspace`; the CLI resolves it from
+`STRUO_BLAXEL_WORKSPACE` or `BL_WORKSPACE` when not explicitly configured.
+The workspace participates in action cache identity. See
+[Blaxel](/guide/infrastructure/blaxel) for setup and cleanup.
+
+Docker, E2B, Daytona, Blaxel, Boat, LangSmith, Together, Northflank, Sprites, Tensorlake,
+OpenSandbox, Vercel Sandbox, Runloop, and Microsandbox provide execution only.
+Tuist provides execution and shared caching. Bind each capability independently
+when a workspace uses both.
 
 ## Targets
 
@@ -191,7 +325,10 @@ run`, and `struo test`.
 
 Target-valued entries under `[target.attrs]` use the same normalization rules.
 `struo query validate-workspace` checks that these references resolve to a
-declared target.
+declared target, and `struo build`, `struo run`, and `struo test` stop with
+the same `missing_dependency` diagnostic before building a target whose
+dependency does not resolve. When the package also declares a target with the
+missing name, the diagnostic suggests its `./` reference.
 
 ## Visibility
 

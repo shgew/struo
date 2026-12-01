@@ -1,0 +1,126 @@
+{
+  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "pytest": "8.3.5",
+  "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "probes": {
+    "python_version": [
+      "--version"
+    ],
+    "pytest_import": [
+      "-c",
+      "import pytest; print(pytest.__version__)"
+    ],
+    "pytest_metadata": [
+      "-c",
+      "from importlib.metadata import version; print(version(\"pytest\"))"
+    ]
+  },
+  "samples_ms": {
+    "python_version": [
+      0.941429,
+      0.852943,
+      0.856158,
+      0.863843,
+      0.741333,
+      1.001772,
+      1.352782,
+      1.109946,
+      1.091431,
+      1.076322,
+      1.857901,
+      1.323056,
+      1.880032,
+      0.787199,
+      0.587393,
+      0.85148,
+      0.738618,
+      0.818498,
+      0.826362,
+      0.992355
+    ],
+    "pytest_import": [
+      86.792699,
+      82.014291,
+      84.773174,
+      81.255625,
+      80.344072,
+      92.757587,
+      98.444743,
+      94.687733,
+      87.854464,
+      84.155474,
+      132.283294,
+      164.572363,
+      170.617813,
+      80.426728,
+      79.995848,
+      78.188102,
+      82.090173,
+      84.438085,
+      83.144835,
+      74.767324
+    ],
+    "pytest_metadata": [
+      46.080093,
+      37.538753,
+      34.416386,
+      36.977188,
+      36.539235,
+      35.908189,
+      47.199796,
+      36.912156,
+      34.198077,
+      49.389731,
+      79.816922,
+      73.254842,
+      34.034189,
+      38.917474,
+      36.949516,
+      37.802859,
+      37.289855,
+      46.939417,
+      35.408602,
+      38.259478
+    ]
+  },
+  "summary_ms": {
+    "python_version": {
+      "median": 0.902636,
+      "exploratory_p95": 1.857901
+    },
+    "pytest_import": {
+      "median": 84.2967795,
+      "exploratory_p95": 164.572363
+    },
+    "pytest_metadata": {
+      "median": 37.414304,
+      "exploratory_p95": 73.254842
+    }
+  },
+  "controls": {
+    "shadowed": {
+      "pytest_import": {
+        "code": 0,
+        "stdout": "workspace-shadow-test",
+        "stderr": ""
+      },
+      "pytest_metadata": {
+        "code": 0,
+        "stdout": "8.3.5",
+        "stderr": ""
+      }
+    },
+    "broken_import": {
+      "pytest_import": {
+        "code": 1,
+        "stdout": "",
+        "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"<fixture>/broken_import/pytest.py\", line 1, in <module>\n    raise RuntimeError(\"broken workspace import\")\nRuntimeError: broken workspace import"
+      },
+      "pytest_metadata": {
+        "code": 0,
+        "stdout": "8.3.5",
+        "stderr": ""
+      }
+    }
+  }
+}

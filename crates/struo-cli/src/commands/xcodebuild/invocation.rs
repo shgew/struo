@@ -244,6 +244,8 @@ mod tests {
             BTreeMap::new()
         };
         GraphTarget {
+            deferred: None,
+            definition_deps: Vec::new(),
             label: TargetLabel {
                 package: String::new(),
                 name: id.to_string(),

@@ -30,6 +30,30 @@ impl std::fmt::Debug for StagedBlob {
 }
 
 impl StagedBlob {
+    /// Inspect decoded bytes without consuming the lease or retaining another file handle.
+    pub fn starts_with(&mut self, prefix: &[u8]) -> io::Result<bool> {
+        self.inspect(|reader| {
+            let mut bytes = Vec::new();
+            reader.take(prefix.len() as u64).read_to_end(&mut bytes)?;
+            Ok(bytes == prefix)
+        })?
+    }
+
+    /// Inspect a decoded stream, rewinding it before returning without consuming the lease.
+    pub fn inspect<T>(&mut self, inspect: impl FnOnce(&mut dyn Read) -> T) -> io::Result<T> {
+        let mut temporary;
+        let file = match &mut self.backing {
+            Backing::Raw(file, _) => file,
+            Backing::Temporary(path) => {
+                temporary = std::fs::File::open(path)?;
+                &mut temporary
+            }
+        };
+        let result = inspect(file);
+        file.rewind()?;
+        Ok(result)
+    }
+
     /// Open a bounded-memory reader, retaining the lease until it is dropped.
     pub fn into_reader(self) -> Result<StagedBlobReader> {
         let (file, pin) = match self.backing {

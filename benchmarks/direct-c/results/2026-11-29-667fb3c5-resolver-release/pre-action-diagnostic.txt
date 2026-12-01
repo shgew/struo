@@ -1,0 +1,38 @@
+Seed each recorded release with the isolated direct-C fixture and tracker
+enabled, then change only the zError string in zutil.c. The diagnostics were
+separate from timing. To repeat, trace `struo build zlib --format json --quiet`
+with `strace -ff -ttt -T -e trace=%file,%memory`, and enable debug logs for
+the build receipt, cached prelude schemas and graph analysis. On a separate
+warm semantic edit, try `strace -f -ttt -k -e trace=mmap,munmap` with the
+same build command. These are reproduction commands, not an exact recording
+of the flags used. The repository retains only the excerpts below, not the
+full syscall or stack logs. Equal mapping size across runs is correlation.
+
+=== before, file-syscall trace ===
+2026-11-29T10:39:39.459820Z	struo::commands::graph::build_receipt	build receipt requires validation
+2026-11-29T10:39:39.468464Z	struo_frontend::graph::prelude_schemas::cache	reused cached prelude schemas
+2026-11-29T10:39:39.474368Z	struo::commands::graph::analysis	building graph target through Starlark analysis
+2026-11-29T10:39:39.492496Z	struo::commands::graph::analysis::actions	no reusable cached action variant
+2026-11-29T10:39:39.493622Z	struo::commands::graph::analysis::actions	no reusable cached action variant
+2026-11-29T10:39:39.548617Z	struo::commands::graph::analysis::actions	no reusable cached action variant
+2026-11-29T10:39:39.557866Z	struo::commands::graph::analysis::actions	no reusable cached action variant
+=== after, file-syscall trace ===
+2026-11-29T10:39:40.350915Z	struo::commands::graph::build_receipt	build receipt requires validation
+2026-11-29T10:39:40.409109Z	struo_frontend::graph::prelude_schemas::cache	reused cached prelude schemas
+2026-11-29T10:39:40.421831Z	struo::commands::graph::analysis	building graph target through Starlark analysis
+2026-11-29T10:39:40.461514Z	struo::commands::graph::analysis::actions	no reusable cached action variant
+2026-11-29T10:39:40.462615Z	struo::commands::graph::analysis::actions	no reusable cached action variant
+2026-11-29T10:39:40.513660Z	struo::commands::graph::analysis::actions	no reusable cached action variant
+2026-11-29T10:39:40.521799Z	struo::commands::graph::analysis::actions	no reusable cached action variant
+=== after allocator stack, independent traced edit ===
+11853 1795948850.096675 mmap(NULL, 1003520, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f6b5ea36000
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__mmap+0x2c) [0x1255ac]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(timer_settime+0x1bc8) [0xaa9b8]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__default_morecore+0x1aad) [0xac57d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(malloc+0xa4) [0xad7d4]
+ > <orb-workdir>/repo/target/release/struo(<starlark::eval::runtime::evaluator::Evaluator>::new+0x19) [0x1ad82e9]
+ > <orb-workdir>/repo/target/release/struo(struo_frontend::modules::load_built_in_module_source+0xe4) [0x3174564]
+ > <orb-workdir>/repo/target/release/struo(struo_frontend::modules::combined_module_source_for_workspace_recorded+0x255) [0x3175825]
+=== after timestamped mmap and munmap, first traced edit ===
+1795948780.354255 mmap(NULL, 1003520, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x7f0684ef9000 <0.000010>
+1795948780.399056 munmap(0x7f0684ef9000, 1003520) = 0 <0.000015>

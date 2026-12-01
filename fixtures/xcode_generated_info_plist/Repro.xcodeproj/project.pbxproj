@@ -1,0 +1,37 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ objectVersion = 56;
+ objects = {
+  ROOT = {isa = PBXProject; mainGroup = GROUP; buildConfigurationList = PROJECTCONFIGS; targets = (PHONE, WATCH, UNIT, UI); };
+  GROUP = {isa = PBXGroup; sourceTree = "<group>"; children = (PHONEMAIN, WATCHMAIN, WATCHXCCONFIG, TESTSOURCE); };
+  PHONEMAIN = {isa = PBXFileReference; path = Phone/main.swift; sourceTree = "<group>"; };
+  WATCHMAIN = {isa = PBXFileReference; path = Watch/main.swift; sourceTree = "<group>"; };
+  WATCHXCCONFIG = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Watch/Watch.xcconfig; sourceTree = "<group>"; };
+  PHONESOURCE = {isa = PBXBuildFile; fileRef = PHONEMAIN; };
+  WATCHSOURCE = {isa = PBXBuildFile; fileRef = WATCHMAIN; };
+  PHONESOURCES = {isa = PBXSourcesBuildPhase; files = (PHONESOURCE); };
+  WATCHSOURCES = {isa = PBXSourcesBuildPhase; files = (WATCHSOURCE); };
+  PROJECTCONFIGS = {isa = XCConfigurationList; buildConfigurations = (PROJECTDEBUG); defaultConfigurationName = Debug; };
+  PROJECTDEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SWIFT_VERSION = 5.0; GENERATE_INFOPLIST_FILE = YES; APP_TARGET = ReproApp; }; };
+  PHONECONFIGS = {isa = XCConfigurationList; buildConfigurations = (PHONEDEBUG); defaultConfigurationName = Debug; };
+  PHONEDEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TARGETED_DEVICE_FAMILY = "1,2"; PRODUCT_NAME = ReproApp; PRODUCT_BUNDLE_IDENTIFIER = dev.example.repro; INFOPLIST_FILE = Phone/Info.plist; CURRENT_PROJECT_VERSION = 7; MARKETING_VERSION = 2.1; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_CFBundleDisplayName = "Repro & Display"; INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft"; }; };
+  WATCHCONFIGS = {isa = XCConfigurationList; buildConfigurations = (WATCHDEBUG); defaultConfigurationName = Debug; };
+  WATCHDEBUG = {isa = XCBuildConfiguration; name = Debug; baseConfigurationReference = WATCHXCCONFIG; buildSettings = {SDKROOT = watchos; WATCHOS_DEPLOYMENT_TARGET = 10.0; TARGETED_DEVICE_FAMILY = 4; PRODUCT_NAME = WatchApp; PRODUCT_BUNDLE_IDENTIFIER = dev.example.repro.watchkitapp; }; };
+  PHONE = {isa = PBXNativeTarget; name = ReproApp; productType = "com.apple.product-type.application"; buildConfigurationList = PHONECONFIGS; buildPhases = (PHONESOURCES); dependencies = (WATCHDEP); };
+  WATCH = {isa = PBXNativeTarget; name = WatchApp; productType = "com.apple.product-type.application"; buildConfigurationList = WATCHCONFIGS; buildPhases = (WATCHSOURCES); dependencies = (); };
+  WATCHDEP = {isa = PBXTargetDependency; target = WATCH; };
+  PHONEDEP = {isa = PBXTargetDependency; target = PHONE; };
+  TESTSOURCE = {isa = PBXFileReference; path = HostTests.swift; sourceTree = "<group>"; };
+  TESTFILE = {isa = PBXBuildFile; fileRef = TESTSOURCE; };
+  UNIT = {isa = PBXNativeTarget; name = ReproAppTests; productType = "com.apple.product-type.bundle.unit-test"; buildConfigurationList = UNITCONFIGS; buildPhases = (UNITSOURCES); dependencies = (PHONEDEP); };
+  UNITCONFIGS = {isa = XCConfigurationList; buildConfigurations = (UNITDEBUG); defaultConfigurationName = Debug; };
+  UNITDEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/$(APP_TARGET).app/$(APP_TARGET)"; BUNDLE_LOADER = "$(TEST_HOST)"; }; };
+  UNITSOURCES = {isa = PBXSourcesBuildPhase; files = (TESTFILE); };
+  UI = {isa = PBXNativeTarget; name = ReproAppUITests; productType = "com.apple.product-type.bundle.ui-testing"; buildConfigurationList = UICONFIGS; buildPhases = (UISOURCES); dependencies = (PHONEDEP); };
+  UICONFIGS = {isa = XCConfigurationList; buildConfigurations = (UIDEBUG); defaultConfigurationName = Debug; };
+  UIDEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TEST_TARGET_NAME = "$(APP_TARGET)"; }; };
+  UISOURCES = {isa = PBXSourcesBuildPhase; files = (TESTFILE); };
+ };
+ rootObject = ROOT;
+}

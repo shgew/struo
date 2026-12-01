@@ -15,12 +15,40 @@ use super::{
     parse_copy_path_mode, parse_prepare_path_mode, unpack_archive_entries, unpack_copy_sources,
     unpack_write_content,
 };
-use crate::analysis::presentation::{record_action, unpack_presentation, unpack_source_files};
-use crate::analysis::store::{
-    analysis_active, observe, DeclaredAction, DeclaredActionOperation, DeclaredArchiveFormat,
-    DeclaredPreparePathMode, Observation,
+use crate::analysis::presentation::{
+    record_action, record_action_once, unpack_presentation, unpack_source_files,
 };
-use crate::analysis::values::unpack_string_list;
+use crate::analysis::store::{
+    analysis_active, observe, with_store, DeclaredAction, DeclaredActionOperation,
+    DeclaredArchiveFormat, DeclaredPreparePathMode, Observation,
+};
+use crate::analysis::values::{unpack_string_dict, unpack_string_list};
+
+fn validate_zip_paths(source: &str, destination: &str) -> anyhow::Result<()> {
+    let source = struo_core::WorkspacePath::try_from(source)?;
+    let destination = struo_core::WorkspacePath::try_from(destination)?;
+    let workspace = with_store(|store| store.unwrap().workspace_root.clone());
+    let source = source.resolve(&workspace);
+    let destination = destination.resolve(&workspace);
+    anyhow::ensure!(
+        !source.starts_with(&destination) && !destination.starts_with(&source),
+        "extract_zip source and destination must not overlap"
+    );
+    for path in [&source, &destination] {
+        for ancestor in path.ancestors().take_while(|part| *part != workspace) {
+            anyhow::ensure!(
+                std::fs::read_link(ancestor).is_err(),
+                "extract_zip path contains a symbolic link: {}",
+                ancestor.display()
+            );
+            observe(Observation::SymlinkTarget {
+                path: ancestor.to_string_lossy().into_owned(),
+                target: String::new(),
+            });
+        }
+    }
+    Ok(())
+}
 
 #[starlark_module]
 pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
@@ -39,16 +67,19 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         }
         let bytes = unpack_write_content(content)?;
         let action = DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::WriteFile {
                 path: path.to_string(),
                 bytes,
             }),
-            argv: Vec::new(),
+            argv: Vec::new().into(),
             arg_files: Vec::new(),
-            inputs: Vec::new(),
+            inputs: Vec::new().into(),
             outputs: vec![path.to_string()],
             stdout: None,
             stderr: None,
@@ -58,11 +89,13 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some(format!("write_path:{path}")),
             display_name: display_name
@@ -74,9 +107,11 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
     }
 
     /// Declare a portable copy action. The default copies one path by value,
-    /// materializing a directory symlink at the destination. `kind = "tree"`
+    /// materializing a directory symlink at the destination.
+    /// `kind = "executable_file"` copies one file and marks the copy
+    /// executable. `kind = "tree"`
     /// copies directory contents and preserves their symlink layout. Tree
-    /// copies accept one source string or a list of source directories.
+    /// copies accept files or directories; an empty list makes an empty tree.
     /// `kind = "files"` copies a list of files into the `destination`
     /// directory as one action, each at its path below `strip_prefix`.
     #[allow(clippy::too_many_arguments)]
@@ -107,17 +142,20 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         inputs.sort();
         inputs.dedup();
         let action = DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::CopyPath {
                 sources,
                 destination: destination.to_string(),
                 mode,
             }),
-            argv: Vec::new(),
+            argv: Vec::new().into(),
             arg_files: Vec::new(),
-            inputs,
+            inputs: inputs.into(),
             outputs,
             stdout: None,
             stderr: None,
@@ -127,11 +165,13 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: cacheable.unwrap_or(true),
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity,
             identifier: Some(identifier.unwrap_or_else(|| format!("copy_path:{destination}"))),
             display_name: display_name.or_else(|| {
@@ -186,18 +226,21 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             mode: source_mode,
         });
         let action = DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::MaterializeHostFile {
                 source: source.to_string(),
                 source_sha256,
                 source_mode: Some(source_mode),
                 destination: destination.to_string(),
             }),
-            argv: Vec::new(),
+            argv: Vec::new().into(),
             arg_files: Vec::new(),
-            inputs: Vec::new(),
+            inputs: Vec::new().into(),
             outputs: vec![destination.to_string()],
             stdout: None,
             stderr: None,
@@ -207,11 +250,13 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some(format!("materialize_host_file:{destination}")),
             display_name: display_name.or_else(|| {
@@ -222,7 +267,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             }),
             source_files: unpack_source_files(source_files)?,
         };
-        record_action(action);
+        record_action_once(action);
         Ok(NoneType)
     }
 
@@ -266,17 +311,20 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             sha256: source_sha256.clone(),
         });
         let action = DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::MaterializeHostTree {
                 source: source.to_string(),
                 source_sha256,
                 destination: destination.to_string(),
             }),
-            argv: Vec::new(),
+            argv: Vec::new().into(),
             arg_files: Vec::new(),
-            inputs: Vec::new(),
+            inputs: Vec::new().into(),
             outputs: vec![destination.to_string()],
             stdout: None,
             stderr: None,
@@ -286,11 +334,13 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some(format!("materialize_host_tree:{destination}")),
             display_name: display_name.or_else(|| {
@@ -301,7 +351,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             }),
             source_files: unpack_source_files(source_files)?,
         };
-        record_action(action);
+        record_action_once(action);
         Ok(NoneType)
     }
 
@@ -323,16 +373,19 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             return Err(anyhow!("link_path source and destination must differ"));
         }
         let action = DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::LinkPath {
                 source: source.to_string(),
                 destination: destination.to_string(),
             }),
-            argv: Vec::new(),
+            argv: Vec::new().into(),
             arg_files: Vec::new(),
-            inputs: vec![source.to_string()],
+            inputs: vec![source.to_string()].into(),
             outputs: vec![destination.to_string()],
             stdout: None,
             stderr: None,
@@ -342,11 +395,13 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: false,
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some(
                 identifier.unwrap_or_else(|| format!("link_path:{source}:{destination}")),
@@ -364,7 +419,7 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
     }
 
     /// Declare an uncached portable path preparation action. `kind`
-    /// must be `"remove"` or `"directory"`.
+    /// must be `"remove"`, `"directory"`, or `"unlink"`.
     fn prepare_path<'v>(
         path: &str,
         kind: &str,
@@ -378,20 +433,23 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         }
         let mode = parse_prepare_path_mode(kind)?;
         let outputs = match mode {
-            DeclaredPreparePathMode::Remove => Vec::new(),
+            DeclaredPreparePathMode::Remove | DeclaredPreparePathMode::Unlink => Vec::new(),
             DeclaredPreparePathMode::Directory => vec![path.to_string()],
         };
         let action = DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::PreparePath {
                 path: path.to_string(),
                 mode,
             }),
-            argv: Vec::new(),
+            argv: Vec::new().into(),
             arg_files: Vec::new(),
-            inputs: Vec::new(),
+            inputs: Vec::new().into(),
             outputs,
             stdout: None,
             stderr: None,
@@ -401,11 +459,13 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: false,
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some(identifier.unwrap_or_else(|| format!("prepare_path:{kind}:{path}"))),
             display_name: display_name.or_else(|| {
@@ -455,17 +515,20 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         inputs.sort();
         inputs.dedup();
         let action = DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::WriteTreeDigest {
                 root: root.to_string(),
                 output: output.to_string(),
                 include_suffixes,
             }),
-            argv: Vec::new(),
+            argv: Vec::new().into(),
             arg_files: Vec::new(),
-            inputs,
+            inputs: inputs.into(),
             outputs: vec![output.to_string()],
             stdout: None,
             stderr: None,
@@ -475,11 +538,13 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: cacheable.unwrap_or(true),
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some(identifier.unwrap_or_else(|| format!("write_tree_digest:{output}"))),
             display_name: display_name.or_else(|| {
@@ -537,9 +602,12 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             outputs.push(path.clone());
         }
         let action = DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             presentation: unpack_presentation(presentation),
             history: None,
             resources: struo_core::ResourceRequest::default(),
+            local_state: None,
             operation: Some(DeclaredActionOperation::WriteArchive {
                 entries,
                 output: output.to_string(),
@@ -547,9 +615,9 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
                 uncompressed_sha256_output,
                 format,
             }),
-            argv: Vec::new(),
+            argv: Vec::new().into(),
             arg_files: Vec::new(),
-            inputs,
+            inputs: inputs.into(),
             outputs,
             stdout: None,
             stderr: None,
@@ -559,11 +627,13 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: cacheable.unwrap_or(true),
             inherit_parent_env: false,
             depends_on_prior_actions: false,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some(identifier.unwrap_or_else(|| format!("write_archive:{output}"))),
             display_name: display_name.or_else(|| {
@@ -578,10 +648,180 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
+    /// Download content pinned by `integrity` from the first of `urls` that
+    /// serves it. `urls` are `http(s)://` or absolute `file://` mirrors,
+    /// tried in order. `integrity` is an SRI string such as `sha512-<base64>`
+    /// or a one-entry dict `{"sha256": hex}` (also sha1, sha384, sha512).
+    /// `extract` is `None` to keep the file, or `"zip"`, `"tar"`, or
+    /// `"tar.gz"`; `strip_components` drops leading entry path components.
+    /// `authorization_env` names an environment variable holding the whole
+    /// Authorization header value, read only when the action executes. The
+    /// cache key covers integrity, extract, `strip_components`, and
+    /// destination, never the URLs or the credential.
+    #[allow(clippy::too_many_arguments)]
+    fn download<'v>(
+        #[starlark(require = named)] urls: Value<'v>,
+        #[starlark(require = named)] destination: &str,
+        #[starlark(require = named)] integrity: Value<'v>,
+        #[starlark(require = named)] extract: Option<Value<'v>>,
+        #[starlark(require = named)] strip_components: Option<i32>,
+        #[starlark(require = named)] authorization_env: Option<String>,
+        #[starlark(require = named)] identifier: Option<String>,
+        #[starlark(require = named)] presentation: Option<Value<'v>>,
+        #[starlark(require = named)] display_name: Option<String>,
+        #[starlark(require = named)] source_files: Option<Value<'v>>,
+    ) -> anyhow::Result<NoneType> {
+        if !analysis_active() {
+            return Ok(NoneType);
+        }
+        let urls = unpack_string_list(urls, "urls")?;
+        let integrity = unpack_integrity(integrity)?;
+        let extract = match extract.filter(|value| !value.is_none()) {
+            None => None,
+            Some(value) => Some(parse_extract_format(value.unpack_str().ok_or_else(
+                || anyhow!("download extract must be None, \"zip\", \"tar\", or \"tar.gz\""),
+            )?)?),
+        };
+        let strip_components = u32::try_from(strip_components.unwrap_or(0))
+            .map_err(|_| anyhow!("download strip_components must not be negative"))?;
+        record_download(
+            DownloadDeclaration {
+                urls,
+                integrity,
+                extract,
+                strip_components,
+                destination,
+                authorization_env,
+                identifier,
+                cacheable: true,
+            },
+            presentation,
+            display_name,
+            source_files,
+        )
+    }
+
+    fn extract_zip(source: &str, destination: &str) -> anyhow::Result<NoneType> {
+        if !analysis_active() {
+            return Ok(NoneType);
+        }
+        validate_zip_paths(source, destination)?;
+        record_action(DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
+            presentation: None,
+            history: None,
+            resources: struo_core::ResourceRequest::default(),
+            local_state: None,
+            operation: Some(DeclaredActionOperation::ExtractZip {
+                source: source.to_string(),
+                destination: destination.to_string(),
+            }),
+            argv: Vec::new().into(),
+            arg_files: Vec::new(),
+            inputs: vec![source.to_string()].into(),
+            outputs: vec![destination.to_string()],
+            stdout: None,
+            stderr: None,
+            clean_paths: Vec::new(),
+            create_dirs: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+            sandbox: None,
+            network: None,
+            timeout_ms: None,
+            success_exit_codes: vec![0],
+            cacheable: true,
+            inherit_parent_env: false,
+            depends_on_prior_actions: false,
+            intermediate: false,
+            private_artifact_outputs: false,
+            toolchain_identity: None,
+            identifier: Some(format!("extract_zip:{destination}")),
+            display_name: Some(format!(
+                "Extract {}",
+                source.rsplit('/').next().unwrap_or(source)
+            )),
+            source_files: Vec::new(),
+        });
+        Ok(NoneType)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn download_file<'v>(
+        url: &str,
+        sha256: &str,
+        destination: &str,
+        authorization_env: Option<String>,
+        identifier: Option<String>,
+        cacheable: Option<bool>,
+        #[starlark(require = named)] presentation: Option<Value<'v>>,
+        #[starlark(require = named)] display_name: Option<String>,
+        #[starlark(require = named)] source_files: Option<Value<'v>>,
+    ) -> anyhow::Result<NoneType> {
+        if !analysis_active() {
+            return Ok(NoneType);
+        }
+        if url.trim().is_empty() {
+            return Err(anyhow!("download_file url must not be empty"));
+        }
+        struo_core::Integrity::new("sha256", sha256).map_err(|_| {
+            anyhow!("download_file sha256 must be exactly 64 hexadecimal characters")
+        })?;
+        if authorization_env
+            .as_deref()
+            .is_some_and(|name| name.trim().is_empty())
+        {
+            return Err(anyhow!("download_file authorization_env must not be empty"));
+        }
+        record_action(DeclaredAction {
+            input_discovery: None,
+            ready_outputs: Vec::new(),
+            presentation: unpack_presentation(presentation),
+            history: None,
+            resources: struo_core::ResourceRequest::default(),
+            local_state: None,
+            operation: Some(DeclaredActionOperation::DownloadFile {
+                url: url.to_owned(),
+                sha256: sha256.to_owned(),
+                destination: destination.to_owned(),
+                authorization_env,
+            }),
+            argv: Vec::new().into(),
+            arg_files: Vec::new(),
+            inputs: Vec::new().into(),
+            outputs: vec![destination.to_owned()],
+            stdout: None,
+            stderr: None,
+            clean_paths: Vec::new(),
+            create_dirs: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+            sandbox: None,
+            network: None,
+            timeout_ms: None,
+            success_exit_codes: vec![0],
+            cacheable: cacheable.unwrap_or(true),
+            inherit_parent_env: false,
+            depends_on_prior_actions: false,
+            intermediate: false,
+            private_artifact_outputs: false,
+            toolchain_identity: None,
+            identifier: Some(identifier.unwrap_or_else(|| format!("download_file:{destination}"))),
+            display_name: display_name.or_else(|| {
+                Some(format!(
+                    "Fetch {}",
+                    destination.rsplit('/').next().unwrap_or(destination)
+                ))
+            }),
+            source_files: unpack_source_files(source_files)?,
+        });
+        Ok(NoneType)
+    }
+
     /// Download a checksum-pinned ZIP archive and expand it into a declared
-    /// directory output. `authorization_env` is the name of an environment
-    /// variable read only when the action executes; its value is never stored
-    /// in the action declaration, action digest, or evidence.
+    /// directory output: `download` with one URL, a sha256, and
+    /// `extract = "zip"`.
     #[allow(clippy::too_many_arguments)]
     fn download_and_extract<'v>(
         url: &str,
@@ -597,62 +837,140 @@ pub(super) fn file_action_globals(builder: &mut GlobalsBuilder) {
         if !analysis_active() {
             return Ok(NoneType);
         }
-        if url.trim().is_empty() {
-            return Err(anyhow!("download_and_extract url must not be empty"));
-        }
-        if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(anyhow!(
-                "download_and_extract sha256 must be exactly 64 hexadecimal characters"
-            ));
-        }
-        if authorization_env
-            .as_deref()
-            .is_some_and(|name| name.trim().is_empty())
-        {
-            return Err(anyhow!(
-                "download_and_extract authorization_env must not be empty"
-            ));
-        }
-        let action = DeclaredAction {
-            presentation: unpack_presentation(presentation),
-            history: None,
-            resources: struo_core::ResourceRequest::default(),
-            operation: Some(DeclaredActionOperation::DownloadAndExtract {
-                url: url.to_string(),
-                sha256: sha256.to_string(),
-                destination: destination.to_string(),
+        let integrity = struo_core::Integrity::new("sha256", sha256).map_err(|_| {
+            anyhow!("download_and_extract sha256 must be exactly 64 hexadecimal characters")
+        })?;
+        record_download(
+            DownloadDeclaration {
+                urls: vec![url.to_string()],
+                integrity,
+                extract: Some(struo_core::ExtractFormat::Zip),
+                strip_components: 0,
+                destination,
                 authorization_env,
-            }),
-            argv: Vec::new(),
-            arg_files: Vec::new(),
-            inputs: Vec::new(),
-            outputs: vec![destination.to_string()],
-            stdout: None,
-            stderr: None,
-            clean_paths: Vec::new(),
-            create_dirs: Vec::new(),
-            cwd: None,
-            env: BTreeMap::new(),
-            sandbox: None,
-            network: None,
-            success_exit_codes: vec![0],
-            cacheable: cacheable.unwrap_or(true),
-            inherit_parent_env: false,
-            depends_on_prior_actions: false,
-            intermediate: false,
-            toolchain_identity: None,
-            identifier: Some(
-                identifier.unwrap_or_else(|| format!("download_and_extract:{destination}")),
-            ),
-            display_name: display_name.or_else(|| {
-                Some(format!(
-                    "Fetch and extract {}",
-                    destination.rsplit('/').next().unwrap_or(destination)
-                ))
-            }),
-            source_files: unpack_source_files(source_files)?,
-        };
-        record_action(action);
-        Ok(NoneType)
+                identifier,
+                cacheable: cacheable.unwrap_or(true),
+            },
+            presentation,
+            display_name,
+            source_files,
+        )
+    }
+}
+
+struct DownloadDeclaration<'a> {
+    urls: Vec<String>,
+    integrity: struo_core::Integrity,
+    extract: Option<struo_core::ExtractFormat>,
+    strip_components: u32,
+    destination: &'a str,
+    authorization_env: Option<String>,
+    identifier: Option<String>,
+    cacheable: bool,
+}
+
+fn record_download(
+    declaration: DownloadDeclaration<'_>,
+    presentation: Option<Value<'_>>,
+    display_name: Option<String>,
+    source_files: Option<Value<'_>>,
+) -> anyhow::Result<NoneType> {
+    let DownloadDeclaration {
+        urls,
+        integrity,
+        extract,
+        strip_components,
+        destination,
+        authorization_env,
+        identifier,
+        cacheable,
+    } = declaration;
+    if urls.is_empty() || urls.iter().any(|url| url.trim().is_empty()) {
+        return Err(anyhow!(
+            "download urls must be a non-empty list of non-empty URLs"
+        ));
+    }
+    if extract.is_none() && strip_components > 0 {
+        return Err(anyhow!(
+            "download strip_components needs an archive to extract"
+        ));
+    }
+    if authorization_env
+        .as_deref()
+        .is_some_and(|name| name.trim().is_empty())
+    {
+        return Err(anyhow!("download authorization_env must not be empty"));
+    }
+    let action = DeclaredAction {
+        input_discovery: None,
+        ready_outputs: Vec::new(),
+        presentation: unpack_presentation(presentation),
+        history: None,
+        resources: struo_core::ResourceRequest::default(),
+        local_state: None,
+        operation: Some(DeclaredActionOperation::Download {
+            urls,
+            integrity,
+            extract,
+            strip_components,
+            destination: destination.to_string(),
+            authorization_env,
+        }),
+        argv: Vec::new().into(),
+        arg_files: Vec::new(),
+        inputs: Vec::new().into(),
+        outputs: vec![destination.to_string()],
+        stdout: None,
+        stderr: None,
+        clean_paths: Vec::new(),
+        create_dirs: Vec::new(),
+        cwd: None,
+        env: BTreeMap::new(),
+        sandbox: None,
+        network: None,
+        timeout_ms: None,
+        success_exit_codes: vec![0],
+        cacheable,
+        inherit_parent_env: false,
+        depends_on_prior_actions: false,
+        intermediate: false,
+        private_artifact_outputs: false,
+        toolchain_identity: None,
+        identifier: Some(identifier.unwrap_or_else(|| format!("download:{destination}"))),
+        display_name: display_name.or_else(|| {
+            Some(format!(
+                "Fetch {}",
+                destination.rsplit('/').next().unwrap_or(destination)
+            ))
+        }),
+        source_files: unpack_source_files(source_files)?,
+    };
+    record_action(action);
+    Ok(NoneType)
+}
+
+pub(super) fn unpack_integrity(value: Value<'_>) -> anyhow::Result<struo_core::Integrity> {
+    if let Some(sri) = value.unpack_str() {
+        return struo_core::Integrity::from_sri(sri).map_err(|error| anyhow!("download {error}"));
+    }
+    let entries = unpack_string_dict(value, "integrity")?;
+    let mut entries = entries.into_iter();
+    match (entries.next(), entries.next()) {
+        (Some((algorithm, hex)), None) => struo_core::Integrity::new(&algorithm, &hex)
+            .map_err(|error| anyhow!("download {error}")),
+        _ => Err(anyhow!(
+            "download integrity must be an SRI string or a one-entry dict such as {{\"sha256\": hex}}"
+        )),
+    }
+}
+
+fn parse_extract_format(value: &str) -> anyhow::Result<struo_core::ExtractFormat> {
+    match value {
+        "zip" => Ok(struo_core::ExtractFormat::Zip),
+        "tar" => Ok(struo_core::ExtractFormat::Tar),
+        "tar.gz" => Ok(struo_core::ExtractFormat::TarGz),
+        other => Err(anyhow!(
+            "download extract must be None, \"zip\", \"tar\", or \"tar.gz\", got `{other}`"
+        )),
     }
 }

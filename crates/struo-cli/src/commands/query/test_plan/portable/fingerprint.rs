@@ -1,21 +1,34 @@
-use std::collections::BTreeSet;
+use std::collections::{hash_map::Entry, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use struo_core::{InputDigestBuilder, WorkspacePath};
-use struo_frontend::{analysis::AnalysisEngine, GraphTarget};
+use struo_frontend::{analysis::AnalysisEngine, AttrValue, GraphTarget};
 
 pub(crate) fn discovery_fingerprint(
     workspace: &Path,
     graph: &[GraphTarget],
     target: &str,
 ) -> Result<String> {
-    let engine = AnalysisEngine::for_workspace(workspace)?;
-    let mut digest = InputDigestBuilder::new(b"struo.portable-test-discovery.v2");
-    digest.push_bytes(engine.implementation_fingerprint().as_bytes());
+    discovery_fingerprint_recorded(
+        workspace,
+        graph,
+        target,
+        struo_frontend::LoadingInputs::default(),
+    )
+}
+
+pub(crate) fn discovery_fingerprint_recorded(
+    workspace: &Path,
+    graph: &[GraphTarget],
+    target: &str,
+    loading: struo_frontend::LoadingInputs,
+) -> Result<String> {
     let mut queue = BTreeSet::from([target.to_string()]);
     let mut seen = BTreeSet::new();
+    let mut closure = Vec::new();
     while let Some(id) = queue.pop_first() {
         if !seen.insert(id.clone()) {
             continue;
@@ -24,6 +37,16 @@ pub(crate) fn discovery_fingerprint(
             .iter()
             .find(|node| node.label.id == id)
             .with_context(|| format!("no target matches `{id}`"))?;
+        queue.extend(node.dependency_ids().cloned());
+        closure.push(node);
+    }
+    let kinds = closure.iter().map(|node| node.kind.clone()).collect();
+    let engine = AnalysisEngine::for_metadata_target_kinds_recorded(workspace, &kinds, loading)?;
+    let mut digest = InputDigestBuilder::new(b"struo.portable-test-discovery.v2");
+    digest.push_bytes(engine.implementation_fingerprint().as_bytes());
+    for node in closure {
+        let id = &node.label.id;
+        let started = Instant::now();
         let provider = if engine.target_kind_has_impl(&node.kind) {
             engine
                 .analyze_target_capability(node, workspace, &[], "metadata")?
@@ -31,6 +54,7 @@ pub(crate) fn discovery_fingerprint(
         } else {
             Value::Null
         };
+        tracing::trace!(target_id = %id, elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), "portable discovery metadata");
         if id == target {
             ensure!(
                 node.capabilities
@@ -57,7 +81,6 @@ pub(crate) fn discovery_fingerprint(
         };
         digest.push_bytes(&serde_json::to_vec(&configuration)?);
         hash_target_inputs(&mut digest, workspace, node, &provider)?;
-        queue.extend(node.dependency_ids().cloned());
     }
     Ok(digest.finish().to_string())
 }
@@ -68,6 +91,7 @@ fn hash_target_inputs(
     node: &GraphTarget,
     provider: &Value,
 ) -> Result<()> {
+    let started = Instant::now();
     let mut inputs = BTreeSet::new();
     for field in ["affected_inputs", "test_discovery_inputs"] {
         if let Some(value) = provider.get(field) {
@@ -84,14 +108,81 @@ fn hash_target_inputs(
             }
         }
     }
+    let srcs_exclude = match node.attrs.get("srcs_exclude") {
+        Some(AttrValue::List(values)) => values
+            .iter()
+            .filter_map(AttrValue::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let excludes = srcs_exclude
+        .iter()
+        .map(|pattern| glob::Pattern::new(pattern))
+        .collect::<Result<Vec<_>, _>>()?;
+    let is_excluded = |path: &str| {
+        let options = glob::MatchOptions {
+            require_literal_separator: true,
+            ..glob::MatchOptions::new()
+        };
+        excludes
+            .iter()
+            .any(|pattern| pattern.matches_with(path, options))
+    };
     let mut sources = BTreeSet::new();
+    let mut walked = Vec::new();
+    let mut named = Vec::new();
     for pattern in &node.srcs {
         let directory_only = pattern.ends_with(std::path::is_separator);
+        // A pattern that climbs out of its package, as a glob may, binds the
+        // same files from the workspace root.
+        let (package, pattern) = climbing_source(&node.label.package, pattern)?;
         let source = WorkspacePath::try_from(pattern.as_str())?;
+        // Wildcard patterns go through the walk `glob()` uses, which never
+        // enters an excluded tree such as a build output directory. A path
+        // without wildcards is looked up rather than walked, and one that
+        // names a directory binds its whole tree.
+        if !directory_only
+            && !Path::new(source.as_str())
+                .components()
+                .any(|component| component.as_os_str() == ".struo")
+        {
+            let literal = source.as_str();
+            if literal.contains(['*', '?', '[']) {
+                walked.push((
+                    package.clone(),
+                    vec![literal.to_string(), format!("{literal}/**")],
+                ));
+                continue;
+            }
+            let path = workspace.join(&package).join(literal);
+            match std::fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_dir() => walked.push((
+                    package.clone(),
+                    vec![if literal.is_empty() {
+                        "**".to_string()
+                    } else {
+                        format!("{literal}/**")
+                    }],
+                )),
+                Ok(_) if !is_excluded(literal) => {
+                    let input = Path::new(&package).join(literal);
+                    let input = input.to_str().context("non-UTF-8 discovery input")?;
+                    named.push(WorkspacePath::try_from(input)?.as_str().to_string());
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(anyhow::Error::from(error)
+                        .context(format!("reading discovery input `{}`", path.display())))
+                }
+            }
+            continue;
+        }
         let pattern = if source.as_str().split('/').next() == Some(".struo") {
             PathBuf::from(source.as_str())
         } else {
-            Path::new(&node.label.package).join(source.as_str())
+            Path::new(&package).join(source.as_str())
         };
         let pattern = pattern.to_str().context("non-UTF-8 source pattern")?;
         let pattern = WorkspacePath::try_from(pattern)?;
@@ -123,7 +214,38 @@ fn hash_target_inputs(
             }
         }
     }
-    let mut hashed_inputs = BTreeSet::new();
+    let mut external_links = Vec::new();
+    for (package, patterns) in walked {
+        // One walk per pattern, so each starts at that pattern's own literal
+        // directory and follows it when it is a symbolic link.
+        let (matches, links) = struo_frontend::analysis::expand_globs_reporting_external_links(
+            workspace,
+            &package,
+            &patterns,
+            &srcs_exclude,
+        )?;
+        sources.extend(matches);
+        external_links.extend(links);
+    }
+    // The walk leaves out links that resolve outside the workspace or to
+    // nothing, but a test may still read through one, so bind what it
+    // reaches, or that it reaches nothing, so a target appearing later
+    // changes the binding.
+    for link in external_links.into_iter().chain(named) {
+        if workspace.join(&link).exists() {
+            sources.insert(link);
+        } else {
+            digest.push_bytes(b"absent link");
+            digest.push_bytes(link.as_bytes());
+            if let Ok(target) = std::fs::read_link(workspace.join(&link)) {
+                digest.push_bytes(target.to_string_lossy().as_bytes());
+            }
+        }
+    }
+    let mut hashed_inputs = HashSet::new();
+    let mut file_digests = HashMap::new();
+    tracing::trace!(target_id = %node.label.id, elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), "portable discovery input selection");
+    let started = Instant::now();
     for (input, include_runtime) in inputs
         .iter()
         .map(|input| (input, true))
@@ -136,9 +258,11 @@ fn hash_target_inputs(
             path.as_str(),
             include_runtime,
             &mut hashed_inputs,
+            &mut file_digests,
         )
         .with_context(|| format!("hashing portable discovery input `{input}`"))?;
     }
+    tracing::trace!(target_id = %node.label.id, elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX), logical_entries = hashed_inputs.len(), canonical_file_digests = file_digests.len(), "portable discovery input hashing");
     Ok(())
 }
 
@@ -147,7 +271,8 @@ fn hash_input(
     workspace: &Path,
     input: &str,
     include_runtime: bool,
-    hashed_inputs: &mut BTreeSet<PathBuf>,
+    hashed_inputs: &mut HashSet<PathBuf>,
+    file_digests: &mut HashMap<PathBuf, struo_cas::Digest>,
 ) -> Result<()> {
     let root = workspace.join(input);
     for entry in walkdir::WalkDir::new(&root)
@@ -178,13 +303,40 @@ fn hash_input(
                 entry.file_type().is_file(),
                 "discovery input must be a file or directory"
             );
+            // Package managers such as pnpm link one package into many
+            // places, so each linked file is read once.
             let resolved = std::fs::canonicalize(entry.path())?;
-            let content = struo_core::digest_source_path(
-                workspace,
-                resolved.to_str().context("non-UTF-8 discovery input")?,
-            )?;
-            digest.push_keyed(b"file", &content);
+            let content = match file_digests.entry(resolved) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let content = struo_core::digest_source_path(
+                        workspace,
+                        entry.key().to_str().context("non-UTF-8 discovery input")?,
+                    )?;
+                    entry.insert(content)
+                }
+            };
+            digest.push_keyed(b"file", content);
         }
     }
     Ok(())
+}
+
+fn climbing_source(package: &str, pattern: &str) -> Result<(String, String)> {
+    if !pattern.split('/').any(|part| part == "..") {
+        return Ok((package.to_string(), pattern.to_string()));
+    }
+    let mut parts = Vec::new();
+    for part in package.split('/').chain(pattern.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts
+                    .pop()
+                    .with_context(|| format!("source `{pattern}` escapes the workspace"))?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Ok((String::new(), parts.join("/")))
 }

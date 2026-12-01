@@ -11,8 +11,8 @@ pub(super) struct Response {
 
 /// Server side of [`Hold`]: report arrival, then wait for the test to release.
 pub(super) struct HeldResponse {
-    arrived: tokio::sync::oneshot::Sender<()>,
-    release: tokio::sync::oneshot::Receiver<()>,
+    pub(super) arrived: tokio::sync::oneshot::Sender<()>,
+    pub(super) release: tokio::sync::oneshot::Receiver<()>,
 }
 
 /// Test side of a held response. The request has reached the server once
@@ -72,19 +72,54 @@ impl Response {
 pub(super) struct Request {
     pub method: String,
     pub path: String,
+    pub headers: BTreeMap<String, String>,
     pub body: Vec<u8>,
 }
 
 pub(super) async fn spawn(
     responses: Vec<Response>,
 ) -> (String, tokio::task::JoinHandle<Vec<Request>>) {
+    let count = responses.len();
+    let mut responses = responses.into_iter();
+    spawn_with_handler(count, move |_| responses.next().unwrap()).await
+}
+
+pub(super) async fn spawn_with_handler(
+    count: usize,
+    respond: impl FnMut(&Request) -> Response + Send + 'static,
+) -> (String, tokio::task::JoinHandle<Vec<Request>>) {
+    spawn_with_factory(move |_| (count, respond)).await
+}
+
+pub(super) async fn spawn_with(
+    responses: impl FnOnce(&str) -> Vec<Response>,
+) -> (String, tokio::task::JoinHandle<Vec<Request>>) {
+    spawn_with_factory(move |url| {
+        let responses = responses(url);
+        let count = responses.len();
+        let mut responses = responses.into_iter();
+        (count, move |_: &Request| responses.next().unwrap())
+    })
+    .await
+}
+
+async fn spawn_with_factory<F>(
+    factory: impl FnOnce(&str) -> (usize, F),
+) -> (String, tokio::task::JoinHandle<Vec<Request>>)
+where
+    F: FnMut(&Request) -> Response + Send + 'static,
+{
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let url = format!("http://{address}");
+    let (count, mut respond) = factory(&url);
     let task = tokio::spawn(async move {
         let mut requests = Vec::new();
-        for mut response in responses {
+        for _ in 0..count {
             let (mut stream, _) = listener.accept().await.unwrap();
-            requests.push(read_request(&mut stream).await);
+            let request = read_request(&mut stream).await;
+            let mut response = respond(&request);
+            requests.push(request);
             if let Some(hold) = response.hold.take() {
                 let _ = hold.arrived.send(());
                 let _ = hold.release.await;
@@ -93,10 +128,10 @@ pub(super) async fn spawn(
         }
         requests
     });
-    (format!("http://{address}"), task)
+    (url, task)
 }
 
-async fn read_request(stream: &mut tokio::net::TcpStream) -> Request {
+pub(super) async fn read_request(stream: &mut tokio::net::TcpStream) -> Request {
     let mut bytes = Vec::new();
     let header_end = loop {
         let mut chunk = [0_u8; 4096];
@@ -130,15 +165,58 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> Request {
         bytes.extend_from_slice(&chunk[..read]);
     }
     let body_start = header_end + 4;
+    if header_map
+        .get("transfer-encoding")
+        .is_some_and(|value| value == "chunked")
+    {
+        let mut offset = body_start;
+        let mut body = Vec::new();
+        loop {
+            let end = loop {
+                if let Some(end) = bytes[offset..]
+                    .windows(2)
+                    .position(|value| value == b"\r\n")
+                {
+                    break offset + end;
+                }
+                let mut chunk = [0; 4096];
+                let read = stream.read(&mut chunk).await.unwrap();
+                assert!(read > 0);
+                bytes.extend_from_slice(&chunk[..read]);
+            };
+            let length =
+                usize::from_str_radix(std::str::from_utf8(&bytes[offset..end]).unwrap(), 16)
+                    .unwrap();
+            offset = end + 2;
+            if length == 0 {
+                break;
+            }
+            while bytes.len() < offset + length + 2 {
+                let mut chunk = [0; 4096];
+                let read = stream.read(&mut chunk).await.unwrap();
+                assert!(read > 0);
+                bytes.extend_from_slice(&chunk[..read]);
+            }
+            body.extend_from_slice(&bytes[offset..offset + length]);
+            offset += length + 2;
+        }
+        return Request {
+            method,
+            path,
+            body,
+            headers: header_map,
+        };
+    }
     let body_end = (body_start + content_length).min(bytes.len());
     Request {
         method,
         path,
+        headers: header_map,
         body: bytes[body_start..body_end].to_vec(),
     }
 }
 
-async fn write_response(stream: &mut tokio::net::TcpStream, response: &Response) {
+pub(super) async fn write_response(stream: &mut tokio::net::TcpStream, response: &Response) {
     let reason = match response.status {
         200 => "OK",
         204 => "No Content",

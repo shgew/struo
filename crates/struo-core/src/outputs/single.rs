@@ -2,7 +2,9 @@ use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::directory_blob::{is_directory_blob, prepare_directory, Preparation};
+use crate::directory_blob::{
+    is_directory_blob, prepare_directory, Preparation, ATOMIC_DIRECTORY_BLOB_MAGIC,
+};
 use crate::{Error, ResourcePermit, Result};
 
 use super::{PrefetchedOutput, StagingDir};
@@ -33,6 +35,9 @@ pub(super) async fn restore(
         path: output.rel.clone(),
         source,
     })?;
+    let atomic = prefix[..count].starts_with(ATOMIC_DIRECTORY_BLOB_MAGIC)
+        || prefix[..count].starts_with(crate::execute::git::snapshot::MAGIC);
+    let limits = crate::RemoteIoLimits::default().for_memory(permit.request().memory_bytes);
     let prepared = if is_directory_blob(&prefix[..count]) {
         prepare_directory(&output.rel, &destination, input, (staging, permit)).await?
     } else {
@@ -40,14 +45,18 @@ pub(super) async fn restore(
     };
     super::commit::run(|| {
         super::with_output_lock(workspace, || {
-            if super::existing_output_matches_digest(&destination, output.digest) {
+            if !atomic && super::existing_output_matches_digest(&destination, output.digest) {
                 return Ok(());
             }
             match prepared {
                 Preparation::Ready(tree) => tree.publish(&output.rel, &destination),
-                Preparation::Unavailable(input) => {
-                    super::restore_prefetched_output(&output.rel, &destination, input, false)
-                }
+                Preparation::Unavailable(input) => super::restore_prefetched_output(
+                    &output.rel,
+                    &destination,
+                    input,
+                    false,
+                    limits,
+                ),
             }
         })
     })

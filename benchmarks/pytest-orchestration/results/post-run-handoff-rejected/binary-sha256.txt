@@ -1,0 +1,2 @@
+850a29ccff2a43a6ecb9fab24707b47041744b59f94266705f7d918be3834075  /home/user/struo-pytest-release/1acf1903a3bf8775c3a5dcf4903a24586e94e6af
+8bba5e5d14fdec16871fdf5ff43212346d37680f200fd29ea70a78697208854b  /home/user/struo-pytest-release/handoff-reviewed-candidate

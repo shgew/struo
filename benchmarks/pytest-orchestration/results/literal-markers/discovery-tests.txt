@@ -1,0 +1,20 @@
+    Finished `release` profile [optimized] target(s) in 4m 57s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/home/user/struo-pytest-release/target/release/deps/struo_frontend-7b2b7eab39d9791f)
+
+running 12 tests
+test native_project::discovery::tests::json_marker_pointer_only_matches_present_non_null_values_in_bounded_json ... ok
+test native_project::discovery::tests::preserves_schema_specific_exclusions ... ok
+test native_project::discovery::tests::same_package_matches_of_different_kinds_coexist ... ok
+test native_project::discovery::tests::ownership_folds_multiple_declarations_that_lower_to_one_kind ... ok
+test native_project::discovery::tests::owning_projects_still_suppress_same_kind_descendants ... ok
+test native_project::discovery::tests::owning_projects_do_not_suppress_sibling_projects ... ok
+test native_project::discovery::tests::owning_projects_still_suppress_cross_kind_descendants_but_not_same_package ... ok
+test native_project::discovery::tests::descend_fails_before_retained_matches_exceed_the_limit ... ok
+test native_project::discovery::tests::stop_marker_follows_intermediate_symlinks_but_not_final_symlinks ... ok
+test native_project::discovery::tests::stop_membership_detects_marker_addition_removal_and_case_only_rename ... ok
+test native_project::discovery::tests::stop_retains_only_the_shallowest_match_during_discovery ... ok
+test native_project::discovery::tests::prunes_workspace_boundaries_before_descending ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 524 filtered out; finished in 0.00s

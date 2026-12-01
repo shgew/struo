@@ -4,11 +4,142 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{
-    Error, ExecutionPermit, Executor, ExecutorResources, RemoteIoLimits, ResourceLimits,
-    ResourcePool, ResourceRequest, WorkspacePath,
+    Error, ExecutionPermit, Executor, ExecutorResources, ExtractFormat, Integrity, RemoteIoLimits,
+    ResourceLimits, ResourcePool, ResourceRequest, WorkspacePath,
 };
 
 const SHA256: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+#[tokio::test]
+async fn tar_gzip_members_preserve_all_files() {
+    use std::io::Write as _;
+
+    let mut archive = tar::Builder::new(Vec::new());
+    for (path, contents) in [("one", "first"), ("two", "second")] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(contents.len() as u64);
+        header.set_mode(0o644);
+        archive
+            .append_data(&mut header, path, contents.as_bytes())
+            .unwrap();
+    }
+    let archive = archive.into_inner().unwrap();
+    let mut body = Vec::new();
+    for bytes in [&archive[..1024], &archive[1024..]] {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(bytes).unwrap();
+        body.extend(encoder.finish().unwrap());
+    }
+    let integrity = sha256_integrity(&body);
+    let url = serve_archive(body).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let lease = lease(RemoteIoLimits::default()).await;
+    fetch(
+        workspace.path(),
+        &[url],
+        &integrity,
+        Some(ExtractFormat::TarGz),
+        0,
+        &lease,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("vendor/out/one")).unwrap(),
+        "first"
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("vendor/out/two")).unwrap(),
+        "second"
+    );
+}
+
+#[tokio::test]
+async fn tar_long_names_are_bounded_before_diagnostic_expansion() {
+    for kind in [
+        tar::EntryType::GNULongName,
+        tar::EntryType::GNULongLink,
+        tar::EntryType::XHeader,
+    ] {
+        for key in ["path", "linkpath"] {
+            let mut archive = tar::Builder::new(Vec::new());
+            let name = vec![0xff; 4097];
+            if kind == tar::EntryType::XHeader {
+                archive
+                    .append_pax_extensions([(key, name.as_slice())])
+                    .unwrap();
+            } else {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(name.len() as u64);
+                header.set_entry_type(kind);
+                archive
+                    .append_data(&mut header, "././@LongLink", &name[..])
+                    .unwrap();
+            }
+            let mut header = tar::Header::new_gnu();
+            header.set_size(0);
+            archive.append_data(&mut header, "x", &b""[..]).unwrap();
+            let body = archive.into_inner().unwrap();
+            let integrity = sha256_integrity(&body);
+            let url = serve_archive(body).await;
+            let workspace = tempfile::tempdir().unwrap();
+            let lease = lease(RemoteIoLimits::default()).await;
+            let error = fetch(
+                workspace.path(),
+                &[url],
+                &integrity,
+                Some(ExtractFormat::Tar),
+                0,
+                &lease,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("path metadata"),
+                "{kind:?} {key}: {error}"
+            );
+            assert!(!workspace.path().join("vendor/out").exists());
+        }
+    }
+}
+
+#[tokio::test]
+async fn redirects_do_not_disclose_signed_url_queries() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let received = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0_u8; 4096];
+        let _ = socket.read(&mut request).await.unwrap();
+        socket
+            .write_all(format!("HTTP/1.1 302 Found\r\nlocation: http://{address}/final\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        drop(socket);
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let count = socket.read(&mut request).await.unwrap();
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        String::from_utf8_lossy(&request[..count]).into_owned()
+    });
+    let workspace = tempfile::tempdir().unwrap();
+    let lease = lease(RemoteIoLimits::default()).await;
+    fetch(
+        workspace.path(),
+        &[format!("http://{address}/signed?token=private")],
+        &sha256_integrity(b""),
+        None,
+        0,
+        &lease,
+    )
+    .await
+    .unwrap();
+    let request = received.await.unwrap().to_ascii_lowercase();
+    assert!(!request.contains("referer:"), "{request}");
+    assert!(!request.contains("private"), "{request}");
+}
 
 /// Serve one response: `head` (status line and headers), then `body`, then
 /// hold the connection open until the client goes away.
@@ -35,15 +166,32 @@ async fn lease(limits: RemoteIoLimits) -> ExecutionPermit {
 
 async fn download(url: &str, lease: &ExecutionPermit) -> crate::Result<()> {
     let workspace = tempfile::tempdir().unwrap();
-    super::download_and_extract(
-        url,
-        SHA256,
-        &WorkspacePath::try_from("vendor/out").unwrap(),
-        None,
+    download_into(workspace.path(), url, SHA256, lease).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_zip_refuses_symlinked_destination_ancestors_without_creating_directories() {
+    let workspace = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(workspace.path().join("input.zip"), b"not needed").unwrap();
+    std::os::unix::fs::symlink(outside.path(), workspace.path().join("alias")).unwrap();
+    let error = super::extract_local_zip(
+        &WorkspacePath::try_from("input.zip").unwrap(),
+        &WorkspacePath::try_from("alias/new/out").unwrap(),
         workspace.path(),
-        Some(lease),
+        None,
     )
     .await
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::FileAction {
+            action: "extract_zip",
+            ..
+        }
+    ));
+    assert!(!outside.path().join("new").exists());
 }
 
 #[tokio::test]
@@ -300,15 +448,68 @@ async fn download_into(
     sha256: &str,
     lease: &ExecutionPermit,
 ) -> crate::Result<()> {
-    super::download_and_extract(
-        url,
-        sha256,
-        &WorkspacePath::try_from("vendor/out").unwrap(),
-        None,
+    fetch(
+        workspace,
+        &[url.to_string()],
+        &Integrity::new("sha256", sha256).unwrap(),
+        Some(ExtractFormat::Zip),
+        0,
+        lease,
+    )
+    .await
+}
+
+async fn fetch(
+    workspace: &std::path::Path,
+    urls: &[String],
+    integrity: &Integrity,
+    extract: Option<ExtractFormat>,
+    strip_components: u32,
+    lease: &ExecutionPermit,
+) -> crate::Result<()> {
+    super::download(
+        super::DownloadRequest {
+            urls,
+            integrity,
+            extract,
+            strip_components,
+            destination: &WorkspacePath::try_from("vendor/out").unwrap(),
+            authorization_env: None,
+        },
         workspace,
         Some(lease),
     )
     .await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn file_mirrors_reject_pipes_without_waiting_for_a_writer() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let fifo = workspace.path().join("mirror.fifo");
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+    let url = reqwest::Url::from_file_path(&fifo).unwrap().to_string();
+    let lease = lease(RemoteIoLimits::default()).await;
+    let mut run = Box::pin(download(&url, &lease));
+    let result = tokio::time::timeout(Duration::from_secs(1), &mut run).await;
+    if result.is_err() {
+        let _writer = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .unwrap();
+        let _ = run.await;
+        panic!("file mirror waited for a FIFO writer");
+    }
+    let error = result.unwrap().unwrap_err();
+    assert!(error.to_string().contains("regular file"), "{error}");
 }
 
 #[tokio::test]
@@ -399,4 +600,399 @@ async fn compression_beyond_the_ratio_is_refused_before_writing() {
         .unwrap()
         .count();
     assert_eq!(leftovers, 0, "extraction left staging behind");
+}
+
+fn tar_gz_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::fast(),
+    ));
+    for (path, contents) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(contents.len() as u64);
+        header.set_mode(0o644);
+        builder.append_data(&mut header, path, *contents).unwrap();
+    }
+    builder.into_inner().unwrap().finish().unwrap()
+}
+
+/// A tar whose single entry has `name` and `kind` written straight into the
+/// header, so names the builder would refuse, such as `../x`, reach the
+/// extractor.
+fn raw_tar_of(name: &str, kind: tar::EntryType, link: &str, contents: &[u8]) -> Vec<u8> {
+    let mut header = tar::Header::new_old();
+    header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+    header.as_old_mut().linkname[..link.len()].copy_from_slice(link.as_bytes());
+    header.set_entry_type(kind);
+    header.set_size(contents.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    let mut builder = tar::Builder::new(Vec::new());
+    builder.append(&header, contents).unwrap();
+    builder.into_inner().unwrap()
+}
+
+fn sha256_integrity(bytes: &[u8]) -> Integrity {
+    Integrity::new("sha256", &sha256_hex(bytes)).unwrap()
+}
+
+#[test]
+fn tar_metadata_cannot_borrow_the_file_expansion_budget() {
+    let workspace = tempfile::tempdir().unwrap();
+    let archive = workspace.path().join("metadata.tar");
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::XHeader);
+    header.set_size(2048);
+    header.set_mode(0o644);
+    builder
+        .append_data(
+            &mut header,
+            "pax",
+            format!("2048 comment={}\n", "a".repeat(2034)).as_bytes(),
+        )
+        .unwrap();
+    let mut header = tar::Header::new_gnu();
+    header.set_size(0);
+    header.set_mode(0o644);
+    builder.append_data(&mut header, "file", &b""[..]).unwrap();
+    std::fs::write(&archive, builder.into_inner().unwrap()).unwrap();
+    let result = super::extract_tar_archive(
+        &archive,
+        ExtractFormat::Tar,
+        &workspace.path().join("out"),
+        0,
+        RemoteIoLimits {
+            max_metadata_bytes: 1024,
+            ..RemoteIoLimits::default()
+        },
+        8192,
+    );
+    assert!(result.is_err(), "oversized extension metadata was accepted");
+}
+
+#[test]
+fn tar_stream_budget_never_turns_truncation_into_success() {
+    let workspace = tempfile::tempdir().unwrap();
+    let archive = workspace.path().join("directories.tar");
+    let mut builder = tar::Builder::new(Vec::new());
+    for directory in ["a", "b", "c"] {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Directory);
+        header.set_size(0);
+        header.set_mode(0o755);
+        builder
+            .append_data(&mut header, directory, &b""[..])
+            .unwrap();
+    }
+    std::fs::write(&archive, builder.into_inner().unwrap()).unwrap();
+    let result = super::extract_tar_archive(
+        &archive,
+        ExtractFormat::Tar,
+        &workspace.path().join("out"),
+        0,
+        RemoteIoLimits {
+            max_metadata_bytes: 512,
+            ..RemoteIoLimits::default()
+        },
+        512,
+    );
+    assert!(
+        result.is_err(),
+        "archive succeeded after silently omitting c/"
+    );
+}
+
+#[test]
+fn tar_global_pax_consumes_local_size_before_the_next_member() {
+    let workspace = tempfile::tempdir().unwrap();
+    let archive = workspace.path().join("mixed-pax.tar");
+    let mut builder = tar::Builder::new(Vec::new());
+    let long_link = vec![b'a'; 1024 * 1024];
+    for (kind, name, contents) in [
+        (tar::EntryType::XHeader, "local", &b"9 size=0\n"[..]),
+        (tar::EntryType::XGlobalHeader, "global", &b""[..]),
+        (tar::EntryType::Directory, "dir", &[0; 512][..]),
+        (tar::EntryType::GNULongLink, "long", long_link.as_slice()),
+        (tar::EntryType::Regular, "file", &b""[..]),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(kind);
+        header.set_size(contents.len() as u64);
+        header.set_mode(0o755);
+        builder.append_data(&mut header, name, contents).unwrap();
+    }
+    std::fs::write(&archive, builder.into_inner().unwrap()).unwrap();
+    let result = super::extract_tar_archive(
+        &archive,
+        ExtractFormat::Tar,
+        &workspace.path().join("out"),
+        0,
+        RemoteIoLimits {
+            max_metadata_bytes: 4096,
+            ..RemoteIoLimits::default()
+        },
+        512,
+    );
+    assert!(result.is_err(), "mixed PAX headers hid oversized metadata");
+}
+
+const MISSING: &str = "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n";
+
+#[tokio::test]
+async fn a_tar_gz_package_lands_without_its_top_level_directory() {
+    let lease = lease(RemoteIoLimits::default()).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let body = tar_gz_of(&[
+        ("demo-1.0.0/Cargo.toml", b"[package]"),
+        ("demo-1.0.0/src/lib.rs", b"pub fn demo() {}"),
+    ]);
+    let integrity = sha256_integrity(&body);
+    let url = serve_archive(body).await;
+    fetch(
+        workspace.path(),
+        &[url],
+        &integrity,
+        Some(ExtractFormat::TarGz),
+        1,
+        &lease,
+    )
+    .await
+    .unwrap();
+    let out = workspace.path().join("vendor/out");
+    assert_eq!(std::fs::read(out.join("Cargo.toml")).unwrap(), b"[package]");
+    assert_eq!(
+        std::fs::read(out.join("src/lib.rs")).unwrap(),
+        b"pub fn demo() {}"
+    );
+    assert!(!out.join("demo-1.0.0").exists());
+}
+
+#[tokio::test]
+async fn stripping_goes_by_position_and_skips_shallower_entries() {
+    let lease = lease(RemoteIoLimits::default()).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let body = tar_gz_of(&[
+        ("pax_like_top_file", b"skipped"),
+        ("node/index.d.ts", b"types"),
+        ("node/bin/cli", b"#!/bin/sh"),
+    ]);
+    let integrity = sha256_integrity(&body);
+    let url = serve_archive(body).await;
+    fetch(
+        workspace.path(),
+        &[url],
+        &integrity,
+        Some(ExtractFormat::TarGz),
+        1,
+        &lease,
+    )
+    .await
+    .unwrap();
+    let out = workspace.path().join("vendor/out");
+    assert_eq!(std::fs::read(out.join("index.d.ts")).unwrap(), b"types");
+    assert!(out.join("bin/cli").is_file());
+    assert!(!out.join("pax_like_top_file").exists());
+    assert!(!out.join("node").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tar_entries_keep_their_executable_bit() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let lease = lease(RemoteIoLimits::default()).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let mut builder = tar::Builder::new(Vec::new());
+    for (path, mode) in [("package/bin/run", 0o755), ("package/lib.js", 0o644)] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(1);
+        header.set_mode(mode);
+        builder.append_data(&mut header, path, &b"x"[..]).unwrap();
+    }
+    let body = builder.into_inner().unwrap();
+    let integrity = sha256_integrity(&body);
+    let url = serve_archive(body).await;
+    fetch(
+        workspace.path(),
+        &[url],
+        &integrity,
+        Some(ExtractFormat::Tar),
+        1,
+        &lease,
+    )
+    .await
+    .unwrap();
+    let mode = |path: &str| {
+        std::fs::metadata(workspace.path().join("vendor/out").join(path))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    assert_eq!(mode("bin/run"), 0o755);
+    assert_eq!(mode("lib.js"), 0o644);
+}
+
+#[tokio::test]
+async fn a_zip_honours_the_stripped_prefix_too() {
+    let lease = lease(RemoteIoLimits::default()).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let body = zip_of("root/inner.txt", b"zipped", zip::CompressionMethod::Stored);
+    let integrity = sha256_integrity(&body);
+    let url = serve_archive(body).await;
+    fetch(
+        workspace.path(),
+        &[url],
+        &integrity,
+        Some(ExtractFormat::Zip),
+        1,
+        &lease,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read(workspace.path().join("vendor/out/inner.txt")).unwrap(),
+        b"zipped"
+    );
+}
+
+#[tokio::test]
+async fn a_single_file_download_is_kept_byte_for_byte() {
+    use sha1::Digest as _;
+    let lease = lease(RemoteIoLimits::default()).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let body = b"PK\x03\x04 not unpacked".to_vec();
+    let integrity = Integrity::new("sha1", &hex::encode(sha1::Sha1::digest(&body))).unwrap();
+    let url = serve_archive(body.clone()).await;
+    fetch(workspace.path(), &[url], &integrity, None, 0, &lease)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(workspace.path().join("vendor/out")).unwrap(),
+        body
+    );
+}
+
+#[tokio::test]
+async fn a_missing_or_corrupt_mirror_falls_through_to_the_next() {
+    let lease = lease(RemoteIoLimits::default()).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let body = b"the real bytes".to_vec();
+    let integrity = sha256_integrity(&body);
+    let urls = vec![
+        serve_once(MISSING, b"").await,
+        serve_archive(b"tampered bytes".to_vec()).await,
+        serve_archive(body.clone()).await,
+    ];
+    fetch(workspace.path(), &urls, &integrity, None, 0, &lease)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(workspace.path().join("vendor/out")).unwrap(),
+        body
+    );
+}
+
+#[tokio::test]
+async fn a_file_url_mirror_is_read_from_the_host() {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let lease = lease(RemoteIoLimits::default()).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let host = tempfile::tempdir().unwrap();
+    let body = tar_gz_of(&[("package/package.json", b"{}")]);
+    let cached = host.path().join("left-pad-1.3.0.tgz");
+    std::fs::write(&cached, &body).unwrap();
+    let sri = format!(
+        "sha512-{}",
+        base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(&body))
+    );
+    let urls = vec![format!("file://{}", cached.display())];
+    fetch(
+        workspace.path(),
+        &urls,
+        &Integrity::from_sri(&sri).unwrap(),
+        Some(ExtractFormat::TarGz),
+        1,
+        &lease,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read(workspace.path().join("vendor/out/package.json")).unwrap(),
+        b"{}"
+    );
+}
+
+#[tokio::test]
+async fn every_mirror_failing_names_each_one() {
+    let lease = lease(RemoteIoLimits::default()).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let urls = vec![
+        serve_once(MISSING, b"").await,
+        serve_archive(b"tampered".to_vec()).await,
+    ];
+    let error = fetch(
+        workspace.path(),
+        &urls,
+        &sha256_integrity(b"expected"),
+        None,
+        0,
+        &lease,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    for url in &urls {
+        assert!(error.contains(url.as_str()), "{error} omits {url}");
+    }
+    assert!(error.contains("404"), "{error}");
+    assert!(error.contains("checksum"), "{error}");
+}
+
+#[tokio::test]
+async fn tar_entries_that_escape_the_destination_are_refused() {
+    for body in [
+        raw_tar_of("../escaped", tar::EntryType::Regular, "", b"x"),
+        raw_tar_of("link", tar::EntryType::Symlink, "../../outside", b""),
+    ] {
+        let lease = lease(RemoteIoLimits::default()).await;
+        let workspace = tempfile::tempdir().unwrap();
+        let integrity = sha256_integrity(&body);
+        let url = serve_archive(body).await;
+        let result = fetch(
+            workspace.path(),
+            &[url],
+            &integrity,
+            Some(ExtractFormat::Tar),
+            0,
+            &lease,
+        )
+        .await;
+        assert!(result.is_err(), "an escaping entry was extracted");
+        assert!(!workspace.path().join("escaped").exists());
+        assert!(!workspace.path().join("vendor/out").exists());
+    }
+}
+
+#[tokio::test]
+async fn hard_links_are_skipped_not_followed() {
+    let lease = lease(RemoteIoLimits::default()).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let body = raw_tar_of("hard", tar::EntryType::Link, "/etc/passwd", b"");
+    let integrity = sha256_integrity(&body);
+    let url = serve_archive(body).await;
+    fetch(
+        workspace.path(),
+        &[url],
+        &integrity,
+        Some(ExtractFormat::Tar),
+        0,
+        &lease,
+    )
+    .await
+    .unwrap();
+    let out = workspace.path().join("vendor/out");
+    assert!(out.is_dir());
+    assert!(std::fs::symlink_metadata(out.join("hard")).is_err());
 }

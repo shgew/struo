@@ -3,6 +3,37 @@ use crate::{Executor, ExecutorResources, ResourceLimits, ResourcePool, ResourceR
 use std::sync::Arc;
 use std::time::Duration;
 
+thread_local! {
+    static FAIL_BACKUP_CREATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn fail_backup_creation() -> Result<()> {
+    if FAIL_BACKUP_CREATION.replace(false) {
+        return Err(host_error(
+            "create_remote_output_staging",
+            Path::new("backup"),
+            std::io::ErrorKind::StorageFull.into(),
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_staging_initialization_removes_the_partial_root() {
+    let workspace = tempfile::tempdir().unwrap();
+    FAIL_BACKUP_CREATION.set(true);
+    assert!(matches!(
+        OutputStaging::create(workspace.path()),
+        Err(Error::FileAction { source, .. }) if source.kind() == std::io::ErrorKind::StorageFull
+    ));
+    assert_eq!(
+        std::fs::read_dir(workspace.path().join(".struo/tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
 #[test]
 fn many_replaced_outputs_fit_a_small_descriptor_budget() {
     const CHILD: &str = "STRUO_OUTPUT_DESCRIPTOR_TEST";
@@ -31,7 +62,9 @@ fn many_replaced_outputs_fit_a_small_descriptor_budget() {
         .build()
         .unwrap()
         .block_on(async {
-            for separate_parents in [false, true, false] {
+            for (separate_parents, missing_last) in
+                [(false, false), (true, false), (true, true), (false, false)]
+            {
                 let workspace = tempfile::tempdir().unwrap();
                 let staging = OutputStaging::create(workspace.path()).unwrap();
                 let outputs = (0..100)
@@ -45,30 +78,35 @@ fn many_replaced_outputs_fit_a_small_descriptor_budget() {
                             std::fs::create_dir_all(root.join(&path).parent().unwrap()).unwrap();
                         }
                         std::fs::write(workspace.path().join(&path), b"old").unwrap();
-                        std::fs::write(staging.files().join(&path), b"new").unwrap();
+                        if !(missing_last && index == 99) {
+                            std::fs::write(staging.files().join(&path), b"new").unwrap();
+                        }
                         WorkspacePath::try_from(path).unwrap()
                     })
                     .collect::<Vec<_>>();
                 let result = staging.install(&outputs, workspace.path()).await;
-                if separate_parents {
-                    assert!(matches!(
-                        result,
-                        Err(Error::ExecutorResourceLimit {
-                            resource: "pinned output directories",
-                            ..
-                        })
-                    ));
-                } else {
-                    result.unwrap();
-                }
+                assert_eq!(result.is_ok(), !missing_last, "{result:?}");
                 for output in outputs {
                     assert_eq!(
                         std::fs::read(workspace.path().join(output.as_str())).unwrap(),
-                        if separate_parents { b"old" } else { b"new" }
+                        if missing_last { b"old" } else { b"new" }
                     );
                 }
             }
         });
+}
+
+fn restore_lock(workspace: &Path) -> fd_lock::RwLock<std::fs::File> {
+    std::fs::create_dir_all(workspace.join(".struo/locks")).unwrap();
+    fd_lock::RwLock::new(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(workspace.join(".struo/locks/output-restore.lock"))
+            .unwrap(),
+    )
 }
 
 #[tokio::test]
@@ -76,15 +114,7 @@ async fn installer_uses_the_existing_output_restore_lock() {
     let workspace = tempfile::tempdir().unwrap();
     let staging = OutputStaging::create(workspace.path()).unwrap();
     std::fs::write(staging.files().join("out"), b"new").unwrap();
-    std::fs::create_dir_all(workspace.path().join(".struo/locks")).unwrap();
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(workspace.path().join(".struo/locks/output-restore.lock"))
-        .unwrap();
-    let mut lock = fd_lock::RwLock::new(file);
+    let mut lock = restore_lock(workspace.path());
     let guard = lock.write().unwrap();
     let root = workspace.path().to_path_buf();
     let install = tokio::spawn(async move {
@@ -97,6 +127,77 @@ async fn installer_uses_the_existing_output_restore_lock() {
     drop(guard);
     install.await.unwrap().unwrap();
     assert_eq!(std::fs::read(workspace.path().join("out")).unwrap(), b"new");
+}
+
+#[test]
+fn private_install_does_not_publish_after_cancellation_or_deadline_at_restore_lock() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build().unwrap().block_on(async {
+            for cancel in [true, false] {
+                let workspace = tempfile::tempdir().unwrap();
+                let staging = OutputStaging::create(workspace.path()).unwrap();
+                let stage = staging.root.clone();
+                std::fs::write(staging.files().join("out"), b"new").unwrap();
+                std::fs::write(workspace.path().join("out"), b"old").unwrap();
+                let mut lock = restore_lock(workspace.path());
+                let guard = lock.write().unwrap();
+                let outputs = [WorkspacePath::try_from("out").unwrap()];
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(60);
+                let mut install = Box::pin(staging.install_before(&outputs, PhasePermit::default(), (!cancel).then_some(deadline)));
+                assert!(futures::poll!(&mut install).is_pending());
+                tokio::time::sleep_until(deadline).await;
+                assert_eq!(std::fs::read(workspace.path().join("out")).unwrap(), b"old");
+                if cancel {
+                    drop(install);
+                    drop(guard);
+                    tokio::task::spawn_blocking(|| {}).await.unwrap();
+                } else {
+                    drop(guard);
+                    assert!(matches!(install.await, Err(Error::FileAction { source, .. }) if source.kind() == std::io::ErrorKind::TimedOut));
+                }
+                assert!(!stage.exists());
+                assert_eq!(std::fs::read(workspace.path().join("out")).unwrap(), b"old");
+            }
+        });
+}
+
+#[tokio::test]
+async fn private_install_preserves_outputs_when_cancelled_after_preflight() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut staging = OutputStaging::create(workspace.path()).unwrap();
+    let stage = staging.root.clone();
+    let out = workspace.path().join("out");
+    std::fs::write(&out, b"old").unwrap();
+    std::fs::write(staging.files().join("out"), b"new").unwrap();
+    let (arrived, ready) = tokio::sync::oneshot::channel();
+    let (release, paused) = std::sync::mpsc::channel();
+    let paused = std::sync::Mutex::new(paused);
+    staging.after_preflight = Some(Box::new(move || {
+        arrived.send(()).unwrap();
+        let _ = paused
+            .into_inner()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
+    }));
+    let outputs = [WorkspacePath::try_from("out").unwrap()];
+    let mut install = Box::pin(staging.install_before(&outputs, PhasePermit::default(), None));
+    tokio::select! {
+        result = &mut install => panic!("installer returned before preflight gate: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(5), ready) => result.unwrap().unwrap(),
+    }
+    assert_eq!(std::fs::read(&out).unwrap(), b"old");
+    drop(install);
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while stage.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(out).unwrap(), b"old");
 }
 
 #[tokio::test]
@@ -194,6 +295,134 @@ async fn rejects_publication_beneath_a_host_symlink() {
 }
 
 #[test]
+fn cancelled_capture_keeps_staging_and_transfer_budget_until_producer_finishes() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        for (directory, scoped) in [(false, false), (true, false), (false, true), (true, true)] {
+            let workspace = tempfile::tempdir().unwrap();
+            let storage = tempfile::tempdir().unwrap();
+            let cache = struo_cas::CacheProvider::open_local(storage.path());
+            let resources = ExecutorResources::new(Arc::new(ResourcePool::new(
+                ResourceLimits::new(2, 1024 * 1024 * 1024),
+            )));
+            let lease = resources
+                .acquire(Executor::Local, &ResourceRequest::default())
+                .await;
+            let phase =
+                crate::remote::phase_permit(Some(&lease), lease.io_limits().max_staging_bytes)
+                    .await
+                    .unwrap();
+            let staging = OutputStaging::create(workspace.path()).unwrap();
+            let path = staging.files().join("out");
+            if directory {
+                std::fs::create_dir(&path).unwrap();
+                std::fs::write(path.join("file"), b"owned bytes").unwrap();
+            } else {
+                std::fs::write(&path, b"owned bytes").unwrap();
+            }
+            let staging_path = staging.root.clone();
+            let (arrival, release) = crate::outputs::producer_tests::pause_capture(path);
+            let capture_lease = lease.clone();
+            let capture = tokio::spawn(async move {
+                let outputs = [WorkspacePath::try_from("out").unwrap()];
+                let work = Box::pin(staging.capture_owned(&outputs, &outputs, &cache, phase));
+                if scoped {
+                    crate::with_execution_permit(capture_lease, work).await
+                } else {
+                    work.await
+                }
+            });
+            arrival.await.unwrap();
+            capture.abort();
+            assert!(matches!(capture.await, Err(error) if error.is_cancelled()));
+            assert!(
+                staging_path.exists(),
+                "cancelled capture removed active producer input"
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), lease.acquire_staging(1))
+                    .await
+                    .is_err(),
+                "cancelled capture released active transfer reservation"
+            );
+            release.send(()).unwrap();
+            let _next = tokio::time::timeout(Duration::from_secs(5), lease.acquire_staging(1))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                !staging_path.exists(),
+                "completed producer retained staging"
+            );
+            assert!(
+                !workspace.path().join("out").exists(),
+                "cancelled capture published outputs"
+            );
+        }
+    });
+}
+
+#[test]
+fn abandoned_private_copy_removes_staging_before_releasing_action_owner() {
+    struct ObserveDrop(PathBuf, std::sync::mpsc::Sender<bool>);
+    impl Drop for ObserveDrop {
+        fn drop(&mut self) {
+            let empty = std::fs::read_dir(&self.0).unwrap().next().is_none();
+            let _ = self.1.send(empty);
+        }
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let workspace = tempfile::tempdir().unwrap();
+        let scratch = Arc::new(tempfile::tempdir().unwrap());
+        let storage = tempfile::tempdir().unwrap();
+        let cache = struo_cas::CacheProvider::open_local(storage.path());
+        std::fs::write(scratch.path().join("out"), b"private").unwrap();
+        let (arrival, release) =
+            crate::outputs::producer_tests::pause_capture(scratch.path().into());
+        let (observed, observation) = std::sync::mpsc::channel();
+        let resources =
+            ExecutorResources::new(Arc::new(ResourcePool::new(ResourceLimits::new(1, 0))));
+        let lease = resources
+            .acquire(Executor::Local, &ResourceRequest::default())
+            .await
+            .with_lifetime_owner(ObserveDrop(workspace.path().join(".struo/tmp"), observed));
+        let root = workspace.path().to_owned();
+        let task = tokio::spawn(async move {
+            private::import(
+                scratch,
+                &[WorkspacePath::try_from("out").unwrap()],
+                &root,
+                &cache,
+                Some(&lease),
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), arrival)
+            .await
+            .unwrap()
+            .unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(observation.try_recv().is_err());
+        release.send(()).unwrap();
+        tokio::task::spawn_blocking(|| {}).await.unwrap();
+        assert!(
+            observation.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "action owner dropped before private copy staging"
+        );
+        assert!(!workspace.path().join("out").exists());
+    });
+}
+
+#[test]
 fn cancelled_installer_keeps_staging_and_admission_until_blocking_work_finishes() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -248,9 +477,9 @@ fn cancelled_installer_keeps_staging_and_admission_until_blocking_work_finishes(
         )
         .await
         .unwrap();
-        assert_eq!(
-            std::fs::read(workspace.path().join("out")).unwrap(),
-            b"complete"
+        assert!(
+            !workspace.path().join("out").exists(),
+            "cancelled install published"
         );
         assert!(!staging_path.exists());
     });

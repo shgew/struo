@@ -119,6 +119,14 @@ ecosystem resolver may ask its package manager to create a missing lockfile
 before importing pinned dependencies. Missing tools, unresolved dependencies,
 or unavailable sources surface as structured diagnostics.
 
+A package can hold several native entry points, such as a workspace beside the
+projects it groups. Discovery does not choose between them: the seed's target
+kind does, through the common prelude's `native_entry_point` helper, which
+checks an ordered list of entry patterns. When the preferred pattern matches
+more than one entry point, the seed reports a `native_entry_point_ambiguous`
+diagnostic with one exact `struo.toml` repair per candidate, and unrelated
+seeds keep loading.
+
 ## Precedence
 
 Discovered seeds fill uncovered ecosystem entry points:
@@ -129,7 +137,10 @@ Discovered seeds fill uncovered ecosystem entry points:
   match when its declared `srcs` or `resolver_inputs` cover that match's
   primary marker.
 - Non-resolver targets do not claim nested discovery merely because they have
-  a broad source glob.
+  a broad source glob, unless the declaration lists their target kind in
+  `claimed_by`. An authored target of such a kind whose `srcs` cover the
+  primary marker suppresses the seed. CMake lists `cmake_project` and
+  `cmake_test`, which describe a CMake project without a resolver.
 - Resolver-emitted targets never participate in discovery precedence.
 
 Workspace include and exclude patterns remain the outer boundary for both

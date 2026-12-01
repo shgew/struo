@@ -1,0 +1,252 @@
+#![allow(clippy::unnecessary_wraps)]
+
+use anyhow::{ensure, Context, Result};
+use starlark::environment::GlobalsBuilder;
+use starlark::eval::Evaluator;
+use starlark::starlark_module;
+use starlark::values::Value;
+
+use super::store::{with_store, DeclaredAction, DeclaredLocalState};
+use super::values::json_to_value;
+
+const PREFIX: &str = ".struo/local-execution-state/data/";
+
+#[starlark_module]
+pub(super) fn globals(builder: &mut GlobalsBuilder) {
+    fn local_execution_state_enabled() -> anyhow::Result<bool> {
+        Ok(with_store(|store| {
+            store.is_some_and(|store| store.local_execution_state)
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn local_execution_state<'v>(
+        namespace: &str,
+        key: Value<'v>,
+        compatibility: Value<'v>,
+        estimated_growth_bytes: i64,
+        #[starlark(require = named)] compatibility_inputs: Option<Value<'v>>,
+        #[starlark(require = named)] timestamp_inputs: Option<Value<'v>>,
+        #[starlark(require = named)] outputs: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        ensure!(
+            !namespace.is_empty()
+                && namespace.len() <= 128
+                && namespace
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')),
+            "local_execution_state namespace must be a bounded versioned identifier"
+        );
+        ensure!(
+            estimated_growth_bytes > 0,
+            "local_execution_state estimated_growth_bytes must be positive"
+        );
+        let build_dir = with_store(|store| {
+            store
+                .map(|store| store.build_dir.clone())
+                .unwrap_or_default()
+        });
+        let family = serde_json::to_vec(&(namespace, key.to_json_value()?, build_dir))?;
+        let compatibility = serde_json::to_vec(&compatibility.to_json_value()?)?;
+        ensure!(
+            family.len() <= 65536 && compatibility.len() <= 65536,
+            "local_execution_state identity exceeds 64 KiB"
+        );
+        let descriptor = DeclaredLocalState {
+            path: format!("{PREFIX}{}", super::globals::sha256_hex(&family)),
+            compatibility: super::globals::sha256_hex(&compatibility),
+            estimated_growth_bytes: u64::try_from(estimated_growth_bytes)?,
+            compatibility_inputs: compatibility_inputs
+                .map(|value| super::values::unpack_string_list(value, "compatibility_inputs"))
+                .transpose()?
+                .unwrap_or_default(),
+            timestamp_inputs: timestamp_inputs
+                .map(|value| super::values::unpack_string_list(value, "timestamp_inputs"))
+                .transpose()?
+                .unwrap_or_default(),
+            outputs: outputs
+                .map(|value| super::values::unpack_string_dict(value, "outputs"))
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        Ok(json_to_value(
+            eval.heap(),
+            &serde_json::to_value(descriptor)?,
+        ))
+    }
+}
+
+pub(super) fn unpack(value: Option<Value<'_>>) -> Result<Option<DeclaredLocalState>> {
+    value
+        .filter(|value| !value.is_none())
+        .map(|value| {
+            let state: DeclaredLocalState = serde_json::from_value(value.to_json_value()?)
+                .context("local_state must be a local_execution_state descriptor")?;
+            ensure!(
+                state.path.strip_prefix(PREFIX).is_some_and(is_digest)
+                    && is_digest(&state.compatibility),
+                "local_state must use a safe managed family path and compatibility digest"
+            );
+            ensure!(
+                state.estimated_growth_bytes > 0,
+                "local_state estimated_growth_bytes must be positive"
+            );
+            Ok(state)
+        })
+        .transpose()
+}
+
+fn is_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn overlaps(state: &str, path: &str) -> Result<bool> {
+    ensure!(
+        !path.contains('\\') && !path.contains(':') && !std::path::Path::new(path).is_absolute(),
+        "local_state conflicts require workspace-relative paths"
+    );
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                ensure!(parts.pop().is_some(), "local_state path escapes workspace");
+            }
+            _ => parts.push(part),
+        }
+    }
+    let path = parts.join("/");
+    Ok(path.is_empty()
+        || state == path
+        || state.starts_with(&(path.clone() + "/"))
+        || path.starts_with(&(state.to_owned() + "/")))
+}
+
+fn validate_paths(state: &str, action: &DeclaredAction) -> Result<()> {
+    for path in action
+        .inputs
+        .iter()
+        .chain(action.outputs.iter())
+        .chain(action.clean_paths.iter())
+        .chain(action.create_dirs.iter())
+        .chain(action.stdout.iter())
+        .chain(action.stderr.iter())
+        .chain(action.arg_files.iter().map(|file| &file.path))
+    {
+        ensure!(
+            !overlaps(state, path)?,
+            "local_state overlaps declared input, output or setup path `{path}`"
+        );
+    }
+    if let Some(discovery) = &action.input_discovery {
+        for path in [&discovery.depfile, &discovery.record] {
+            ensure!(
+                !overlaps(state, path)?,
+                "local_state overlaps input discovery path `{path}`"
+            );
+        }
+    }
+    if let Some(super::DeclaredActionOperation::PreparePath { path, .. }) = &action.operation {
+        ensure!(
+            !overlaps(state, path)?,
+            "local_state overlaps prepared path `{path}`"
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn validate(action: &DeclaredAction) -> Result<()> {
+    if with_store(|store| store.is_some_and(|store| store.local_execution_state)) {
+        validate_paths(".struo/local-execution-state", action)?;
+    }
+    if let Some(state) = &action.local_state {
+        ensure!(
+            with_store(|store| store.is_some_and(|store| store.local_execution_state)),
+            "local_state requires local_execution_state_enabled() capability"
+        );
+        for (name, paths) in [
+            ("compatibility_inputs", &state.compatibility_inputs),
+            ("timestamp_inputs", &state.timestamp_inputs),
+        ] {
+            ensure!(
+                paths.len() <= 1024 && paths.iter().map(String::len).sum::<usize>() <= 65536,
+                "local_state {name} exceeds its bound"
+            );
+            for path in paths {
+                struo_core::WorkspacePath::try_from(path.as_str())?;
+                ensure!(
+                    action.inputs.iter().any(|input| input == path),
+                    "local_state {name} must be declared action inputs: `{path}`"
+                );
+            }
+        }
+        ensure!(
+            state.outputs.len() <= 1024
+                && state
+                    .outputs
+                    .iter()
+                    .map(|(out, source)| out.len() + source.len())
+                    .sum::<usize>()
+                    <= 65536,
+            "local_state outputs exceeds its bound"
+        );
+        for (output, source) in &state.outputs {
+            struo_core::WorkspacePath::try_from(output.as_str())?;
+            struo_core::WorkspacePath::try_from(source.as_str())?;
+            ensure!(
+                !source.is_empty()
+                    && source
+                        .split('/')
+                        .all(|part| !part.is_empty() && part != "." && part != ".."),
+                "local_state output sources must be relative files inside their state family"
+            );
+            ensure!(
+                action.outputs.contains(output),
+                "local_state outputs must name declared action outputs: `{output}`"
+            );
+        }
+        validate_paths(&state.path, action)?;
+    }
+    with_store(|store| {
+        if let Some(store) = store {
+            if !store.local_execution_state && action.local_state.is_none() {
+                return Ok(());
+            }
+            for previous in &store.actions {
+                if let Some(state) = &previous.local_state {
+                    validate_paths(&state.path, action)?;
+                    ensure!(
+                        action
+                            .local_state
+                            .as_ref()
+                            .is_none_or(|current| current.path != state.path),
+                        "local_state family is already owned by another action"
+                    );
+                }
+                if let Some(state) = &action.local_state {
+                    validate_paths(&state.path, previous)?;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn validate_actions(actions: &[DeclaredAction], enabled: bool) -> Result<()> {
+    if enabled {
+        for action in actions {
+            validate_paths(".struo/local-execution-state", action)?;
+        }
+    }
+    for owner in actions.iter().filter(|action| action.local_state.is_some()) {
+        let state = owner.local_state.as_ref().expect("filtered local state");
+        for action in actions {
+            validate_paths(&state.path, action)?;
+        }
+    }
+    Ok(())
+}

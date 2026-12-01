@@ -97,8 +97,10 @@ TOML
     ln -s "$ruby_bin" "$WORKSPACE/.ruby/bin/ruby"
     cat >> "$WORKSPACE/struo.toml" <<TOML
 ruby = ".ruby/bin/ruby"
-env = { GEM_HOME = "$rspec_root/libexec", GEM_PATH = "$rspec_root/libexec" }
 TOML
+    if [ -d "$rspec_root/libexec/specifications" ]; then
+      printf 'env = { GEM_HOME = "%s/libexec", GEM_PATH = "%s/libexec" }\n' "$rspec_root" "$rspec_root" >> "$WORKSPACE/struo.toml"
+    fi
   }
 
   create_javascript_test_workspace() {
@@ -635,18 +637,45 @@ KOTLIN
     The stdout should not include 'remote_provider'
   End
 
-  It 'runs affected shellspec tests through the MCP tool'
-    create_shellspec_test_workspace
-    mcp_request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"struo_run_tests","arguments":{"changed_paths":["spec/cli_surface_spec.sh"]}}}'
+  It 'runs affected shellspec tests through MCP within the requested CPU limit'
+    create_parallel_shellspec_test_workspace
+    mcp_request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"struo_run_tests","arguments":{"changed_paths":["spec/graph_query_spec.sh"],"jobs":2}}}'
 
-    When call /bin/sh -c 'printf "%s\n" "$1" | "$2" -C "$3" mcp --allow-run' sh "$mcp_request" "$STRUO_BIN" "$WORKSPACE"
+    When call /bin/sh -c '
+      for limit in 1 2; do
+        printf "%s\n" "$1" | "$2" -C "$3" --cpu-limit "$limit" --memory-limit 2GiB mcp --allow-run || exit
+      done | jq -es '\''
+        length == 2 and [.[].result.structuredContent.result.schedule.workers] == [1, 2] and
+        all(.[].result.structuredContent.result;
+          .plan.schema == "struo.test_plan.v1" and .schedule.schema == "struo.test_schedule.v1" and
+          (.schedule.attempts | length == 2) and
+          all(.schedule.attempts[]; .schema == "struo.test_batch_attempt.v1") and
+          ([.runs[].target] | sort) == ["cli_e2e", "graph_e2e"] and
+          all(.runs[]; .success == true and .results.schema == "struo.test_results.v1"))
+      '\''
+    ' sh "$mcp_request" "$STRUO_BIN" "$WORKSPACE"
     The status should be success
-    The stdout should include 'cli_e2e'
-    The stdout should include 'struo.test_plan.v1'
-    The stdout should include 'struo.test_schedule.v1'
-    The stdout should include 'struo.test_batch_attempt.v1'
-    The stdout should include 'struo.test_results.v1'
-    The stdout should include '\"success\": true'
+    The stdout should equal 'true'
+  End
+
+  It 'keeps MCP test batches within the requested memory limit'
+    create_parallel_shellspec_test_workspace
+    mcp_request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"struo_run_tests","arguments":{"changed_paths":["spec/graph_query_spec.sh"],"jobs":2}}}'
+
+    When call /bin/sh -c '
+      reply=$(printf "%s\n" "$1" | "$2" -C "$3" --cpu-limit 2 --memory-limit 512MiB mcp --allow-run) || exit
+      printf "%s\n" "$reply" | jq -e '\''
+        .result.structuredContent.result | .schedule.workers == 1 and (.runs | length == 2) and
+        ([.runs[].target] | sort) == ["cli_e2e", "graph_e2e"] and
+        all(.runs[]; .success == true) and
+        (.schedule.attempts | sort_by(.started_at_unix_ms) |
+          length == 2 and all(.[]; .status == "passed") and
+          .[0].worker == .[1].worker and
+          .[0].finished_at_unix_ms <= .[1].started_at_unix_ms)
+      '\''
+    ' sh "$mcp_request" "$STRUO_BIN" "$WORKSPACE"
+    The status should be success
+    The stdout should equal 'true'
   End
 
   It 'dynamically schedules affected test targets and records attempts'
@@ -697,6 +726,55 @@ KOTLIN
     The path "$WORKSPACE/.struo/out/cli_e2e/test/test_results.json" should be file
   End
 
+  It 'invalidates cached ShellSpec results when workspace options appear or change'
+    create_shellspec_test_workspace
+
+    struo test cli_e2e >/dev/null 2>&1
+    printf '%s\n' '--format tap' > "$WORKSPACE/.shellspec"
+    struo test cli_e2e >/dev/null 2>&1
+    cp "$WORKSPACE/.struo/out/cli_e2e/test/shellspec.log" "$WORKSPACE/tap.log"
+    printf '%s\n' '--not-a-shellspec-option' > "$WORKSPACE/.shellspec"
+
+    When call struo test cli_e2e
+    The status should be failure
+    The stderr should include 'cli_e2e'
+    The contents of file "$WORKSPACE/tap.log" should include '1..2'
+    The contents of file "$WORKSPACE/.struo/out/cli_e2e/test/shellspec.log" should include 'not-a-shellspec-option'
+    The contents of file "$WORKSPACE/.struo/out/cli_e2e/test/test_results.json" should include '"status":"failed"'
+  End
+
+  It 'does not cache a ShellSpec result through a linked workspace options file'
+    create_shellspec_test_workspace
+    printf '%s\n' '--format tap' > "$WORKSPACE/.shellspec"
+    local_options=local-options
+    if [ "$(uname -s)" = Linux ]; then local_options=$(printf 'local-options-\377'); fi
+    printf '%s\n' '--format documentation' > "$WORKSPACE/$local_options"
+    cp "$WORKSPACE/$local_options" "$WORKSPACE/.shellspec-local"
+    struo test cli_e2e >/dev/null 2>&1
+    rm "$WORKSPACE/.shellspec-local"
+    ln -s "$local_options" "$WORKSPACE/.shellspec-local"
+    struo test cli_e2e >/dev/null 2>&1
+    cp "$WORKSPACE/.struo/out/cli_e2e/test/shellspec.log" "$WORKSPACE/linked.log"
+    printf '%s\n' '--not-a-shellspec-option' > "$WORKSPACE/$local_options"
+
+    When call struo test cli_e2e
+    The status should be failure
+    The stderr should include 'cli_e2e'
+    The contents of file "$WORKSPACE/linked.log" should include '2 examples, 0 failures'
+    The contents of file "$WORKSPACE/.struo/out/cli_e2e/test/shellspec.log" should include 'not-a-shellspec-option'
+  End
+
+  It 'preserves linked ShellSpec options under the input sandbox'
+    create_shellspec_test_workspace
+    printf '%s\n' '--format tap' > "$WORKSPACE/.shellspec"
+    printf '%s\n' '--not-a-shellspec-option' > "$WORKSPACE/local-options"
+    ln -s local-options "$WORKSPACE/.shellspec-local"
+
+    When call struo test --sandbox inputs cli_e2e
+    The status should be failure
+    The stderr should include 'shellspec_test:cli_e2e (1) failed for cli_e2e with exit code 1'
+  End
+
   It 'runs Rust test targets end to end'
     create_rust_test_workspace
 
@@ -741,6 +819,127 @@ KOTLIN
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include '"total":3'
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'tests/test_math.py'
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'tests/test_string.py'
+  End
+
+  It 'runs wide pytest suites within interpreter command-line limits'
+    create_pytest_workspace
+    printf '#!/bin/sh\nsize=0\nfor arg do size=$((size + ${#arg} + 1)); done\n[ "$size" -lt 32767 ] || { echo "command line exceeds interpreter limit" >&2; exit 126; }\nexec "%s" "$@"\n' "$pytest_python" > "$WORKSPACE/.venv/bin/python"
+    padding=$(printf '%0180d' 0)
+    i=0
+    while [ "$i" -lt 170 ]; do
+      printf 'def test_wide_%s(): pass\n' "$i" > "$WORKSPACE/tests/test_${i}_${padding}.py"
+      i=$((i + 1))
+    done
+    printf 'def test_quoted_path(): pass\n' > "$WORKSPACE/tests/test_é quote's file.py"
+    mkdir -p "$WORKSPACE/-0 suite" "$WORKSPACE/@suite"
+    printf 'def test_dash_path(): pass\n' > "$WORKSPACE/-0 suite/test_dash.py"
+    printf 'def test_at_path(): pass\n' > "$WORKSPACE/@suite/test_at.py"
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "tests"
+kind = "pytest_test"
+srcs = ["tests/**/*.py", "-0 suite/*.py", "@suite/*.py"]
+TOML
+
+    When call struo --format json test tests
+    The status should be success
+    The stdout should include '"cache":"miss"'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include '"passed": 176'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'test_quoted_path'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'test_dash_path'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'test_at_path'
+  End
+
+  It 'restores pytest runner inputs when an edited suite must execute again'
+    create_pytest_workspace
+    struo --format json test tests > "$WORKSPACE/seed.json"
+    rm -rf "$WORKSPACE/.struo/out/tests/test"
+    printf '\ndef test_added_after_restore(): pass\n' >> "$WORKSPACE/tests/test_math.py"
+
+    When call struo --format json test tests
+    The status should be success
+    The stdout should include '"cache":"miss"'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'test_added_after_restore'
+  End
+
+  It 'keeps a portable pytest inventory on a 512 MiB cache hit'
+    create_pytest_workspace
+    manifest="$WORKSPACE/.struo/test-manifests/tests/manifest.json"
+    struo --memory-limit 512MiB --format json test tests > "$SPEC_ROOT/seed.json"
+    cp "$manifest" "$SPEC_ROOT/seed-manifest.json"
+    rm "$manifest" "$WORKSPACE/.struo/out/tests/test/test_results.json"
+
+    When call bash -ec '
+      "$1" -C "$2" --memory-limit 512MiB --format json test tests > "$3/hit.json"
+      jq -e ".cache == \"hit\"" "$3/hit.json" >/dev/null
+      jq -e --slurpfile seed "$3/seed-manifest.json" '\''
+        (.discovery_fingerprint | type == "string" and length > 0) and
+        .discovery_fingerprint == $seed[0].discovery_fingerprint and
+        .runner == "pytest" and .listing_supported and
+        .case_filtering == "runner_args" and
+        .sharding == {supported: true, granularity: "file"} and
+        (.units | length == 3) and .units == $seed[0].units
+      '\'' "$4"
+    ' bash "$STRUO_BIN" "$WORKSPACE" "$SPEC_ROOT" "$manifest"
+    The status should be success
+    The output should equal 'true'
+  End
+
+  It 'withholds the portable pytest inventory when the host import changes during execution'
+    create_pytest_workspace
+    mkdir "$SPEC_ROOT/host"
+    manifest="$WORKSPACE/.struo/test-manifests/tests/manifest.json"
+    cat >> "$WORKSPACE/tests/test_math.py" <<PYTHON
+
+def test_change_host_pytest():
+    from pathlib import Path
+    root = Path("$SPEC_ROOT/host")
+    if (root / "next.txt").exists():
+        (root / "pytest.py").write_text((root / "next.txt").read_text())
+PYTHON
+
+    When call bash -ec '
+      export PYTHONPATH="$3/host"
+      "$1" -C "$2" --memory-limit 512MiB --format json test tests > "$3/unchanged.json"
+      jq -e '\''(.discovery_fingerprint | type == "string") and (.units | length == 4)'\'' "$4" >/dev/null
+      for state in changed broken; do
+        rm -f "$PYTHONPATH/pytest.py"
+        rm -rf "$PYTHONPATH/__pycache__"
+        rm -f "$PYTHONPATH/probe"
+        printf '\''%s\n'\'' '\''from pathlib import Path'\'' \
+          '\''with Path(__file__).with_name("probe").open("a") as marker:'\'' \
+          '\''    marker.write("imported\n")'\'' > "$PYTHONPATH/next.txt"
+        case "$state" in
+          changed) echo '\''__version__ = "99.1.0"'\'' >> "$PYTHONPATH/next.txt" ;;
+          broken) echo '\''raise ImportError("broken probe")'\'' >> "$PYTHONPATH/next.txt" ;;
+        esac
+        printf "\n# %s\n" "$state" >> "$2/tests/test_math.py"
+        "$1" -C "$2" --memory-limit 512MiB --format json test tests > "$3/$state.json"
+        jq -e ".cache == \"miss\"" "$3/$state.json" >/dev/null
+        cmp "$PYTHONPATH/next.txt" "$PYTHONPATH/pytest.py"
+        test "$(grep -c "^imported$" "$PYTHONPATH/probe")" -ge 2
+        jq -e --arg state "$state" '\''
+          (.discovery_fingerprint == null) and (.units | length == 4) and
+          (if $state == "changed" then .runner == "pytest" else .runner == null end)
+        '\'' "$4"
+      done
+    ' bash "$STRUO_BIN" "$WORKSPACE" "$SPEC_ROOT" "$manifest"
+    The status should be success
+    The line 1 of output should equal 'true'
+    The line 2 of output should equal 'true'
+  End
+
+  It 'reports product coverage from deferred pytest observations'
+    create_pytest_workspace
+    printf '\n[target.attrs]\ncoverage_per_test = true\ncoverage_sources = ["product.py"]\n[target.attrs.env]\nPYTHONPATH = "%s"\n' "$WORKSPACE" >> "$WORKSPACE/struo.toml"
+    printf 'def value():\n    return 41\n' > "$WORKSPACE/product.py"
+    printf '\ndef test_calls_product():\n    import product\n    assert product.value() == 41\n' >> "$WORKSPACE/tests/test_math.py"
+
+    When call struo --format json test tests
+    The status should be success
+    The stdout should include '"cache":"bypass"'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include '"paths":["product.py"]'
+    The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include '"partial":false'
   End
 
   It 'replays one file batch without losing its fixture scope or complete manifest'
@@ -910,6 +1109,245 @@ PY
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include '"total":2'
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'spec/math_spec.rb'
     The contents of file "$WORKSPACE/.struo/out/tests/test/test_results.json" should include 'spec/string_spec.rb'
+  End
+
+  It 'withholds RSpec discovery when a version probe changes a sibling input after reporting'
+    create_rspec_workspace
+    rspec_bin="$(command -v rspec)"
+    manifest="$WORKSPACE/.struo/test-manifests/tests/manifest.json"
+    cat >> "$WORKSPACE/struo.toml" <<'TOML'
+runner = "./rspec-probe"
+batching = "case"
+config = [".rspec", "rspec-probe"]
+TOML
+    cat > "$WORKSPACE/.rspec" <<'RSPEC'
+<% puts "marker: #{File.read('probe-marker').strip}" if ARGV.include?('--version') %>
+RSPEC
+    printf '%s\n' original > "$WORKSPACE/probe-marker"
+    cat > "$WORKSPACE/rspec-probe" <<SH
+#!/bin/sh
+if [ "\$1" = --version ]; then
+  cd "$WORKSPACE" || exit 1
+  echo probe >> "$SPEC_ROOT/probes"
+  if [ -e "$SPEC_ROOT/change" ] && [ "\$(wc -l < "$SPEC_ROOT/probes")" -eq 3 ]; then
+    "$rspec_bin" "\$@" || exit \$?
+    printf '%s\n' changed > "$WORKSPACE/probe-marker"
+    exit 0
+  fi
+fi
+exec "$rspec_bin" "\$@"
+SH
+    chmod +x "$WORKSPACE/rspec-probe"
+    struo --format json test tests > "$SPEC_ROOT/seed.json"
+    cp "$manifest" "$SPEC_ROOT/seed-manifest.json"
+
+    When call bash -ec '
+      jq -e ".cache == \"miss\"" "$3/seed.json" >/dev/null
+      for state in stable change; do
+        : > "$3/probes"
+        if [ "$state" = change ]; then touch "$3/change"; fi
+        "$1" -C "$2" --format json test tests > "$3/$state.json"
+        jq -e ".cache == \"hit\"" "$3/$state.json" >/dev/null
+        jq -e --arg state "$state" --slurpfile seed "$3/seed-manifest.json" '\''
+          .runner == "rspec" and .listing_supported and .case_filtering == "runner_args" and
+          .sharding == {supported: true, granularity: "case"} and
+          (.units | length == 2) and .units == $seed[0].units and
+          ($seed[0].discovery_fingerprint | type == "string") and
+          ($state != "stable" or .discovery_fingerprint == $seed[0].discovery_fingerprint)
+        '\'' "$4" >/dev/null
+        jq -r --arg state "$state" '\''"\($state): discovery bound = \(.discovery_fingerprint != null)"'\'' "$4"
+      done
+      cat "$2/probe-marker"
+    ' bash "$STRUO_BIN" "$WORKSPACE" "$SPEC_ROOT" "$manifest"
+    The status should be success
+    The line 1 of output should equal 'stable: discovery bound = true'
+    The line 2 of output should equal 'change: discovery bound = false'
+    The line 3 of output should equal 'changed'
+  End
+
+  It 'keeps the native workspace and discovery inputs for direct RSpec inventory'
+    create_rspec_workspace
+    rspec_bin="$(command -v rspec)"
+    rm -f "$WORKSPACE/spec/math_spec.rb" "$WORKSPACE/spec/string_spec.rb"
+    cat >> "$WORKSPACE/struo.toml" <<'TOML'
+direct_inventory = true
+runner = "./rspec-record"
+batching = "case"
+config = [".rspec", ".spec-boot.rb", ".original-cwd", "rspec-record"]
+coverage_per_test = true
+coverage_sources = ["product.rb"]
+TOML
+    printf '%s\n' 'def sample; 42; end' > "$WORKSPACE/product.rb"
+    cat > "$WORKSPACE/rspec-record" <<SH
+#!/bin/sh
+case " \$* " in
+  *' --dry-run '*)
+    prev=
+    for arg do
+      if [ "\$prev" = --out ]; then
+        printf '%s\n%s\n' "\$(pwd -P)" "\$arg" > .direct-report-path
+        if [ -f .bad-inventory ]; then
+          printf '%s' '{"schema":"struo.test_inventory.v1","target":"tests","units":["tests::./spec/cwd_spec.rb[1:1]","tests::./spec/cwd_spec.rb[1:1]"]}' > "\$arg"
+          chmod 600 "\$arg"
+          exit 0
+        fi
+        if [ -f .nested-inventory ]; then
+          awk 'BEGIN { printf "{\"schema\":\"struo.test_inventory.v1\",\"target\":\"tests\",\"units\":["; for (i=0;i<100000;i++) printf "%s{\"a\":0}", i ? "," : ""; printf "]}" }' > "\$arg"
+          chmod 600 "\$arg"
+          exit 0
+        fi
+        if [ -f .single-object-inventory ]; then
+          printf '%s' '{"schema":"struo.test_inventory.v1","target":"tests","units":[{"a":0}]}' > "\$arg"
+          chmod 600 "\$arg"
+          exit 0
+        fi
+        if [ -f .failed-discovery ]; then
+          printf '%s\n' '{"schema":"struo.test_inventory.v1","target":"tests","units":["tests::./spec/cwd_spec.rb[1:1]"]}' > "\$arg"
+          chmod 600 "\$arg"
+          exit 17
+        fi
+      fi
+      prev="\$arg"
+    done ;;
+esac
+exec "$rspec_bin" "\$@"
+SH
+    chmod +x "$WORKSPACE/rspec-record"
+    printf '%s\n' '--require ./.spec-boot.rb' > "$WORKSPACE/.rspec"
+    (cd "$WORKSPACE" && pwd -P) > "$WORKSPACE/.original-cwd"
+    cat > "$WORKSPACE/.spec-boot.rb" <<'RUBY'
+WORKSPACE_DISCOVERY = Dir.pwd == File.read('.original-cwd').strip
+require_relative "product"
+RUBY
+    cat > "$WORKSPACE/spec/cwd_spec.rb" <<'RUBY'
+RSpec.describe 'workspace-sensitive registration' do
+  it('common') { expect(sample).to eq(42) }
+  it('workspace only') { expect(sample).to eq(42) } if WORKSPACE_DISCOVERY
+end
+RUBY
+    mkdir -p "$SPEC_ROOT/relocated/spec"
+    cp "$WORKSPACE/".rspec "$WORKSPACE/".spec-boot.rb "$WORKSPACE/".original-cwd "$SPEC_ROOT/relocated/"
+    cp "$WORKSPACE/product.rb" "$WORKSPACE/rspec-record" "$SPEC_ROOT/relocated/"
+    cp "$WORKSPACE/spec/cwd_spec.rb" "$SPEC_ROOT/relocated/spec/"
+
+    When call bash -exc '
+      umask 0002
+      (cd "$2" && ./rspec-record --dry-run --format json spec/cwd_spec.rb) > "$3/native.json"
+      (cd "$3/relocated" && ./rspec-record --dry-run --format json spec/cwd_spec.rb) > "$3/relocated.json"
+      jq -e ".examples | length == 2" "$3/native.json" >/dev/null
+      jq -e ".examples | length == 1" "$3/relocated.json" >/dev/null
+      "$1" -C "$2" --format json test tests > "$3/struo.json"
+      recorded_cwd=$(sed -n 1p "$2/.direct-report-path")
+      report_path=$(sed -n 2p "$2/.direct-report-path")
+      test "$recorded_cwd" = "$(cd "$2" && pwd -P)"
+      case "$report_path" in
+        "$recorded_cwd"/*) exit 1 ;;
+        /*/rspec-results.json) ;;
+        *) exit 1 ;;
+      esac
+      jq -e --slurpfile native "$3/native.json" '\''
+        .schema == "struo.test_inventory.v1" and
+        .units == ([$native[0].examples[].id | "tests::" + .] | sort)
+      '\'' "$2/.struo/out/tests/test/inventory.json" >/dev/null
+      cmp "$2/.struo/out/tests/test/inventory.json" "$2/.struo/out/tests/test/rspec-results.json"
+      jq -e '\''
+        .summary.passed == 2 and .coverage_evidence.status == "collected" and
+        .coverage_evidence.paths == ["product.rb"] and
+        (.coverage_evidence.scopes | length == 2 and all(.files == [0]))
+      '\'' "$2/.struo/out/tests/test/test_results.json" >/dev/null
+      printf "%s\n" "WORKSPACE_DISCOVERY = false" "require_relative %q(product)" > "$2/.spec-boot.rb"
+      "$1" -C "$2" --format json test tests > "$3/after-edit.json"
+      jq -e '\''.units == ["tests::./spec/cwd_spec.rb[1:1]"]'\'' "$2/.struo/out/tests/test/inventory.json" >/dev/null
+      touch "$2/.failed-discovery"
+      if "$1" -C "$2" test tests > "$3/failed.log" 2>&1; then exit 1; fi
+      grep -q "17" "$3/failed.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+      rm "$2/.failed-discovery"
+      touch "$2/.bad-inventory"
+      if "$1" -C "$2" test tests > "$3/bad.log" 2>&1; then exit 1; fi
+      grep -q "invalid RSpec inventory formatter output" "$3/bad.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+      rm "$2/.bad-inventory"
+      touch "$2/.nested-inventory"
+      if "$1" -C "$2" test tests > "$3/nested.log" 2>&1; then exit 1; fi
+      grep -q "invalid RSpec inventory formatter output" "$3/nested.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+      rm "$2/.nested-inventory"
+      touch "$2/.single-object-inventory"
+      if "$1" -C "$2" test tests > "$3/one-object.log" 2>&1; then exit 1; fi
+      grep -q "invalid RSpec inventory formatter output: expected compact JSON framing" "$3/one-object.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+      rm "$2/.single-object-inventory"
+      escaped_name=$(printf "spec/quote\134\042_spec.rb")
+      mv "$2/spec/cwd_spec.rb" "$2/$escaped_name"
+      (cd "$2" && ./rspec-record --dry-run --format json "$escaped_name") > "$3/native-escaped.json"
+      "$1" -C "$2" --format json test tests > "$3/escaped.json"
+      jq -e --arg path "$escaped_name" --slurpfile native "$3/native-escaped.json" '\''
+        [$native[0].examples[].id] == ["./" + $path + "[1:1]"] and
+        .units == ["tests::./" + $path + "[1:1]"]
+      '\'' "$2/.struo/out/tests/test/inventory.json" >/dev/null
+      printf "%s\n" "module LongExampleID; def id; %q(a) * (1024 * 1024 - 16) + %q([1:1]); end; end" "RSpec::Core::Example.prepend(LongExampleID)" >> "$2/.spec-boot.rb"
+      if "$1" -C "$2" test tests > "$3/oversize.log" 2>&1; then exit 1; fi
+      grep -q "RSpec inventory exceeds 1 MiB" "$2/.struo/out/tests/test/rspec.log"
+      test ! -e "$2/.struo/out/tests/test/inventory.json"
+    ' -- "$STRUO_BIN" "$WORKSPACE" "$SPEC_ROOT"
+    The status should be success
+    The stderr should include 'umask 0002'
+  End
+
+  It 'selects literal Node test files as independent targets'
+    mkdir -p "$WORKSPACE/pkg/cases[1]" "$WORKSPACE/pkg/cases1"
+    printf '[workspace]\n' > "$WORKSPACE/struo.toml"
+    cat > "$WORKSPACE/pkg/struo.toml" <<'TOML'
+[[target]]
+name = "literal"
+kind = "node_test"
+[target.attrs]
+entry = "cases[1]/entry.test.mjs"
+data = ["../shared/removed.json"]
+
+[[target]]
+name = "decoy"
+kind = "node_test"
+[target.attrs]
+entry = "cases1/entry.test.mjs"
+TOML
+    printf '%s\n' '{"name":"literal"}' > "$WORKSPACE/pkg/cases[1]/package.json"
+    cat > "$WORKSPACE/pkg/cases[1]/entry.test.mjs" <<'JS'
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
+test('same name', async t => {
+  assert.equal(JSON.parse(readFileSync(new URL('package.json', import.meta.url))).name, 'literal');
+  await t.test('literal child', () => assert.equal(basename(process.cwd()), 'pkg'));
+});
+JS
+    printf '%s\n' 'throw new Error("decoy startup failed")' > "$WORKSPACE/pkg/cases1/entry.test.mjs"
+
+    When call bash -ec '
+      bin=$1 workspace=$2
+      run() { "$bin" -C "$workspace" --format json "$@"; }
+      run test pkg/literal > "$workspace/selected.json"
+      reports="$workspace/.struo/out/pkg"
+      jq -e '\'' .status == "passed" and .selection_supported == false and .summary.passed == 2 and .cases == [] '\'' "$reports/literal/test/test_results.json" >/dev/null
+      grep -q "literal child" "$reports/literal/test/node.tap"
+      test ! -e "$reports/decoy/test/node.tap"
+      run query test-manifest pkg/literal | jq -e '\'' .listing_supported == false and .case_filtering == "unsupported" '\'' >/dev/null
+      run query affected-tests --changed-path shared/removed.json | jq -e '\'' any(.[]; .id == "pkg/literal" and any(.reasons[]; contains("changed test input"))) '\'' >/dev/null
+      if "$bin" -C "$workspace" test pkg/decoy --sandbox copied-inputs > "$workspace/decoy.txt" 2> "$workspace/decoy.err"; then exit 1; fi
+      grep -q "exit=1" "$workspace/decoy.txt"
+      grep -q "decoy startup failed" "$reports/decoy/test/node.tap"
+      rm "$reports/decoy/test/node.tap"
+      if run test --all --jobs 2 --sandbox copied-inputs > "$workspace/both.json" 2> "$workspace/both.err"; then exit 1; fi
+      jq -e '\'' [.runs[] | {target, success, status: .record.status}] | sort_by(.target) == [
+        {target: "pkg/decoy", success: false, status: "failed"},
+        {target: "pkg/literal", success: true, status: "completed"}
+      ] '\'' "$workspace/both.json" >/dev/null
+      grep -q "decoy startup failed" "$reports/decoy/test/node.tap"
+      jq -e '\'' .status == "failed" and .summary.failed == 1 and .cases == [] '\'' "$reports/decoy/test/test_results.json" >/dev/null
+    ' -- "$STRUO_BIN" "$WORKSPACE"
+    The status should be success
   End
 
   It 'discovers and schedules Vitest files as parallel batches'

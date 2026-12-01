@@ -65,7 +65,7 @@ def _zig_collect_dep_sources(deps):
 def _zig_collect_dep_data(deps):
     inputs = []
     for dep in deps:
-        for path in dep.get("transitive_data") or []:
+        for path in _transitive_list(dep.get("transitive_data")):
             inputs.append(path)
     return _unique(inputs)
 
@@ -148,8 +148,6 @@ def _zig_module_context(ctx, main, deps, uses_c_module):
         import_name = _zig_dep_import_name(ctx, dep)
         if not canonical_name or not import_name:
             continue
-        if canonical_name in seen:
-            fail(ctx["label"]["id"] + ": duplicate Zig module canonical name `" + canonical_name + "`; rename one target or adjust its label")
         seen[canonical_name] = True
         if import_name in seen_imports:
             fail(ctx["label"]["id"] + ": duplicate Zig import name `" + import_name + "`; use import_names to assign unique imports")
@@ -425,21 +423,22 @@ def _zig_collect_list(deps, prefixed_key, c_key, own):
     out = []
     out.extend(own)
     for dep in deps:
-        out.extend(dep.get(prefixed_key) or [])
+        out.extend(_transitive_list(dep.get(prefixed_key)))
         if dep.get("c_provider"):
-            out.extend(dep.get(c_key) or [])
+            out.extend(_transitive_list(dep.get(c_key)))
     return _unique(out)
 
-def _zig_collect_linkopts(deps, own):
-    out = []
-    out.extend(own)
+def _zig_collect_linkopt_groups(ctx, deps, own):
+    transitive = []
     for dep in deps:
-        out.extend(dep.get("transitive_c_linkopts") or [])
+        flat = list(dep.get("transitive_c_linkopts") or [])
         if dep.get("c_provider"):
-            out.extend(dep.get("transitive_linkopts") or [])
-    return out
+            flat.extend(dep.get("transitive_linkopts") or [])
+        transitive.append(_dep_linkopt_groups(dep, flat))
+    return _linkopt_groups(ctx["label"]["id"], own, transitive)
 
 def _zig_collect_c_provider(ctx, deps, own_static = [], own_dynamic = [], own_linkopts = []):
+    linkopt_groups = _zig_collect_linkopt_groups(ctx, deps, own_linkopts)
     return {
         "headers": _zig_collect_list(deps, "transitive_c_headers", "transitive_headers", []),
         "include_dirs": _zig_collect_list(deps, "transitive_c_include_dirs", "transitive_include_dirs", []),
@@ -449,12 +448,13 @@ def _zig_collect_c_provider(ctx, deps, own_static = [], own_dynamic = [], own_li
         "defines": _zig_collect_list(deps, "transitive_c_defines", "transitive_defines", []),
         "static_libraries": _zig_collect_list(deps, "transitive_c_static_libraries", "transitive_static_libraries", own_static),
         "dynamic_libraries": _zig_collect_list(deps, "transitive_c_dynamic_libraries", "transitive_dynamic_libraries", own_dynamic),
-        "linkopts": _zig_collect_linkopts(deps, own_linkopts),
+        "linkopts": _linkopts_of_groups(linkopt_groups),
+        "linkopt_groups": linkopt_groups,
         "data": _zig_collect_list(deps, "transitive_c_data", "transitive_data", []),
     }
 
 def _zig_c_provider_has_headers(dep):
-    return len(dep.get("transitive_headers") or dep.get("headers") or []) > 0
+    return len(_transitive_list(dep.get("transitive_headers") or dep.get("headers"))) > 0
 
 def _zig_uses_c_module(deps, direct_c_deps):
     if len(direct_c_deps) > 0:
@@ -623,6 +623,7 @@ def _zig_translate_c_action(ctx, cinfo, name_prefix):
             outputs = [output],
             env = _zig_build_env(ctx),
             toolchain_identity = "struo.zig.translate_c.v1\x00" + translate_c + "\x00" + translate_c_identity,
+            cacheable = not _zig_has_response_arg(args),
             identifier = ctx["label"]["id"] + ":zig-translate-c:" + name_prefix,
         )
     else:
@@ -641,6 +642,7 @@ def _zig_translate_c_action(ctx, cinfo, name_prefix):
             stdout = output,
             env = _zig_build_env(ctx),
             toolchain_identity = identity + "\x00translate-c",
+            cacheable = not _zig_has_response_arg(args),
             identifier = ctx["label"]["id"] + ":zig-translate-c:" + name_prefix,
         )
     return {
@@ -656,6 +658,8 @@ def _zig_compile_args(ctx, command, output, root, c_module_context, cinfo, emit_
     if command == "test":
         args.append("--test-no-exec")
     args.extend(_zig_common_args(ctx))
+    if command == "test" and _zig_attr(ctx, "coverage_per_test", False):
+        args.extend(["-fllvm", "-fno-strip"])
     args.extend(_zig_c_compile_args(cinfo))
     args.extend(_zig_module_args(root["root_context"], root["dep_contexts"], c_module_context))
     test_runner = _zig_attr(ctx, "test_runner", "")
@@ -704,6 +708,12 @@ def _zig_compile_inputs(ctx, root, c_module_context, cinfo):
         inputs.append(c_module_context["main"])
     return _unique(inputs)
 
+def _zig_has_response_arg(argv, start = 0):
+    for i in range(start, len(argv)):
+        if argv[i].startswith("@"):
+            return True
+    return False
+
 def _zig_compile_cacheable(argv):
     if "-fno-llvm" in argv or "-fno-strip" in argv:
         return False
@@ -711,7 +721,7 @@ def _zig_compile_cacheable(argv):
         if arg.startswith("-M"):
             return False
         if arg == "-fstrip":
-            return True
+            return not _zig_has_response_arg(argv, start = 2)
     return False
 
 def _zig_docs_action(ctx, command, root, c_module_context, cinfo, inputs, zig, identity):
@@ -857,6 +867,7 @@ def _zig_provider(ctx, provider_kind, root, output, cinfo, output_kind):
         "transitive_c_static_libraries": c_provider["static_libraries"],
         "transitive_c_dynamic_libraries": c_provider["dynamic_libraries"],
         "transitive_c_linkopts": c_provider["linkopts"],
+        "transitive_linkopt_groups": c_provider["linkopt_groups"],
         "transitive_c_data": c_provider["data"],
     }
     if is_module:
@@ -900,6 +911,63 @@ def _zig_generated_library_impl(ctx):
     module_ctx["srcs"] = []
     provider = _zig_library_impl(module_ctx)
     provider["target_kind"] = "zig_generated_library"
+    provider["default_output"] = output
+    return provider
+
+def _zig_string_literal(value):
+    out = ["\""]
+    for ch in value.elems():
+        code = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "\"":
+            out.append("\\\"")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif code < 32 or code == 127:
+            out.append("\\x" + "0123456789abcdef"[code // 16] + "0123456789abcdef"[code % 16])
+        else:
+            out.append(ch)
+    out.append("\"")
+    return "".join(out)
+
+def _zig_option_declaration(name, value, declared_type):
+    # Quoted like std.zig.fmtId, so keywords and primitives such as `type`
+    # remain valid option names.
+    name = "@" + _zig_string_literal(name)
+    if value == None:
+        if not declared_type.startswith("?"):
+            _diagnostic_fail("zig_option_value_required", "option_types", "Zig option `" + name + "` has a type but no value", "Add a value under options, or make option_types[\"" + name + "\"] optional with a leading `?` so it defaults to null")
+        return "pub const " + name + ": " + declared_type + " = null;"
+    if type(value) == "bool":
+        return "pub const " + name + ": " + (declared_type or "bool") + " = " + ("true" if value else "false") + ";"
+    if type(value) == "int":
+        return "pub const " + name + ": " + (declared_type or "comptime_int") + " = " + str(value) + ";"
+    if type(value) == "string":
+        return "pub const " + name + ": " + (declared_type or "[]const u8") + " = " + _zig_string_literal(value) + ";"
+    if type(value) == "list" and all([type(item) == "string" for item in value]):
+        items = ", ".join([_zig_string_literal(item) for item in value])
+        return "pub const " + name + ": " + (declared_type or "[]const []const u8") + " = &[_][]const u8{ " + items + " };"
+    _diagnostic_fail("zig_option_value_unsupported", "options", "Zig option `" + name + "` has an unsupported value type `" + type(value) + "`", "Use a bool, integer, string, or list of strings, matching Zig's build Options step")
+
+def _zig_options_impl(ctx):
+    options = _zig_attr(ctx, "options", {})
+    option_types = _zig_attr(ctx, "option_types", {})
+    lines = []
+    for name in sorted(_unique(list(options.keys()) + list(option_types.keys()))):
+        lines.append(_zig_option_declaration(name, options.get(name), option_types.get(name) or ""))
+    output = declare_output(_zig_attr(ctx, "output_name", "options.zig"))
+    write_path(output, "\n".join(lines) + "\n")
+    module_ctx = dict(ctx)
+    module_ctx["attr"] = dict(ctx["attr"])
+    module_ctx["attr"]["main"] = output
+    module_ctx["srcs"] = []
+    provider = _zig_library_impl(module_ctx)
+    provider["target_kind"] = "zig_options"
     provider["default_output"] = output
     return provider
 
@@ -1111,6 +1179,8 @@ def _zig_test_impl(ctx):
     results = test_dir + "/test_results.json"
     log = test_dir + "/zig-test.log"
     native_results = test_dir + "/native_results.txt"
+    if ctx["capability"] == "test-discovery" and not _zig_attr(ctx, "coverage_per_test", False):
+        fail("Zig test discovery requires coverage_per_test")
     if ctx["capability"] == "metadata":
         test_binary = ctx["build_dir"] + "/" + _zig_output_name(ctx, "test")
         provider = {
@@ -1120,6 +1190,8 @@ def _zig_test_impl(ctx):
             "test_binary": test_binary,
         }
         provider["test_info"] = _zig_test_info(ctx, provider["test_binary"], results, log, native_results, test_dir)
+        if _zig_attr(ctx, "coverage_per_test", False):
+            _zig_coverage_configuration(ctx, provider)
         return provider
 
     target = _zig_attr(ctx, "target", "")
@@ -1128,6 +1200,11 @@ def _zig_test_impl(ctx):
 
     provider = _zig_compile(ctx, "test", "", "test", "zig_test")
     provider["test_info"] = _zig_test_info(ctx, provider["test_binary"], results, log, native_results, test_dir)
+    if _zig_attr(ctx, "coverage_per_test", False):
+        tools = _zig_coverage_configuration(ctx, provider)
+        if ctx["capability"] in ["test", "test-discovery"]:
+            _zig_coverage_actions(ctx, provider, tools)
+        return provider
     if ctx["capability"] != "test":
         return provider
 
@@ -1140,9 +1217,9 @@ def _zig_test_impl(ctx):
         argv = _zig_powershell_argv(_zig_test_windows_script(ctx, provider["test_binary"], results, log, native_results))
     else:
         argv = [host_which("sh"), "-c", _zig_test_script(ctx, provider["test_binary"], results, log, native_results)]
-    prepare_path(test_dir, kind = "directory", identifier = ctx["label"]["id"] + ":zig-test-prepare")
     run_action(
         display_name = "Run Zig tests · " + ctx["label"]["name"],
+        create_dirs = [test_dir],
         source_files = _action_source_files(_unique([provider["test_binary"]] + _zig_data_inputs(ctx) + _zig_collect_dep_data(ctx["deps"]))),
         argv = argv,
         inputs = _unique([provider["test_binary"]] + _zig_data_inputs(ctx) + _zig_collect_dep_data(ctx["deps"])),
@@ -1172,331 +1249,6 @@ def _zig_c_library_impl(ctx):
         "uses_c_module": False,
     }
     return _zig_provider(ctx, "zig_c_library", root, c_module_context["main"], cinfo, "module")
-
-def _zig_zon_tokens(source):
-    tokens = []
-    index = 0
-    for _ in range(len(source) + 1):
-        if index >= len(source):
-            break
-        ch = source[index:index + 1]
-        if ch in [" ", "\t", "\r", "\n"]:
-            index += 1
-            continue
-        if ch == "/" and index + 1 < len(source) and source[index + 1:index + 2] == "/":
-            index += 2
-            for _ in range(len(source) + 1):
-                if index >= len(source) or source[index:index + 1] == "\n":
-                    break
-                index += 1
-            continue
-        if ch in [".", "{", "}", "=", ",", "@"]:
-            tokens.append({"kind": "punct", "value": ch})
-            index += 1
-            continue
-        if ch == "\"":
-            index += 1
-            value = []
-            escaped = False
-            closed = False
-            for _ in range(len(source) + 1):
-                if index >= len(source):
-                    break
-                current = source[index:index + 1]
-                index += 1
-                if escaped:
-                    if current == "n":
-                        value.append("\n")
-                    elif current == "r":
-                        value.append("\r")
-                    elif current == "t":
-                        value.append("\t")
-                    else:
-                        value.append(current)
-                    escaped = False
-                elif current == "\\":
-                    escaped = True
-                elif current == "\"":
-                    closed = True
-                    break
-                else:
-                    value.append(current)
-            if not closed:
-                fail("unterminated string in build.zig.zon")
-            tokens.append({"kind": "string", "value": "".join(value)})
-            continue
-        start = index
-        for _ in range(len(source) + 1):
-            if index >= len(source):
-                break
-            current = source[index:index + 1]
-            if current in [" ", "\t", "\r", "\n", ".", "{", "}", "=", ",", "@", "\""]:
-                break
-            if current == "/" and index + 1 < len(source) and source[index + 1:index + 2] == "/":
-                break
-            index += 1
-        if start == index:
-            fail("unsupported token `" + ch + "` in build.zig.zon")
-        tokens.append({"kind": "atom", "value": source[start:index]})
-    return tokens
-
-def _zig_zon_field_at(tokens, index):
-    if index >= len(tokens) or tokens[index]["value"] != ".":
-        return None
-    index += 1
-    if index < len(tokens) and tokens[index]["value"] == "@":
-        index += 1
-    if index >= len(tokens) or tokens[index]["kind"] not in ["atom", "string"]:
-        return None
-    return (tokens[index]["value"], index + 1)
-
-def _zig_zon_struct_end(tokens, open_index):
-    depth = 0
-    for index in range(open_index, len(tokens)):
-        value = tokens[index]["value"]
-        if value == "{":
-            depth += 1
-        elif value == "}":
-            depth -= 1
-            if depth == 0:
-                return index
-    fail("unterminated struct in build.zig.zon")
-
-def _zig_zon_scalar(tokens, index, end):
-    if index >= end:
-        return None
-    token = tokens[index]
-    if token["kind"] in ["string", "atom"]:
-        if token["value"] == "true":
-            return True
-        if token["value"] == "false":
-            return False
-        return token["value"]
-    if token["value"] == "." and index + 1 < end and tokens[index + 1]["kind"] in ["string", "atom"]:
-        return tokens[index + 1]["value"]
-    return None
-
-def _zig_zon_fields(tokens, start, end):
-    fields = {}
-    index = start
-    for _ in range(len(tokens) + 1):
-        if index >= end:
-            break
-        field = _zig_zon_field_at(tokens, index)
-        if field == None:
-            index += 1
-            continue
-        name, value_index = field
-        if value_index >= end or tokens[value_index]["value"] != "=":
-            index += 1
-            continue
-        value_index += 1
-        value = _zig_zon_scalar(tokens, value_index, end)
-        if value != None:
-            fields[name] = value
-        if value_index + 1 < end and tokens[value_index]["value"] == "." and tokens[value_index + 1]["value"] == "{":
-            index = _zig_zon_struct_end(tokens, value_index + 1) + 1
-        else:
-            index = value_index + 1
-    return fields
-
-def _zig_zon_named_struct(tokens, wanted):
-    for index in range(len(tokens)):
-        field = _zig_zon_field_at(tokens, index)
-        if field == None or field[0] != wanted:
-            continue
-        value_index = field[1]
-        if value_index + 2 >= len(tokens):
-            continue
-        if tokens[value_index]["value"] != "=" or tokens[value_index + 1]["value"] != "." or tokens[value_index + 2]["value"] != "{":
-            continue
-        open_index = value_index + 2
-        return (open_index + 1, _zig_zon_struct_end(tokens, open_index))
-    return None
-
-def _zig_zon_dependencies(source):
-    tokens = _zig_zon_tokens(source)
-    bounds = _zig_zon_named_struct(tokens, "dependencies")
-    if bounds == None:
-        return {}
-    dependencies = {}
-    index = bounds[0]
-    for _ in range(len(tokens) + 1):
-        if index >= bounds[1]:
-            break
-        field = _zig_zon_field_at(tokens, index)
-        if field == None:
-            index += 1
-            continue
-        name, value_index = field
-        if value_index + 2 >= bounds[1] or tokens[value_index]["value"] != "=" or tokens[value_index + 1]["value"] != "." or tokens[value_index + 2]["value"] != "{":
-            index += 1
-            continue
-        open_index = value_index + 2
-        close_index = _zig_zon_struct_end(tokens, open_index)
-        dependencies[name] = _zig_zon_fields(tokens, open_index + 1, close_index)
-        index = close_index + 1
-    return dependencies
-
-def _zig_zon_package_fields(source):
-    tokens = _zig_zon_tokens(source)
-    return _zig_zon_fields(tokens, 1, len(tokens) - 1)
-
-def _zig_normalize_package_path(path):
-    normalized = []
-    for part in path.replace("\\", "/").split("/"):
-        if not part or part == ".":
-            continue
-        if part == "..":
-            if len(normalized) == 0:
-                fail("Zig package path `" + path + "` escapes the workspace")
-            normalized.pop()
-        else:
-            normalized.append(part)
-    return "/".join(normalized)
-
-def _zig_package_source_root(manifest, alias, dependency, vendor_dir, package_paths, files):
-    identity = dependency.get("hash") or dependency.get("path") or alias
-    configured = package_paths.get(identity) or package_paths.get(alias)
-    if configured:
-        return _zig_normalize_package_path(configured)
-    package_path = dependency.get("path")
-    if package_path:
-        return _zig_normalize_package_path(_parent_dir(manifest) + "/" + package_path)
-    content_hash = dependency.get("hash") or ""
-    by_hash = vendor_dir + "/" + content_hash
-    if content_hash and by_hash + "/build.zig.zon" in files:
-        return by_hash
-    return vendor_dir + "/" + alias
-
-def _zig_package_identity(alias, dependency, source_root):
-    return dependency.get("hash") or source_root or alias
-
-def _zig_trim_trailing_slash(value):
-    if _ends_with(value, "/"):
-        return value[:len(value) - 1]
-    return value
-
-def _zig_package_target_name(alias, identity):
-    return "zig-package-" + _zig_safe_name(alias + "-" + identity)
-
-def _zig_package_record(alias, dependency, manifest, vendor_dir, package_paths, files):
-    source_root = _zig_package_source_root(manifest, alias, dependency, vendor_dir, package_paths, files)
-    identity = _zig_package_identity(alias, dependency, source_root)
-    return {
-        "alias": alias,
-        "dependency": dependency,
-        "identity": identity,
-        "key": alias + "\x00" + identity,
-        "manifest": source_root + "/build.zig.zon",
-        "source_root": source_root,
-        "target_name": _zig_package_target_name(alias, identity),
-    }
-
-def _zig_dependency_resolver_impl(ctx):
-    attrs = ctx["attr"]
-    files = ctx["files"]
-    manifest = attrs.get("manifest") or "build.zig.zon"
-    source = files.get(manifest)
-    if source == None:
-        fail(ctx["label"]["id"] + ": Zig dependency manifest `" + manifest + "` is not declared in resolver_inputs, or srcs when resolver_inputs is omitted")
-    vendor_dir = _zig_trim_trailing_slash(attrs.get("vendor_dir") or "third_party/zig")
-    package_paths = attrs.get("package_paths") or {}
-    module_paths = attrs.get("module_paths") or {}
-    direct = _zig_zon_dependencies(source)
-    queue = []
-    queued = {}
-    root_names = []
-    for alias, dependency in direct.items():
-        record = _zig_package_record(alias, dependency, manifest, vendor_dir, package_paths, files)
-        if record["key"] in queued:
-            continue
-        queued[record["key"]] = True
-        queue.append(record)
-        root_names.append(record["target_name"])
-
-    targets = []
-    cursor = 0
-    package_limit = 10000
-    for _ in range(package_limit):
-        if cursor >= len(queue):
-            break
-        record = queue[cursor]
-        cursor += 1
-        child_source = files.get(record["manifest"])
-        if child_source == None:
-            fail(ctx["label"]["id"] + ": materialized Zig package `" + record["alias"] + "` must declare `" + record["manifest"] + "` in resolver_inputs, or srcs when resolver_inputs is omitted")
-        child_dependencies = _zig_zon_dependencies(child_source)
-        child_fields = _zig_zon_package_fields(child_source)
-        deps = []
-        import_names = {}
-        for child_alias, child_dependency in child_dependencies.items():
-            child = _zig_package_record(child_alias, child_dependency, record["manifest"], vendor_dir, package_paths, files)
-            deps.append("./" + child["target_name"])
-            import_names[child["target_name"]] = child_alias
-            if child["key"] not in queued:
-                if len(queue) >= package_limit:
-                    fail(ctx["label"]["id"] + ": Zig dependency graph exceeds the package limit of " + str(package_limit) + " while expanding `" + child["alias"] + "`")
-                queued[child["key"]] = True
-                queue.append(child)
-        dependency = record["dependency"]
-        main = module_paths.get(record["identity"]) or module_paths.get(record["alias"]) or (record["source_root"] + "/src/root.zig")
-        source_globs = [
-            record["source_root"] + "/**/*",
-        ]
-        target_attrs = {
-            "main": main,
-            "import_name": record["alias"],
-            "import_names": import_names,
-            "package_name": child_fields.get("name") or record["alias"],
-            "package_version": child_fields.get("version") or "",
-            "package_fingerprint": str(child_fields.get("fingerprint") or ""),
-            "source_root": record["source_root"],
-            "source_url": dependency.get("url") or "",
-            "source_hash": dependency.get("hash") or "",
-            "source_path": dependency.get("path") or "",
-            "lazy": dependency.get("lazy") or False,
-        }
-        targets.append({
-            "name": record["target_name"],
-            "kind": "zig_package",
-            "deps": deps,
-            "srcs": source_globs,
-            "attrs": target_attrs,
-        })
-    if cursor < len(queue):
-        fail(ctx["label"]["id"] + ": Zig dependency graph expansion stopped before package `" + queue[cursor]["alias"] + "`; the graph exceeds the package limit of " + str(package_limit))
-    return {
-        "targets": targets,
-        "roots": root_names,
-        "attrs": {"_root_packages": root_names},
-    }
-
-def _zig_package_impl(ctx):
-    provider = _zig_library_impl(ctx)
-    provider["package_name"] = _zig_attr(ctx, "package_name", "")
-    provider["package_version"] = _zig_attr(ctx, "package_version", "")
-    provider["package_fingerprint"] = _zig_attr(ctx, "package_fingerprint", "")
-    provider["source_url"] = _zig_attr(ctx, "source_url", "")
-    provider["source_hash"] = _zig_attr(ctx, "source_hash", "")
-    provider["source_path"] = _zig_attr(ctx, "source_path", "")
-    return provider
-
-def _zig_dependencies_impl(ctx):
-    roots = _zig_attr(ctx, "_root_packages", [])
-    modules = []
-    for dep in ctx["deps"]:
-        label = dep.get("label_id") or ""
-        short = label.split("/")[len(label.split("/")) - 1] if label else ""
-        if short in roots:
-            modules.append(dep)
-    return {
-        "label_id": ctx["label"]["id"],
-        "zig_dependency_set": True,
-        "zig_modules": modules,
-        "transitive_sources": _zig_collect_dep_sources(modules),
-        "transitive_data": _zig_collect_dep_data(modules),
-    }
 
 _ZIG_MODULE_ATTRS = [
     attr("main", "string", required = True, docs = "Package-relative root Zig module.", configurable = False),
@@ -1548,71 +1300,6 @@ _ZIG_BUILD_ATTRS = [
 
 _ZIG_DEP_EDGE = [dep("deps", ["zig_module", "zig_dependency_set", "c_provider"], "Zig modules, imported Zig dependency sets, and C provider dependencies consumed by this target.")]
 
-zig_dependencies = target_kind(
-    docs = "Locked Zig package dependency set imported from build.zig.zon. Zig remains authoritative for package identity and content hashes; Struo lowers complete materialized package source trees into ordinary Zig module targets.",
-    attrs = [
-        attr("manifest", "string", default = "build.zig.zon", docs = "Package-relative Zig package manifest used as the locked root graph.", configurable = False),
-        attr("resolver_inputs", "list<string>", default = "[]", docs = "Package-relative text globs supplied to the resolver. Defaults to srcs when empty or omitted; normally include every materialized build.zig.zon file.", configurable = False),
-        attr("vendor_dir", "string", default = "third_party/zig", docs = "Package-relative directory containing content-addressed Zig package sources.", configurable = False),
-        attr("package_paths", "map<string, string>", default = "{}", docs = "Overrides from dependency alias or content hash to a materialized package source directory.", configurable = False),
-        attr("module_paths", "map<string, string>", default = "{}", docs = "Overrides from dependency alias or content hash to its root Zig module. Defaults to src/root.zig inside the package.", configurable = False),
-        attr("_root_packages", "list<string>", default = "[]", docs = "Resolver-owned names of packages directly exposed by the root manifest.", configurable = False),
-    ],
-    deps = [dep("deps", ["zig_module"], "Resolved Zig package modules emitted from the locked package graph.")],
-    providers = ["zig_dependency_set"],
-    capabilities = [capability("build", [])],
-    examples = [
-        example(
-            "zig-binary-with-package",
-            name = "Zig binary with a locked package",
-            use_when = "Use this when Zig code imports packages pinned by build.zig.zon.",
-        ),
-    ],
-    source_references = [
-        source_reference(
-            "Zig",
-            "build.zig.zon package manifest",
-            "https://ziglang.org/download/0.16.0/release-notes.html",
-            "Use this to preserve Zig package fingerprints, content multihashes, local overrides, and package source semantics.",
-        ),
-    ],
-    resolver = _zig_dependency_resolver_impl,
-    impl = _zig_dependencies_impl,
-)
-
-zig_package = target_kind(
-    docs = "One content-identified Zig package lowered from build.zig.zon into a Zig module provider.",
-    attrs = _ZIG_MODULE_ATTRS + [
-        attr("package_name", "string", required = True, docs = "Package name declared by the dependency package or its root alias.", configurable = False),
-        attr("package_version", "string", docs = "Semantic version declared by the dependency package when present.", configurable = False),
-        attr("package_fingerprint", "string", docs = "Stable package fingerprint declared by modern Zig package manifests.", configurable = False),
-        attr("source_root", "string", required = True, docs = "Materialized package source directory.", configurable = False),
-        attr("source_url", "string", docs = "Source location recorded by the root package manifest.", configurable = False),
-        attr("source_hash", "string", docs = "Zig content multihash recorded by the declaring manifest. Source verification remains the responsibility of Zig's fetch workflow.", configurable = False),
-        attr("source_path", "string", docs = "Package-relative local source path when the dependency is not content-addressed.", configurable = False),
-        attr("lazy", "bool", default = "false", docs = "Whether build.zig.zon marks this package as lazily fetched.", configurable = False),
-    ],
-    deps = [dep("deps", ["zig_module"], "Locked Zig package dependencies imported with their edge-local names.")],
-    providers = ["zig_module"],
-    capabilities = [capability("build", [])],
-    examples = [
-        example(
-            "zig-binary-with-package",
-            name = "Resolved Zig package module",
-            use_when = "Use this when inspecting the synthetic target generated for a build.zig.zon dependency.",
-        ),
-    ],
-    source_references = [
-        source_reference(
-            "Zig",
-            "module dependency graph",
-            "https://ziglang.org/documentation/0.16.0/",
-            "Use this to preserve Zig module names and directed dependency edges when lowering a package.",
-        ),
-    ],
-    impl = _zig_package_impl,
-)
-
 zig_library = target_kind(
     docs = "Zig module provider compiled at the use site by downstream Zig build targets.",
     attrs = _ZIG_MODULE_ATTRS,
@@ -1641,6 +1328,29 @@ zig_generated_library = target_kind(
     capabilities = [capability("build", ["default"])],
     examples = [example("zig-generated-library", name = "Generated Zig module", use_when = "Use this when a compiled host tool generates a Zig module imported by another target.")],
     impl = _zig_generated_library_impl,
+)
+
+zig_options = target_kind(
+    docs = "Zig module of build-time constants, the Struo counterpart of a build.zig Options step (`b.addOptions()`). Downstream modules import it under `import_name`.",
+    attrs = [
+        attr("import_name", "string", docs = "Name used by downstream modules when importing this module, such as `build_options`. Defaults to the target name.", configurable = False),
+        attr("options", "map<string,any>", default = "{}", docs = "Constants to declare. Booleans, integers, strings, and lists of strings map to `bool`, `comptime_int`, `[]const u8`, and `[]const []const u8`.", configurable = False),
+        attr("option_types", "map<string, string>", default = "{}", docs = "Zig types overriding the inferred type of an option, such as `u16`. An optional type with a leading `?` and no value declares the option as null.", configurable = False),
+        attr("output_name", "string", default = "options.zig", docs = "Generated module file name inside the target output directory.", configurable = False),
+    ],
+    deps = [],
+    providers = ["zig_module"],
+    capabilities = [capability("build", ["default"])],
+    examples = [example("zig-options-minimal", name = "Zig build options module", use_when = "Use this when Zig code imports constants that build.zig declares with addOptions.")],
+    source_references = [
+        source_reference(
+            "Zig",
+            "std.Build.Step.Options",
+            "https://ziglang.org/documentation/0.16.0/std/#std.Build.Step.Options",
+            "Use this to match the declarations Zig's Options step generates for each option type.",
+        ),
+    ],
+    impl = _zig_options_impl,
 )
 
 zig_c_library = target_kind(
@@ -1786,6 +1496,9 @@ zig_configure_binary = target_kind(
 zig_test = target_kind(
     docs = "Zig test target compiled with `zig test --test-no-exec` and run through Struo's generic test capability.",
     attrs = _ZIG_BUILD_ATTRS + [
+        attr("coverage_per_test", "bool", default = "false", docs = "Measure the complete native invocation as one atomic coverage unit.", configurable = False),
+        attr("coverage_sources", "list<string>", default = "[]", docs = "Product source globs required in the native coverage report.", configurable = False),
+        attr("kcov", "string", default = "kcov", docs = "Native coverage collector executable; complete observations require kcov 43.", configurable = False),
         attr("env", "map<string, string>", default = "{}", docs = "Environment variables passed to the Zig test binary.", configurable = False),
         attr("env_inherit", "list<string>", default = "[]", docs = "Environment variable names inherited from the host for test execution.", configurable = False),
         attr("args", "list<string>", default = "[]", docs = "Arguments passed to the compiled Zig test binary.", configurable = False),
@@ -1799,6 +1512,7 @@ zig_test = target_kind(
     capabilities = [
         capability("build", ["binary", "asm", "llvm_ir", "llvm_bc"]),
         capability("test", ["default", "test_results", "logs"], ["binary"]),
+        capability("test-discovery", ["test_inventory"]),
     ],
     examples = [
         example(
@@ -1813,6 +1527,9 @@ zig_test = target_kind(
 zig_configure_test = target_kind(
     docs = "Struo-native configured Zig test target. Configuration is declared on this target instead of using a transition wrapper.",
     attrs = _ZIG_BUILD_ATTRS + [
+        attr("coverage_per_test", "bool", default = "false", docs = "Measure the complete native invocation as one atomic coverage unit.", configurable = False),
+        attr("coverage_sources", "list<string>", default = "[]", docs = "Product source globs required in the native coverage report.", configurable = False),
+        attr("kcov", "string", default = "kcov", docs = "Native coverage collector executable; complete observations require kcov 43.", configurable = False),
         attr("env", "map<string, string>", default = "{}", docs = "Environment variables passed to the Zig test binary.", configurable = False),
         attr("env_inherit", "list<string>", default = "[]", docs = "Environment variable names inherited from the host for test execution.", configurable = False),
         attr("args", "list<string>", default = "[]", docs = "Arguments passed to the compiled Zig test binary.", configurable = False),
@@ -1826,6 +1543,7 @@ zig_configure_test = target_kind(
     capabilities = [
         capability("build", ["binary", "asm", "llvm_ir", "llvm_bc"]),
         capability("test", ["default", "test_results", "logs"], ["binary"]),
+        capability("test-discovery", ["test_inventory"]),
     ],
     examples = [
         example(

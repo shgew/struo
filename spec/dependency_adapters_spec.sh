@@ -14,14 +14,15 @@ Describe 'locked dependency adapters'
     ! command -v cargo >/dev/null 2>&1 || ! command -v rustc >/dev/null 2>&1
   }
 
-  enable_cargo_snapshot() {
-    host_triple=$(rustc --version --verbose 2>/dev/null | sed -n 's/^host: //p') || return
-    [ -n "$host_triple" ] || return 1
-    sed -i.bak \
-      "s/\"host_triple\": \"[^\"]*\"/\"host_triple\": \"$host_triple\"/" \
-      "$WORKSPACE/cargo-metadata.json" || return
-    sed -i.bak '/lockfile = "Cargo.lock"/a\
-metadata_file = "cargo-metadata.json"' "$WORKSPACE/struo.toml"
+  forbid_native_cargo_selection() {
+    mkdir -p "$WORKSPACE/tools"
+    printf '#!/bin/sh\nprintf invoked >> "%s"\nexit 87\n' \
+      "$WORKSPACE/cargo-invocations.log" > "$WORKSPACE/tools/cargo"
+    chmod +x "$WORKSPACE/tools/cargo"
+  }
+
+  without_native_cargo() {
+    PATH="$WORKSPACE/tools:$PATH" CARGO="$WORKSPACE/tools/cargo" struo "$@"
   }
 
   elixir_adapter_tools_unavailable() {
@@ -32,43 +33,19 @@ metadata_file = "cargo-metadata.json"' "$WORKSPACE/struo.toml"
     ! command -v zig >/dev/null 2>&1
   }
 
-  swift_adapter_tools_unavailable() {
-    [ "$(uname -s)" != "Darwin" ] || ! command -v swift >/dev/null 2>&1 || ! command -v xcrun >/dev/null 2>&1
-  }
-
   resolve_build_and_run_rust_consumer() {
-    enable_cargo_snapshot || return
-    struo --format json query targets > "$WORKSPACE/targets.json" || return
-    struo --format json build apps/hello/hello > "$WORKSPACE/build.json" || return
-    "$WORKSPACE/.struo/out/apps/hello/hello/hello"
+    without_native_cargo --format json build cargo > "$WORKSPACE/build.json" || return
+    without_native_cargo --format json query targets > "$WORKSPACE/targets.json" || return
+    "$WORKSPACE/.struo/out/cargo_hello_bin_hello/hello"
   }
 
-  prepare_counted_live_cargo() {
-    real_cargo=$(command -v cargo) || return
-    mkdir -p "$WORKSPACE/tools"
-    printf '#!/bin/sh\nfor arg in "$@"; do\n  case "$arg" in metadata|tree) printf "%%s\\n" "$arg" >> "%s"; break ;; esac\ndone\nexec "%s" "$@"\n' \
-      "$WORKSPACE/cargo-invocations.log" \
-      "$real_cargo" \
-      > "$WORKSPACE/tools/cargo"
-    chmod +x "$WORKSPACE/tools/cargo"
-    mv "$WORKSPACE/cargo-metadata.json" "$WORKSPACE/cargo-metadata.snapshot.json"
-    sed -i.bak '/cargo-metadata.json/d' "$WORKSPACE/struo.toml"
-  }
-
-  run_rust_consumer_with_counted_live_resolution() {
-    prepare_counted_live_cargo || return
-
-    PATH="$WORKSPACE/tools:$PATH" struo --format json run apps/hello/hello \
-      > "$WORKSPACE/run.json" || return
-    [ "$(wc -l < "$WORKSPACE/cargo-invocations.log" | tr -d ' ')" -eq 2 ]
-  }
-
-  validate_with_counted_live_cargo_resolution() {
-    prepare_counted_live_cargo || return
-
-    PATH="$WORKSPACE/tools:$PATH" struo --format json query validate-workspace \
-      > "$WORKSPACE/validation.json" || return
-    [ "$(wc -l < "$WORKSPACE/cargo-invocations.log" | tr -d ' ')" -eq 2 ]
+  reject_unsupported_cargo_selection() {
+    cp "$WORKSPACE/Cargo.lock" "$WORKSPACE/Cargo.lock.before"
+    without_native_cargo --format json query targets > "$WORKSPACE/rejection.json" 2>&1
+    status=$?
+    [ "$status" -ne 0 ] || return 1
+    cmp "$WORKSPACE/Cargo.lock.before" "$WORKSPACE/Cargo.lock" || return
+    cat "$WORKSPACE/rejection.json"
   }
 
   resolve_build_and_run_elixir_consumer() {
@@ -87,67 +64,53 @@ metadata_file = "cargo-metadata.json"' "$WORKSPACE/struo.toml"
     "$WORKSPACE/.struo/out/hello/hello"
   }
 
-  resolve_build_and_run_swift_consumer() {
-    struo --format json query targets > "$WORKSPACE/targets.json" || return
-    struo --format json build Consumer > "$WORKSPACE/build.json" || return
-    "$WORKSPACE/.struo/out/Consumer/Consumer.app/Contents/MacOS/Consumer"
-  }
-
-  replace_swift_vendor_scratch() {
-    mkdir -p "$WORKSPACE/Vendor/Greeting/VendorScratch"
-    printf 'old\n' > "$WORKSPACE/Vendor/Greeting/VendorScratch/old.swift"
-    sed -i.bak '/graph_file =/a\
-vendor_path = "Vendor/Greeting/VendorScratch"' "$WORKSPACE/struo.toml"
-    struo --format json build Consumer > "$WORKSPACE/first-build.json" || return
-    rm "$WORKSPACE/Vendor/Greeting/VendorScratch/old.swift"
-    printf 'new\n' > "$WORKSPACE/Vendor/Greeting/VendorScratch/new.swift"
-    struo --format json build Consumer > "$WORKSPACE/second-build.json" || return
-  }
-
-  It 'loads Cargo packages and links them into a local Rust binary'
+  It 'builds the portable external Cargo starter without native selection'
     Skip if 'Rust toolchain unavailable on this host' rust_adapter_tools_unavailable
-    copy_dependency_example rust-binary-with-crate
+    copy_dependency_example cargo-workspace-with-crate
+    forbid_native_cargo_selection
 
     When call resolve_build_and_run_rust_consumer
     The status should be success
     The stdout should equal '42'
     The contents of file "$WORKSPACE/targets.json" should include '"kind":"rust_crate"'
-    The contents of file "$WORKSPACE/targets.json" should include '"id":"itoa-1.0.14"'
-    The contents of file "$WORKSPACE/build.json" should include '"target":"apps/hello/hello"'
+    The contents of file "$WORKSPACE/targets.json" should include 'itoa'
+    The path "$WORKSPACE/cargo-invocations.log" should not be exist
+    The contents of file "$WORKSPACE/build.json" should include '"target":"cargo"'
   End
 
-  It 'loads Cargo packages through the live locked metadata path'
+  It 'rejects unsupported Cargo dependency selection without invoking Cargo or rewriting its lock'
     Skip if 'Rust toolchain unavailable on this host' rust_adapter_tools_unavailable
     copy_dependency_example rust-binary-with-crate
-    mv "$WORKSPACE/cargo-metadata.json" "$WORKSPACE/cargo-metadata.snapshot.json"
-    sed -i.bak '/metadata_file =/d' "$WORKSPACE/struo.toml"
+    forbid_native_cargo_selection
 
-    When call struo --format json query targets
+    When call reject_unsupported_cargo_selection
     The status should be success
-    The stdout should include '"kind":"rust_crate"'
-    The stdout should include '"id":"itoa-1.0.14"'
+    The stdout should include 'native Cargo dependency selection is disabled'
+    The stdout should include 'metadata_file'
+    The path "$WORKSPACE/cargo-invocations.log" should not be exist
   End
 
-  It 'loads the live Cargo graph once when running a local Rust binary'
+  It 'runs the external Cargo starter without a native resolver'
     Skip if 'Rust toolchain unavailable on this host' rust_adapter_tools_unavailable
-    copy_dependency_example rust-binary-with-crate
+    copy_dependency_example cargo-workspace-with-crate
+    forbid_native_cargo_selection
 
-    When call run_rust_consumer_with_counted_live_resolution
+    When call without_native_cargo --format json run cargo_hello_bin_hello
     The status should be success
-    The contents of file "$WORKSPACE/cargo-invocations.log" should equal "metadata
-tree"
-    The contents of file "$WORKSPACE/run.json" should include '"target":"apps/hello/hello"'
+    The contents of file "$WORKSPACE/.struo/out/cargo_hello_bin_hello/run/stdout.log" should equal '42'
+    The stdout should include '"target":"cargo_hello_bin_hello"'
+    The path "$WORKSPACE/cargo-invocations.log" should not be exist
   End
 
-  It 'loads the live Cargo graph once when validating the workspace'
+  It 'validates the supported Cargo path dependency starter without native selection'
     Skip if 'Rust toolchain unavailable on this host' rust_adapter_tools_unavailable
-    copy_dependency_example rust-binary-with-crate
+    copy_dependency_example cargo-path-dependencies
+    forbid_native_cargo_selection
 
-    When call validate_with_counted_live_cargo_resolution
+    When call without_native_cargo --format json query validate-workspace
     The status should be success
-    The contents of file "$WORKSPACE/cargo-invocations.log" should equal "metadata
-tree"
-    The contents of file "$WORKSPACE/validation.json" should include '"valid":true'
+    The stdout should include '"valid":true'
+    The path "$WORKSPACE/cargo-invocations.log" should not be exist
   End
 
   It 'loads Mix packages and links them into a local Elixir library'
@@ -186,23 +149,8 @@ tree"
     The contents of file "$WORKSPACE/build.json" should include '"target":"hello"'
   End
 
-  It 'loads Swift packages and links them into a local macOS application'
-    Skip if 'Apple Swift toolchain unavailable on this host' swift_adapter_tools_unavailable
+  It 'inspects an explicitly bound legacy Swift snapshot without Swift tools'
     copy_dependency_example swift-package-dependencies-minimal
-
-    When call resolve_build_and_run_swift_consumer
-    The status should be success
-    The stdout should equal 'Hello from a locked local package'
-    The contents of file "$WORKSPACE/targets.json" should include '"kind":"swift_package_pin"'
-    The contents of file "$WORKSPACE/targets.json" should include '"id":"swiftpm-greeting-local"'
-    The contents of file "$WORKSPACE/build.json" should include '"target":"Consumer"'
-  End
-
-  It 'loads Swift packages through the live locked package path'
-    Skip if 'Apple Swift toolchain unavailable on this host' swift_adapter_tools_unavailable
-    copy_dependency_example swift-package-dependencies-minimal
-    mv "$WORKSPACE/swiftpm-dependencies.json" "$WORKSPACE/swiftpm-dependencies.snapshot.json"
-    sed -i.bak '/graph_file =/d' "$WORKSPACE/struo.toml"
 
     When call struo --format json query targets
     The status should be success
@@ -210,13 +158,25 @@ tree"
     The stdout should include '"id":"swiftpm-greeting-local"'
   End
 
-  It 'replaces vendored Swift scratch state between builds'
-    Skip if 'Apple Swift toolchain unavailable on this host' swift_adapter_tools_unavailable
+  It 'rejects legacy Swift live discovery instead of invoking a native solver'
     copy_dependency_example swift-package-dependencies-minimal
+    mv "$WORKSPACE/swiftpm-dependencies.json" "$WORKSPACE/swiftpm-dependencies.snapshot.json"
+    sed -i.bak '/graph_file =/d' "$WORKSPACE/struo.toml"
 
-    When call replace_swift_vendor_scratch
-    The status should be success
-    The path "$WORKSPACE/.struo/out/Packages/swiftpm/old.swift" should not be exist
-    The path "$WORKSPACE/.struo/out/Packages/swiftpm/new.swift" should be file
+    When call struo --format json query targets
+    The status should be failure
+    The stderr should include 'swift_package_native_solver_removed'
+    The stderr should include 'swift_package_workspace'
+  End
+
+  It 'rejects legacy Swift builds even with vendored sources'
+    copy_dependency_example swift-package-dependencies-minimal
+    sed -i.bak '/graph_file =/a\
+vendor_path = "Vendor/Greeting"' "$WORKSPACE/struo.toml"
+
+    When call struo --format json build Packages
+    The status should be failure
+    The stderr should include 'swift_package_native_solver_removed'
+    The stderr should include 'swift_package_workspace'
   End
 End

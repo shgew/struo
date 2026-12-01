@@ -91,7 +91,7 @@ impl Invocation {
             &batch.test_filters,
             (!batch.test_filters.is_empty()).then_some(batch.id.as_str()),
             resource_limits,
-            resolved,
+            resolved.clone(),
             manifest,
             Some(context),
         ))
@@ -109,6 +109,7 @@ pub(crate) async fn run(
     requested_workers: Option<usize>,
     sandbox: SandboxMode,
     resource_limits: ResourceLimits,
+    configuration: super::Configuration,
 ) -> Result<ExitCode> {
     let value = execute(
         workspace,
@@ -119,6 +120,7 @@ pub(crate) async fn run(
         sandbox,
         resource_limits,
         false,
+        configuration,
     )
     .await?;
     let success = value["success"] == true;
@@ -154,11 +156,19 @@ pub(super) async fn execute(
     sandbox: SandboxMode,
     resource_limits: ResourceLimits,
     reporting: bool,
+    configuration: super::Configuration,
 ) -> Result<serde_json::Value> {
     let portable = PortableTestPlan::read(&invocation.path)?;
     portable.validate(workspace, &graph)?;
     invocation.context(&portable.id, "")?;
     let selected = portable.select(batches)?;
+    if selected.batches.is_empty() {
+        return Ok(json!({
+            "schema": "struo.portable_test_execution.v1", "plan_id": portable.id,
+            "selected_batch_ids": [], "complete": true, "success": true,
+            "execution": {"plan": selected, "runs": []},
+        }));
+    }
     let selected_batch_ids = selected
         .batches
         .iter()
@@ -181,6 +191,7 @@ pub(super) async fn execute(
         resource_limits,
         Some(invocation),
         reporting,
+        configuration,
     )
     .await?;
     let complete = report.runs.len() == selected_batch_ids.len()

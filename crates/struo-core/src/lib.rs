@@ -5,6 +5,8 @@
 //! work. Subprocess output is streamed through the CAS rather than
 //! buffered.
 
+mod access_trace;
+pub use access_trace::{run_helper as run_access_trace_helper, HELPER_VERB as ACCESS_TRACE_VERB};
 mod action;
 pub mod artifacts;
 pub use struo_presentation::ActionHistoryKey;
@@ -18,17 +20,34 @@ mod events;
 pub use struo_presentation::{ActionContext, ActionPackage, ActionPlatform, ActionPresentation};
 mod evidence;
 mod execute;
+pub use execute::OutputCapture;
 mod execution_path;
+pub mod execution_tool;
 mod executor;
 mod file_blob;
+mod fingerprint_store;
 mod input_digest;
 mod lint_results;
 mod local;
+pub use local::process_group::wait_bounded_command;
+mod local_state;
+pub use local_state::{
+    inherit_workspace_execution_lease, LocalExecutionState, LocalStateTransaction,
+    WorkspaceExecutionLease,
+};
 #[cfg(target_os = "linux")]
 mod network;
+mod observation;
+pub use observation::{establish_retained_observation, lookup_retained_observation};
+mod output_locks;
+pub use output_locks::action_output_lock_paths;
 mod outputs;
-pub use outputs::existing_output_matches_digest;
+pub use outputs::capture_admitted as capture_outputs_admitted;
+pub use outputs::{
+    digest_output_file, existing_directory_output_matches_digest, existing_output_matches_digest,
+};
 mod path;
+pub mod persistent_worker;
 mod plan;
 mod remote;
 mod reproducibility;
@@ -36,17 +55,20 @@ mod resource_scope;
 mod resources;
 mod restore_file;
 mod runner;
+mod source_transaction;
 mod store;
 mod stream;
 mod test_manifest;
 mod test_plan;
 mod test_results;
 mod test_schedule;
+pub mod worker;
 mod xdg;
 
 pub use action::{
     copy_files_destinations, Action, ArchiveEntry, ArchiveEntryKind, ArchiveFormat, CopyPathMode,
-    NetworkPolicy, OutputSymlinkMode, PreparePathMode, RemoteExecution, SandboxMode,
+    ExtractFormat, Integrity, IntegrityAlgorithm, NetworkPolicy, OutputSymlinkMode,
+    PreparePathMode, RemoteExecution, SandboxMode,
 };
 pub use contract::{
     validate_action_contract, validate_action_contract_with_options, ActionContractDiagnostic,
@@ -57,7 +79,8 @@ pub use env::{
     is_mise_shim, managed_mise, managed_mise_path, select_tool_env, tool_env, workspace_executable,
     workspace_has_mise_config, workspace_mise_command, workspace_mise_env, workspace_prepare_tools,
     workspace_prepared_tool_env, workspace_tool, workspace_tool_command, workspace_tool_env,
-    workspace_tool_env_with_executables, workspace_tool_var, ToolEnvError, MANAGED_MISE_VERSION,
+    workspace_tool_env_with_executables, workspace_tool_var, ToolEnvError, WorkerPoolSpec,
+    MANAGED_MISE_VERSION,
 };
 pub use error::{Error, Result};
 pub use events::{
@@ -66,11 +89,15 @@ pub use events::{
 pub use evidence::{
     EvidenceCacheState, EvidenceRecord, EvidenceStatus, EvidenceStore, EvidenceSubject,
 };
+pub use execute::validate_local_zip_paths;
 pub use execution_path::{
-    command_path, resolve_execution_argv, resolve_execution_env, resolve_execution_value,
-    EXECUTION_ROOT_MARKER,
+    command_path, portable_host_value, resolve_execution_argv, resolve_execution_env,
+    resolve_execution_value, EXECUTION_ROOT_MARKER,
 };
 pub use executor::{ExecutionPermit, Executor, ExecutorResources, RemoteIoLimits, ResourceDomain};
+pub use fingerprint_store::{
+    decode_fingerprint, encode_fingerprint, fingerprint_components_digest, FingerprintStore,
+};
 pub use input_digest::{
     digest_source_path, InputDigestBuilder, InputFingerprintComponent, InputFingerprintManifest,
     INPUT_FINGERPRINT_SCHEMA,
@@ -82,17 +109,27 @@ pub use lint_results::{
 #[cfg(unix)]
 pub use local::process_group::signal_action_process_groups;
 pub use local::process_group::GroupChild as ActionProcessGroup;
+pub use local::read_only::capture_read_only_command;
+#[doc(hidden)]
+pub use local::read_only::maybe_run_helper as maybe_run_read_only_helper;
+pub use local::read_only::{private_empty_file, private_path};
 pub use path::{WorkspacePath, WorkspacePathError};
 pub use plan::{BuiltPlan, NodeInfo, Plan, PlanError, PlanNode, PlanOutcome};
 pub use reproducibility::{
     verify_reproducible, ReproducibilityDifference, ReproducibilityReport, ReproducibilityTrial,
 };
 pub use resource_scope::{with_execution_permit, with_resource_permit};
-pub use resources::{ResourceLimits, ResourcePermit, ResourcePool, ResourceRequest};
+pub use resources::{
+    EvictableCache, ResourceLimits, ResourcePermit, ResourcePool, ResourceRequest,
+};
 pub use runner::{
     materialize_outputs, materialize_outputs_admitted, run, run_uncached, run_uncached_admitted,
-    run_uncached_contract, run_uncached_observed, run_with_cache, run_with_cache_streaming,
-    CacheState, Outcome, RunOpts, Runner,
+    run_uncached_admitted_leaving_outputs, run_uncached_contract, run_uncached_observed,
+    run_with_cache, run_with_cache_streaming, CacheState, Outcome, RunOpts, Runner,
+};
+pub use source_transaction::{
+    SourceChange, SourceDirectory, SourceGuard, SourceProposal, SourceRead, SourceState,
+    SourceTransaction, SourceTransactionError, SourceTransactionResult, SourceUpdate,
 };
 pub use store::WorkspaceStore;
 pub use stream::{ActionOutputObserver, ActionOutputStream};
@@ -107,7 +144,8 @@ pub use test_plan::{
     TEST_SELECTION_SCHEMA,
 };
 pub use test_results::{
-    validate_test_results, validate_test_results_for_units, TEST_RESULTS_SCHEMA,
+    merge_test_coverage, validate_test_results, validate_test_results_for_units,
+    TEST_RESULTS_SCHEMA,
 };
 pub use test_schedule::{
     TestBatchAttempt, TestBatchAttemptSpec, TestBatchStatus, TestSchedule, TestTimingStore,

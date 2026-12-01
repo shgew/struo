@@ -22,6 +22,33 @@ execute the portable starter set against the release command-line interface.
 Platform-specific starters remain covered by their dedicated toolchain setup
 and action tests.
 
+## Dependency resolution stages
+
+These target kinds cover dependency resolution entry points and intermediate
+stages you may see when inspecting a resolved graph. Use the workspace or
+dependency guide for your ecosystem to choose which target to declare.
+
+- Bazel: [module metadata](/reference/prelude/bazel_module_metadata),
+  [module resolution](/reference/prelude/bazel_module_resolution),
+  [repository content](/reference/prelude/bazel_repository_content), and
+  [resolved graph](/reference/prelude/bazel_resolved_graph).
+- Cargo: [compile unit](/reference/prelude/cargo_compile_unit),
+  [graph definitions](/reference/prelude/cargo_graph_definitions),
+  [lock output](/reference/prelude/cargo_lock_output),
+  [lockfile](/reference/prelude/cargo_lockfile),
+  [registry metadata](/reference/prelude/cargo_registry_metadata), and
+  [source](/reference/prelude/cargo_source).
+- Gradle: [declarations](/reference/prelude/gradle_declarations).
+- Mix: [Hex metadata](/reference/prelude/mix_hex_metadata),
+  [Hex source](/reference/prelude/mix_hex_source),
+  [repository metadata](/reference/prelude/mix_repository_metadata),
+  [resolved dependencies](/reference/prelude/mix_resolved_dependencies), and
+  [source metadata](/reference/prelude/mix_source_metadata).
+- SwiftPM: [package catalog](/reference/prelude/swift_package_catalog),
+  [lock update](/reference/prelude/swift_package_lock_update), and
+  [package metadata](/reference/prelude/swift_package_metadata).
+- Xcode: [package catalog](/reference/prelude/xcode_package_catalog).
+
 ## Artifact target kinds
 
 - [`artifact`](/reference/prelude/artifact): package explicitly selected files
@@ -86,6 +113,8 @@ through the generic test capability with normalized results.
   bundle assembled for an external runner
 - [`apple_xcframework_import`](/reference/prelude/apple_xcframework_import):
   one platform and architecture slice of a prebuilt XCFramework
+- [`apple_artifact_bundle_import`](/reference/prelude/apple_artifact_bundle_import):
+  one triple's variant of a prebuilt static library artifact bundle
 
 ## Core target kinds
 
@@ -121,16 +150,19 @@ you already have.
 - [`swift_package_workspace`](/reference/prelude/swift_package_workspace):
   native Swift Package Manager workspace lowered into first-party Apple targets
 - [`swift_package_dependencies`](/reference/prelude/swift_package_dependencies):
-  locked Swift package graph and selected static products exposed to Apple
-  targets
+  read-only inspection of bound legacy Swift package graph snapshots
 - [`swift_package_pin`](/reference/prelude/swift_package_pin): one synthetic
-  locked Swift package identity and its transitive edges
+  inspection-only locked Swift package identity and its transitive edges
 - [`swift_android_library`](/reference/prelude/swift_android_library):
   Swift shared library compiled for Android and packaged through Android
   native-library providers
 
 ## Kotlin target kinds
 
+- [`gradle_workspace`](/reference/prelude/gradle_workspace): native main Java
+  compilation discovery with graph-owned Maven resolution
+- [`gradle_java_compile`](/reference/prelude/gradle_java_compile): direct Java
+  compilation into a deterministic classes-only archive
 - [`kotlin_jvm_library`](/reference/prelude/kotlin_jvm_library): Kotlin
   library compiled into a Java archive with typed classpath roles
 - [`kotlin_jvm_binary`](/reference/prelude/kotlin_jvm_binary): runnable Kotlin
@@ -176,12 +208,19 @@ you already have.
 
 ## JavaScript target kinds
 
+- [`javascript_dependencies`](/reference/prelude/javascript_dependencies):
+  frozen package-manager installations for JavaScript builds
 - [`javascript_build`](/reference/prelude/javascript_build): package scripts
   with locked workspace dependencies and declared build products
+- [`pnpm_workspace`](/reference/prelude/pnpm_workspace): discovery for plain
+  pnpm workspaces, with [`pnpm_build`](/reference/prelude/pnpm_build) and
+  [`pnpm_test`](/reference/prelude/pnpm_test) script targets
 - [`vitest_test`](/reference/prelude/vitest_test): Vitest suites with exact
   case execution and automatic batching
 - [`jest_test`](/reference/prelude/jest_test): Jest suites with exact case
   execution and automatic batching
+- [`node_test`](/reference/prelude/node_test): one built-in Node.js test file
+  per independently selectable target
 
 ## React Native target kinds
 
@@ -225,10 +264,22 @@ you already have.
 
 ## Go target kinds
 
+- [`go_workspace`](/reference/prelude/go_workspace): native integration seed
+  that derives packages, commands, tests, and modules from `go.mod`
 - [`go_dependencies`](/reference/prelude/go_dependencies): locked, vendored Go
   module graph imported as queryable targets
 - [`go_module`](/reference/prelude/go_module): one generated checksum-bound Go
   module and its complete vendored source tree
+- [`go_module_resolution`](/reference/prelude/go_module_resolution): graph-owned
+  native requirement resolution and guarded update proposals
+- [`go_module_metadata`](/reference/prelude/go_module_metadata): generated
+  authenticated metadata for one exact version or local replacement
+- [`go_resolved_graph`](/reference/prelude/go_resolved_graph): generated settled
+  module selection and optional native-file proposals
+- [`go_package_probe`](/reference/prelude/go_package_probe): generated offline
+  package and import evaluation against settled versions
+- [`go_package_dependencies`](/reference/prelude/go_package_dependencies):
+  generated consumer-scoped native module cache and dependency inputs
 - [`go_source`](/reference/prelude/go_source): reusable Go package sources,
   embedded files, data, and dependency metadata
 - [`go_library`](/reference/prelude/go_library): Go package archive with cgo,
@@ -245,6 +296,9 @@ you already have.
 
 ## CMake target kinds
 
+- [`cmake_native_workspace`](/reference/prelude/cmake_native_workspace):
+  discovered CMake project that emits one `cmake_project` per library or
+  executable and one `cmake_test` for its CTest suite
 - [`cmake_project`](/reference/prelude/cmake_project): coarse uncached CMake
   configure and build boundary with explicitly declared products
 - [`cmake_test`](/reference/prelude/cmake_test): path-bound local CMake build
@@ -261,7 +315,9 @@ support for the chosen target. Explicit `-fno-llvm` options are preserved but
 disable compilation and documentation caching because self-hosted backend
 outputs may not be byte reproducible. Unstripped compilations also bypass the
 cache because LLVM debug metadata may differ. Enable stripping explicitly to
-permit LLVM caching; debug information is never removed automatically. See the
+permit LLVM caching; debug information is never removed automatically.
+Compilation and C header translation with `@response` arguments bypass the
+cache because response files can name additional options and inputs. See the
 [Zig guide](/guide/graph/zig).
 
 - [`zig_dependencies`](/reference/prelude/zig_dependencies): locked Zig
@@ -272,6 +328,8 @@ permit LLVM caching; debug information is never removed automatically. See the
   compiled at the use site by downstream Zig targets
 - [`zig_c_library`](/reference/prelude/zig_c_library): Zig module
   generated from C provider headers
+- [`zig_options`](/reference/prelude/zig_options): Zig module of
+  build-time constants, like a `build.zig` options step
 - [`zig_binary`](/reference/prelude/zig_binary): Zig executable built
   from a root module, Zig module dependencies, and C provider dependencies
 - [`zig_static_library`](/reference/prelude/zig_static_library): Zig

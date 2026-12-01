@@ -45,7 +45,8 @@ Interface tests use the platform test-runner application. Struo packages and
 signs the runner, nests the interface-test bundle under its `PlugIns`
 directory, stages the required testing frameworks, and launches the declared
 application under test. Compilation, linking, packaging, and signing remain
-Struo build actions.
+Struo build actions. Struo embeds `XCUnit.framework` only when it is present
+in the selected Xcode's simulator platform; Xcode 27.2 no longer ships it.
 
 A bundle that depends on a Swift macro links the macro and imports its module,
 so code guarded by `canImport` of the macro module compiles. A macro only ever
@@ -64,15 +65,40 @@ completion records into normalized outcomes and durations. This includes Swift
 Testing cases that the host runs alongside XCTest cases. Struo also lists cases
 found in sources so a shard can address them; a case without a completion
 record stays unknown rather than being credited with a pass. When XCTest
-reports a completed `All tests` or `Selected tests` suite, passed or failed, and its total matches the
-observed case records, that native inventory supersedes source declarations,
-excluding platform-conditional cases that were not compiled. Missing or
-inconsistent completion summaries retain unknown cases and fail closed.
+reports a completed `All tests` or `Selected tests` suite, its total (including
+zero) supersedes source declarations if it matches the observed case records.
+For mixed bundles, each framework's total must match its own case records.
+This excludes conditional cases that did not compile. Missing or inconsistent
+summaries, or a skipped suite without per-case records, retain unknown cases.
+Declarations that share a test selector produce one result, even if they appear
+in multiple conditional compilation branches. If a selector matches multiple
+executed overloads, its outcome fails if any overload fails. The observed
+completion supplies a display name only when it is unambiguous.
 A bundle stays with the XCTest host when it holds XCTest cases, which only that host runs, and
 when it runs anywhere other than macOS.
+Linking Swift Testing for a dependency does not change an XCTest bundle's runner.
 
 On macOS, XCTest bundles honor `skipped_tests` and exact case filters through
 the Xcode harness's native selection arguments.
+
+## Coverage-assisted Selection
+
+Set `coverage_per_test = true` and declare `coverage_sources` as product source
+globs, separate from the bundle's test registration sources. Instrument those
+product dependencies with Swift's `-profile-generate -profile-coverage-mapping`
+or Clang's `-fprofile-instr-generate -fcoverage-mapping` flags. The test bundle
+itself is instrumented automatically. Python 3 and Xcode's LLVM tools convert
+the profile to normalized observations.
+
+This mode declares the complete bundle invocation as one atomic unit named
+`<target>::invocation`. Fresh discovery builds the bundle without running its
+tests. Coverage belongs to that invocation, never to each native case inside
+it. Exact requests accept only the complete invocation unit. A skipped,
+unknown or failed case, missing profile, uninstrumented declared product source
+or observed child process makes the observation incomplete and retains graph
+selection. A process hook must load exactly once; runners that prevent loading
+it cannot establish complete evidence. Device and multiprocess interface-test
+execution cannot currently establish complete observations.
 
 ## Attributes
 
@@ -101,6 +127,8 @@ import inference and should not be authored manually.
 | `info_plist_substitutions` | map&lt;string,string&gt; | no | `{}` | Build-setting values substituted into property-list placeholders |
 | `entitlements` | string | no |  | Entitlements plist path |
 | `destination` | string | no |  | Simulator, device, or local destination selector |
+| `device_type` | string | no |  | Simulator device type to run on, as listed by `xcrun simctl list devicetypes`, such as `iPad Air 11-inch (M2)`; defaults per platform, see [Simulator](#simulator) |
+| `os_version` | string | no |  | Simulator runtime version to run on, as listed by `xcrun simctl list runtimes`, such as `18.2`; defaults to the runtime matching the build SDK |
 | `test_plan` | string | no |  | XCTest plan path |
 | `test_env` | map&lt;string,string&gt; | no | `{}` | Environment variables passed to the test runner |
 | `test_arguments` | list&lt;string&gt; | no | `[]` | Arguments passed to the test process |
@@ -112,6 +140,7 @@ import inference and should not be authored manually.
 | `swift_flags` | list&lt;string&gt; | no | `[]` | Extra Swift compiler flags |
 | `clang_flags` | list&lt;string&gt; | no | `[]` | Extra Clang compiler flags for C, C++, Objective-C, and Objective-C++ test sources |
 | `per_source_clang_flags` | map&lt;string,string&gt; | no | `{}` | JSON-encoded Clang compiler flag lists keyed by test source path |
+| `per_source_language` | map&lt;string,string&gt; | no | `{}` | Clang language (`c`, `objective-c`, `c++`, or `objective-c++`) keyed by source path, overriding the language the file extension implies. Xcode adapters use this for files whose explicit file type differs from their extension |
 | `defines` | list&lt;string&gt; | no | `[]` | Compatibility conditions passed to both Swift and Clang |
 | `swift_defines` | list&lt;string&gt; | no | `[]` | Swift conditional compilation conditions |
 | `clang_defines` | list&lt;string&gt; | no | `[]` | C-family preprocessor definitions |
@@ -141,6 +170,7 @@ for mapped build settings and file-list variables.
 | Edge | Accepts | Description |
 | --- | --- | --- |
 | `deps` | `apple_linkable`, `apple_application`, `apple_swift_plugin`, `native_linkable`, `apple_generated_files` | Code under test, optional host application, native linkables, compiler plugins, and generated package files |
+| `build_tools` | `apple_executable` | Host executables built before the test bundle without being linked into it |
 | `test_tools` | `apple_application`, `apple_executable` | Command-line executables staged beside the test bundle without linking or selecting a test host |
 
 ## Providers
@@ -175,6 +205,26 @@ The target emits `apple_test_bundle`, `apple_bundle`, and `struo_test_info`.
 | Test results | `.struo/out/<target>/test/test_results.json` after `struo test` |
 | Test log | `.struo/out/<target>/test/swift-testing.log` for Swift Testing or `xctest.log` for XCTest |
 | Native runner output | `.struo/out/<target>/test/native_results.txt` |
+
+## Simulator
+
+Simulator test runs use a simulator that Struo owns, as the Apple Bazel rules'
+test runner does, named after its device type
+and runtime, such as `Struo iPhone 15 (iOS 26.5)`. Struo creates it on first
+use and reuses it on later runs. The device type comes from `device_type`, or
+defaults to iPhone 15 for iOS, Apple Watch Series 9 (45mm) for watchOS,
+Apple TV 4K (3rd generation) for tvOS, and Apple Vision Pro for visionOS. The
+runtime comes from `os_version`, or defaults to the installed runtime that
+matches the SDK the target was built with, then the newest runtime for the
+platform. A missing `os_version` runtime fails the run instead of falling back.
+Set `STRUO_APPLE_SIMULATOR_UDID` to run on a specific simulator instead.
+
+```toml
+[target.attrs]
+platform = "ios"
+device_type = "iPad Air 11-inch (M2)"
+os_version = "18.2"
+```
 
 ## Limitations
 

@@ -72,6 +72,7 @@ fn metadata_heavy_archives_are_refused_before_decoding() {
     let extracted = super::super::extract_zip_archive(
         &archive,
         &workspace.path().join("output"),
+        0,
         limits,
         limits.max_archive_bytes,
     );

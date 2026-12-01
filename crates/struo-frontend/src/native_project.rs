@@ -3,7 +3,7 @@ use std::path::{Component, Path};
 
 use crate::error::{Error, Result};
 use crate::target::{AttrValue, Target};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use starlark::environment::Module;
 use starlark::values::dict::DictRef;
 use starlark::values::list::ListRef;
@@ -15,14 +15,25 @@ mod invocation;
 pub use export::{export_native_projects, ExportedNativeProject, NativeProjectExport};
 pub use invocation::{native_invocation, NativeInvocation};
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub(crate) struct NativeProjectSchema {
     pub(crate) name: String,
     pub(crate) docs: String,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) markers: Vec<String>,
+    /// File-name patterns, in the marker segment grammar, that the primary
+    /// marker never matches, such as companion files that share its prefix.
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
+    pub(crate) marker_exclude: Vec<String>,
+    #[serde(default)]
+    pub(crate) primary_json_pointer: String,
+    /// Seed target name. A `*` stands for the text the primary marker's
+    /// wildcard matched, so each matching file seeds its own target.
     pub(crate) target_name: String,
     pub(crate) target_kind: String,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) inputs: Vec<String>,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) exclude: Vec<String>,
     /// Directory names to skip when gathering the project's resolver inputs.
     ///
@@ -32,17 +43,66 @@ pub(crate) struct NativeProjectSchema {
     /// input to the project that vendored it. What belongs here is a directory
     /// that cannot hold an input under any reading: a build output tree, a
     /// version control directory.
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) input_exclude: Vec<String>,
     /// Package-relative globs for files whose contents describe the project's
     /// structure rather than its implementation, such as package manifests and
     /// lockfiles. A graph export copies these and redacts every other file.
     /// Defaults to the markers.
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) manifests: Vec<String>,
+    #[serde(default)]
+    pub(crate) export_roots: Vec<String>,
+    #[serde(default)]
+    pub(crate) export_workspace: bool,
+    #[serde(default)]
+    pub(crate) export_manifest_filter: Option<String>,
     pub(crate) on_match: String,
     pub(crate) max_depth: usize,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) requires_tools: Vec<String>,
     pub(crate) owns_descendants: bool,
+    #[serde(default, deserialize_with = "crate::loading::bounded_strings")]
+    pub(crate) owned_descendant_dirs: Vec<String>,
+    #[serde(deserialize_with = "crate::loading::bounded_strings")]
     pub(crate) workspace_markers: Vec<String>,
+    /// Lets a command run inside a nested project load the enclosing projects
+    /// of the same kind on demand, for ecosystems whose nested projects build
+    /// against targets their enclosing project owns.
+    pub(crate) enclosing_on_demand: bool,
+    /// Authored target kinds that already describe the project: one whose
+    /// sources cover the primary marker suppresses the discovered seed.
+    #[serde(default)]
+    pub(crate) claimed_by: Vec<String>,
+    #[serde(default, deserialize_with = "crate::loading::bounded_strings")]
+    pub(crate) package_claimed_by: Vec<String>,
+}
+
+impl NativeProjectSchema {
+    /// The seed target name for a match whose primary marker resolved to
+    /// `markers[0]`.
+    pub(crate) fn seed_target_name(&self, markers: &[String]) -> String {
+        if !self.target_name.contains('*') {
+            return self.target_name.clone();
+        }
+        let capture = markers
+            .first()
+            .and_then(|marker| segment_capture(&self.markers[0], marker))
+            .unwrap_or_default();
+        self.target_name.replacen('*', capture, 1)
+    }
+}
+
+/// Match a file or directory name against one marker segment and return the
+/// text its wildcard matched. A literal segment matches only itself and
+/// captures nothing. A wildcard matches at least one character.
+pub(crate) fn segment_capture<'a>(segment: &str, name: &'a str) -> Option<&'a str> {
+    let Some((prefix, suffix)) = segment.split_once('*') else {
+        return (segment == name).then_some("");
+    };
+    name.strip_prefix(prefix)
+        .and_then(|rest| rest.strip_suffix(suffix))
+        .filter(|capture| !capture.is_empty())
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -57,7 +117,19 @@ pub(crate) fn native_project_schemas_for_workspace_with_target_kinds(
     root: &Path,
     target_kinds: &[crate::graph::TargetKindSchema],
 ) -> Result<Vec<NativeProjectSchema>> {
-    let source = crate::modules::combined_module_source_for_workspace(root)?;
+    native_project_schemas_for_workspace_with_target_kinds_recorded(
+        root,
+        target_kinds,
+        &mut crate::LoadingInputs::default(),
+    )
+}
+
+pub(crate) fn native_project_schemas_for_workspace_with_target_kinds_recorded(
+    root: &Path,
+    target_kinds: &[crate::graph::TargetKindSchema],
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<NativeProjectSchema>> {
+    let source = crate::modules::combined_module_source_for_workspace_recorded(root, loading)?;
     let native_projects = crate::graph::prelude_exports(&source)
         .native_projects
         .clone()
@@ -94,10 +166,19 @@ fn detect_native_projects(root: &Path) -> Result<Vec<NativeProjectMatch>> {
     Ok(matches)
 }
 
-pub(crate) fn synthesized_workspace_seeds(
+pub(crate) fn discover_recorded_membership(
     root: &Path,
     schemas: &[NativeProjectSchema],
     boundary: &crate::workspace::WorkspaceScan,
+) -> Result<(Vec<NativeProjectMatch>, usize)> {
+    discovery::detect_native_projects_with_schemas(root, schemas, boundary)
+}
+
+pub(crate) fn synthesized_workspace_seeds_recorded(
+    root: &Path,
+    schemas: &[NativeProjectSchema],
+    boundary: &crate::workspace::WorkspaceScan,
+    loading: &mut crate::LoadingInputs,
 ) -> Result<Vec<(NativeProjectMatch, Target)>> {
     let schema_by_name = schemas
         .iter()
@@ -106,7 +187,9 @@ pub(crate) fn synthesized_workspace_seeds(
     let mut targets = Vec::new();
     let mut ids = BTreeMap::<String, String>::new();
     let (matches, _) = discovery::detect_native_projects_with_schemas(root, schemas, boundary)?;
+    loading.record_native_projects(root, boundary, schemas, &matches)?;
     for matched in matches {
+        loading.record_configuration_ancestors(root, &matched.package)?;
         let schema = schema_by_name
             .get(matched.native_project.as_str())
             .ok_or_else(|| Error::Eval {
@@ -139,7 +222,7 @@ fn seed_target(schema: &NativeProjectSchema, package: &str, markers: &[String]) 
     Target {
         package: package.to_string(),
         kind: schema.target_kind.clone(),
-        name: schema.target_name.clone(),
+        name: schema.seed_target_name(markers),
         deps: Vec::new(),
         dependency_edges: BTreeMap::new(),
         srcs: markers.to_vec(),
@@ -210,7 +293,7 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         ));
     }
     let target_name = optional_string(dict, "target_name")?.unwrap_or_else(|| name.clone());
-    crate::target_ref::validate_target_name(&target_name)
+    crate::target_ref::validate_target_name(&target_name.replacen('*', "x", 1))
         .map_err(|source| native_project_error(&name, source.to_string()))?;
     let inputs = string_list(dict, "inputs")?;
     let exclude = string_list(dict, "exclude")?;
@@ -228,21 +311,17 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
     }
     let max_depth = positive_usize(required_i32(dict, "max_depth")?, &name, "max_depth")?;
     let requires_tools = string_list(dict, "requires_tools")?;
+    let owned_descendant_dirs = owned_descendant_dirs(&name, dict)?;
     let workspace_markers = string_list(dict, "workspace_markers")?;
-    for marker in &workspace_markers {
-        validate_relative_literal(&name, "workspace marker", marker)?;
-    }
-    for marker in &markers {
-        validate_marker(&name, marker)?;
-    }
-    // Descend matching indexes the primary marker by file name as the
-    // walk visits files, so a primary marker that needs directory
-    // expansion or a parent segment can only be matched by the
-    // stop-mode directory pass.
-    if (marker_is_pattern(&markers[0]) || markers[0].contains('/'))
-        && on_match != "stop"
-        && on_match != "all"
-    {
+    validate_native_markers(&name, &workspace_markers, &markers)?;
+    let primary_json_pointer = optional_string(dict, "primary_json_pointer")?.unwrap_or_default();
+    validate_primary_json_pointer(&name, &primary_json_pointer, &markers[0])?;
+    let marker_exclude = string_list(dict, "marker_exclude")?;
+    validate_marker_exclusions(&name, &marker_exclude)?;
+    // Descend matching checks the primary marker against each file name
+    // as the walk visits files, so a primary marker with a parent segment
+    // can only be matched by the stop-mode directory pass.
+    if markers[0].contains('/') && on_match != "stop" && on_match != "all" {
         return Err(native_project_error(
                         &name,
                         format!(
@@ -251,6 +330,21 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
                         ),
                     ));
     }
+    // Descend matching visits one file at a time, so each match has exactly
+    // one primary marker to take the name from.
+    if target_name.contains('*')
+        && (on_match != "descend"
+            || markers[0].contains('/')
+            || !marker_is_pattern(&markers[0])
+            || target_name.matches('*').count() != 1)
+    {
+        return Err(native_project_error(
+            &name,
+            format!(
+                "native project `{name}` target name `{target_name}` may use one `*` only with a single-segment wildcard primary marker and on_match = \"descend\""
+            ),
+        ));
+    }
     for excluded in exclude.iter().chain(input_exclude.iter()) {
         validate_relative_literal(&name, "excluded directory", excluded)?;
     }
@@ -258,9 +352,18 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         validate_source_pattern(&name, input)?;
     }
     Ok(NativeProjectSchema {
+        export_roots: export_roots(&name, dict)?,
+        export_workspace: dict
+            .get_str("export_workspace")
+            .map(|_| required_bool(dict, "export_workspace"))
+            .transpose()?
+            .unwrap_or_default(),
+        export_manifest_filter: optional_string(dict, "export_manifest_filter")?,
         name,
         docs: required_string(dict, "docs")?,
         markers,
+        marker_exclude,
+        primary_json_pointer,
         target_name,
         target_kind,
         inputs,
@@ -271,8 +374,75 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         max_depth,
         requires_tools,
         owns_descendants: required_bool(dict, "owns_descendants")?,
+        owned_descendant_dirs,
         workspace_markers,
+        enclosing_on_demand: required_bool(dict, "enclosing_on_demand")?,
+        claimed_by: string_list(dict, "claimed_by")?,
+        package_claimed_by: string_list(dict, "package_claimed_by")?,
     })
+}
+
+fn validate_native_markers(
+    name: &str,
+    workspace_markers: &[String],
+    markers: &[String],
+) -> Result<()> {
+    for marker in workspace_markers {
+        validate_relative_literal(name, "workspace marker", marker)?;
+    }
+    for marker in markers {
+        validate_marker(name, marker)?;
+    }
+    Ok(())
+}
+
+fn validate_primary_json_pointer(name: &str, pointer: &str, primary_marker: &str) -> Result<()> {
+    if !pointer.is_empty() && (!pointer.starts_with('/') || primary_marker.contains('/')) {
+        return Err(native_project_error(
+            name,
+            "primary_json_pointer must start with `/` and requires a single-segment primary marker"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_marker_exclusions(name: &str, patterns: &[String]) -> Result<()> {
+    for pattern in patterns {
+        if pattern.contains('/') {
+            return Err(native_project_error(
+                name,
+                format!("native project marker exclusion `{pattern}` must be a file name pattern"),
+            ));
+        }
+        validate_marker(name, pattern)?;
+    }
+    Ok(())
+}
+
+fn export_roots(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {
+    let roots = string_list(dict, "export_roots")?;
+    for root in &roots {
+        validate_relative_literal(name, "export root", root)?;
+        if root.contains('*') || root.contains('?') || root.contains('[') {
+            return Err(native_project_error(
+                name,
+                "native project export roots must be literal directories",
+            ));
+        }
+    }
+    Ok(roots)
+}
+
+fn owned_descendant_dirs(name: &str, dict: &DictRef<'_>) -> Result<Vec<String>> {
+    if dict.get_str("owned_descendant_dirs").is_none() {
+        return Ok(Vec::new());
+    }
+    let dirs = string_list(dict, "owned_descendant_dirs")?;
+    for dir in &dirs {
+        validate_relative_literal(name, "owned descendant directory", dir)?;
+    }
+    Ok(dirs)
 }
 
 fn validate_relative_literal(native_project: &str, field: &str, value: &str) -> Result<()> {
@@ -292,29 +462,18 @@ fn validate_relative_literal(native_project: &str, field: &str, value: &str) -> 
 }
 
 /// Validate one marker, which is a normalized relative path whose segments may
-/// each be a literal name or a leading-wildcard pattern such as
-/// `*.xcodeproj`. A wildcard segment matches the directory entries that end
-/// with its literal suffix, so a project bundle whose name varies by repository
-/// is still discoverable.
+/// each be a literal name or a pattern with one wildcard, such as
+/// `*.xcodeproj` or `project.*`. A wildcard segment matches the directory
+/// entries that start and end with its literal parts, so a file or bundle
+/// whose name varies by repository is still discoverable.
 fn validate_marker(native_project: &str, marker: &str) -> Result<()> {
     validate_relative_literal(native_project, "marker", marker)?;
     for segment in marker.split('/') {
-        let Some(suffix) = segment.strip_prefix('*') else {
-            if segment.contains('*') {
-                return Err(native_project_error(
-                    native_project,
-                    format!(
-                        "native project marker `{marker}` may only use `*` at the start of a path segment"
-                    ),
-                ));
-            }
-            continue;
-        };
-        if suffix.is_empty() || suffix.contains('*') {
+        if segment.contains('*') && (segment.len() == 1 || segment.matches('*').count() != 1) {
             return Err(native_project_error(
                 native_project,
                 format!(
-                    "native project marker `{marker}` wildcard segment must be `*` followed by one literal suffix"
+                    "native project marker `{marker}` wildcard segment must hold one `*` and a literal prefix or suffix"
                 ),
             ));
         }
@@ -536,14 +695,14 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_wildcard_is_only_allowed_at_the_start_of_a_segment() {
+    fn a_marker_segment_holds_at_most_one_wildcard() {
         let source = format!(
-            "{}\ndemo = native_project(target_kind = \"demo_workspace\", docs = \"Demo\", markers = [\"project.*proj\"], on_match = \"stop\")\n",
+            "{}\ndemo = native_project(target_kind = \"demo_workspace\", docs = \"Demo\", markers = [\"*.*proj\"], on_match = \"stop\")\n",
             crate::modules::common_module_source()
         );
         let error = native_project_schemas_from_source(&source).unwrap_err();
         assert!(
-            error.contains("only use `*` at the start"),
+            error.contains("must hold one `*`"),
             "unexpected error: {error}"
         );
     }
@@ -577,6 +736,38 @@ mod tests {
         assert_eq!(
             xcode[0].markers,
             vec!["Browser.xcodeproj/project.pbxproj".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_root_xcode_workspace_owns_projects_in_subdirectories() {
+        let temporary = tempfile::tempdir().unwrap();
+        for file in [
+            "App.xcworkspace/contents.xcworkspacedata",
+            "Apps/App.xcodeproj/project.pbxproj",
+            "Apps/App.xcodeproj/project.xcworkspace/contents.xcworkspacedata",
+            "Tools/Demo/Demo.xcodeproj/project.pbxproj",
+            "Standalone/Tool.xcodeproj/project.pbxproj",
+            "Standalone/Tool.xcodeproj/project.xcworkspace/contents.xcworkspacedata",
+        ] {
+            let path = temporary.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+
+        let seeds = |root: &Path| {
+            detect_native_projects(root)
+                .unwrap()
+                .into_iter()
+                .filter(|matched| matched.seed_target == "xcode")
+                .map(|matched| matched.package)
+                .collect::<BTreeSet<_>>()
+        };
+
+        assert_eq!(seeds(temporary.path()), BTreeSet::from([String::new()]));
+        assert_eq!(
+            seeds(&temporary.path().join("Standalone")),
+            BTreeSet::from([String::new()])
         );
     }
 

@@ -1,0 +1,17 @@
+{
+  "base": "997f710197de00b09fe2e7d8715df0d31c5e6c9a",
+  "rounds": 20,
+  "candidate": "997f7101-plus-retained-patch",
+  "host": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpu": "AMD EPYC",
+  "available_cpus": 16,
+  "memory_limit": null,
+  "rust": "rustc 1.99.0 (b940084d7 2026-09-28)",
+  "ruby": "ruby 4.0.10 (2026-11-19 revision a704b7cd95) +PRISM [x86_64-linux]",
+  "rspec": "RSpec 3.13\n  - rspec-core 3.13.7\n  - rspec-expectations 3.13.6\n  - rspec-mocks 3.13.9\n  - rspec-support 3.13.8",
+  "sha256": {
+    "before": "9ef09140ec43c31864bb11d18386f27804db87054f96c77b54fb9ec4453a81d2",
+    "after": "26db17b7c06cbd7211b25ff7ebdf2ded8bec7576240fb839b8c53aab66cc2f1f",
+    "same_binary_adapter": "26db17b7c06cbd7211b25ff7ebdf2ded8bec7576240fb839b8c53aab66cc2f1f"
+  }
+}

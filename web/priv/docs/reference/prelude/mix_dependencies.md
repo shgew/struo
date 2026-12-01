@@ -4,27 +4,116 @@ Locked Mix dependency graph consumed by Elixir targets.
 
 ## Description
 
-During graph loading, Struo reads a checked-in graph snapshot or asks Mix to
-evaluate the dependencies active for the configured environment. Struo reads package identity from the committed
-`mix.lock` and does not run a second version solver. Every active locked Hex or
-Git dependency becomes a synthetic `mix_package` target with its own source
-inputs, build action, and dependency edges.
+Struo evaluates `mix.exs` with Mix, then selects public Hex dependencies in
+Starlark using the declarations and native `mix.lock`. Compatible pins retain
+their versions and checksums. Missing or incompatible pins require signed
+registry metadata; Struo acquires those records as graph actions and resumes
+selection before publishing compilation targets.
 
-The lockfile is authoritative. Graph loading fails when an active Mix
-dependency has no lock entry, when the manifest or lockfile is not included in
-`resolver_inputs`, or when a selected source is outside the Struo package. When
-`resolver_inputs` is empty or omitted, `srcs` supplies those files instead.
-Resolution does not fetch sources and never writes `mix.lock`. Native
-discovery can omit the lockfile when the complete active graph contains only
-local path dependencies. External dependencies always require locked identities.
-Missing locked sources report the exact `mix deps.get --check-locked` repair
-before compilation begins.
+Each selected Hex package has an independent acquisition target. Struo checks
+its outer SHA-256, native inner checksum, package name and version, then extracts
+the source into a Struo-owned output. Its compile target waits for that source
+and its direct compiled dependencies, so an unrelated download does not delay
+it. A selected package's dependencies can compile while its own source is still
+downloading, even when those dependencies are not direct project dependencies.
+Mix and Rebar compile private source stages with Hex offline; builds do not
+populate the project's `deps/` directory.
 
-Dependency sources must already exist under `vendor_dir`, normally `deps`.
-This separates network and registry access from build execution. Package build
-actions enable Hex offline mode and use the locked source tree as declared
-inputs. Live graph loading uses the vendored source tree and committed lockfile
-without requiring a separately installed Hex archive.
+Path manifests join the same solution through graph actions that evaluate
+private workspace-relative source projections without resolving their children.
+Struo walks the literal selected source directory and projects its files plus
+declared supporting inputs, excluding generated state. Native path characters
+such as `*` and `[` do not select other directories. It does not copy unrelated
+workspace files into cacheable outputs. Struo expands dependency paths lexically
+before checking the final workspace boundary, matching Mix without resolving
+symbolic links. Literal Unix backslashes are unsupported and fail rather than
+selecting a different package. A native manifest evaluation runs uncached and checks that
+the declared projection produces the same declarations and serializable project
+configuration, preserving native value types and map-key types. This includes
+compiler paths, options and compiler selection. A mismatch fails with a
+`resolver_inputs` repair instead of accepting an incomplete
+dependency set or compiling with a different configuration.
+Path compilation uses the same declared layout. Symbolic links are unsupported
+in these source projections. Empty-directory context, location-dependent project
+configuration and nonserializable project values are also unsupported.
+Root and dependency metadata actions use uncached, read-only workspace execution
+with network access denied and private scratch space. Unsupported hosts fail
+closed. Automatic native-project discovery uses the same read-only policy at
+the original project path. Dynamic discovery cannot supply complete persisted
+read observations, so it does not establish affected-query replay authority.
+Include the root manifest, lockfile pattern and project-owned manifest helpers in
+`resolver_inputs`. When that attribute is omitted, Struo uses `srcs` instead.
+An absent lockfile is allowed on the public Hex path. Builds produce proposed
+native lock bytes and a source-update document without writing `mix.lock`.
+Automatic umbrella discovery uses one root-owned solution per environment even
+when the lockfile is absent. Children share that solution for external and
+non-sibling path dependencies; sibling applications keep first-party edges.
+The generated proposal guards original manifest and configuration bytes,
+declared supporting inputs, selected path-source bytes, observed absence and
+directory membership, including files that block a potentially selected directory.
+Resolver-input traversal preserves glob character classes containing separators.
+The proposal also guards POSIX regular-file and directory permission bits. `edit sources --check`
+validates without mutation; an explicit `edit sources` applies the candidate.
+Ownership, ACLs and other host metadata are not guarded.
+Executable manifests that depend on those observations,
+undeclared files, time or external state remain unsupported. Projection comparison
+does not prove that an arbitrary executable manifest reads only declared inputs.
+Low-level manually declared proposal targets need their own semantic preconditions.
+
+This adapter remains experimental. Legacy Hex pins without an outer checksum
+request authenticated registry metadata before acquisition; Struo retains their
+compatible versions and verifies existing inner checksums and child declarations.
+Git declarations retain compatible native URL, commit and checkout-option tuples.
+Missing pins resolve advertised branches, tags or HEAD through retained reference
+actions; full commit references need no mutable reference observation. Annotated
+tags select their peeled commits. Each selected commit is acquired into an
+immutable source output, then its Mix or Rebar manifest is evaluated in private
+scratch before the shared solution publishes compilation targets. Git subdirectories
+retain the whole acquired repository during compilation, so project manifests and
+Rebar scripts can read committed sibling files. The complete repository tree is a
+compile input. Full commit IDs are normalized in the lock revision without changing
+the declaration's checkout options. Rebar projects may provide `rebar.config.script`
+without `rebar.config`, as native Mix allows.
+Git dependencies with `submodules: true` acquire nested repositories at their
+committed gitlink revisions. Native lock options retain the trailing
+`submodules: true` entry, and nested source bytes participate in compilation.
+Sparse checkouts, credentialed transports, Rebar source
+overrides and regex requirements remain unsupported and fail explicitly.
+Checked-in graph
+snapshots use the materialized-source compatibility reader, which requires sources under
+`vendor_dir`, normally `deps`, and uses native Mix convergence. Older manager
+metadata retains native source inference and parent-manager inheritance.
+Full native Git/Rebar compatibility and durable query replay still need acceptance.
+Cross-checkout remote restoration covers pinned Hex and Git source trees with
+independent HOME directories, the origin unavailable and a changed consumer build.
+This does not establish portable compiled-package cache hits. Git acceptance also
+covers local action-cache reconstruction after output and origin deletion.
+Custom repositories and credentialed mirrors are unsupported on the
+graph-acquisition path.
+
+Graph acquisition requires an installed Hex archive. Struo reads native Hex
+mirror, cache and offline settings, requires registry signature and repository
+origin verification, and keeps credentials out of target attributes. Offline
+builds can reuse pinned source outputs from the action cache or native tarball
+cache. Signed registry responses use retained observations keyed by repository
+URL, public-key digest and `metadata_refresh`, which defaults to `initial`.
+Offline resolution restores that observation without contacting the origin and
+fails on a miss. Change `metadata_refresh` to request a new candidate set;
+Struo does not refresh candidates based on elapsed time. Native Hex verifies the
+retained signature and repository/package identity before Starlark selects
+versions.
+
+Retained response authority is independent of its output destination. Changing
+`target_prefix` or the owner does not refresh the candidate set when the URL,
+trust key, generation and response policy remain unchanged.
+
+Retained metadata requires a cache provider with conditional first-writer
+establishment: local/shared filesystems or a supporting object store. Tuist's
+ordinary action-cache service lacks that contract and rejects metadata
+acquisition; pinned Hex source restoration does not require it. Struo does not
+substitute an uncoordinated local observation for an unsupported provider.
+A bad-signature response stays retained for its generation. Correct the origin
+or trust configuration and change `metadata_refresh` to request new bytes.
 
 The selected `mix_env` controls which dependencies are present in the root
 graph. Each generated package compiles with the environment reported by Mix
@@ -49,18 +138,145 @@ Use `target_prefix` when one package declares dependency graphs for more than
 one root environment. Separate development, test, and production dependency
 targets keep their configuration and action identities independent.
 
-The aggregate target depends only on the direct roots selected by Mix. The
+The aggregate target depends on the direct roots of the selected solution. The
 synthetic targets carry transitive edges, so Struo still sees and schedules the
-complete graph. An optional `roots` list can expose a narrower set by Mix
-application name or Hex package name.
+complete graph. An optional `roots` list selects application names on the graph
+path; the compatibility reader also accepts Hex package names.
+
+## Experimental Prelude-owned Hex Selection
+
+The Mix module exports the pure selection and lock-encoding helpers used by
+the graph-acquisition path. Native Mix evaluates executable manifests; the
+Starlark helper chooses the dependency set.
+
+`mix_resolve(declarations, metadata, lock = None, lock_text = "",
+retained_terms = None, mix_env = "prod", mix_target = "host", sources = None)`
+returns one of:
+
+- `{"status": "metadata", "requests": [...]}` with sorted repository/package
+  identities whose metadata is missing. It does not publish a partial solution.
+- `{"status": "sources", "requests": [...], "metadata_requests": [...]}`
+  requests evaluated non-Hex source manifests and any missing registry records.
+  Its `source_declarations` map carries the selected effective declaration for
+  each requested source, after environment filtering and root overrides.
+- `{"status": "conflict", "message": ...}` when the supplied candidates do not
+  converge, or `{"status": "limit", "message": ...}` when bounded search is
+  exhausted.
+- `{"status": "solved", "lock": ..., "lock_text": ..., "dependencies": ...,
+  "declarations": ...}`
+  with normalized native tuples, proposed native lock bytes and direct edges
+  keyed by application name. Returning bytes does not write a source file.
+
+Declarations are maps containing `app`, optional `requirement`, `hex`, `repo`,
+`organization`, `optional`, `override`, `only` and `targets`. Root declarations
+are filtered for the selected environment and target. Metadata is a map from
+`repository/package` to a map of version strings to release records. Each
+release contains `dependencies` in the same declaration shape, `managers`,
+`checksum` and `outer_checksum`. Callers must authenticate registry metadata
+before supplying it. This helper does not make network requests or establish
+trust in caller-supplied checksums.
+
+The restricted selector prefers compatible previous pins, otherwise searches
+versions in descending semantic order and backtracks on conflicts. Optional
+requirements apply only to active package identities; conflicting application
+aliases are rejected even through optional edges. Root overrides suppress
+lower-level constraints on the same application. Conflicting native `app`,
+`env`, `compile`, `manager` or `system_env` options fail convergence unless a
+root override selects the effective declaration. Struo forwards the selected
+`system_env` into manifest evaluation and compilation as keyed environment.
+Native `nil` values remove keys. `MIX_ENV` can differ from the dependency's
+selected `Mix.env()`. Overrides of execution-isolation variables such as
+`HOME`, tool paths, build destinations and Hex trust settings fail with a
+diagnostic. Keyed environment values must not contain credentials.
+Non-Hex declarations carry an adapter-owned `_mix_source_key`; `sources` maps that identity to an evaluated
+record with `app`, `version`, active `dependencies` and an optional native
+`lock` tuple. The helper validates these requirements in the same solution and
+omits new path entries from the lock. A raw Git/path declaration without an
+adapter identity fails rather than selecting Hex by application name.
+This is not complete native dependency-manager parity.
+
+Search is bounded by 10,000 states, a 4,096-state frontier and 4,096 reachable
+declarations per state. A selected dependency cycle is rejected. The helper
+retains unrelated lock entries and refuses supplied metadata that changes a
+compatible pin's recorded checksum.
+
+`mix_version_matches(version, requirement)` implements Mix version ordering
+and requirement operators with Hex's prerelease admission policy
+(`allow_pre: false`). It accepts `~>`, comparison operators, `and` and `or`.
+Build metadata does not affect precedence.
+
+`mix_encode_lock(lock, previous = None, previous_text = "",
+retained_terms = None)` encodes a sorted native atom-keyed `mix.lock`. It
+supports normalized Hex and Git tuples, preserving the original bytes when
+the normalized lock is unchanged. For an unchanged opaque entry, supply its
+native Elixir term text in `retained_terms`; otherwise editing an unsupported
+entry fails. This term text must come from trusted native lock evaluation,
+not from unauthenticated registry data. Encoders do not apply source updates.
+
+## Acquisition Target Kinds
+
+`mix_hex_source` accepts `urls`, `package`, `version`, `checksum` and
+`outer_checksum`. It provides `mix_source` after native Hex verification and
+nested extraction. The generated package declares this source dependency
+separately from its compiled application dependencies.
+
+The resolver emits `mix_repository_metadata` only when fresh declarations
+require Hex acquisition or Git source discovery. It observes host repository
+policy with Hex before the resolver emits an external acquisition action.
+Inactive dependencies, including unused lock entries, do not trigger this query.
+
+`mix_hex_metadata` accepts `package`, `url`, `public_key`, optional
+`offline = false` and `refresh_identity = "initial"`. It provides `mix_metadata`
+with authenticated candidate versions, checksums and child requirements.
+The retained HTTP response is bounded to 16 MiB; a cacheable native Hex decoding
+action verifies its signature and origin without selecting versions or making
+network requests. With `offline = true`, response acquisition is cache-only.
+
+`mix_source_metadata` accepts `source_root`, `mix_env = "prod"`,
+`mix_target = "host"` and a keyed `env` map. It evaluates a private declared
+source projection and provides `mix_metadata` containing the application's
+version and raw dependency declarations. `source_root` selects the project;
+its literal directory tree supplies source files, excluding generated state.
+`srcs` records source ownership. Generated targets also carry the owner's
+supporting input globs and explicit environment removals. Both evaluations use
+`read-only-workspace`, deny network access and remain uncached. Generated root
+metadata targets set `_mix_root`, `_mix_manifest` and `_mix_lockfile` to evaluate
+the original root lock. `_mix_publication` carries original read and directory
+preconditions through deferred resolution. Query and affected-test replay must
+preserve these volatile producer requirements; durable replay acceptance remains
+unfinished.
+Generated Git metadata targets set `_mix_git_submodules = true` when the native
+declaration requests recursive pinned submodule acquisition. Its default is false.
+Generated local and Git metadata targets carry `_mix_source_app` and
+`_mix_source_manager`, preserving explicit or inherited Rebar manager selection
+even when a local dependency has no `mix.exs`. Both declaration evaluations use
+that identity and remain uncached.
+
+`mix_resolved_dependencies` aggregates compiled applications and emits proposed
+`mix.lock` and `source-update.json` outputs. Its attributes are `lock_text`,
+`previous_text`, `lock_exists`, `destination` and optional `path_destinations`.
+The proposal records the prior SHA-256 or explicit absence and any semantic
+preconditions supplied in resolver-owned `_mix_publication`. A manually declared
+target without those preconditions guards only the prior lock and cannot certify
+fresh resolution. A build does not apply it. These low-level kinds share the
+`mix-acquisition-minimal` starter.
+
+The `mix-dependencies-graph` starter demonstrates the production resolver with a
+native path dependency and a consumer that calls it during compilation. It builds
+offline without a checked-in graph snapshot. Discover its files through
+`struo query example mix_dependencies mix-dependencies-graph`.
 
 ## Attributes
 
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
+| `_mix_umbrella` | bool | no | `false` | Resolver-owned marker for the dependency set an umbrella root shares with its children, which leaves the children to their own targets |
+| `_mix_promised_apps` | list&lt;string&gt; | no | `[]` | Resolver-owned direct root package names referenced by automatically discovered umbrella children; preserved across metadata rounds |
 | `_mix_path_only` | bool | no | `false` | Resolver-owned marker allowing an absent lockfile only for an entirely local path dependency graph |
+| `_mix_resolve_envs` | list&lt;string&gt; | no | `[]` | Resolver-owned Mix environments of the same project resolved together with `mix_env` in one Mix invocation |
 | `manifest` | string | no | `mix.exs` | Package-relative Mix project manifest used to select the active graph |
 | `lockfile` | string | no | `mix.lock` | Package-relative authoritative lockfile |
+| `metadata_refresh` | string | no | `initial` | Explicit signed-registry observation generation; change it to acquire new candidates |
 | `resolver_inputs` | list&lt;string&gt; | no | `srcs` | Package-relative text globs supplied to the resolver |
 | `graph_file` | string | no |  | Checked-in [JavaScript Object Notation](https://www.json.org/json-en.html) snapshot with exact manifest, lockfile, Mix environment, and resolver input bindings |
 | `vendor_dir` | string | no | `deps` | Package-relative directory containing fetched dependency source trees |

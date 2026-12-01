@@ -5,8 +5,10 @@
 //! outlive the leader are drained for a bounded time only.
 
 mod capture;
-mod isolation;
+pub(crate) mod isolation;
+mod private_outputs;
 pub(crate) mod process_group;
+pub(crate) mod read_only;
 mod supervise;
 
 #[cfg(test)]
@@ -25,6 +27,7 @@ use crate::stream::ActionOutputObserver;
 use crate::{
     resolve_execution_argv, resolve_execution_env, Error, NetworkPolicy, Result, WorkspacePath,
 };
+pub(crate) use private_outputs::{validate_redirect, validate_workspace_artifacts};
 
 /// Optional per-stream file redirection for a command. When a stream is
 /// redirected, the child writes directly to the workspace-relative file
@@ -52,6 +55,13 @@ pub(crate) struct Invocation<'a> {
     pub timeout_ms: Option<u64>,
     pub redirect: Redirect<'a>,
     pub network: NetworkPolicy,
+    pub read_only_workspace: bool,
+    pub workspace_artifacts: Option<private_outputs::WorkspaceArtifacts<'a>>,
+    pub outputs: &'a [WorkspacePath],
+    pub success_exit_codes: &'a [i32],
+    pub lease: Option<&'a crate::ExecutionPermit>,
+    /// Run under the file access trace helper.
+    pub trace: Option<&'a crate::access_trace::Wrapper>,
 }
 
 /// How a child's stdout and stderr are consumed.
@@ -69,7 +79,11 @@ enum Capture<'a> {
     },
 }
 
-fn open_redirect_file(path: &WorkspacePath, workspace_root: &Path) -> Result<std::fs::File> {
+fn open_redirect_file(
+    path: &WorkspacePath,
+    workspace_root: &Path,
+    checked: bool,
+) -> Result<std::fs::File> {
     let absolute = path.resolve(workspace_root);
     if let Some(parent) = absolute.parent() {
         std::fs::create_dir_all(parent).map_err(|source| Error::FileAction {
@@ -78,19 +92,37 @@ fn open_redirect_file(path: &WorkspacePath, workspace_root: &Path) -> Result<std
             source,
         })?;
     }
-    std::fs::File::create(&absolute).map_err(|source| Error::FileAction {
+    let open = || {
+        if !checked {
+            return std::fs::File::create(&absolute);
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = options.open(&absolute)?;
+        private_outputs::check_redirect_file(&file.metadata()?)?;
+        file.set_len(0)?;
+        Ok(file)
+    };
+    open().map_err(|source| Error::FileAction {
         action: "redirect_output",
         path: path.as_str().to_string(),
         source,
     })
 }
 
-/// Point the command's stdout/stderr at redirect files where requested,
-/// leaving unredirected streams piped so they can be captured into the
-/// CAS. Streams sharing a destination path share a single file handle.
-fn apply_redirect(command: &mut Command, redirect: Redirect, workspace_root: &Path) -> Result<()> {
+/// Streams sharing a destination path share a single file handle.
+fn open_redirects(
+    redirect: Redirect,
+    workspace_root: &Path,
+    checked: bool,
+) -> Result<(Option<std::fs::File>, Option<std::fs::File>)> {
     let stdout_file = match redirect.stdout {
-        Some(path) => Some(open_redirect_file(path, workspace_root)?),
+        Some(path) => Some(open_redirect_file(path, workspace_root, checked)?),
         None => None,
     };
     let stderr_file = match redirect.stderr {
@@ -105,13 +137,57 @@ fn apply_redirect(command: &mut Command, redirect: Redirect, workspace_root: &Pa
                     source,
                 })?
         } else {
-            open_redirect_file(path, workspace_root)?
+            open_redirect_file(path, workspace_root, checked)?
         }),
         None => None,
     };
-    command.stdout(stdout_file.map_or_else(Stdio::piped, Stdio::from));
-    command.stderr(stderr_file.map_or_else(Stdio::piped, Stdio::from));
-    Ok(())
+    Ok((stdout_file, stderr_file))
+}
+
+fn spawn(
+    command: &mut Command,
+    network: NetworkPolicy,
+    stdout: Option<std::fs::File>,
+    stderr: Option<std::fs::File>,
+    workspace: &Path,
+) -> std::io::Result<GroupChild> {
+    let leases = crate::local_state::inheritance(workspace)?;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = network;
+        // Avoid running libSystem fork handlers in a multithreaded process.
+        GroupChild::spawn_native_with_leases(
+            command.as_std(),
+            stdout.as_ref(),
+            stderr.as_ref(),
+            &leases,
+        )?
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "local execution requires posix_spawn working-directory support",
+            )
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
+        if !network.is_denied() {
+            if let Some(child) = GroupChild::spawn_native_with_leases(
+                command.as_std(),
+                stdout.as_ref(),
+                stderr.as_ref(),
+                &leases,
+            )? {
+                return Ok(child);
+            }
+        }
+        let _ = network;
+        crate::local_state::attach(command, leases);
+        command.stdout(stdout.map_or_else(Stdio::piped, Stdio::from));
+        command.stderr(stderr.map_or_else(Stdio::piped, Stdio::from));
+        GroupChild::spawn(command)
+    }
 }
 
 pub(crate) async fn execute_command(
@@ -175,27 +251,50 @@ async fn spawn_and_capture(
     let Invocation {
         argv,
         env,
-        cwd,
         timeout_ms,
         redirect,
         network,
+        read_only_workspace,
+        trace,
+        ..
     } = invocation;
-    let argv = resolve_execution_argv(argv, workspace_root);
-    let env = resolve_execution_env(env, workspace_root);
+    let mut argv = resolve_execution_argv(argv, workspace_root);
+    let mut env = resolve_execution_env(env, workspace_root);
+    let scratch = private_outputs::prepare_scratch(invocation, &mut argv)?;
+    let scratch_path = scratch.as_ref().map(|(_, path)| path);
     let (program, rest) = argv.split_first().ok_or(Error::EmptyArgv)?;
     tracing::Span::current().record("program", tracing::field::display(program));
 
-    let mut command = isolation::command(network, program, rest)?;
-    command.env_clear();
-    for (k, v) in &env {
-        command.env(k, v);
+    let mut command = if let Some(scratch) = scratch_path.filter(|_| read_only_workspace) {
+        if trace.is_some() {
+            return Err(
+                crate::Executor::Local.unsupported("read-only-workspace with access tracing")
+            );
+        }
+        read_only_command(program, rest, workspace_root, scratch, network, &mut env)?
+    } else {
+        match trace {
+            Some(helper) => isolation::traced_command(network, helper, program, rest)?,
+            None => isolation::command(network, program, rest)?,
+        }
+    };
+    if !read_only_workspace {
+        command.env_clear();
+        for (k, v) in &env {
+            command.env(k, v);
+        }
     }
     command.stdin(Stdio::null());
-    apply_redirect(&mut command, redirect, workspace_root)?;
-    let command_cwd = cwd.map_or_else(
-        || workspace_root.to_path_buf(),
-        |c| c.resolve(workspace_root),
-    );
+    let (stdout, stderr) = open_redirects(
+        if read_only_workspace {
+            Redirect::default()
+        } else {
+            redirect
+        },
+        workspace_root,
+        invocation.workspace_artifacts.is_some(),
+    )?;
+    let command_cwd = private_outputs::prepare(invocation, workspace_root, scratch_path, program)?;
     command.current_dir(&command_cwd);
     debug!(
         program = %program,
@@ -207,25 +306,109 @@ async fn spawn_and_capture(
         "spawning local command"
     );
 
-    let mut group = GroupChild::spawn(&mut command).map_err(|source| Error::Spawn {
-        program: program.clone(),
-        source,
-    })?;
+    let started = std::time::Instant::now();
+    let mut group =
+        spawn(&mut command, network, stdout, stderr, workspace_root).map_err(|source| {
+            Error::Spawn {
+                program: program.clone(),
+                source,
+            }
+        })?;
     let stdout_pipe = group.take_stdout();
     let stderr_pipe = group.take_stderr();
-    let pipes = capture::capture_pipes(capture, cache, stdout_pipe, stderr_pipe);
-    let (status, (stdout, stderr)) =
+    // A remote upload can outlast the pipe drain deadline even after EOF.
+    let local_cache = cache.local_tier();
+    let pipes = capture::capture_pipes(capture, &local_cache, stdout_pipe, stderr_pipe, redirect);
+    let (status, (mut stdout, mut stderr)) =
         Box::pin(supervise::supervise(group, program, timeout_ms, pipes)).await?;
+    if read_only_workspace {
+        restore_redirects(redirect, &mut stdout, &mut stderr, workspace_root, cache).await?;
+    }
     let exit_code = status.code().unwrap_or(-1);
+    let captured_outputs = private_outputs::capture(
+        invocation,
+        scratch.as_ref().map(|(owner, _)| owner),
+        workspace_root,
+        cache,
+        exit_code,
+    )
+    .await?;
     debug!(
         program = %program,
         exit_code,
+        duration_ms = started.elapsed().as_millis(),
         "local command finished"
     );
+    let digests: Vec<_> = [stdout, stderr].into_iter().flatten().collect();
+    cache.publish_blobs(&digests).await?;
     Ok(ActionResult {
         exit_code,
         stdout,
         stderr,
-        outputs: BTreeMap::new(),
+        outputs: captured_outputs,
     })
+}
+
+fn read_only_scratch(
+    program: &str,
+) -> Result<(std::sync::Arc<tempfile::TempDir>, std::path::PathBuf)> {
+    let spawn_error = |source| Error::Spawn {
+        program: program.to_string(),
+        source,
+    };
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir().map_err(spawn_error)?;
+    let path = std::fs::canonicalize(scratch.path()).map_err(spawn_error)?;
+    Ok((std::sync::Arc::new(scratch), path))
+}
+
+fn read_only_command(
+    program: &str,
+    arguments: &[String],
+    workspace: &Path,
+    scratch: &Path,
+    network: NetworkPolicy,
+    env: &mut BTreeMap<String, String>,
+) -> Result<Command> {
+    let path = scratch.to_string_lossy().into_owned();
+    env.insert("TMPDIR".into(), path.clone());
+    env.insert("TMP".into(), path.clone());
+    env.insert("TEMP".into(), path.clone());
+    env.entry("HOME".into()).or_insert(path);
+    read_only::command(
+        program,
+        arguments,
+        workspace,
+        scratch,
+        network,
+        env,
+        network == NetworkPolicy::BindOnly,
+    )
+}
+
+async fn restore_redirects(
+    redirect: Redirect<'_>,
+    stdout: &mut Option<struo_cas::Digest>,
+    stderr: &mut Option<struo_cas::Digest>,
+    workspace_root: &Path,
+    cache: &CacheProvider,
+) -> Result<()> {
+    let mut redirected = ActionResult {
+        exit_code: 0,
+        stdout: None,
+        stderr: None,
+        outputs: BTreeMap::new(),
+    };
+    for (destination, digest) in [(redirect.stdout, stdout), (redirect.stderr, stderr)] {
+        if let (Some(destination), Some(value)) = (destination, *digest) {
+            redirected.outputs.insert(destination.to_string(), value);
+            *digest = None;
+        }
+    }
+    crate::outputs::restore_streams(&redirected, workspace_root, cache).await
 }

@@ -34,7 +34,12 @@ environment, so a changed environment reloads the graph.
 | `targets` | list&lt;string&gt; | no | `["build", "test", "lint"]` | Task names to emit with the tasks they depend on; empty list includes every task |
 | `resolver_inputs` | list&lt;string&gt; | no | `srcs` | Text inputs available while deriving the graph |
 | `graph_file` | string | no |  | Optional workspace-relative graph snapshot with `packages` (the package items of `turbo query`) and `dry` (the output of `turbo run --dry=json`). Struo reads it directly instead of invoking turbo |
+| `coverage_per_test` | bool | no | `false` | Forward isolated coverage opt-in to generated test targets running one native Jest or Vitest command |
+| `coverage_sources` | list&lt;string&gt; | no | `[]` | Product source globs forwarded to coverage-enabled test targets |
+| `_default_build` | bool | no | `true` | Resolver-owned eligibility for targetless builds; false if no package has a `build` task |
 | `_default_test_roots` | list&lt;string&gt; | no | `[]` | Resolver-owned test target names selected by targetless `struo test` |
+| `_affected_srcs` | list&lt;string&gt; | no | `[]` | Resolver-owned: every file, so a file no task reads, such as `README.md`, selects no tests in `affected-tests`, as turbo maps it to the root package |
+| `srcs_ignore_exceptions` | list&lt;string&gt; | no | `[]` | Workspace-relative globs from task `inputs` and `globalDependencies` that keep matching graph sources in the fingerprint despite Git ignore rules |
 
 ## Providers
 

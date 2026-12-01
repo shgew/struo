@@ -1,0 +1,1514 @@
+[
+  {
+    "ns": 328969951,
+    "log": "01a22757-4d74-750f-a43a-8ab9c3130968.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:02.612194Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:02.612269Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:02.612541Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:02.612689Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:02.612869Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:02.626157Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:02.882259Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:02.882316Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:02.908566Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:02.908588Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:02.908622Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:02.908626Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:02.908907Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:02.908910Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:02.909206Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:02.923647Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:02.923670Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:02.925380Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:02.925391Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:02.925583Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:02.930534Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:02.930545Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:02.930685Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:02.930691Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:02.930700Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:02.930703Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:02.930710Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:02.930713Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:02.931947Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:02.933524Z"
+      ]
+    ]
+  },
+  {
+    "ns": 329382647,
+    "log": "01a22757-4ec4-7537-904c-36fb9b30bf07.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:02.948945Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:02.948986Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:02.949230Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:02.949334Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:02.949480Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:02.963351Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:03.219338Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:03.219397Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.245791Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.245808Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.245842Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.245845Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.246127Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.246130Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:03.246466Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:03.261103Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.261118Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.262928Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.262935Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:03.263115Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:03.268115Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.268126Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.268274Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.268281Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.268290Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.268294Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.268302Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.268305Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:03.269485Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:03.271107Z"
+      ]
+    ]
+  },
+  {
+    "ns": 324831966,
+    "log": "01a22757-5016-72e3-9d51-7d6a62b47a07.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:03.286506Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:03.286556Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:03.286788Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:03.286891Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:03.287030Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:03.299911Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:03.552830Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:03.552890Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.579407Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.579423Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.579451Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.579454Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.579739Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.579742Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:03.580046Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:03.594401Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.594415Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.596197Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.596206Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:03.596392Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:03.601134Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.601147Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.601300Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.601306Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.601315Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.601318Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.601325Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.601328Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:03.602566Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:03.604132Z"
+      ]
+    ]
+  },
+  {
+    "ns": 325669882,
+    "log": "01a22757-5163-7314-8882-5f426068b1bc.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:03.619479Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:03.619520Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:03.619752Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:03.619856Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:03.620004Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:03.633020Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:03.886554Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:03.886614Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.912796Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.912813Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.912842Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.912845Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.913118Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.913121Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:03.913408Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:03.928272Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.928286Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.930309Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.930315Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:03.930501Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:03.935235Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.935247Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.935382Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.935388Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.935396Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.935399Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:03.935406Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:03.935408Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:03.936617Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:03.938172Z"
+      ]
+    ]
+  },
+  {
+    "ns": 326176506,
+    "log": "01a22757-52b1-753b-b617-4be508214c03.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:03.953157Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:03.953208Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:03.953446Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:03.953546Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:03.953701Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:03.966845Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:04.220392Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:04.220448Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.246921Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.246943Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.246974Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.246978Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.247255Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.247257Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:04.247560Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:04.262410Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.262435Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.264444Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.264451Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:04.264633Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:04.269366Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.269377Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.269514Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.269521Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.269530Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.269533Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.269540Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.269542Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:04.270768Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:04.272347Z"
+      ]
+    ]
+  },
+  {
+    "ns": 324440110,
+    "log": "01a22757-5400-75db-8d33-4c772383e2d6.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:04.288127Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:04.288170Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:04.288403Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:04.288506Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:04.288675Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:04.301986Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:04.553754Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:04.553815Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.579621Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.579636Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.579666Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.579669Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.579946Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.579949Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:04.580257Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:04.595567Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.595581Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.597384Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.597391Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:04.597573Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:04.602426Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.602439Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.602584Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.602589Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.602598Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.602601Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.602608Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.602611Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:04.603702Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:04.605257Z"
+      ]
+    ]
+  },
+  {
+    "ns": 322210335,
+    "log": "01a22757-554b-709d-bdf7-46be6eaf43a3.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:04.619809Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:04.619850Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:04.620077Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:04.620181Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:04.620332Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:04.633388Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:04.883767Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:04.883823Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.910128Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.910150Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.910196Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.910207Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.910539Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.910542Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:04.910828Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:04.925125Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.925148Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.927312Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.927319Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:04.927504Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:04.932253Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.932264Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.932404Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.932410Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.932420Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.932423Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:04.932430Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:04.932432Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:04.933558Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:04.935132Z"
+      ]
+    ]
+  },
+  {
+    "ns": 333662727,
+    "log": "01a22757-5696-701c-b3ff-dbf228459421.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:04.950899Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:04.950942Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:04.951173Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:04.951290Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:04.951429Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:04.964540Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:05.225070Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:05.225125Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.251823Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.251839Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.251865Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.251869Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.252147Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.252150Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:05.252464Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:05.267240Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.267256Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.269084Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.269090Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:05.269266Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:05.273981Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.273992Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.274148Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.274155Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.274167Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.274171Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.274187Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.274190Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:05.275356Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:05.276900Z"
+      ]
+    ]
+  },
+  {
+    "ns": 329675588,
+    "log": "01a22757-57ec-71a3-a4cd-6ca00d15a497.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:05.292360Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:05.292404Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:05.292623Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:05.292725Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:05.292895Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:05.306093Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:05.560386Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:05.560440Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.587189Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.587208Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.587238Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.587241Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.587516Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.587519Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:05.587813Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:05.603075Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.603094Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.605130Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.605139Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:05.605339Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:05.611473Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.611484Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.611647Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.611655Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.611666Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.611670Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.611681Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.611684Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:05.612958Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:05.614630Z"
+      ]
+    ]
+  },
+  {
+    "ns": 322060493,
+    "log": "01a22757-593d-7196-8c7e-6bc9796453b6.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:05.629830Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:05.629875Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:05.630101Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:05.630198Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:05.630379Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:05.643452Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:05.892485Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:05.892539Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.919215Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.919227Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.919257Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.919260Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.919536Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.919539Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:05.919823Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:05.934703Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.934716Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.936707Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.936715Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:05.936892Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:05.941814Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.941836Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.942077Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.942088Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.942109Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.942115Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:05.942129Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:05.942134Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:05.943336Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:05.944853Z"
+      ]
+    ]
+  },
+  {
+    "ns": 323834411,
+    "log": "01a22757-5a87-761e-a8b6-243e289fb35a.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:05.960013Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:05.960054Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:05.960284Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:05.960385Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:05.960532Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:05.973509Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:06.225170Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:06.225231Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.251678Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.251693Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.251720Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.251724Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.252001Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.252003Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:06.252316Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:06.266997Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.267012Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.268917Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.268923Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:06.269107Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:06.273831Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.273842Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.273991Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.273996Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.274006Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.274009Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.274017Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.274020Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:06.275163Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:06.276690Z"
+      ]
+    ]
+  },
+  {
+    "ns": 326033517,
+    "log": "01a22757-5bd4-77cc-9314-16c089092cf3.log",
+    "events": [
+      [
+        "pruned session logs",
+        "2026-11-29T12:46:06.292472Z"
+      ],
+      [
+        "session started",
+        "2026-11-29T12:46:06.292515Z"
+      ],
+      [
+        "resolved local resource limits",
+        "2026-11-29T12:46:06.292731Z"
+      ],
+      [
+        "resolved invocation configuration",
+        "2026-11-29T12:46:06.292828Z"
+      ],
+      [
+        "Struo live reporter: no events provider configured",
+        "2026-11-29T12:46:06.292972Z"
+      ],
+      [
+        "reused cached prelude schemas",
+        "2026-11-29T12:46:06.306176Z"
+      ],
+      [
+        "workspace execution gate acquired",
+        "2026-11-29T12:46:06.559472Z"
+      ],
+      [
+        "building graph target through Starlark analysis",
+        "2026-11-29T12:46:06.559526Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.586050Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.586067Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.586099Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.586103Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.586387Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.586390Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:06.586719Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:06.601184Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.601198Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.603166Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.603174Z"
+      ],
+      [
+        "executor admitted",
+        "2026-11-29T12:46:06.603368Z"
+      ],
+      [
+        "completed uncached declared graph action",
+        "2026-11-29T12:46:06.608259Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.608271Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.608422Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.608428Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.608438Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.608441Z"
+      ],
+      [
+        "completed cacheable declared graph action",
+        "2026-11-29T12:46:06.608448Z"
+      ],
+      [
+        "finished declared action phases",
+        "2026-11-29T12:46:06.608450Z"
+      ],
+      [
+        "live run reporter drained",
+        "2026-11-29T12:46:06.609617Z"
+      ],
+      [
+        "session finished",
+        "2026-11-29T12:46:06.611279Z"
+      ]
+    ]
+  }
+]

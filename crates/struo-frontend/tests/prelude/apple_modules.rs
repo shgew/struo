@@ -58,7 +58,7 @@ fn scan_rejects_incomplete_records() {
 }
 
 #[test]
-fn deferred_compilation_declares_scan_before_planning() {
+fn deferred_compilation_declares_scan_and_module_inputs_before_planning() {
     let (store, result) = evaluate(
         r#"
 def _apple_module_toolchain_identity(swiftc):
@@ -67,10 +67,11 @@ _apple_swift_action(
     {"deps": [], "label": {"id": "test/Main"}},
     {"explicit_modules": True},
     {"identity": "compiler", "swiftc_path": "swiftc", "env": {}},
-    [], argv = ["swiftc", "-c", "Main.swift", "-o", "Main.o",
+    [], argv = ["swiftc", "-c", "-j1", "-j", "3", "Main.swift", "-o", "Main.o",
                 "-target", "arm64-apple-ios18.0-macabi",
                 "-target-variant", "arm64-apple-macosx15.0"],
-    inputs = ["Main.swift"], outputs = ["Main.o"], identifier = "main",
+    inputs = ["Main.swift", ".struo/out/Right/Right.swiftmodule"], outputs = ["Main.o"], identifier = "main",
+    resources = {"memory_bytes": 4096},
 )
 result = True
 "#,
@@ -78,14 +79,22 @@ result = True
     result.unwrap();
     assert_eq!(store.actions.len(), 2);
     let scan = &store.actions[0];
+    assert_eq!(scan.resources.cpu_slots, 1);
     assert!(scan.stdout.is_none());
     assert_eq!(scan.argv.last(), scan.outputs.first());
     assert_eq!(scan.argv[scan.argv.len() - 2], "-o");
-    assert_eq!(store.actions[1].inputs, scan.outputs);
+    let mut expected = scan.outputs.clone();
+    expected.extend([
+        "Main.swift".to_string(),
+        ".struo/out/Right/Right.swiftmodule".to_string(),
+    ]);
+    assert_eq!(store.actions[1].inputs, expected);
     let Some(DeclaredActionOperation::ExpandActions { args, .. }) = &store.actions[1].operation
     else {
         panic!("missing expansion")
     };
+    assert_eq!(args["action"]["resources"]["cpu_slots"], 3);
+    assert_eq!(args["action"]["resources"]["memory_bytes"], 4096);
     for (flag, triple) in [
         ("-clang-target", "arm64-apple-ios18.0-macabi"),
         ("-clang-target-variant", "arm64-apple-macosx15.0"),
@@ -100,6 +109,30 @@ result = True
             .collect();
         assert!(compile.windows(4).any(|args| args == forwarded));
     }
+}
+
+#[test]
+fn compile_cpu_estimate_uses_the_last_driver_job_count() {
+    let (store, result) = evaluate(
+        r#"
+def compile_with_flags(flags):
+    _apple_swift_action({}, {}, {}, [], argv = ["swiftc"] + flags + ["Main.swift"],
+        inputs = ["Main.swift"], outputs = ["Main.o"])
+result = [compile_with_flags(flags) for flags in [
+    ["-j7", "-j1"], ["-j2", "-Xcc", "-j7"], ["-j1", "-I", "-j7"],
+    ["-I", "--", "-j+3"], ["-j2", "-scanner-prefix-map-paths", "--", "-j7"],
+    ["-wmo", "-j1", "-e", "/*", "-e", "-j7", "-e", "*/"],
+    ["-j0"], ["-j=2"], ["-j9223372036854775808"], ["-j²"],
+]]
+"#,
+    );
+    result.unwrap();
+    let slots: Vec<_> = store
+        .actions
+        .iter()
+        .map(|a| a.resources.cpu_slots)
+        .collect();
+    assert_eq!(slots, [1, 2, 1, 3, 2, 1, 1, 1, 1, 1]);
 }
 
 #[test]
@@ -137,7 +170,7 @@ result = True
 }
 
 #[test]
-fn implicit_compilation_keeps_the_original_action() {
+fn implicit_compilation_maps_debug_paths_to_the_execution_root() {
     let (store, result) = evaluate(
         r#"
 _apple_swift_action({}, {}, {}, [], argv = ["swiftc", "Main.swift"], inputs = ["Main.swift"], outputs = ["Main"])
@@ -146,7 +179,53 @@ result = True
     );
     result.unwrap();
     assert_eq!(store.actions.len(), 1);
-    assert_eq!(store.actions[0].argv, ["swiftc", "Main.swift"]);
+    assert_eq!(
+        store.actions[0].argv,
+        [
+            "swiftc",
+            "Main.swift",
+            "-debug-prefix-map",
+            "{{struo.execution_root}}=.",
+            "-Xfrontend",
+            "-no-clang-module-breadcrumbs",
+            "-file-compilation-dir",
+            ".",
+            "-Xfrontend",
+            "-no-serialize-debugging-options",
+        ]
+    );
+}
+
+#[test]
+fn instrumented_compilation_uses_execution_time_workspace_mapping() {
+    let (store, result) = evaluate(
+        r#"
+_apple_swift_action({}, {}, {}, [],
+    argv = ["swiftc", "-profile-generate", "-profile-coverage-mapping", "Product/Covered.swift"],
+    inputs = ["Product/Covered.swift"], outputs = ["Product.o"])
+result = True
+"#,
+    );
+    result.unwrap();
+    assert_eq!(
+        store.actions[0].argv,
+        [
+            "swiftc",
+            "-profile-generate",
+            "-profile-coverage-mapping",
+            "Product/Covered.swift",
+            "-debug-prefix-map",
+            "{{struo.execution_root}}=.",
+            "-Xfrontend",
+            "-no-clang-module-breadcrumbs",
+            "-file-compilation-dir",
+            ".",
+            "-Xfrontend",
+            "-no-serialize-debugging-options",
+            "-coverage-prefix-map",
+            "{{struo.execution_root}}=.",
+        ]
+    );
 }
 
 fn scan_fixture() -> serde_json::Value {
@@ -172,6 +251,8 @@ fn scan_fixture() -> serde_json::Value {
                 "details": {"clang": {
                     "moduleMapPath": "include/module.modulemap",
                     "commandLine": ["-frontend", "-emit-pcm", "include/module.modulemap",
+                        "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers/project.hmap",
+                        "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers",
                         "-o", ".struo/out/modules/test/Native.pcm"]
                 }}
             }
@@ -198,7 +279,7 @@ result = apple_explicit_module_plan({{
         "scan": "scan.json", "compiler": "swiftc", "identity": "toolchain",
         "cache_path": ".struo/out/modules/shared", "scan_cache": ".struo/out/modules/test", "dependency_check": "{mode}", "host_roots": ["/DevelopmentKit"],
         "direct_modules": {direct}, "module_name": "Main",
-        "action": {{"argv": ["swiftc", "Main.swift"], "inputs": ["Main.swift"],
+        "action": {{"argv": ["swiftc", "Main.swift"], "inputs": ["Main.swift", "project-headers/project.hmap"],
                    "outputs": ["Main.o"], "identifier": "main"}},
     }},
 }})
@@ -217,6 +298,18 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     assert!(native.outputs[0].ends_with("/Native.pcm"));
     assert!(native.inputs.contains(&"include/Native.h".into()));
     assert!(native.inputs.contains(&"include/module.modulemap".into()));
+    assert!(native
+        .inputs
+        .contains(&"project-headers/project.hmap".into()));
+    let quote_paths: Vec<_> = native
+        .argv
+        .windows(3)
+        .filter_map(|flags| (flags[0] == "-iquote").then_some(flags[2].as_str()))
+        .collect();
+    assert_eq!(
+        quote_paths,
+        ["project-headers/project.hmap", "project-headers"]
+    );
     assert!(!native.depends_on_prior_actions);
     let wrapper = &store.actions[1];
     assert!(wrapper.inputs.contains(&native.outputs[0]));
@@ -362,6 +455,32 @@ fn development_kit_imports_are_exempt_from_strict_dependency_checks() {
     ]);
     let (_, result) = plan(&scan, "error", "{}");
     assert_eq!(result.unwrap(), "None");
+}
+
+#[test]
+fn direct_development_kit_paths_skip_alias_resolution() {
+    let (_, result) = evaluate(
+        r#"
+observed = []
+def host_path_exists(path):
+    observed.append(path)
+    return path != "/OtherKit"
+def host_path_is_within(path, root):
+    fail("unnecessary alias check: " + path + " within " + root)
+diagnostic = _apple_check_module_inputs(
+    {"args": {"host_roots": ["/OtherKit", "/DevelopmentKit", "/Frameworks"]}, "label": {"id": "Main"}},
+    _apple_scan_records({"modules": [{"clang": "Native"}, {
+        "sourceFiles": ["/DevelopmentKit/Headers/../include/Native.h"],
+        "modulePath": "/Frameworks/Native.swiftmodule",
+    }]}),
+)
+result = (diagnostic, observed)
+"#,
+    );
+    assert_eq!(
+        result.unwrap(),
+        r#"(None, ["/OtherKit", "/DevelopmentKit", "/Frameworks", "/DevelopmentKit/include/Native.h", "/Frameworks/Native.swiftmodule"])"#
+    );
 }
 
 #[test]
@@ -544,6 +663,8 @@ fn scanner_cache_inputs_are_rejected_instead_of_remapped_to_empty_scratch() {
 
 #[test]
 fn absolute_scanner_outputs_are_normalized_before_remapping() {
+    let (relative, result) = plan(&scan_fixture(), "off", "{}");
+    result.unwrap();
     let mut scan = scan_fixture().to_string();
     scan = scan.replace(
         ".struo/out/modules/test/",
@@ -551,6 +672,10 @@ fn absolute_scanner_outputs_are_normalized_before_remapping() {
     );
     let (store, result) = plan(&serde_json::from_str(&scan).unwrap(), "off", "{}");
     result.unwrap();
+    for (absolute, relative) in store.actions.iter().zip(&relative.actions).take(2) {
+        assert_eq!(absolute.outputs, relative.outputs);
+        assert_eq!(absolute.argv, relative.argv);
+    }
     assert!(store.actions[1].argv.contains(&format!(
         "-fmodule-file=Native={}",
         store.actions[0].outputs[0]

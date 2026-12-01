@@ -1,0 +1,33 @@
+{
+  "binaries": {
+    "baseline": {
+      "sha256": "1fa6546a3ce8021e58406d6d79b84127612ed3113fe3699c194f5e2845b3d874",
+      "version": "struo 0.0.0"
+    }
+  },
+  "fixture_projects": 41,
+  "node": "v26.10.0",
+  "npm": "11.19.1",
+  "nx": "22.6.5",
+  "pairs": 20,
+  "cpu_count": 16,
+  "system": [
+    "Linux",
+    "sbx-b72d5193",
+    "6.1.155+",
+    "#1 SMP PREEMPT_DYNAMIC Thu Dec 18 15:17:16 UTC 2025",
+    "x86_64"
+  ],
+  "environment": {
+    "CI": "1",
+    "NX_DAEMON": "true",
+    "NX_NO_CLOUD": "true",
+    "NX_TUI": "false",
+    "NO_COLOR": "1",
+    "STRUO_CACHE_PROVIDER": "local",
+    "STRUO_CHANGE_TRACKER": "1",
+    "STRUO_ANALYSIS_MEMO": "1",
+    "STRUO_TARGET_OUTCOMES": "1",
+    "STRUO_LOG": "debug"
+  }
+}

@@ -1,0 +1,8 @@
+
+running 3 tests
+test a_discovered_source_edited_during_execution_cannot_publish_a_working_result ... ok
+test private_history_reuses_only_current_results_and_recovers_failed_attempts ... ok
+test rust_workspace_edits_and_reverts_produce_current_executable_behavior ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
+

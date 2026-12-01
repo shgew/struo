@@ -12,12 +12,16 @@ mod build_receipt;
 mod capability;
 mod configuration;
 mod contract;
+mod definitions;
+mod discovery;
 mod lint;
 mod trigger;
 mod verification;
 
 pub(crate) use analysis::prepare_graph_tools;
 pub use contract::{validate_action_contracts, ActionContractValidation};
+pub(crate) use definitions::{resolve_definitions, validate_test_child_admission, DefinitionScope};
+pub(crate) use discovery::test_inventories;
 pub(crate) use trigger::TriggerBatch;
 pub use verification::verify_build;
 
@@ -47,6 +51,11 @@ use crate::reporter::{ColorMode, ReporterOptions, TerminalReporter, Verbosity};
 /// phase and log events cannot make a slow subscriber drop its own
 /// snapshot updates.
 const EVENT_BUS_CAPACITY: usize = 1024;
+
+pub(crate) struct InventoryProjection {
+    pub srcs: bool,
+    pub attrs: Vec<String>,
+}
 
 /// The run's local subscribers: the terminal renderer and, when
 /// `STRUO_PROGRESS` names a file, the machine-readable progress sink.
@@ -147,6 +156,7 @@ pub async fn build(
     sandbox: SandboxMode,
     resource_limits: ResourceLimits,
     resolved: &configuration::ResolvedConfiguration,
+    graph_inventory: Option<&InventoryProjection>,
 ) -> Result<ExitCode> {
     let started_at = Instant::now();
     let bus = RunEventBus::new(EVENT_BUS_CAPACITY);
@@ -175,18 +185,23 @@ pub async fn build(
     let bus_observer: std::sync::Arc<dyn struo_core::ActionOutputObserver> =
         BusOutputObserver::new(bus.clone(), target_id.to_string());
     let xdg = struo_core::Xdg::from_env();
-    let stored_receipt =
-        build_receipt::read(workspace, target_id, sandbox, &resolved.path_suffix).await;
+    let stored_receipt = if graph_inventory.is_some() {
+        None
+    } else {
+        build_receipt::read(workspace, target_id, sandbox, &resolved.path_suffix).await
+    };
     let receipt_position = stored_receipt.as_ref().map(build_receipt::position);
     // Two things want to know what moved and they were last written at
     // different moments: this target's receipt, and the workspace's recorded
     // digests. Ask about the window covering both, so one round trip serves
     // them. A window wider than either needs is only ever conservative.
-    let digest_position = analysis::recorded_digest_position(workspace);
+    let digest_position =
+        analysis::recorded_digest_position(workspace, resource_limits.memory_bytes);
     let prior_position = earliest_position(receipt_position, digest_position.as_ref());
     let initial_snapshot =
         crate::commands::change_tracker::snapshot(workspace, &xdg, &[], prior_position).await;
     if let Some(record) = build_receipt::load(
+        cache,
         workspace,
         target_id,
         sandbox,
@@ -232,7 +247,7 @@ pub async fn build(
     bus_events::target_preparing(&bus, target_id);
     session.with_known_changes(changes);
     let session = session;
-    let target = match session.target(target_id) {
+    let target = match session.select_target(target_id).await {
         Ok(target) => target,
         Err(error) => {
             let duration_ms: u64 = started_at
@@ -246,6 +261,7 @@ pub async fn build(
             return Err(error);
         }
     };
+    let target = target.as_ref();
     let (record, deferred) =
         match build_target_deferring(workspace, cache, target, &session, sandbox).await {
             Ok(built) => built,
@@ -261,6 +277,19 @@ pub async fn build(
                 return Err(error);
             }
         };
+    let inventory = if let Some(projection) = graph_inventory {
+        match session.prepare_build_inventory(&record, projection) {
+            Ok(inventory) => Some(inventory),
+            Err(error) => {
+                bus_events::run_completed(&bus, 1);
+                finish_live_reporter(live_reporter).await;
+                finish_reporter(reporter).await;
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
     record_capability_run(workspace, &record).await;
     // Dependencies can perform mandatory uncached work even when the root's
     // own actions are cache hits. A receipt must never skip that work.
@@ -271,16 +300,24 @@ pub async fn build(
             .as_millis()
             .try_into()
             .unwrap_or(u64::MAX);
-        bus_events::target_finished(
-            &bus,
-            target_id,
-            duration_ms,
-            &record.cache,
-            record.result.exit_code,
-        );
-        write_record(output, &record).await?;
+        let written = match inventory {
+            Some(inventory) => inventory.write().await,
+            None => write_record(output, &record).await,
+        };
+        if written.is_ok() {
+            bus_events::target_finished(
+                &bus,
+                target_id,
+                duration_ms,
+                &record.cache,
+                record.result.exit_code,
+            );
+        } else {
+            bus_events::run_completed(&bus, 1);
+        }
         finish_live_reporter(live_reporter).await;
         finish_reporter(reporter).await;
+        written?;
         return Ok(ExitCode::SUCCESS);
     }
     // Where the journal stands, not where it will stand once the platform has
@@ -320,9 +357,11 @@ pub async fn build(
                 build_receipt::Observations {
                     environment: &environment,
                     host_paths: &host_paths,
+                    host_answers: session.receipt_host_observations().as_ref(),
                     source_digests: &source_digests,
                     produced: &produced,
                     deferred: &deferred,
+                    actions: session.used_action_digests(),
                 },
                 &record,
             )
@@ -334,11 +373,19 @@ pub async fn build(
     // The scheduler already fired `TargetCompleted` for the top-level
     // target from `build_one`; publish only the outer `RunCompleted`
     // here to avoid a duplicate completion line.
-    bus_events::run_completed(&bus, record.result.exit_code);
-    write_record(output, &record).await?;
-    emit_capability_completion_sounds(&record);
+    let written = match inventory {
+        Some(inventory) => inventory.write().await,
+        None => write_record(output, &record).await,
+    };
+    if written.is_ok() {
+        bus_events::run_completed(&bus, record.result.exit_code);
+        emit_capability_completion_sounds(&record);
+    } else {
+        bus_events::run_completed(&bus, 1);
+    }
     finish_live_reporter(live_reporter).await;
     finish_reporter(reporter).await;
+    written?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -391,18 +438,24 @@ pub async fn lint_returning_fails(
     resource_limits: ResourceLimits,
     resolved: &configuration::ResolvedConfiguration,
 ) -> Result<bool> {
-    let graph = resolved.load_graph(workspace).context("loading graph")?;
+    let (graph, loading, observations) = resolved
+        .load_graph_with_observations(workspace)
+        .context("loading graph")?;
+    let mut resolved = resolved.clone();
+    resolved.loading = loading;
+    resolved.resolution_observations = observations;
     let session = analysis::BuildSession::new_with_options_with_configuration(
         workspace,
         cache,
         graph,
         AnalysisOptions::default(),
         sandbox,
-        resolved,
+        &resolved,
     )
     .await?
     .with_resource_limits(resource_limits);
-    let target = session.target(target_id)?;
+    let target = session.select_target(target_id).await?;
+    let target = target.as_ref();
     let capability = ensure_capability(target, "lint")?;
     let outcome = session
         .run_with_analysis_and_provider_validation(target, "lint", validate_lint_provider)
@@ -455,7 +508,7 @@ pub async fn test(
     target_id: &str,
     sandbox: SandboxMode,
     resource_limits: ResourceLimits,
-    resolved: &configuration::ResolvedConfiguration,
+    resolved: configuration::ResolvedConfiguration,
 ) -> Result<ExitCode> {
     test_with_filters(
         workspace,
@@ -483,7 +536,7 @@ pub async fn test_with_filters(
     test_filters: &[String],
     test_batch_id: Option<&str>,
     resource_limits: ResourceLimits,
-    resolved: &configuration::ResolvedConfiguration,
+    mut resolved: configuration::ResolvedConfiguration,
     portable_manifest: Option<&struo_core::TestManifest>,
     test_context: Option<struo_events_client::proto::TestRunContext>,
 ) -> Result<ExitCode> {
@@ -512,8 +565,12 @@ pub async fn test_with_filters(
         BusOutputObserver::new(bus.clone(), target_id.to_string());
     // Every failure below still ends the run on the bus, so subscribers such
     // as the progress file record the outcome before the error returns.
-    let result: Result<()> = async {
-        let graph = resolved.load_graph(workspace).context("loading graph")?;
+    let result: Result<ExitCode> = async {
+        let (graph, loading, observations) = resolved
+            .load_graph_with_observations(workspace)
+            .context("loading graph")?;
+        resolved.loading = loading;
+        resolved.resolution_observations = observations;
         if !test_filters.is_empty() {
             let local_manifest;
             let manifest = if let Some(manifest) = portable_manifest {
@@ -529,13 +586,27 @@ pub async fn test_with_filters(
             }
         }
         let discovery_before = if test_filters.is_empty() && resolved.path_suffix.is_empty() {
-            crate::commands::query::test_plan::portable::discovery_fingerprint(
-                workspace, &graph, target_id,
-            )
-            .ok()
+            let started = std::time::Instant::now();
+            let fingerprint =
+                crate::commands::query::test_plan::portable::discovery_fingerprint_recorded(
+                    workspace,
+                    &graph,
+                    target_id,
+                    resolved.loading.clone(),
+                )
+                .ok();
+            tracing::trace!(
+                target_id,
+                phase = "before_test",
+                elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+                computed = fingerprint.is_some(),
+                "portable discovery binding"
+            );
+            fingerprint
         } else {
             None
         };
+        let started = Instant::now();
         let session = analysis::BuildSession::new_with_options_with_configuration(
             workspace,
             cache,
@@ -546,19 +617,21 @@ pub async fn test_with_filters(
                 ..AnalysisOptions::default()
             },
             sandbox,
-            resolved,
+            &resolved,
         )
         .await?
         .with_resource_limits(resource_limits)
         .with_event_bus(bus.clone())
         .suppress_target_lifecycle(target_id);
+        drop(resolved);
         let session = session.with_output_observer(bus_observer.clone());
         bus_events::target_preparing(&bus, target_id);
         bus_events::target_executing(&bus, target_id);
         // The session suppresses the root's lifecycle, so its scheduler leaves
         // the root out of what it plans; this run executes and completes it.
         bus_events::targets_planned(&bus, 1);
-        let target = session.target(target_id)?;
+        let target = session.select_target(target_id).await?;
+        let target = target.as_ref();
         let test_capability = ensure_capability(target, "test")?;
         if !test_capability.requires_outputs.is_empty()
             && target
@@ -569,7 +642,7 @@ pub async fn test_with_filters(
             let build_record = build_target(workspace, cache, target, &session, sandbox).await?;
             record_capability_run(workspace, &build_record).await;
         }
-        let record = if let Some(outcome) = session.run_with_analysis(target, "test").await? {
+        let mut record = if let Some(outcome) = session.run_with_analysis(target, "test").await? {
             let analysis::BuildOutcome {
                 provider,
                 action_digest,
@@ -604,7 +677,14 @@ pub async fn test_with_filters(
         } else {
             run_target_capability(workspace, cache, target, "test", sandbox, &session).await?
         };
-        record_capability_run(workspace, &record).await;
+        tracing::trace!(
+            target_id,
+            elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+            "test execution session"
+        );
+        // Release analysis reservations before fresh discovery, but keep the outputs guarded.
+        let _execution_lease = session.execution_lease();
+        drop(session);
         if test_filters.is_empty() {
             crate::commands::query::refresh_test_manifest_for_target(
                 workspace,
@@ -615,6 +695,18 @@ pub async fn test_with_filters(
         }
         let test_results =
             load_test_results_for_events(workspace, target_id, record.test_results.as_deref());
+        if record.result.exit_code == 0
+            && record.test_results.is_some()
+            && test_results
+                .as_ref()
+                .is_some_and(|results| results["status"].as_str() == Some("failed"))
+        {
+            record.result.exit_code = 1;
+        }
+        if record.result.exit_code != 0 {
+            record.status = "failed".to_string();
+        }
+        record_capability_run(workspace, &record).await;
         // Fan the normalized test-results blob out as
         // `TestSuiteStarted` / `TestCaseCompleted` / `TestSuiteCompleted`
         // events on the bus so the server projector can persist per-case
@@ -650,7 +742,11 @@ pub async fn test_with_filters(
         );
         write_record(output, &record).await?;
         emit_capability_completion_sounds(&record);
-        Ok(())
+        Ok(if record.result.exit_code == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        })
     }
     .await;
     if result.is_err() {
@@ -663,7 +759,7 @@ pub async fn test_with_filters(
     }
     finish_live_reporter(live_reporter).await;
     finish_reporter(reporter).await;
-    result.map(|()| ExitCode::SUCCESS)
+    result
 }
 
 // Fan the normalized `struo.test_results.v1` blob out onto the event
@@ -684,29 +780,26 @@ async fn publish_test_results_events(
 ) {
     use struo_core::{RunEvent, TestCaseResult, TestTotals};
 
-    let now = bus_events::now_ms();
-
     let cases = results.get("cases").and_then(serde_json::Value::as_array);
-
     let case_count = cases.map_or(0, std::vec::Vec::len);
+    let summary_count = |field: &str| {
+        results["summary"][field]
+            .as_u64()
+            .map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX))
+    };
 
     let mut events = Vec::with_capacity(case_count + 2);
     events.push(RunEvent::TestSuiteStarted {
-        at_epoch_ms: now,
+        at_epoch_ms: bus_events::now_ms(),
         target_id: target_id.to_string(),
-        planned_case_count: Some(u32::try_from(case_count).unwrap_or(u32::MAX)),
+        planned_case_count: Some(if case_count == 0 {
+            summary_count("total")
+        } else {
+            u32::try_from(case_count).unwrap_or(u32::MAX)
+        }),
     });
 
-    let mut totals = TestTotals {
-        unknown: 0,
-        passed: 0,
-        failed: 0,
-        skipped: 0,
-        errored: 0,
-        timed_out: 0,
-        cancelled: 0,
-    };
-
+    let mut totals = TestTotals::default();
     if let Some(cases) = cases {
         for case in cases {
             let case_id = case
@@ -739,14 +832,9 @@ async fn publish_test_results_events(
                     "passed" | "pass" | "ok" => TestCaseResult::Passed,
                     _ => TestCaseResult::Unknown,
                 };
-                let duration_ms = attempt
+                let duration = attempt
                     .get("duration_ms")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let duration_known = attempt
-                    .get("duration_ms")
-                    .and_then(serde_json::Value::as_i64)
-                    .is_some();
+                    .and_then(serde_json::Value::as_i64);
                 let failure_message = attempt
                     .get("failure")
                     .and_then(|v| v.get("message"))
@@ -769,14 +857,19 @@ async fn publish_test_results_events(
                     suite_id: suite_id.to_string(),
                     attempt: u32::try_from(idx + 1).unwrap_or(u32::MAX),
                     result,
-                    duration_ms,
-                    duration_known,
+                    duration_ms: duration.unwrap_or_default(),
+                    duration_known: duration.is_some(),
                     failure_message,
                 });
             }
         }
     }
 
+    if case_count == 0 {
+        totals.passed = summary_count("passed").saturating_add(summary_count("flaky"));
+        totals.failed = summary_count("failed");
+        totals.skipped = summary_count("skipped");
+    }
     events.push(RunEvent::TestSuiteCompleted {
         at_epoch_ms: bus_events::now_ms(),
         target_id: target_id.to_string(),
@@ -832,7 +925,8 @@ pub async fn run(
     )
     .await?
     .with_resource_limits(resource_limits);
-    let target = session.target(target_id)?;
+    let target = session.select_target(target_id).await?;
+    let target = target.as_ref();
     let run_capability = ensure_capability(target, "run")?;
     if !run_capability.requires_outputs.is_empty()
         && target
@@ -887,6 +981,36 @@ mod tests {
     use super::*;
     use struo_cas::ActionResult;
     use struo_frontend::{Capability, TargetLabel};
+
+    #[tokio::test]
+    async fn summary_only_results_publish_counts_without_case_events() {
+        let bus = struo_core::RunEventBus::new(16);
+        let mut receiver = bus.subscribe();
+        let results = serde_json::json!({
+            "cases": [],
+            "summary": {"total": 7, "passed": 2, "failed": 3, "skipped": 1, "flaky": 1}
+        });
+        publish_test_results_events(&bus, "tests", &results).await;
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            struo_core::RunEvent::TestSuiteStarted {
+                planned_case_count: Some(7),
+                ..
+            }
+        ));
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            struo_core::RunEvent::TestSuiteCompleted {
+                totals: struo_core::TestTotals {
+                    passed: 3,
+                    failed: 3,
+                    skipped: 1,
+                    ..
+                },
+                ..
+            }
+        ));
+    }
 
     #[tokio::test]
     async fn retrospective_cases_preserve_unknown_status_and_attempt_identity() {
@@ -1006,6 +1130,8 @@ mod tests {
 
     fn graph_target(kind: &str, capabilities: &[&str]) -> GraphTarget {
         GraphTarget {
+            deferred: None,
+            definition_deps: Vec::new(),
             label: TargetLabel {
                 package: "apps/ios".to_string(),
                 name: "App".to_string(),

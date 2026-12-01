@@ -11,11 +11,15 @@
 //! plumbing.
 
 mod action_history;
+mod declared_args;
+mod declared_inputs;
 mod engine;
 mod globals;
+mod local_state;
 mod metadata;
 mod presentation;
 mod property_list;
+mod provider;
 mod repository;
 mod resources;
 
@@ -23,28 +27,39 @@ pub use resources::{
     analysis_resource_pool, with_analysis_resources, with_analysis_resources_blocking,
 };
 
-pub use globals::{flush_host_tree_digest_caches, inherited_environment_sha256};
+pub use globals::{
+    flush_host_tree_digest_caches, inherited_environment_sha256, receipt_observation_holds,
+};
 mod store;
+mod transitive_set;
 mod values;
 
 use std::collections::BTreeMap;
 
 use crate::target::AttrValue;
 
+pub use declared_args::DeclaredArgs;
+pub use declared_inputs::{DeclaredInputs, InputFragment};
 pub use engine::{
     analyze_target, target_kind_has_impl, AnalysisEngine, AnalysisFailure, AnalysisOptions,
-    AnalysisResult,
+    AnalysisResult, ExpandedGraph,
 };
-pub use globals::expand_globs_with_excludes;
 pub use globals::expansion_could_differ;
 pub use globals::globals_for_prelude;
+pub use globals::StaleObservation;
 pub use globals::UnchangedWorkspace;
+pub use globals::{
+    expand_globs_reporting_external_links, expand_globs_with_excludes, retain_unignored,
+};
+pub use provider::SharedProvider;
 pub use store::{
     with_active_store, AnalysisObservations, AnalysisStore, CachedToolCommand, CommandPolicy,
     DeclaredAction, DeclaredActionOperation, DeclaredArchiveEntry, DeclaredArchiveEntryKind,
     DeclaredArchiveFormat, DeclaredArgFile, DeclaredArgFileFormat, DeclaredCopyPathMode,
-    DeclaredPreparePathMode, Observation,
+    DeclaredInputDiscovery, DeclaredLocalState, DeclaredPreparePathMode, DeclaredReadyOutput,
+    Observation, ReceiptHostObservations,
 };
+pub use transitive_set::{transitive_sets_available, Node, TransitiveSets};
 /// If `value` is the canonical select-shape Map (`{ "select": { ... }
 /// }`), return the inner branch map. Otherwise return `None`. The
 /// resolution mechanism itself lives in the Starlark prelude so that

@@ -5,7 +5,6 @@ use std::future::Future;
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use struo_cas::Digest;
 use tracing::{debug, warn};
 
 use super::process_group::GroupChild;
@@ -17,11 +16,9 @@ use crate::{Error, Result};
 /// for as long as it lives.
 pub(super) const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
-pub(super) type Captured = (Option<Digest>, Option<Digest>);
-
-enum Event {
+enum Event<T> {
     Exited(std::io::Result<()>),
-    Captured(Result<Captured>),
+    Captured(Result<T>),
     TimedOut,
 }
 
@@ -32,17 +29,18 @@ enum Event {
 /// killed. When the leader exits on its own, its pipes get [`DRAIN_GRACE`] to
 /// close; if something in the group still holds them after that, the group is
 /// killed and given the same grace again before the capture is abandoned.
-pub(super) async fn supervise(
+pub(super) async fn supervise<T>(
     mut group: GroupChild,
     program: &str,
     timeout_ms: Option<u64>,
-    capture: impl Future<Output = Result<Captured>>,
-) -> Result<(ExitStatus, Captured)> {
+    capture: impl Future<Output = Result<T>>,
+) -> Result<(ExitStatus, T)> {
     tokio::pin!(capture);
     let timeout = timeout_ms.map(Duration::from_millis);
+    let expires = timeout.map(|duration| tokio::time::Instant::now() + duration);
     let deadline = async {
-        match timeout {
-            Some(timeout) => tokio::time::sleep(timeout).await,
+        match expires {
+            Some(expires) => tokio::time::sleep_until(expires).await,
             None => std::future::pending().await,
         }
     };
@@ -84,9 +82,18 @@ pub(super) async fn supervise(
         }
     }
 
-    let captured = match captured {
-        Some(captured) => captured,
-        None => drain(&mut group, program, &mut capture).await?,
+    let captured = if let Some(captured) = captured {
+        captured
+    } else {
+        tokio::select! {
+            biased;
+            () = &mut deadline => {
+                group.kill_group();
+                let _ = group.reap().await;
+                return Err(Error::Timeout(timeout.expect("only a configured deadline fires")));
+            }
+            result = drain(&mut group, program, &mut capture) => result?,
+        }
     };
     let status = group.reap().await.map_err(|source| Error::Wait {
         program: program.to_string(),
@@ -95,11 +102,11 @@ pub(super) async fn supervise(
     Ok((status, captured))
 }
 
-async fn drain(
+async fn drain<T>(
     group: &mut GroupChild,
     program: &str,
-    capture: &mut (impl Future<Output = Result<Captured>> + Unpin),
-) -> Result<Captured> {
+    capture: &mut (impl Future<Output = Result<T>> + Unpin),
+) -> Result<T> {
     if let Ok(result) = tokio::time::timeout(DRAIN_GRACE, &mut *capture).await {
         return result;
     }

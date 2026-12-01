@@ -10,7 +10,11 @@ then emits ordinary `mix_dependencies`, `mix_project`, `elixir_test`, and
 
 For a leaf project, the seed's build capability follows `mix_env`, then
 `MIX_ENV`, defaulting to the development application. For an umbrella root, it selects the detected child
-`mix_workspace` seeds. Nested projects and path dependencies preserve their
+`mix_workspace` seeds and emits one `mix_dependencies` set per environment from
+the root lockfile. A child whose `lockfile` lies in the umbrella root depends on
+the root's packages it declares and on its `in_umbrella` siblings, and declares
+the root lockfile and configuration as its inputs. Commands run inside a child
+select that child and load the root and siblings it depends on. Nested projects and path dependencies preserve their
 workspace-relative layout. From an unconfigured project directory,
 `struo build` and `struo test` automatically select the current Mix project.
 The nearest Git repository root contains sibling path dependencies without
@@ -21,7 +25,10 @@ without an explicit native target keep ordinary discovery, and containing
 explicit manifests take priority.
 
 Native compilation includes non-hidden project files outside generated build
-and dependency directories as conservative data inputs. Compile-time resources
+and dependency directories as conservative data inputs. It leaves out the
+project's `tmp/` directory, where ExUnit writes test scratch files, and keeps
+hidden `.ex` and `.exs` files, such as `.formatter.exs`, that `mix format`
+reads or checks. Compile-time resources
 and custom compiler sources therefore invalidate cached application output.
 Compilation identities also include the source location, so bytecode containing
 directory-sensitive resources is not reused across different checkout paths.
@@ -30,6 +37,9 @@ Native test targets use Mix's configured test paths and aliases. They run on
 every invocation and inherit the host runtime environment so database setup
 and host tools behave like an ordinary `mix test`. Application and dependency
 compilers run through Struo's build actions, not again inside the test alias.
+The default runner uses a disposable build root at the same depth as Mix's
+`_build`, so paths relative to the compiled application can reach project
+fixtures without modifying the developer's `_build`.
 The resolver reports these targets through `_default_test_roots`, so targetless
 test selection includes them even when development and test applications have
 no shared dependency targets.

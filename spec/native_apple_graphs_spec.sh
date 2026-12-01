@@ -122,6 +122,188 @@ SWIFT
     ' "$WORKSPACE/graph.json" >/dev/null
   }
 
+  exercise_artifact_bundle_binary_target() {
+    local bundle triple="$(uname -m)-apple-macosx"
+    bundle="$WORKSPACE/CHegel.artifactbundle"
+    mkdir -p "$bundle/include" "$bundle/$triple" "$bundle/x86_64-unknown-linux-gnu" "$WORKSPACE/Sources/Probe"
+    printf 'int hegel(void) { return 41; }\n' > "$SPEC_ROOT/hegel.c"
+    xcrun clang -c "$SPEC_ROOT/hegel.c" -o "$SPEC_ROOT/hegel.o" || return
+    xcrun libtool -static -o "$bundle/$triple/libhegel_c.a" "$SPEC_ROOT/hegel.o" || return
+    printf 'not an archive\n' > "$bundle/x86_64-unknown-linux-gnu/libhegel_c.a"
+    printf 'int hegel(void);\n' > "$bundle/include/hegel.h"
+    printf 'module CHegel {\n  header "hegel.h"\n  export *\n}\n' > "$bundle/include/module.modulemap"
+    cat > "$bundle/info.json" <<JSON
+{"schemaVersion": "1.0", "artifacts": {"CHegel": {"type": "staticLibrary", "version": "0.41.0", "variants": [
+  {"path": "x86_64-unknown-linux-gnu/libhegel_c.a", "supportedTriples": ["x86_64-unknown-linux-gnu"], "staticLibraryMetadata": {"headerPaths": ["include"], "moduleMapPath": "include/module.modulemap"}},
+  {"path": "$triple/libhegel_c.a", "supportedTriples": ["$triple"], "staticLibraryMetadata": {"headerPaths": ["include"], "moduleMapPath": "include/module.modulemap"}}
+]}}}
+JSON
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(
+    name: "ArtifactBundles",
+    products: [.executable(name: "Probe", targets: ["Probe"])],
+    targets: [
+        .binaryTarget(name: "CHegel", path: "CHegel.artifactbundle"),
+        .executableTarget(name: "Probe", dependencies: ["CHegel"]),
+    ]
+)
+SWIFT
+    printf 'import CHegel\nprint(hegel() + 1)\n' > "$WORKSPACE/Sources/Probe/main.swift"
+    graph_build SwiftPackage_ArtifactBundles_Probe || return
+    [ "$("$WORKSPACE/.struo/out/SwiftPackage_ArtifactBundles_Probe/Probe.app/Contents/MacOS/Probe")" = 42 ]
+  }
+
+  exercise_zipped_xcframework_binary_target() {
+    local slice="$SPEC_ROOT/Binary.xcframework/$(uname -m)"
+    mkdir -p "$slice/Headers" "$WORKSPACE/Sources/Probe"
+    printf 'int answer(void) { return 42; }\n' > "$SPEC_ROOT/answer.c"
+    xcrun clang -c "$SPEC_ROOT/answer.c" -o "$SPEC_ROOT/answer.o" || return
+    xcrun libtool -static -o "$slice/libanswer.a" "$SPEC_ROOT/answer.o" || return
+    printf 'int answer(void);\n' > "$slice/Headers/answer.h"
+    printf 'module Binary { header "answer.h" export * }\n' > "$slice/Headers/module.modulemap"
+    cat > "$SPEC_ROOT/Binary.xcframework/Info.plist" <<PLIST
+<plist version="1.0"><dict><key>AvailableLibraries</key><array><dict>
+<key>LibraryIdentifier</key><string>$(uname -m)</string>
+<key>LibraryPath</key><string>libanswer.a</string>
+<key>HeadersPath</key><string>Headers</string>
+<key>SupportedPlatform</key><string>macos</string>
+<key>SupportedArchitectures</key><array><string>$(uname -m)</string></array>
+</dict></array></dict></plist>
+PLIST
+    (cd "$SPEC_ROOT" && zip -qr "$WORKSPACE/local.zip" Binary.xcframework) || return
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "LocalArchives", targets: [
+    .binaryTarget(name: "Binary", path: "local.zip"),
+    .executableTarget(name: "Probe", dependencies: ["Binary"]),
+])
+SWIFT
+    printf 'import Binary\nprint(answer())\n' > "$WORKSPACE/Sources/Probe/main.swift"
+    local artifact="$WORKSPACE/.struo/out/SwiftPackage_LocalArchives_Binary_Artifact"
+    mkdir -p "${artifact%/*}" "$SPEC_ROOT/foreign" || return
+    ln -s "$SPEC_ROOT/foreign" "$artifact" || return
+    if graph_struo build SwiftPackage_LocalArchives_Binary_Artifact >/dev/null 2> "$WORKSPACE/unsafe.err"; then
+      echo 'cold archive extraction accepted a symlinked output parent'
+      return 1
+    fi
+    grep -q 'symbolic link' "$WORKSPACE/unsafe.err" || { cat "$WORKSPACE/unsafe.err"; return 1; }
+    [ -z "$(ls -A "$SPEC_ROOT/foreign")" ] || return 1
+    rm "$artifact" || return
+    graph_build SwiftPackage_LocalArchives_Probe || return
+    local probe="$WORKSPACE/.struo/out/SwiftPackage_LocalArchives_Probe/Probe.app/Contents/MacOS/Probe"
+    [ "$("$probe")" = 42 ] || return 1
+    rm -rf "$WORKSPACE/.struo/out"
+    graph_build SwiftPackage_LocalArchives_Probe || return
+    [ "$("$probe")" = 42 ] || return 1
+    printf 'int answer(void) { return 43; }\n' > "$SPEC_ROOT/answer.c"
+    xcrun clang -c "$SPEC_ROOT/answer.c" -o "$SPEC_ROOT/answer.o" || return
+    xcrun libtool -static -o "$slice/libanswer.a" "$SPEC_ROOT/answer.o" || return
+    rm "$WORKSPACE/local.zip"
+    (cd "$SPEC_ROOT/Binary.xcframework" && zip -qr "$WORKSPACE/local.zip" .) || return
+    graph_build SwiftPackage_LocalArchives_Probe || return
+    [ "$("$probe")" = 43 ] || return 1
+
+    rm -rf "$artifact"
+    ln -s "$SPEC_ROOT/foreign" "$artifact" || return
+    if graph_struo build SwiftPackage_LocalArchives_Binary_Artifact >/dev/null 2> "$WORKSPACE/unsafe.err"; then
+      echo 'archive restore accepted a symlinked output parent'
+      return 1
+    fi
+    grep -q 'symbolic link' "$WORKSPACE/unsafe.err" || { cat "$WORKSPACE/unsafe.err"; return 1; }
+    [ -z "$(ls -A "$SPEC_ROOT/foreign")" ] || return 1
+    rm "$artifact"
+    mv "$WORKSPACE/local.zip" "$WORKSPACE/real.zip" || return
+    ln -s real.zip "$WORKSPACE/local.zip" || return
+    if graph_struo build SwiftPackage_LocalArchives_Binary_Artifact >/dev/null 2> "$WORKSPACE/unsafe.err"; then
+      echo 'archive extraction accepted a symbolic link as its source'
+      return 1
+    fi
+    grep -q 'symbolic link' "$WORKSPACE/unsafe.err" || { cat "$WORKSPACE/unsafe.err"; return 1; }
+  }
+
+  exercise_signed_swift_package_resources() {
+    mkdir -p "$WORKSPACE/Sources/Resources/Queries" "$WORKSPACE/Sources/Probe"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "ResourceLayout", targets: [
+    .target(name: "Resources", resources: [.copy("Queries")]),
+    .executableTarget(name: "Probe", dependencies: ["Resources"]),
+])
+SWIFT
+    printf 'value\n' > "$WORKSPACE/Sources/Resources/Queries/probe.txt"
+    printf 'import Foundation\npublic let found = Bundle.module.url(forResource: "probe", withExtension: "txt", subdirectory: "Queries") != nil\n' > "$WORKSPACE/Sources/Resources/Resources.swift"
+    printf 'import Resources\nprint(found)\n' > "$WORKSPACE/Sources/Probe/main.swift"
+    local out="$WORKSPACE/.struo/out" bundle=ResourceLayout_Resources.bundle
+    local old="$out/SwiftPackage_ResourceLayout_Resources/$bundle"
+    mkdir -p "$old/Contents" || return
+    printf 'obsolete' > "$old/Contents/obsolete.txt"
+    graph_build SwiftPackage_ResourceLayout_Probe || return
+    local app="$out/SwiftPackage_ResourceLayout_Probe/Probe.app"
+    local embedded="$app/Contents/Resources/$bundle"
+    [ "$("$app/Contents/MacOS/Probe")" = true ] || { echo 'Bundle.module did not find Queries/probe.txt'; return 1; }
+    [ ! -e "$old/Info.plist" ] && [ ! -e "$old/Resources" ] || { echo 'flat output was retained'; return 1; }
+    [ ! -e "$embedded/Contents/obsolete.txt" ] || { echo 'flat output survived inside Contents'; return 1; }
+    [ -f "$embedded/Contents/Resources/Queries/probe.txt" ] || return 1
+    codesign --verify --strict "$embedded" && codesign --verify --deep "$app" || return
+    rm -rf "$out"
+    graph_build SwiftPackage_ResourceLayout_Probe || return
+    codesign --verify --strict "$embedded" && codesign --verify --deep "$app"
+  }
+
+  exercise_sibling_path_package() {
+    mkdir -p "$WORKSPACE/PackageA/Sources/PackageA" "$WORKSPACE/PackageA/Sources/PackageAMacros" "$WORKSPACE/PackageB/Sources/PackageBSupport" "$WORKSPACE/PackageB/Sources/PackageBMacroSupport"
+    cat > "$WORKSPACE/PackageA/Package.swift" <<'SWIFT'
+// swift-tools-version: 5.9
+import CompilerPluginSupport
+import PackageDescription
+let package = Package(
+    name: "PackageA",
+    products: [.library(name: "PackageA", targets: ["PackageA"])],
+    dependencies: [.package(path: "../PackageB")],
+    targets: [
+        .target(name: "PackageA", dependencies: [.product(name: "PackageBSupport", package: "PackageB")]),
+        .macro(name: "PackageAMacros", dependencies: [.product(name: "PackageBMacroSupport", package: "PackageB")]),
+    ]
+)
+SWIFT
+    cat > "$WORKSPACE/PackageB/Package.swift" <<'SWIFT'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(
+    name: "PackageB",
+    products: [
+        .library(name: "PackageBSupport", targets: ["PackageBSupport"]),
+        .library(name: "PackageBMacroSupport", targets: ["PackageBMacroSupport"]),
+    ],
+    targets: [.target(name: "PackageBSupport"), .target(name: "PackageBMacroSupport")]
+)
+SWIFT
+    printf 'import PackageBSupport\n' > "$WORKSPACE/PackageA/Sources/PackageA/PackageA.swift"
+    printf 'import PackageBMacroSupport\n' > "$WORKSPACE/PackageA/Sources/PackageAMacros/Macros.swift"
+    printf 'public let support = 1\n' > "$WORKSPACE/PackageB/Sources/PackageBSupport/Support.swift"
+    printf 'public let macroSupport = 1\n' > "$WORKSPACE/PackageB/Sources/PackageBMacroSupport/MacroSupport.swift"
+
+    if STRUO_CHANGE_TRACKER=0 RUST_LOG=off "$STRUO_BIN" -C "$WORKSPACE/PackageA" --format json query targets > /dev/null 2> "$WORKSPACE/outside.err"; then
+      echo 'a sibling package outside the workspace loaded as an incomplete graph'
+      return 1
+    fi
+    grep -q 'swift_package_path_outside_workspace' "$WORKSPACE/outside.err" || { cat "$WORKSPACE/outside.err"; return 1; }
+    grep -qF "struo -C $(cd "$WORKSPACE" && pwd -P)" "$WORKSPACE/outside.err" || { cat "$WORKSPACE/outside.err"; return 1; }
+
+    graph_snapshot || return
+    graph_validate || return
+    jq -e '
+      (.["PackageA/SwiftPackage_PackageA_PackageA"].deps | index("PackageB/SwiftPackage_PackageB_PackageBSupport")) and
+      (.["PackageA/SwiftPackage_PackageA_PackageAMacros"].deps | index("PackageB/SwiftPackage_PackageB_PackageBMacroSupport_MacroHost")) and
+      (keys | all(ascii_downcase | startswith("packagea/swiftpackage_packageb") | not))
+    ' "$WORKSPACE/graph.json" >/dev/null || { jq 'with_entries(select(.key | startswith("PackageA/"))) | map_values(.deps)' "$WORKSPACE/graph.json"; return 1; }
+    graph_build PackageA/SwiftPackage_PackageA_PackageA
+  }
+
   exercise_vapor_graph() {
     cp "$REPO_ROOT/fixtures/native_graphs/vapor/Package.swift" "$WORKSPACE/"
     cp -R "$REPO_ROOT/fixtures/native_graphs/vapor/Sources" "$REPO_ROOT/fixtures/native_graphs/vapor/Tests" "$REPO_ROOT/fixtures/native_graphs/vapor/Dependencies" "$WORKSPACE/"
@@ -156,6 +338,89 @@ SWIFT
     [ "$("$WORKSPACE/.struo/out/SwiftPackage_VaporGraph_Development/Development.app/Contents/MacOS/Development")" = 21 ] || return 1
   }
 
+  exercise_synced_project_headers() {
+    cp -R "$REPO_ROOT/fixtures/native_graphs/xcode-synced-headers/." "$WORKSPACE/" || return
+    local archive="$WORKSPACE/.struo/out/Consumer/Consumer.a"
+    local header="$WORKSPACE/Producer/include/nested/ProbeValue.h"
+    local value
+    cat > "$SPEC_ROOT/check.c" <<'C'
+#include <stdio.h>
+int consumer_value(void);
+int main(void) { printf("%d\n", consumer_value()); }
+C
+    for value in 17 43; do
+      printf '#define PROBE_VALUE %s\n' "$value" > "$header"
+      graph_build Consumer || return
+      [ ! -e "$WORKSPACE/.struo/out/Producer" ] || return 1
+      xcrun clang "$SPEC_ROOT/check.c" "$archive" -o "$SPEC_ROOT/check" || return
+      [ "$("$SPEC_ROOT/check")" = "$value" ] || return 1
+    done
+
+    cp "$WORKSPACE/Consumer.c" "$SPEC_ROOT/Consumer.c" || return
+    perl -pi -e 's/"ProbeValue.h"/<ProbeValue.h>/' "$WORKSPACE/Consumer.c" || return
+    if graph_struo build Consumer > "$WORKSPACE/build.json" 2> "$WORKSPACE/build.err"; then
+      return 1
+    fi
+    grep -F "'ProbeValue.h' file not found" "$WORKSPACE/build.err" >/dev/null || return
+    mv "$SPEC_ROOT/Consumer.c" "$WORKSPACE/Consumer.c" || return
+
+    perl -pi -e 's/(CONSUMER_DEBUG = .*buildSettings = \{)/$1 USE_HEADERMAP = NO;/' "$WORKSPACE/Probe.xcodeproj/project.pbxproj" || return
+    if graph_struo build Consumer > "$WORKSPACE/build.json" 2> "$WORKSPACE/build.err"; then
+      return 1
+    fi
+    grep -F "'ProbeValue.h' file not found" "$WORKSPACE/build.err" >/dev/null || return
+
+    mkdir -p "$WORKSPACE/Groups/Legacy" || return
+    mv "$WORKSPACE/Producer" "$WORKSPACE/Groups/Próducer [Shared]" || return
+    printf '#define PROBE_VALUE 59\n' > "$WORKSPACE/Groups/Legacy/ProbeValue.h"
+    local project="$WORKSPACE/Probe.xcodeproj/project.pbxproj"
+    perl -pi -e 's/ USE_HEADERMAP = NO;//; s/children = \(SYNCED, /children = (NESTED, /; s/path = Producer;/path = "Próducer [Shared]";/; s/objects = \{/objects = { NESTED = {isa = PBXGroup; children = (SYNCED, LEGACY); path = Groups; sourceTree = "<group>"; }; LEGACY = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Legacy\/ProbeValue.h; sourceTree = "<group>"; };/;' "$project" || return
+    for value in 43 59; do
+      graph_build Consumer || return
+      xcrun clang "$SPEC_ROOT/check.c" "$archive" -o "$SPEC_ROOT/check" || return
+      [ "$("$SPEC_ROOT/check")" = "$value" ] || return 1
+      perl -pi -e 's/\(SYNCED, LEGACY\)/(LEGACY, SYNCED)/' "$project" || return
+    done
+
+    local nested="$WORKSPACE/Groups/Próducer [Shared]/include/nested"
+    printf '#include "ProbeValue.h"\n' > "$nested/Indirect.h"
+    perl -pi -e 's/"ProbeValue.h"/"Indirect.h"/' "$WORKSPACE/Consumer.c" || return
+    printf '#include "Value.inc"\n' > "$nested/ProbeValue.h"
+    for value in 43 71; do
+      printf '#define PROBE_VALUE %s\n' "$value" > "$nested/Value.inc"
+      graph_build Consumer || return
+      xcrun clang "$SPEC_ROOT/check.c" "$archive" -o "$SPEC_ROOT/check" || return
+      [ "$("$SPEC_ROOT/check")" = "$value" ] || return 1
+    done
+
+    perl -pi -e 's/path = "Próducer \[Shared\]"; sourceTree = "<group>"/path = "."; sourceTree = SOURCE_ROOT/; ' "$project" || return
+    perl -pi -e 's/"Indirect.h"/"RootProbe.h"/' "$WORKSPACE/Consumer.c" || return
+    printf '#include "RootValue.inc"\n' > "$WORKSPACE/RootProbe.h"
+    for value in 83 97; do
+      printf '#define PROBE_VALUE %s\n' "$value" > "$WORKSPACE/RootValue.inc"
+      graph_build Consumer || return
+      xcrun clang "$SPEC_ROOT/check.c" "$archive" -o "$SPEC_ROOT/check" || return
+      [ "$("$SPEC_ROOT/check")" = "$value" ] || return 1
+    done
+  }
+
+  exercise_synced_shell_resources() {
+    cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/xcode-generated-source-e2e/." "$WORKSPACE/" || return
+    mkdir -p "$WORKSPACE/Scripts" || return
+    printf 'bash resource\n' > "$WORKSPACE/Scripts/probe.bash"
+    printf 'zsh resource\n' > "$WORKSPACE/Scripts/probe.zsh"
+    mv "$WORKSPACE/Hello.swift" "$WORKSPACE/main.swift" || return
+    printf '\nprint(greeting())\n' >> "$WORKSPACE/main.swift"
+    perl -pi -e 's/children = \(/children = (SCRIPTS, / if /isa = PBXGroup/ && !$seen++; s/isa = PBXNativeTarget;/isa = PBXNativeTarget; fileSystemSynchronizedGroups = (SCRIPTS);/ if /isa = PBXNativeTarget/ && !$target++; s/com.apple.product-type.library.static/com.apple.product-type.application/; s/objects = \{/objects = { SCRIPTS = {isa = PBXFileSystemSynchronizedRootGroup; path = Scripts; sourceTree = "<group>"; };/;' "$WORKSPACE/Generated.xcodeproj/project.pbxproj" || return
+    perl -pi -e 's/path = Hello.swift/path = main.swift/' "$WORKSPACE/Generated.xcodeproj/project.pbxproj" || return
+    graph_snapshot || return
+    jq -e '.Generated.attrs.resources | index("Scripts/probe.bash") != null and index("Scripts/probe.zsh") != null' "$WORKSPACE/graph.json" >/dev/null || return
+    graph_build Generated || return
+    local resources="$WORKSPACE/.struo/out/Generated/Generated.app/Contents/Resources"
+    cmp "$WORKSPACE/Scripts/probe.bash" "$resources/probe.bash" &&
+      cmp "$WORKSPACE/Scripts/probe.zsh" "$resources/probe.zsh"
+  }
+
   exercise_netnewswire_graph() {
     cp -R "$REPO_ROOT/fixtures/native_graphs/netnewswire/NetNewsWire.xcodeproj" "$REPO_ROOT/fixtures/native_graphs/netnewswire/Config" "$REPO_ROOT/fixtures/native_graphs/netnewswire/Sources" "$REPO_ROOT/fixtures/native_graphs/netnewswire/Extensions" "$REPO_ROOT/fixtures/native_graphs/netnewswire/Tests" "$REPO_ROOT/fixtures/native_graphs/netnewswire/Modules" "$WORKSPACE/"
     cp -R "$REPO_ROOT/fixtures/native_graphs/netnewswire/Vendor" "$WORKSPACE/"
@@ -187,6 +452,67 @@ SWIFT
     jq -e '.NetNewsWire.srcs == ["Sources/NotAMember.swift"] and ."NetNewsWire-iOS".srcs == ["Sources/NotAMember.swift"]' "$WORKSPACE/graph.json" >/dev/null || return
     graph_validate
   }
+
+  setup_remote_build_tool_package() {
+    origin="$SPEC_ROOT/GeneratorSupport"
+    url=https://struo.invalid/GeneratorSupport
+    pin_url=https://struo.invalid/generatorsupport
+    export GIT_CONFIG_GLOBAL="$SPEC_ROOT/gitconfig"
+    mkdir -p "$origin/Sources/GeneratorSupport" "$WORKSPACE/Sources/Generated" "$WORKSPACE/Plugins/Generate"
+    cat > "$origin/Package.swift" <<'SWIFT'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "GeneratorSupport", products: [.library(name: "GeneratorSupport", targets: ["GeneratorSupport"])], targets: [.target(name: "GeneratorSupport")])
+SWIFT
+    printf 'public let generated = 42\n' > "$origin/Sources/GeneratorSupport/Value.swift"
+    git -C "$origin" init -q && git -C "$origin" add . &&
+      git -C "$origin" -c user.name=Struo -c user.email=struo@example.invalid commit -qm pinned &&
+      git -C "$origin" tag 1.0.0 &&
+      git config --global url."$origin".insteadOf "$pin_url" || return
+    cat > "$WORKSPACE/Package.swift" <<SWIFT
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Generated", platforms: [.macOS(.v13)], products: [.library(name: "Generated", targets: ["Generated"])], dependencies: [.package(url: "$url", from: "1.0.0")], targets: [.target(name: "Generated", dependencies: ["GeneratorSupport"], plugins: [.plugin(name: "Generate")]), .plugin(name: "Generate", capability: .buildTool())])
+SWIFT
+    printf 'import GeneratorSupport\npublic let value = generated\n' > "$WORKSPACE/Sources/Generated/Value.swift"
+    cat > "$WORKSPACE/Plugins/Generate/Plugin.swift" <<'SWIFT'
+import PackagePlugin
+@main struct Generate: BuildToolPlugin {
+    func createBuildCommands(context: PluginContext, target: Target) async throws -> [Command] { [] }
+}
+SWIFT
+    jq -n --arg revision "$(git -C "$origin" rev-parse HEAD)" --arg url "$pin_url" '{version: 2, pins: [{identity: "generatorsupport", kind: "remoteSourceControl", location: $url, state: {revision: $revision, version: "1.0.0"}}]}' > "$WORKSPACE/Package.resolved"
+  }
+
+  exercise_relocatable_build_tool_graph() {
+    setup_remote_build_tool_package || return
+    nested="$SPEC_ROOT/nested/second-checkout"
+    mkdir -p "$nested" && cp -R "$WORKSPACE/." "$nested/" || return
+    graph_struo query graph-fingerprint > "$SPEC_ROOT/first.json" &&
+      (WORKSPACE="$nested"; graph_struo query graph-fingerprint) > "$SPEC_ROOT/second.json" &&
+      jq -e --slurpfile second "$SPEC_ROOT/second.json" '.digest == $second[0].digest and any(.components[]; .category == "target" and (.label | endswith("_BuildTools")))' "$SPEC_ROOT/first.json" >/dev/null
+  }
+
+  exercise_mixed_case_build_tool_mirror() (
+    if [ -n "${STRUO_MIRROR_TEST_VOLUME:-}" ]; then
+      WORKSPACE=$(mktemp -d "$STRUO_MIRROR_TEST_VOLUME/struo-mirror.XXXXXX") || return
+      trap 'rm -rf "$WORKSPACE"' EXIT
+    fi
+    setup_remote_build_tool_package || return
+    local revision alias pin
+    revision=$(git -C "$origin" rev-parse HEAD) || return
+    printf 'public let generated = 90\n' > "$origin/Sources/GeneratorSupport/Value.swift"
+    git -C "$origin" -c user.name=Struo -c user.email=struo@example.invalid commit -qam newer || return
+    git -C "$origin" tag 1.1.0 || return
+    graph_build SwiftPackage_Generated_Generated || return
+    graph_build SwiftPackage_Generated_Generated || return
+    alias=$(find "$WORKSPACE/.struo/swift-package-mirrors" -mindepth 2 -maxdepth 2 -iname generatorsupport -print | head -1) || return
+    pin="${alias%/*}/generatorsupport"
+    alias="${alias%/*}/GeneratorSupport"
+    [ "$(git -C "$alias" rev-parse HEAD)" = "$revision" ] &&
+      [ "$(git -C "$pin" rev-parse HEAD)" = "$revision" ] &&
+      [ -s "$WORKSPACE/.struo/out/SwiftPackage_Generated_Generated/Generated.a" ]
+  )
 
   exercise_xcode_build_tools() {
     cp -R "$REPO_ROOT/fixtures/xcode_workspace_compatibility/." "$WORKSPACE/"
@@ -294,9 +620,77 @@ SWIFT
     The output should equal ''
   End
 
+  exercise_toolchain_linker_settings() {
+    developer="$SPEC_ROOT/Xcode.app/Contents/Developer"
+    mkdir -p "$SPEC_ROOT/tools" "$WORKSPACE/App.xcodeproj" "$WORKSPACE/Sources"
+    cat > "$SPEC_ROOT/tools/xcrun" <<SH
+#!/bin/sh
+case " \$* " in
+  *' --show-sdk-path '*) printf '%s\n' '$developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk' ;;
+  *' --find swiftc '*) printf '%s\n' '$SPEC_ROOT/swift-6.3-RELEASE.xctoolchain/usr/bin/swiftc' ;;
+esac
+SH
+    chmod +x "$SPEC_ROOT/tools/xcrun"
+    printf 'print("app")\n' > "$WORKSPACE/Sources/main.swift"
+    cat > "$WORKSPACE/App.xcodeproj/project.xcproj" <<'JSON'
+{
+  "default-configuration": "Debug",
+  "configurations": ["Debug"],
+  "files": [{"path": "Sources/main.swift", "target-membership": ["App/compile-sources"]}],
+  "targets": [{
+    "name": "App",
+    "product-type": "application",
+    "build-phases": ["compile-sources"],
+    "build-settings": {
+      "PRODUCT_BUNDLE_IDENTIFIER": "dev.struo.toolchain-settings",
+      "PRODUCT_NAME": "App",
+      "OTHER_LDFLAGS": ["-L$(DT_TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)", "-L$(TOOLCHAIN_DIR)/usr/lib", "-F$(PLATFORM_DIR)/Developer/Library/Frameworks", "-L$(DEVELOPER_DIR)/usr/lib"]
+    }
+  }],
+  "build-settings": {"SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0"}
+}
+JSON
+    DT_TOOLCHAIN_DIR='' PATH="$SPEC_ROOT/tools:$PATH" graph_snapshot || return
+    jq -e --arg developer "$developer" --arg toolchain "$SPEC_ROOT/swift-6.3-RELEASE.xctoolchain" '
+      .App.attrs.linkopts == [
+        "-L\($developer)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx",
+        "-L\($toolchain)/usr/lib",
+        "-F\($developer)/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-L\($developer)/usr/lib"
+      ]
+    ' "$WORKSPACE/graph.json" >/dev/null || { jq '.App.attrs.linkopts' "$WORKSPACE/graph.json"; return 1; }
+  }
+
+  It 'expands Xcode toolchain and platform directories in linker flags'
+    When call exercise_toolchain_linker_settings
+    The status should be success
+    The output should equal ''
+  End
+
   It 'accepts local package spelling aliases without duplicating a native package target'
     Skip if 'requires Xcode' native_graph_toolchain_unavailable
     When call exercise_package_path_alias
+    The status should be success
+    The output should equal ''
+  End
+
+  It 'reports sibling path packages outside the workspace and follows them from a common parent'
+    Skip if 'requires Xcode' native_graph_toolchain_unavailable
+    When call exercise_sibling_path_package
+    The status should be success
+    The output should equal ''
+  End
+
+  It 'fingerprints SwiftPM build-tool targets independently of their checkout path'
+    Skip if 'requires Xcode' native_graph_toolchain_unavailable
+    When call exercise_relocatable_build_tool_graph
+    The status should be success
+    The output should equal ''
+  End
+
+  It 'plans SwiftPM build tools with a by-name dependency whose URL casing differs from the pin'
+    Skip if 'requires Xcode' native_graph_toolchain_unavailable
+    When call exercise_mixed_case_build_tool_mirror
     The status should be success
     The output should equal ''
   End
@@ -308,9 +702,44 @@ SWIFT
     The output should equal ''
   End
 
+  It 'links a Swift package binary target backed by a static library artifact bundle'
+    Skip if 'requires Xcode' native_graph_toolchain_unavailable
+    When call exercise_artifact_bundle_binary_target
+    The status should be success
+    The output should equal ''
+  End
+
+  It 'links a Swift package binary target backed by a local zipped XCFramework'
+    Skip if 'requires Xcode' native_graph_toolchain_unavailable
+    When call exercise_zipped_xcframework_binary_target
+    The status should be success
+    The output should equal ''
+  End
+
+  It 'signs a macOS Swift package resource bundle and finds a copied directory through Bundle.module'
+    Skip if 'requires Xcode' native_graph_toolchain_unavailable
+    When call exercise_signed_swift_package_resources
+    The status should be success
+    The output should equal ''
+  End
+
   It 'parses a Vapor-shaped package graph and executes only the requested dependency closure'
     Skip if 'requires an Apple Swift compiler' native_graph_toolchain_unavailable
     When call exercise_vapor_graph
+    The status should be success
+    The output should equal ''
+  End
+
+  It 'discovers shell script resources in an Xcode synchronized group'
+    Skip if 'requires Xcode' native_graph_toolchain_unavailable
+    When call exercise_synced_shell_resources
+    The status should be success
+    The output should equal ''
+  End
+
+  It 'resolves sibling Xcode synchronized headers by basename and recompiles after edits'
+    Skip if 'requires Xcode' native_graph_toolchain_unavailable
+    When call exercise_synced_project_headers
     The status should be success
     The output should equal ''
   End

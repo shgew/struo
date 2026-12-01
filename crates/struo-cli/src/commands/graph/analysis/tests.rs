@@ -92,6 +92,8 @@ fn target_with_capabilities(
     attrs: impl IntoIterator<Item = (String, AttrValue)>,
 ) -> GraphTarget {
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package: String::new(),
             name: name.to_string(),
@@ -301,7 +303,7 @@ fn reachable_analysis_deps_walks_only_analysis_backed_direct_deps() {
         SandboxMode::default(),
     );
 
-    let reachable = session.reachable_analysis_deps(&graph[0]);
+    let reachable = session.reachable_analysis_deps(&graph[0]).unwrap();
 
     assert!(reachable.contains("DirectAnalysis"));
     assert!(reachable.contains("TransitiveAnalysis"));
@@ -596,25 +598,25 @@ async fn uncacheable_declared_actions_bypass_action_cache() {
             ("uncacheable".to_string(), AttrValue::Bool(true)),
         ],
     )];
-    let analyzer = AnalysisEngine::from_source(GRAPH_TEST_PRELUDE).unwrap();
-    let session = BuildSession::new_with_analyzer(
-        workspace.path(),
-        &cache,
-        graph.clone(),
-        analyzer,
-        SandboxMode::default(),
-    );
+    // Each build is its own invocation: within one, targets that declare the
+    // same uncached action share a single run.
+    let build = || async {
+        let analyzer = AnalysisEngine::from_source(GRAPH_TEST_PRELUDE).unwrap();
+        BuildSession::new_with_analyzer(
+            workspace.path(),
+            &cache,
+            graph.clone(),
+            analyzer,
+            SandboxMode::default(),
+        )
+        .build_with_analysis(&graph[0])
+        .await
+        .unwrap()
+        .unwrap()
+    };
 
-    let first = session
-        .build_with_analysis(&graph[0])
-        .await
-        .unwrap()
-        .unwrap();
-    let second = session
-        .build_with_analysis(&graph[0])
-        .await
-        .unwrap()
-        .unwrap();
+    let first = build().await;
+    let second = build().await;
 
     assert_eq!(first.cache_tag, "bypass");
     assert_eq!(second.cache_tag, "bypass");
@@ -875,10 +877,12 @@ async fn a_reused_outcome_needs_its_absent_intermediate_outputs_in_the_local_cac
     let snapshot = ".struo/out/image/instructions/2/image";
     let digest = Digest::of_bytes(b"snapshot");
     let outcome = BuildOutcome {
-        provider: Arc::new(serde_json::json!({})),
+        workspace_local: false,
+        provider: serde_json::json!({}).into(),
         action_digest: Digest::of_bytes(b"action"),
         input_digest: None,
         input_fingerprint: None,
+        source_digests: None,
         available_inputs: BTreeMap::new(),
         outputs: Vec::new(),
         cache_tag: "hit",
@@ -892,9 +896,79 @@ async fn a_reused_outcome_needs_its_absent_intermediate_outputs_in_the_local_cac
         cached_results: Vec::new(),
         intermediate_outputs: BTreeSet::from([snapshot.to_string()]),
         per_action_outcomes: Vec::new(),
+        cache_keys: Vec::new(),
     };
 
     assert!(!intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
     assert_eq!(cache.put_blob(b"snapshot").await.unwrap(), digest);
     assert!(intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
+}
+
+#[tokio::test]
+async fn raw_graph_convenience_does_not_authorize_source_guards_handoff_or_replay() {
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(
+        workspace.path().join("struo.toml"),
+        "[modules]\npaths = [\"defs.star\"]\n[[target]]\nname = \"probe\"\nkind = \"guarded\"\n",
+    )
+    .unwrap();
+    std::fs::write(workspace.path().join("defs.star"), "def _resolve(ctx):\n    return {\"attrs\": {\"guard\": \"known\" if ctx[\"configuration_preimages\"] != None else \"unknown\"}}\nguarded = target_kind(attrs = [attr(\"guard\", \"string\")], resolver = _resolve)\n").unwrap();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+    let mut resolved =
+        super::super::configuration::resolve(workspace.path(), &ConfigurationOverrides::default())
+            .unwrap();
+    let (mut graph, loading) = resolved.load_graph_recorded(workspace.path()).unwrap();
+    resolved.loading = loading;
+    graph[0].deferred = Some(Arc::new(serde_json::from_value(serde_json::json!({
+        "owner": graph[0].label,
+        "request": {"key": "pending", "after": [], "implementation": "expand_fixture", "promises": {"probe": "guarded"}}
+    })).unwrap()));
+    let raw = BuildSession::new_with_options(
+        workspace.path(),
+        &cache,
+        graph.clone(),
+        AnalysisOptions::default(),
+        SandboxMode::default(),
+    )
+    .await
+    .unwrap();
+    assert!(raw.loading.is_none());
+    assert!(raw.replay.is_none());
+    let (seeds, _) = resolved
+        .workspace_targets_recorded(workspace.path())
+        .unwrap();
+    let (unknown, record) = raw
+        .analyzer
+        .load_graph_workspace_from_targets_recorded(workspace.path(), seeds)
+        .unwrap();
+    assert!(record.loading.is_none());
+    assert_eq!(
+        unknown[0].attrs["guard"],
+        AttrValue::String("unknown".into())
+    );
+    let known = raw.analyzer.load_graph_workspace(workspace.path()).unwrap();
+    assert_eq!(known[0].attrs["guard"], AttrValue::String("known".into()));
+    raw.analyzer
+        .analyze_target(&graph[0], workspace.path(), &[])
+        .unwrap();
+    let error = raw.discovery_handoff().unwrap_err();
+    assert!(
+        error
+            .chain()
+            .any(|cause| cause.to_string() == "missing invocation loading evidence"),
+        "{error:#}"
+    );
+    let paired = BuildSession::new_with_options_with_configuration(
+        workspace.path(),
+        &cache,
+        graph,
+        AnalysisOptions::default(),
+        SandboxMode::default(),
+        &resolved,
+    )
+    .await
+    .unwrap();
+    assert!(paired.loading.is_some());
+    assert!(paired.replay.is_some());
+    assert!(paired.discovery_handoff().is_ok());
 }

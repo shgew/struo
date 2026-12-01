@@ -1,14 +1,16 @@
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 
+use crate::remote::{RemoteAccess, RemoteCache, RemoteStore};
 use crate::tuist::{TuistCache, TuistCacheConfig};
-use crate::{ActionResult, Cas, Digest, GcReport, Result, Stats, TransferBudget};
+use crate::{ActionResult, Cas, Digest, Error, GcReport, Result, Stats, TransferBudget};
 
 mod producer;
 
-const TUIST_STREAM_REMOTE_UPLOAD_LIMIT: u64 = 8 * 1024 * 1024;
+const STREAM_REMOTE_UPLOAD_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// The cache a command talks to: a local store, optionally fronting a
 /// remote tier.
@@ -23,6 +25,9 @@ pub enum CacheProvider {
     /// Local store fronting a Tuist remote tier, which is consulted on a
     /// local miss and mirrored to on write.
     Tuist(TuistCache),
+    /// Local store fronting a keyed [`RemoteStore`], such as an object
+    /// storage bucket, consulted on a local miss and published to on write.
+    Remote(RemoteCache),
 }
 
 /// An action result and the availability established by this lookup.
@@ -60,6 +65,15 @@ impl CacheProvider {
         )?))
     }
 
+    /// Open a local store fronting `store`.
+    pub fn remote(
+        local_root: impl Into<PathBuf>,
+        store: std::sync::Arc<dyn RemoteStore>,
+        access: RemoteAccess,
+    ) -> Self {
+        Self::Remote(RemoteCache::new(Cas::open(local_root), store, access))
+    }
+
     /// Draw this provider's remote transfers, and those of every clone made
     /// from it afterwards, from `budget`.
     ///
@@ -69,8 +83,10 @@ impl CacheProvider {
     /// transfers and keeps no budget.
     #[must_use]
     pub fn with_transfer_budget(mut self, budget: TransferBudget) -> Self {
-        if let Self::Tuist(cache) = &mut self {
-            cache.set_transfer_budget(budget);
+        match &mut self {
+            Self::Local(_) => {}
+            Self::Tuist(cache) => cache.set_transfer_budget(budget),
+            Self::Remote(cache) => cache.set_transfer_budget(budget),
         }
         self
     }
@@ -81,6 +97,7 @@ impl CacheProvider {
         match self {
             Self::Local(_) => None,
             Self::Tuist(cache) => Some(cache.transfer_budget()),
+            Self::Remote(cache) => Some(cache.transfer_budget()),
         }
     }
 
@@ -89,6 +106,7 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.root(),
             Self::Tuist(cache) => cache.local().root(),
+            Self::Remote(cache) => cache.local().root(),
         }
     }
 
@@ -99,6 +117,7 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.put_blob(bytes).await,
             Self::Tuist(cache) => cache.put_blob(bytes).await,
+            Self::Remote(cache) => cache.put_blob(bytes).await,
         }
     }
 
@@ -109,16 +128,71 @@ impl CacheProvider {
     /// on a slow upload. The mirror streams from the local copy rather than
     /// reading it into memory.
     pub async fn put_stream<R: AsyncRead + Unpin>(&self, reader: R) -> Result<Digest> {
+        self.put_stream_sized(reader, None).await
+    }
+
+    /// Like [`put_stream`](Self::put_stream), with a byte length validated
+    /// before publication and supplied to the local compression encoder.
+    pub async fn put_stream_sized<R: AsyncRead + Unpin>(
+        &self,
+        reader: R,
+        expected: Option<u64>,
+    ) -> Result<Digest> {
         match self {
-            Self::Local(cas) => cas.put_stream(reader).await,
+            Self::Local(cas) => cas.put_stream_sized(reader, expected).await,
             Self::Tuist(cache) => {
-                let digest = cache.local().put_stream(reader).await?;
-                if cache.local().blob_size(&digest).await? <= TUIST_STREAM_REMOTE_UPLOAD_LIMIT {
+                let digest = cache.local().put_stream_sized(reader, expected).await?;
+                if cache.local().blob_size(&digest).await? <= STREAM_REMOTE_UPLOAD_LIMIT {
+                    cache.publish_local_blob(&digest).await;
+                }
+                Ok(digest)
+            }
+            Self::Remote(cache) => {
+                let digest = cache.local().put_stream_sized(reader, expected).await?;
+                if cache.local().blob_size(&digest).await? <= STREAM_REMOTE_UPLOAD_LIMIT {
                     cache.publish_local_blob(&digest).await;
                 }
                 Ok(digest)
             }
         }
+    }
+
+    /// The local tier alone. Writes through it are not mirrored; pass their
+    /// digests to [`publish_blobs`](Self::publish_blobs) to mirror them
+    /// together.
+    #[must_use]
+    pub fn local_tier(&self) -> CacheProvider {
+        match self {
+            Self::Local(cas) => Self::Local(cas.clone()),
+            Self::Tuist(cache) => Self::Local(cache.local().clone()),
+            Self::Remote(cache) => Self::Local(cache.local().clone()),
+        }
+    }
+
+    /// Mirror blobs written through [`local_tier`](Self::local_tier), with
+    /// the same size policy as [`put_stream`](Self::put_stream). The Tuist
+    /// tier checks which ones it lacks in one request per batch. Best effort,
+    /// like every remote write.
+    pub async fn publish_blobs(&self, digests: &[Digest]) -> Result<()> {
+        let local = match self {
+            Self::Local(_) => return Ok(()),
+            Self::Tuist(cache) => cache.local(),
+            Self::Remote(cache) => cache.local(),
+        };
+        let mut small = Vec::with_capacity(digests.len());
+        for digest in digests {
+            if local.blob_size(digest).await? <= STREAM_REMOTE_UPLOAD_LIMIT {
+                small.push(*digest);
+            }
+        }
+        small.sort_unstable_by_key(|digest| *digest.as_bytes());
+        small.dedup();
+        match self {
+            Self::Local(_) => {}
+            Self::Tuist(cache) => cache.publish_local_blobs(&small).await,
+            Self::Remote(cache) => cache.publish_local_blobs(&small).await,
+        }
+        Ok(())
     }
 
     /// Read a whole blob into memory, consulting the remote tier on a
@@ -131,6 +205,7 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.get_blob(digest).await,
             Self::Tuist(cache) => cache.get_blob(digest).await,
+            Self::Remote(cache) => cache.get_blob(digest).await,
         }
     }
 
@@ -146,6 +221,7 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.copy_blob_to_file(digest, destination).await,
             Self::Tuist(cache) => cache.copy_blob_to_file(digest, destination).await,
+            Self::Remote(cache) => cache.copy_blob_to_file(digest, destination).await,
         }
     }
 
@@ -166,6 +242,10 @@ impl CacheProvider {
         match self {
             Self::Local(_) => Ok(()),
             Self::Tuist(cache) => {
+                let owner = std::sync::Arc::new(std::sync::Mutex::new(guard));
+                cache.prefetch_blobs_guarded(digests, owner).await
+            }
+            Self::Remote(cache) => {
                 let owner = std::sync::Arc::new(std::sync::Mutex::new(guard));
                 cache.prefetch_blobs_guarded(digests, owner).await
             }
@@ -194,6 +274,29 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.stage_blob_guarded(digest, parent, guard).await,
             Self::Tuist(cache) => {
+                // Share a Send-only guard without adding a Sync bound to the API.
+                let owner = std::sync::Arc::new(std::sync::Mutex::new(guard));
+                cache
+                    .ensure_blob_local_guarded(digest, std::sync::Arc::clone(&owner))
+                    .await?;
+                match cache
+                    .local()
+                    .stage_blob_guarded(digest, parent, std::sync::Arc::clone(&owner))
+                    .await
+                {
+                    Err(error) if error.is_corrupt() => {
+                        cache
+                            .ensure_blob_local_guarded(digest, std::sync::Arc::clone(&owner))
+                            .await?;
+                        cache
+                            .local()
+                            .stage_blob_guarded(digest, parent, owner)
+                            .await
+                    }
+                    result => result,
+                }
+            }
+            Self::Remote(cache) => {
                 // Share a Send-only guard without adding a Sync bound to the API.
                 let owner = std::sync::Arc::new(std::sync::Mutex::new(guard));
                 cache
@@ -279,6 +382,7 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.blob_size(digest).await,
             Self::Tuist(cache) => cache.local().blob_size(digest).await,
+            Self::Remote(cache) => cache.local().blob_size(digest).await,
         }
     }
 
@@ -292,6 +396,7 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.has_blob(digest).await,
             Self::Tuist(cache) => cache.has_blob(digest).await,
+            Self::Remote(cache) => cache.has_blob(digest).await,
         }
     }
 
@@ -305,7 +410,24 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.has_blob(digest).await,
             Self::Tuist(cache) => cache.has_local_blob(digest).await,
+            Self::Remote(cache) => cache.local().has_blob(digest).await,
         }
+    }
+
+    /// Reuse an already stored local blob, refreshing its collection grace.
+    /// Like a duplicate put, this checks presence, not contents. Reads still
+    /// verify integrity. No remote request is made.
+    pub async fn reuse_local_blob(&self, digest: &Digest) -> Result<bool> {
+        let cas = match self {
+            Self::Local(cas) => cas,
+            Self::Tuist(cache) => cache.local(),
+            Self::Remote(cache) => cache.local(),
+        };
+        if !cas.has_blob(digest).await? {
+            return Ok(false);
+        }
+        crate::filesystem::mark_used(vec![cas.blob_path(digest)]).await;
+        Ok(true)
     }
 
     /// Record the result of an action under its action digest.
@@ -313,6 +435,39 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.put_action_result(action, result).await,
             Self::Tuist(cache) => cache.put_action_result(action, result).await,
+            Self::Remote(cache) => cache.put_action_result(action, result).await,
+        }
+    }
+
+    /// Read the configured authoritative tier without filtering missing blobs.
+    /// Remote stores must support conditional creation. Tuist's action cache
+    /// lacks that service contract and is rejected rather than using local state.
+    pub async fn retained_action_result(&self, action: &Digest) -> Result<Option<ActionResult>> {
+        match self {
+            Self::Local(cas) => cas.get_action_result(action).await,
+            Self::Remote(cache) => cache.retained_action_result(action).await,
+            Self::Tuist(_) => Err(Self::unsupported_immutable_tuist()),
+        }
+    }
+
+    /// Atomically establish a first result and return the authoritative winner.
+    /// Callers must restore the winner before exposing speculative outputs.
+    pub async fn establish_action_result(
+        &self,
+        action: &Digest,
+        result: &ActionResult,
+    ) -> Result<ActionResult> {
+        match self {
+            Self::Local(cas) => cas.establish_action_result(action, result).await,
+            Self::Remote(cache) => cache.establish_action_result(action, result).await,
+            Self::Tuist(_) => Err(Self::unsupported_immutable_tuist()),
+        }
+    }
+
+    fn unsupported_immutable_tuist() -> Error {
+        Error::InvalidConfig {
+            provider: "tuist",
+            message: "immutable action results require a service-side conditional-create API; REAPI UpdateActionResult cannot establish the first writer".into(),
         }
     }
 
@@ -344,6 +499,7 @@ impl CacheProvider {
                     }))
             }
             Self::Tuist(cache) => cache.lookup_action_result(action).await,
+            Self::Remote(cache) => cache.lookup_action_result(action).await,
         }
     }
 
@@ -352,6 +508,7 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.forget_action(action).await,
             Self::Tuist(cache) => cache.forget_action(action).await,
+            Self::Remote(cache) => cache.local().forget_action(action).await,
         }
     }
 
@@ -360,6 +517,7 @@ impl CacheProvider {
         match self {
             Self::Local(cas) => cas.stats().await,
             Self::Tuist(cache) => cache.local().stats().await,
+            Self::Remote(cache) => cache.local().stats().await,
         }
     }
 
@@ -367,10 +525,22 @@ impl CacheProvider {
     ///
     /// Only the local tier is collected: the Tuist remote tier is shared
     /// and managed server-side, so `gc` never deletes from it.
-    pub async fn gc(&self, max_bytes: u64, dry_run: bool) -> Result<GcReport> {
+    pub async fn gc(&self, max_bytes: u64, grace: Duration, dry_run: bool) -> Result<GcReport> {
+        self.local().gc(max_bytes, grace, dry_run).await
+    }
+
+    /// Record a use of each local action result that is present, for
+    /// callers that reuse cached work through their own records instead of
+    /// a lookup, so garbage collection treats it as recently used.
+    pub async fn mark_actions_used(&self, actions: impl IntoIterator<Item = Digest>) {
+        self.local().mark_actions_used(actions).await;
+    }
+
+    fn local(&self) -> &Cas {
         match self {
-            Self::Local(cas) => cas.gc(max_bytes, dry_run).await,
-            Self::Tuist(cache) => cache.local().gc(max_bytes, dry_run).await,
+            Self::Local(cas) => cas,
+            Self::Tuist(cache) => cache.local(),
+            Self::Remote(cache) => cache.local(),
         }
     }
 
@@ -379,9 +549,12 @@ impl CacheProvider {
     /// immediately trip the check again. Returns `None` when the store
     /// is already within budget.
     ///
-    /// Cheap enough to call after each `put`: it only walks the store
-    /// when it actually needs to reclaim.
-    pub async fn maybe_evict_over_cap(&self, cap_bytes: u64) -> Result<Option<GcReport>> {
+    /// Nothing used within `grace` is evicted; see [`Cas::gc`].
+    pub async fn maybe_evict_over_cap(
+        &self,
+        cap_bytes: u64,
+        grace: Duration,
+    ) -> Result<Option<GcReport>> {
         if cap_bytes == 0 {
             return Ok(None);
         }
@@ -391,7 +564,7 @@ impl CacheProvider {
             return Ok(None);
         }
         let target = cap_bytes.saturating_mul(4) / 5;
-        let report = self.gc(target, false).await?;
+        let report = self.gc(target, grace, false).await?;
         Ok(Some(report))
     }
 }
@@ -401,6 +574,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use tempfile::TempDir;
+
+    use std::time::Duration;
 
     use super::CacheProvider;
     use crate::{ActionResult, Digest};
@@ -492,7 +667,10 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let provider = CacheProvider::open_local(tmp.path());
         provider.put_blob(b"small").await.unwrap();
-        let report = provider.maybe_evict_over_cap(1_000_000).await.unwrap();
+        let report = provider
+            .maybe_evict_over_cap(1_000_000, Duration::ZERO)
+            .await
+            .unwrap();
         assert!(
             report.is_none(),
             "expected no eviction when under cap, got {report:?}"
@@ -513,7 +691,7 @@ mod tests {
         }
         let before = provider.stats().await.unwrap();
         let report = provider
-            .maybe_evict_over_cap(before.blob_bytes / 2)
+            .maybe_evict_over_cap(before.blob_bytes / 2, Duration::ZERO)
             .await
             .unwrap()
             .expect("eviction should fire when over cap");
@@ -526,7 +704,10 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let provider = CacheProvider::open_local(tmp.path());
         provider.put_blob(b"payload").await.unwrap();
-        let report = provider.maybe_evict_over_cap(0).await.unwrap();
+        let report = provider
+            .maybe_evict_over_cap(0, Duration::ZERO)
+            .await
+            .unwrap();
         assert!(report.is_none());
     }
 }

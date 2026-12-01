@@ -32,6 +32,28 @@ handling, and exit status. Struo reports their nonzero exits and timeouts as
 failures, but cannot infer case counts from arbitrary native output. It does
 not fall back automatically when CTest finds no tests.
 
+## Coverage-assisted selection
+
+Set `coverage_per_test = true` to discover registered CTest invocations and
+measure each in a fresh process. A registered invocation is an atomic execution
+unit. Its profile is never attributed to individual framework cases inside
+the executable. CTest remains responsible for environment, working directory,
+timeouts and native execution semantics.
+
+Compile and link the test executables with Clang's
+`-fprofile-instr-generate` and compile with `-fcoverage-mapping`. Declare
+instrumented product sources in `coverage_sources`, and set `llvm_cov` and
+`llvm_profdata` to tools matching that compiler. Declare test sources and
+configuration in `srcs` or `data`, outside `coverage_sources`, so changes to
+them invalidate coverage history. Linux, Python 3 and `strace` are currently
+required. Explicit `test_targets` cannot use this mode.
+
+Discovery uses CTest's JSON inventory without running test bodies. Exact
+selection uses the complete registered name. Extra subprocesses, fixture
+invocations, missing instrumentation, skipped invocations and failures cannot
+produce complete exclusion evidence. Native shared libraries not represented
+in the exported executable's coverage also prevent complete observations.
+
 ## Attributes
 
 | Attribute | Type | Default | Description |
@@ -44,10 +66,15 @@ not fall back automatically when CTest finds no tests.
 | `build_type` | string | `Debug` | Native build configuration; debug information is preserved |
 | `configure_args` | list&lt;string&gt; | `[]` | Configure arguments, each passed as one argument, including upstream test-enabling options |
 | `build_targets` | list&lt;string&gt; | `[]` | Native build targets; defaults to all, including tests |
+| `tests` | list&lt;string&gt; | `[]` | CTest test names to run, matched exactly; empty runs every test |
 | `test_targets` | list&lt;string&gt; | `[]` | Native targets run as the test suite; empty uses CTest with empty suites treated as errors |
 | `jobs` | int | `1` | Positive native build and test concurrency |
 | `data` | list&lt;string&gt; | `[]` | Additional runtime and configuration input globs |
 | `env` | map&lt;string, string&gt; | `{}` | Declared build and test environment |
+| `coverage_per_test` | bool | `false` | Isolated registered CTest invocation coverage |
+| `coverage_sources` | list&lt;string&gt; | `[]` | Instrumented product sources, excluding test/configuration inputs |
+| `llvm_cov` | string | `llvm-cov` | Compiler-matching LLVM coverage exporter |
+| `llvm_profdata` | string | `llvm-profdata` | Compiler-matching LLVM profile merger |
 | `labels` | list&lt;string&gt; | `[]` | Test discovery labels |
 | `timeout_ms` | int | none | Positive suite timeout in milliseconds, excluding configure and build |
 
@@ -59,6 +86,12 @@ for build and test execution within Struo's budget, since native CTest suites
 can themselves compile integration fixtures. It also defaults
 `CMAKE_BUILD_PARALLEL_LEVEL` for nested CMake builds. Explicit environment
 overrides remain the caller's responsibility.
+
+## Dependency Edges
+
+| Edge | Accepts | Description |
+| --- | --- | --- |
+| `deps` | `cmake_project` | A `cmake_project` with `export_build_tree = true`. CTest runs in its build tree instead of a tree configured and built for this target. Cannot be combined with `test_targets` or `coverage_per_test` |
 
 ## Cache and execution boundary
 
@@ -92,7 +125,7 @@ Custom test targets retain `cmake-test.log` instead of `ctest.log` and expose no
 native JUnit artifact; their `native_results` list is empty.
 When `timeout_ms` expires, Struo retains a normalized failed suite and a timeout
 reason in the log; CTest may not finish writing its native JUnit report.
-Exact native case filtering, case listing, sharding, retries, and coverage
-are unsupported. An exact test-unit request is rejected rather than silently
+Without `coverage_per_test`, exact native case filtering, case listing,
+sharding, retries, and coverage are unsupported. An exact test-unit request is rejected rather than silently
 running a different selection. Use separate targets for independently
 configurable upstream suites.

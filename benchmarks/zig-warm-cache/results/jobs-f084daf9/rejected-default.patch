@@ -1,0 +1,132 @@
+diff --git a/crates/struo-frontend/prelude/zig.star b/crates/struo-frontend/prelude/zig.star
+index d9feb7e1..8e8f9521 100644
+--- a/crates/struo-frontend/prelude/zig.star
++++ b/crates/struo-frontend/prelude/zig.star
+@@ -281,7 +281,8 @@ def _zig_toolchain(ctx):
+     if expected_version and version != expected_version:
+         fail(ctx["label"]["id"] + ": Zig compiler version is `" + version + "`, expected `" + expected_version + "`")
+     bootstrapped = _zig_tristate_attr(ctx, "bootstrapped")
+-    return (zig, "struo.zig.v4\x00" + zig + "\x00" + version + "\x00host\x00" + host_os() + "\x00" + host_arch() + "\x00target\x00" + _zig_attr(ctx, "target", "") + "\x00bootstrapped\x00" + str(bootstrapped))
++    identity = "struo.zig.v4\x00" + zig + "\x00" + version + "\x00host\x00" + host_os() + "\x00" + host_arch() + "\x00target\x00" + _zig_attr(ctx, "target", "") + "\x00bootstrapped\x00" + str(bootstrapped)
++    return (zig, identity, version)
+ 
+ def _zig_tristate_attr(ctx, key):
+     value = _zig_attr(ctx, key, -1)
+@@ -626,7 +627,7 @@ def _zig_translate_c_action(ctx, cinfo, name_prefix):
+             identifier = ctx["label"]["id"] + ":zig-translate-c:" + name_prefix,
+         )
+     else:
+-        zig, identity = _zig_toolchain(ctx)
++        zig, identity, _ = _zig_toolchain(ctx)
+         args = ["translate-c"]
+         args.extend(_zig_translate_c_common_args(ctx))
+         args.extend(_zig_translate_c_compile_args(cinfo))
+@@ -750,14 +751,15 @@ def _zig_compile(ctx, kind, default_main, command, provider_kind):
+     if emit_bin:
+         primary_output = declare_output(_zig_output_name(ctx, kind))
+     aux_outputs, aux_args = _zig_aux_outputs(ctx)
+-    zig, identity = _zig_toolchain(ctx)
++    zig, identity, version = _zig_toolchain(ctx)
+     inputs = _zig_compile_inputs(ctx, root, c_module_context, cinfo)
+     compile_command = command
+     command_prefix = []
+     if command == "build-lib-dynamic":
+         compile_command = "build-lib"
+         command_prefix = ["-dynamic"]
+-    argv = [zig] + [compile_command] + command_prefix + _zig_compile_args(ctx, compile_command, primary_output, root, c_module_context, cinfo, emit_bin, aux_args)
++    jobs = ["-j1"] if version.startswith("0.16.") else []
++    argv = [zig] + [compile_command] + command_prefix + jobs + _zig_compile_args(ctx, compile_command, primary_output, root, c_module_context, cinfo, emit_bin, aux_args)
+     if kind == "shared" and primary_output:
+         argv.append("-fsoname=" + _basename(primary_output))
+     run_action(
+diff --git a/crates/struo-frontend/prelude/zig_coverage.star b/crates/struo-frontend/prelude/zig_coverage.star
+index fed5c568..3ef34759 100644
+--- a/crates/struo-frontend/prelude/zig_coverage.star
++++ b/crates/struo-frontend/prelude/zig_coverage.star
+@@ -87,7 +87,7 @@ def _zig_coverage_configuration(ctx, provider):
+     if _zig_attr(ctx, "test_runner", "") or _zig_attr(ctx, "args", []) or _zig_attr(ctx, "target", ""):
+         fail("coverage_per_test requires the complete native host Zig invocation without a custom runner or arguments")
+     version = host_command([kcov, "--version"], merge_stderr = True).strip()
+-    zig, identity = _zig_toolchain(ctx)
++    zig, identity, _ = _zig_toolchain(ctx)
+     inputs = _unique(_zig_source_inputs(ctx, _zig_main(ctx, "")) + _zig_data_inputs(ctx) + _zig_collect_dep_sources(ctx["deps"]) + _zig_collect_dep_data(ctx["deps"]))
+     test_inputs = [path for path in inputs if path not in sources]
+     provider["affected_inputs"] = _unique(inputs + sources)
+diff --git a/spec/zig_graph_spec.sh b/spec/zig_graph_spec.sh
+index 436a80b6..5055dbb1 100644
+--- a/spec/zig_graph_spec.sh
++++ b/spec/zig_graph_spec.sh
+@@ -94,7 +94,11 @@ log_root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
+ printf '%s %s\n' "$cmd" "$*" >> "$log_root/zig-argv.log"
+ case "$cmd" in
+   version)
+-    printf '%s\n' '0.15.1'
++    if [ -f "$log_root/zig-version" ]; then
++      cat "$log_root/zig-version"
++    else
++      printf '%s\n' '0.15.1'
++    fi
+     exit 0
+     ;;
+   translate-c)
+@@ -778,6 +782,30 @@ SH
+     The stderr should include '"schema":"struo.error.v1"'
+   End
+ 
++  It 'limits Zig 0.16 compilation to one job by default'
++    write_native_toolchain_mocks
++    printf '%s\n' '0.16.0' > "$WORKSPACE/zig-version"
++    printf '%s\n' 'pub fn main() void {}' > "$WORKSPACE/main.zig"
++    cat > "$WORKSPACE/struo.toml" <<TOML
++[[target]]
++name = "app"
++kind = "zig_binary"
++srcs = ["main.zig"]
++
++[target.attrs]
++zig = "$WORKSPACE/bin/zig"
++main = "main.zig"
++zig_version = "0.16.0"
++emit_docs = false
++TOML
++
++    When call struo --format json build app
++    The status should be success
++    The stdout should include '"target":"app"'
++    The contents of file "$WORKSPACE/zig-argv.log" should include 'build-exe -j1 -fllvm'
++    The contents of file "$WORKSPACE/zig-argv.log" should not include '-fsingle-threaded'
++  End
++
+   It 'builds a C++ provider target with the C++ compiler only when needed'
+     write_zig_workspace
+ 
+diff --git a/web/priv/docs/guide/graph/zig.md b/web/priv/docs/guide/graph/zig.md
+index 33916644..c6f445a7 100644
+--- a/web/priv/docs/guide/graph/zig.md
++++ b/web/priv/docs/guide/graph/zig.md
+@@ -22,6 +22,11 @@ compiler whose reported version does not match the project.
+ The chosen compiler must include LLVM support for the requested target,
+ because Zig compilation uses the LLVM backend by default.
+ 
++Zig 0.16 compile actions default to one compiler job per action, so independent
++targets can run concurrently without each compiler requesting every core. A
++later `-jN` in `zigopt` overrides this compiler setting. This does not change
++the target program's `threaded` setting.
++
+ ## Declare targets
+ 
+ ### Declare a module, binary, and test
+diff --git a/web/priv/docs/reference/prelude/index.md b/web/priv/docs/reference/prelude/index.md
+index 8d31fa34..eb01a8ea 100644
+--- a/web/priv/docs/reference/prelude/index.md
++++ b/web/priv/docs/reference/prelude/index.md
+@@ -286,6 +286,9 @@ cache because LLVM debug metadata may differ. Enable stripping explicitly to
+ permit LLVM caching; debug information is never removed automatically. See the
+ [Zig guide](/guide/graph/zig).
+ 
++On Zig 0.16, compile actions default to `-j1`. Later `-jN` options can override
++that default without changing the target program's threading mode.
++
+ - [`zig_dependencies`](/reference/prelude/zig_dependencies): locked Zig
+   package graph imported from `build.zig.zon`
+ - [`zig_package`](/reference/prelude/zig_package): one content-identified Zig

@@ -26,7 +26,6 @@ resolver_inputs = [
   "package-lock.json",
   "react-native-modules.json",
 ]
-allow_network = true
 
 [[target]]
 name = "Autolinking"

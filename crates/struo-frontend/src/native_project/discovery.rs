@@ -1,11 +1,14 @@
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Component, Path};
 
 use walkdir::WalkDir;
 
 use crate::error::{Error, Result};
 
-use super::{display_relative, NativeProjectMatch, NativeProjectSchema};
+use super::{
+    display_relative, marker_is_pattern, segment_capture, NativeProjectMatch, NativeProjectSchema,
+};
 
 mod memory;
 
@@ -72,23 +75,31 @@ fn detect_native_projects_with_limit(
     // Bazel and a Cargo workspace at its root) load both seeds.
     let owning_packages = matches
         .iter()
-        .filter(|matched| {
-            schemas
+        .filter_map(|matched| {
+            let schema = schemas
                 .iter()
-                .any(|schema| schema.name == matched.native_project && schema.owns_descendants)
+                .find(|schema| schema.name == matched.native_project)?;
+            (schema.owns_descendants || !schema.owned_descendant_dirs.is_empty())
+                .then(|| (matched.package.clone(), schema))
         })
-        .map(|matched| matched.package.clone())
         .collect::<Vec<_>>();
     matches.retain(|matched| {
-        !owning_packages.iter().any(|owner_pkg| {
+        !owning_packages.iter().any(|(owner_pkg, schema)| {
             if owner_pkg == &matched.package {
                 return false;
             }
-            owner_pkg.is_empty()
-                || matched
-                    .package
-                    .strip_prefix(owner_pkg.as_str())
-                    .is_some_and(|suffix| suffix.starts_with('/'))
+            let relative = if owner_pkg.is_empty() {
+                Path::new(&matched.package)
+            } else if let Ok(relative) = Path::new(&matched.package).strip_prefix(owner_pkg) {
+                relative
+            } else {
+                return false;
+            };
+            schema.owns_descendants
+                || schema
+                    .owned_descendant_dirs
+                    .iter()
+                    .any(|dir| relative.starts_with(dir))
         })
     });
     matches.sort_unstable_by(|left, right| {
@@ -105,6 +116,7 @@ struct DiscoveryScan<'a> {
     boundary: &'a crate::workspace::WorkspaceScan,
     stop_markers: BTreeMap<&'a str, Vec<usize>>,
     descend_markers: BTreeMap<&'a str, Vec<usize>>,
+    descend_patterns: Vec<(&'a str, Vec<usize>)>,
     stop_schema_count: usize,
     has_non_stop_schema: bool,
     retained: RetainedMatches,
@@ -119,16 +131,17 @@ impl<'a> DiscoveryScan<'a> {
     ) -> Result<Self> {
         let mut stop_markers = BTreeMap::<&str, Vec<usize>>::new();
         let mut descend_markers = BTreeMap::<&str, Vec<usize>>::new();
+        let mut descend_pattern_indices = BTreeMap::<&str, Vec<usize>>::new();
         for (index, schema) in schemas.iter().enumerate() {
-            let markers = if schema.on_match == "descend" {
-                &mut descend_markers
-            } else {
+            let primary = schema.markers[0].as_str();
+            let markers = if schema.on_match != "descend" {
                 &mut stop_markers
+            } else if marker_is_pattern(primary) {
+                &mut descend_pattern_indices
+            } else {
+                &mut descend_markers
             };
-            markers
-                .entry(schema.markers[0].as_str())
-                .or_default()
-                .push(index);
+            markers.entry(primary).or_default().push(index);
         }
         let stop_schema_count = schemas
             .iter()
@@ -141,6 +154,7 @@ impl<'a> DiscoveryScan<'a> {
             boundary,
             stop_markers,
             descend_markers,
+            descend_patterns: descend_pattern_indices.into_iter().collect(),
             stop_schema_count,
             has_non_stop_schema,
             retained: RetainedMatches::new(root, schemas.len(), retained_match_limit)?,
@@ -152,23 +166,37 @@ impl<'a> DiscoveryScan<'a> {
             let Some(name) = entry.file_name().to_str() else {
                 return Ok(());
             };
-            let Some(schema_indices) = self.descend_markers.get(name) else {
+            let patterns = self
+                .descend_patterns
+                .iter()
+                .filter(|(pattern, _)| segment_capture(pattern, name).is_some())
+                .map(|(_, indices)| indices);
+            let mut matching = self
+                .descend_markers
+                .get(name)
+                .into_iter()
+                .chain(patterns)
+                .peekable();
+            if matching.peek().is_none() {
                 return Ok(());
-            };
+            }
             let package = entry.path().parent().unwrap_or(self.root);
             let package_name = display_relative(self.root, package);
             let primary_markers = [name.to_string()];
-            return retain_marker_matches(
-                self.root,
-                self.schemas,
-                schema_indices,
-                self.boundary,
-                &mut self.retained,
-                package,
-                &package_name,
-                &primary_markers,
-                entry.depth(),
-            );
+            for schema_indices in matching {
+                retain_marker_matches(
+                    self.root,
+                    self.schemas,
+                    schema_indices,
+                    self.boundary,
+                    &mut self.retained,
+                    package,
+                    &package_name,
+                    &primary_markers,
+                    entry.depth(),
+                )?;
+            }
+            return Ok(());
         }
         if !entry.file_type().is_dir() {
             return Ok(());
@@ -237,22 +265,35 @@ fn retain_marker_matches(
     marker_depth: usize,
 ) -> Result<()> {
     let manifest_path = package_child(package_name, crate::TOML_BUILD_FILE_NAME);
-    let Some(first_marker) = primary_markers.first() else {
-        return Ok(());
-    };
-    let marker_path = package_child(package_name, first_marker);
     for index in schema_indices {
         let schema = &schemas[*index];
         if marker_depth > schema.max_depth
             || package_has_excluded_component(root, package, &schema.exclude)
-            || !boundary.includes_native_project(&manifest_path, &marker_path)
         {
+            continue;
+        }
+        let primary_markers = primary_markers
+            .iter()
+            .filter(|marker| {
+                let name = marker.rsplit('/').next().unwrap_or(marker);
+                boundary
+                    .includes_native_project(&manifest_path, &package_child(package_name, marker))
+                    && !schema
+                        .marker_exclude
+                        .iter()
+                        .any(|pattern| segment_capture(pattern, name).is_some())
+                    && (schema.primary_json_pointer.is_empty()
+                        || json_marker_matches(&package.join(marker), &schema.primary_json_pointer))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if primary_markers.is_empty() {
             continue;
         }
         // Every secondary marker must also be present. Resolving them here keeps
         // a wildcard marker's concrete path in the match, so the seed's sources
         // name the files that were actually found.
-        let mut markers = primary_markers.to_vec();
+        let mut markers = primary_markers;
         let mut satisfied = true;
         for marker in schema.markers.iter().skip(1) {
             let resolved = resolve_marker(package, marker);
@@ -279,32 +320,59 @@ fn package_child(package: &str, child: &str) -> String {
     }
 }
 
+fn json_marker_matches(path: &Path, pointer: &str) -> bool {
+    const MAX_MARKER_BYTES: u64 = 1024 * 1024;
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() > MAX_MARKER_BYTES {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_MARKER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_ok()
+        && bytes.len() as u64 <= MAX_MARKER_BYTES
+        && serde_json::from_slice::<serde_json::Value>(&bytes)
+            .is_ok_and(|value| value.pointer(pointer).is_some_and(|entry| !entry.is_null()))
+}
+
 /// Expand one marker against a package directory and return every package-
 /// relative path it matches, sorted for a stable graph. A literal marker
 /// resolves to itself when it is a file. A marker with wildcard segments, such
 /// as `*.xcodeproj/project.pbxproj`, resolves to each existing file whose
-/// bundle name ends with the segment's literal suffix.
+/// names match the segments' literal parts.
 fn resolve_marker(package: &Path, marker: &str) -> Vec<String> {
+    if !marker.contains('/') && !marker_is_pattern(marker) {
+        return if is_primary_marker(&package.join(marker)) {
+            vec![marker.to_owned()]
+        } else {
+            Vec::new()
+        };
+    }
+
     let mut resolved = vec![(package.to_path_buf(), String::new())];
     for segment in marker.split('/') {
         let mut next = Vec::new();
         for (directory, relative) in resolved {
-            match segment.strip_prefix('*') {
-                None => next.push((directory.join(segment), join_relative(&relative, segment))),
-                Some(suffix) => {
-                    let Ok(entries) = std::fs::read_dir(&directory) else {
-                        continue;
-                    };
-                    let mut names = entries
-                        .flatten()
-                        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
-                        .filter(|name| !name.starts_with('.') && name.ends_with(suffix))
-                        .collect::<Vec<_>>();
-                    names.sort_unstable();
-                    for name in names {
-                        next.push((directory.join(&name), join_relative(&relative, &name)));
-                    }
-                }
+            if !marker_is_pattern(segment) {
+                next.push((directory.join(segment), join_relative(&relative, segment)));
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&directory) else {
+                continue;
+            };
+            let mut names = entries
+                .flatten()
+                .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+                .filter(|name| !name.starts_with('.') && segment_capture(segment, name).is_some())
+                .collect::<Vec<_>>();
+            names.sort_unstable();
+            for name in names {
+                next.push((directory.join(&name), join_relative(&relative, &name)));
             }
         }
         resolved = next;
@@ -355,16 +423,25 @@ mod tests {
             name: name.to_string(),
             docs: String::new(),
             markers: vec![marker.to_string()],
+            marker_exclude: Vec::new(),
+            primary_json_pointer: String::new(),
             target_name: name.to_string(),
             target_kind: format!("{name}_workspace"),
             inputs: Vec::new(),
             exclude: exclude.iter().map(|value| (*value).to_string()).collect(),
             input_exclude: Vec::new(),
+            export_roots: Vec::new(),
+            export_workspace: false,
+            export_manifest_filter: None,
             on_match: "descend".to_string(),
             max_depth: 16,
             requires_tools: Vec::new(),
             owns_descendants: false,
+            owned_descendant_dirs: Vec::new(),
             workspace_markers: Vec::new(),
+            enclosing_on_demand: false,
+            claimed_by: Vec::new(),
+            package_claimed_by: Vec::new(),
             manifests: Vec::new(),
         }
     }
@@ -374,6 +451,29 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn json_marker_pointer_only_matches_present_non_null_values_in_bounded_json() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("marker.json");
+        for (text, expected) in [
+            (r#"{"a/b":{"~key":false}}"#, true),
+            (r#"{"a/b":{"~key":null}}"#, false),
+            (r#"{"a/b":{}}"#, false),
+            (r#"{"a/b":{"~key":false}} trailing"#, false),
+        ] {
+            write(&path, text);
+            assert_eq!(json_marker_matches(&path, "/a~1b/~0key"), expected);
+        }
+        write(&path, r#"{"a/b":{"~key":false}}"#);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .set_len(1024 * 1024 + 1)
+            .unwrap();
+        assert!(!json_marker_matches(&path, "/a~1b/~0key"));
     }
 
     #[test]
@@ -623,6 +723,74 @@ exclude = ["apps/excluded/**"]
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].package, "workspace");
+    }
+
+    #[test]
+    fn stop_membership_detects_marker_addition_removal_and_case_only_rename() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let package = root.join("project");
+        std::fs::create_dir(&package).unwrap();
+        let mut native = schema("native", "Marker0", &[]);
+        native.on_match = "stop".to_string();
+        let schemas = [native];
+        let boundary = crate::workspace::load_workspace_scan(root).unwrap();
+        let discover = || {
+            detect_native_projects_with_schemas(root, &schemas, &boundary)
+                .unwrap()
+                .0
+        };
+        let snapshot = || {
+            let mut loading = crate::loading::LoadingInputs::default();
+            loading
+                .record_native_projects(root, &boundary, &schemas, &discover())
+                .unwrap();
+            loading
+        };
+        let missing = snapshot();
+        let marker = package.join("Marker0");
+        write(&marker, "manifest");
+        assert!(missing.validate_current().is_err());
+        assert_eq!(discover().len(), 1);
+
+        let present = snapshot();
+        let renamed = package.join("marker0");
+        std::fs::rename(&marker, &renamed).unwrap();
+        if marker.is_file() {
+            present.validate_current().unwrap();
+            let matches = discover();
+            assert_eq!(matches.len(), 1);
+            assert_eq!(matches[0].markers, ["Marker0"]);
+        } else {
+            assert!(present.validate_current().is_err());
+            assert!(discover().is_empty());
+        }
+        std::fs::remove_file(renamed).unwrap();
+        assert!(present.validate_current().is_err());
+        missing.validate_current().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_marker_follows_intermediate_symlinks_but_not_final_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        write(&external.path().join("Manifest"), "manifest");
+        symlink(external.path(), root.join("linked")).unwrap();
+        symlink(external.path().join("Manifest"), root.join("Marker0")).unwrap();
+        let mut native = schema("native", "Marker0", &[]);
+        native.on_match = "stop".to_string();
+        let mut nested = schema("nested", "linked/Manifest", &[]);
+        nested.on_match = "stop".to_string();
+        let schemas = [native, nested, schema("descend", "Manifest", &[])];
+        let boundary = crate::workspace::load_workspace_scan(root).unwrap();
+        let (matches, _) = detect_native_projects_with_schemas(root, &schemas, &boundary).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].native_project, "nested");
+        assert!(matches[0].package.is_empty());
     }
 
     #[test]

@@ -14,7 +14,7 @@ EOF
     cat > "$WORKSPACE/pkg/struo.toml" <<'EOF'
 [[target]]
 name = "lib"
-kind = "library"
+kind = "rust_library"
 srcs = ["lib.rs"]
 EOF
     printf '%s\n' 'fn lib() {}' > "$WORKSPACE/pkg/lib.rs"
@@ -52,6 +52,25 @@ EOF
     before="$(cat "$WORKSPACE/before")"
     after="$(cat "$WORKSPACE/after")"
     The value "$before" should not equal "$after"
+  End
+
+  fingerprint_with_scratch_input() {
+    cat > "$WORKSPACE/struo.toml" <<'EOF'
+[[target]]
+name = "lib"
+kind = "rust_library"
+srcs = ["**/*"]
+EOF
+    struo query graph-fingerprint --format json > "$SPEC_ROOT/before" || return
+    mkdir -p "$WORKSPACE/pkg/.struo-scratch-abandoned/test/lib"
+    printf 'scratch output\n' > "$WORKSPACE/pkg/.struo-scratch-abandoned/test/lib/transient.beam"
+    struo query graph-fingerprint --format json > "$SPEC_ROOT/after" || return
+    cmp "$SPEC_ROOT/before" "$SPEC_ROOT/after"
+  }
+
+  It 'excludes disposable runtime directories from broad source globs'
+    When call fingerprint_with_scratch_input
+    The status should be success
   End
 
   It 'changes the digest when the Mise toolchain declaration changes'

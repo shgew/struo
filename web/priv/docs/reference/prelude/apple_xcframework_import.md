@@ -20,7 +20,7 @@ framework name, or to the static-library module map when one is present.
 
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `bundle` | string | yes |  | Workspace-relative `.xcframework` bundle |
+| `bundle` | string | yes |  | Workspace-relative `.xcframework` bundle or extracted directory containing one XCFramework |
 | `platform` | string | yes |  | Apple platform whose slice is imported |
 | `sdk_variant` | string | no | `simulator` | `simulator` or `device` slice selection; ignored on macOS |
 | `arch` | string | no | host architecture | Architecture the slice must support |
@@ -35,9 +35,11 @@ The target emits `apple_linkable`, `apple_framework`, and `apple_bundle`, so
 applications, frameworks, libraries, and test bundles can depend on it through
 ordinary `deps` entries.
 
-The optional `deps` edge accepts one `artifact` provider. It lets a generated
-`archive_download` dependency materialize a remote bundle before this target is
-analysed.
+The optional `deps` edge accepts one `artifact` provider. For a SwiftPM binary
+target, the native resolver materializes a local ZIP through `archive_extract`
+or downloads a checksum-pinned remote archive through `archive_download` before
+the import reads the bundle. Native discovery does not infer module imports
+from local ZIP contents; consumers must declare those module dependencies.
 
 ## Capabilities
 

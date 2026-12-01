@@ -1,0 +1,4 @@
+first fresh bytes, permissions, missing file and exact directory entry
+second fresh bytes, permissions, missing file and exact directory entry
+symlink rejected
+oversize file rejected

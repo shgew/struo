@@ -1,4 +1,9 @@
 mod cache_budget;
+mod cache_retention;
+mod resources;
+
+pub(crate) use resources::pool as resource_pool;
+pub(crate) use resources::{test_child_scope, with_command_resources};
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -38,46 +43,66 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<ExitCode> {
     if let Some(cpu_limit) = cli.cpu_limit {
         resource_limits.cpu_slots = cpu_limit.get();
     }
-    let native = struo_frontend::analysis::with_analysis_resources_blocking(
-        Arc::new(ResourcePool::new(resource_limits.clone())),
-        || crate::native_invocation::prepare(&directory, &mut command),
-    )?;
+    let resources = Arc::new(ResourcePool::new(resource_limits.clone()));
+    let native =
+        struo_frontend::analysis::with_analysis_resources_blocking(resources.clone(), || {
+            crate::native_invocation::prepare(&directory, &mut command)
+        })?;
     let workspace = native
         .as_ref()
         .map_or(&directory, |invocation| &invocation.workspace);
-    let total_memory_bytes = resource_limits.memory_bytes;
-    let uses_remote_cache = matches!(
-        crate::cache_provider::resolve_config(workspace, &xdg),
-        Ok(crate::cache_provider::ResolvedCacheProviderConfig::Tuist(_))
-    );
-    let cache_memory_bytes =
-        cache_budget::configure(&mut resource_limits, &command, uses_remote_cache)?;
-    tracing::debug!(
-        memory_limit_bytes = total_memory_bytes,
-        action_memory_budget_bytes = resource_limits.memory_bytes,
-        cache_memory_budget_bytes = cache_memory_bytes,
-        default_action_memory_bytes = resource_limits.default_action_memory_bytes,
-        cpu_slots = resource_limits.cpu_slots,
-        "resolved local resource limits"
-    );
-    struo_frontend::analysis::with_analysis_resources(
-        Arc::new(ResourcePool::new(resource_limits.clone())),
-        Box::pin(run_command(
-            workspace,
-            &xdg,
-            output,
-            &resource_limits,
-            command,
-            native.as_ref(),
-        )),
-    )
-    .await
+    let infrastructure = if command_runs_actions(&command) {
+        struo_frontend::InfrastructureSnapshot::load(workspace).ok()
+    } else {
+        None
+    };
+    let run = async {
+        let total_memory_bytes = resource_limits.memory_bytes;
+        let uses_remote_cache = matches!(
+            crate::cache_provider::resolve_config(workspace, &xdg),
+            Ok(crate::cache_provider::ResolvedCacheProviderConfig::Tuist(_))
+        );
+        let cache_memory_bytes =
+            cache_budget::configure(&mut resource_limits, &command, uses_remote_cache)?;
+        tracing::debug!(
+            memory_limit_bytes = total_memory_bytes,
+            action_memory_budget_bytes = resource_limits.memory_bytes,
+            cache_memory_budget_bytes = cache_memory_bytes,
+            default_action_memory_bytes = resource_limits.default_action_memory_bytes,
+            cpu_slots = resource_limits.cpu_slots,
+            "resolved local resource limits"
+        );
+        let runs_actions = command_runs_actions(&command);
+        let result = resources::scope(
+            resources,
+            resource_limits.clone(),
+            cache_memory_bytes,
+            Box::pin(run_command(
+                workspace,
+                &xdg,
+                output,
+                &resource_limits,
+                command,
+                native.as_ref(),
+            )),
+        )
+        .await?;
+        if runs_actions {
+            cache_retention::spawn_if_due(&xdg, workspace, output);
+        }
+        result
+    };
+    match infrastructure {
+        Some(infrastructure) => infrastructure.scope(run).await,
+        None => run.await,
+    }
 }
 
-/// Whether this command produces action-shaped work worth marking with the
-/// `--sound` opening and closing tones. Informational verbs (query, cache
+/// Whether this command runs actions, and so writes their results to the
+/// local cache. These are also the commands worth marking with the
+/// `--sound` opening and closing tones; informational verbs (query, cache
 /// stats, help-style paths) are left silent.
-fn command_makes_sound(command: &Cmd) -> bool {
+fn command_runs_actions(command: &Cmd) -> bool {
     matches!(
         command,
         Cmd::Build { .. }
@@ -129,10 +154,16 @@ async fn run_command(
         |config: &[String]| -> Result<commands::graph::ResolvedConfiguration> {
             let mut resolved =
                 commands::graph::resolve_invocation_configuration(workspace, config)?;
+            if let Some(invocation) = native {
+                resolved.loading.merge(&invocation.loading)?;
+            }
             resolved.native_targets = native.map(|invocation| invocation.targets.clone());
+            resolved.native_deferred_targets = native
+                .map(|invocation| invocation.deferred_targets.clone())
+                .unwrap_or_default();
             Ok(resolved)
         };
-    if command_makes_sound(&command) {
+    if command_runs_actions(&command) {
         crate::sound::seed(commands::sound_seed::for_command(&command));
         crate::sound::emit(crate::sound::Event::Started);
     }
@@ -193,9 +224,16 @@ async fn run_command(
             verify_reproducible,
             config,
             all,
+            graph_inventory,
+            graph_inventory_srcs,
+            graph_inventory_attrs,
             remote,
             compute,
         } => {
+            anyhow::ensure!(
+                !graph_inventory || output.format == crate::cli::Format::Json,
+                "--graph-inventory requires --format json"
+            );
             let mut resolved = resolve_configuration(&config)?;
             if remote {
                 let execution =
@@ -206,7 +244,8 @@ async fn run_command(
                 )?;
             }
             if verify_reproducible {
-                let targets = resolve_build_targets(workspace, target, all)?;
+                let targets =
+                    resolve_capability_targets(workspace, target, all, "build", &resolved)?;
                 for target in targets {
                     let status = commands::graph::verify_build(
                         workspace,
@@ -232,6 +271,10 @@ async fn run_command(
                 sandbox,
                 resource_limits,
                 resolved,
+                graph_inventory.then_some(commands::graph::InventoryProjection {
+                    srcs: graph_inventory_srcs,
+                    attrs: graph_inventory_attrs,
+                }),
             )
             .await
         }
@@ -335,12 +378,16 @@ async fn run_command(
             )
             .await
         }
-        Cmd::Cache { cmd } => run_cache_command(workspace, xdg, output, cmd).await,
+        Cmd::Cache { cmd } => run_cache_command(workspace, xdg, output, cmd, resource_limits).await,
         Cmd::Test {
             target,
             sandbox,
             config,
+            remote,
+            compute,
+            internal_test_configuration,
             jobs,
+            coverage_report,
             shard_plan,
             shard_index,
             shard_attempt,
@@ -357,7 +404,34 @@ async fn run_command(
             batch_test_units,
             test_batch_id,
         } => {
-            let resolved = resolve_configuration(&config)?;
+            let mut configuration = if let Some(path) = &internal_test_configuration {
+                commands::test_schedule::Configuration::read(path)?
+            } else {
+                commands::test_schedule::Configuration {
+                    overrides: config,
+                    ..Default::default()
+                }
+            };
+            let mut resolved = resolve_configuration(&configuration.overrides)?;
+            if remote {
+                let execution =
+                    crate::cache_provider::resolve_execution(workspace, xdg, compute.as_deref())?;
+                configuration.execution = Some(
+                    crate::cache_provider::resolve_execution_image(workspace, xdg, execution)
+                        .await?,
+                );
+            }
+            if let Some(execution) = &configuration.execution {
+                resolved = resolved.with_execution(execution.clone())?;
+            }
+            if internal_test_configuration.is_some() {
+                anyhow::ensure!(
+                    configuration.path_suffix == resolved.path_suffix,
+                    "test configuration changed since the schedule started"
+                );
+                resolved.discovery = configuration.discovery.clone();
+            }
+            configuration.path_suffix.clone_from(&resolved.path_suffix);
             if let Some(id) = shard_plan {
                 return Box::pin(commands::test_schedule::hosted::run(
                     workspace,
@@ -369,6 +443,8 @@ async fn run_command(
                     jobs,
                     sandbox,
                     resource_limits.clone(),
+                    configuration,
+                    &resolved,
                 ))
                 .await;
             }
@@ -380,6 +456,7 @@ async fn run_command(
                     target,
                     sandbox,
                     jobs,
+                    coverage_report,
                     portable: plan.map(|path| commands::test_schedule::portable::Invocation {
                         path,
                         external_group,
@@ -395,13 +472,21 @@ async fn run_command(
                     test_batch_id,
                     resource_limits: resource_limits.clone(),
                     resolved,
+                    configuration,
                 },
             ))
             .await
         }
         Cmd::Toolchain { cmd } => run_toolchain_command(workspace, output, cmd).await,
         Cmd::Query { expression, cmd } => {
-            run_query_command(workspace, output, expression.as_deref(), cmd).await
+            run_query_command(
+                workspace,
+                output,
+                expression.as_deref(),
+                cmd,
+                resource_limits.clone(),
+            )
+            .await
         }
         Cmd::Edit { cmd } => run_edit_command(workspace, output, cmd).await,
         Cmd::Runtime { cmd } => run_runtime_command(workspace, output, cmd).await,
@@ -419,6 +504,10 @@ async fn run_command(
         }
         Cmd::Reference { out } => crate::reference::generate(&out),
         Cmd::ChangeTracker => commands::change_tracker::serve(workspace, xdg).await,
+        Cmd::CacheRetention => {
+            cache_retention::collect(xdg, workspace).await;
+            Ok(ExitCode::SUCCESS)
+        }
         Cmd::Compatibility { .. }
         | Cmd::PackageCompatibility { .. }
         | Cmd::BazelCompatibility { .. }
@@ -457,14 +546,19 @@ async fn dispatch_build(
     sandbox: SandboxMode,
     resource_limits: &ResourceLimits,
     resolved: commands::graph::ResolvedConfiguration,
+    graph_inventory: Option<commands::graph::InventoryProjection>,
 ) -> Result<ExitCode> {
-    let targets = resolve_build_targets(workspace, target, all)?;
+    let targets = resolve_capability_targets(workspace, target, all, "build", &resolved)?;
     let cache = crate::cache_provider::resolve(workspace, xdg)?;
     // `commands::graph::build` currently signals failure exclusively through
     // `Err`; a `?` here fails the fan-out fast. If that contract ever weakens
     // to "may return Ok(ExitCode::from(nonzero))", the loop needs to inspect
     // the exit code and short-circuit on the first non-success value.
-    for target in &targets {
+    // Publishing still covers every requested target, including those the
+    // resolver roots build.
+    for target in
+        &without_targets_built_by_selected_resolvers(workspace, targets.clone(), &resolved)
+    {
         Box::pin(commands::graph::build(
             workspace,
             &cache,
@@ -473,6 +567,7 @@ async fn dispatch_build(
             sandbox,
             resource_limits.clone(),
             &resolved,
+            graph_inventory.as_ref(),
         ))
         .await?;
     }
@@ -501,7 +596,7 @@ async fn dispatch_lint(
     resource_limits: &ResourceLimits,
     resolved: commands::graph::ResolvedConfiguration,
 ) -> Result<ExitCode> {
-    let targets = resolve_lint_targets(workspace, target, all)?;
+    let targets = resolve_capability_targets(workspace, target, all, "lint", &resolved)?;
     let cache = crate::cache_provider::resolve(workspace, xdg)?;
     let mut any_failed = false;
     for target in &targets {
@@ -532,6 +627,7 @@ struct TestDispatchArgs {
     target: Option<String>,
     sandbox: SandboxMode,
     jobs: Option<usize>,
+    coverage_report: bool,
     portable: Option<commands::test_schedule::portable::Invocation>,
     batches: Vec<String>,
     internal_test_batch: bool,
@@ -543,15 +639,36 @@ struct TestDispatchArgs {
     test_batch_id: Option<String>,
     resource_limits: ResourceLimits,
     resolved: commands::graph::ResolvedConfiguration,
+    configuration: commands::test_schedule::Configuration,
 }
 
 #[allow(clippy::too_many_lines)]
-async fn dispatch_test(workspace: &Path, xdg: &Xdg, args: TestDispatchArgs) -> Result<ExitCode> {
+async fn dispatch_test(
+    workspace: &Path,
+    xdg: &Xdg,
+    mut args: TestDispatchArgs,
+) -> Result<ExitCode> {
     if let Some(mut invocation) = args.portable {
         if invocation.path.is_relative() {
             invocation.path = std::env::current_dir()?.join(&invocation.path);
         }
-        let graph = args.resolved.load_graph(workspace)?;
+        let cache = crate::cache_provider::resolve(workspace, xdg)?;
+        let (graph, loading, observations) =
+            args.resolved.load_graph_with_observations(workspace)?;
+        args.resolved.loading = loading;
+        args.resolved.resolution_observations = observations;
+        let (graph, handoff) = commands::graph::resolve_definitions(
+            workspace,
+            &cache,
+            graph,
+            args.sandbox,
+            args.resource_limits.clone(),
+            &args.resolved,
+            commands::graph::DefinitionScope::All,
+        )
+        .await?;
+        args.configuration.discovery = handoff.clone();
+        args.resolved.discovery = handoff;
         if args.internal_test_batch {
             return invocation
                 .run_batch(
@@ -574,6 +691,7 @@ async fn dispatch_test(workspace: &Path, xdg: &Xdg, args: TestDispatchArgs) -> R
             args.jobs,
             args.sandbox,
             args.resource_limits,
+            args.configuration,
         )
         .await;
     }
@@ -589,7 +707,7 @@ async fn dispatch_test(workspace: &Path, xdg: &Xdg, args: TestDispatchArgs) -> R
             &args.batch_test_units,
             args.test_batch_id.as_deref(),
             args.resource_limits,
-            &args.resolved,
+            args.resolved,
             None,
             None,
         ))
@@ -601,6 +719,7 @@ async fn dispatch_test(workspace: &Path, xdg: &Xdg, args: TestDispatchArgs) -> R
         && args.jobs.is_none()
         && args.test_unit.is_none()
         && args.test_batch.is_none()
+        && !args.coverage_report
     {
         let target = resolve_required_target(workspace, args.target)?;
         let cache = crate::cache_provider::resolve(workspace, xdg)?;
@@ -611,14 +730,41 @@ async fn dispatch_test(workspace: &Path, xdg: &Xdg, args: TestDispatchArgs) -> R
             &target,
             args.sandbox,
             args.resource_limits,
-            &args.resolved,
+            args.resolved,
         ))
         .await;
     }
-    let graph = args
+    let (graph, loading, observations) = args
         .resolved
-        .load_graph(workspace)
+        .load_graph_with_observations(workspace)
         .context("loading graph")?;
+    args.resolved.loading = loading;
+    args.resolved.resolution_observations = observations;
+    let cache = crate::cache_provider::resolve(workspace, xdg)?;
+    let explicit_target = args
+        .target
+        .as_deref()
+        .map(|target| resolve_target_arg(workspace, target))
+        .transpose()?;
+    let scope = if let Some(target) = &explicit_target {
+        commands::graph::DefinitionScope::Explicit(target)
+    } else if args.all || !args.changed_paths.is_empty() {
+        commands::graph::DefinitionScope::All
+    } else {
+        commands::graph::DefinitionScope::Default
+    };
+    let (graph, handoff) = commands::graph::resolve_definitions(
+        workspace,
+        &cache,
+        graph,
+        args.sandbox,
+        args.resource_limits.clone(),
+        &args.resolved,
+        scope,
+    )
+    .await?;
+    args.configuration.discovery = handoff.clone();
+    args.resolved.discovery = handoff;
     let plan = match args.target {
         Some(target) => {
             let target = resolve_target_arg(workspace, &target)?;
@@ -666,6 +812,19 @@ async fn dispatch_test(workspace: &Path, xdg: &Xdg, args: TestDispatchArgs) -> R
             plan
         }
     };
+    if args.coverage_report {
+        return Box::pin(commands::test_coverage::run(
+            workspace,
+            graph,
+            args.output,
+            plan,
+            args.jobs,
+            args.sandbox,
+            args.resource_limits,
+            args.configuration,
+        ))
+        .await;
+    }
     Box::pin(commands::test_schedule::run(
         workspace,
         Some(graph),
@@ -674,6 +833,7 @@ async fn dispatch_test(workspace: &Path, xdg: &Xdg, args: TestDispatchArgs) -> R
         args.jobs,
         args.sandbox,
         args.resource_limits,
+        args.configuration,
     ))
     .await
 }
@@ -699,6 +859,7 @@ async fn run_query_command(
     output: Output,
     expression: Option<&str>,
     command: Option<cli::QueryCmd>,
+    resource_limits: ResourceLimits,
 ) -> Result<ExitCode> {
     match command {
         Some(cli::QueryCmd::Workspace) => commands::query::workspace(workspace, output)
@@ -792,6 +953,7 @@ async fn run_query_command(
         Some(cli::QueryCmd::TestPlan {
             changed_paths,
             target,
+            coverage_selection,
             shards,
             reference,
         }) => {
@@ -803,13 +965,22 @@ async fn run_query_command(
                     target.as_deref(),
                     shards,
                     reference,
+                    coverage_selection,
+                    resource_limits,
                 )
                 .await
                 .map(|()| ExitCode::SUCCESS);
             }
-            commands::query::test_plan_request(workspace, output, &changed_paths, target.as_deref())
-                .await
-                .map(|()| ExitCode::SUCCESS)
+            commands::query::test_plan_request(
+                workspace,
+                output,
+                &changed_paths,
+                target.as_deref(),
+                coverage_selection,
+                resource_limits,
+            )
+            .await
+            .map(|()| ExitCode::SUCCESS)
         }
         Some(cli::QueryCmd::TestResults {
             target,
@@ -886,6 +1057,16 @@ async fn run_edit_command(
     command: Option<cli::EditCmd>,
 ) -> Result<ExitCode> {
     match command {
+        Some(cli::EditCmd::Sources {
+            file,
+            outputs,
+            check,
+        }) => commands::edit::sources(workspace, output, file, outputs, check)
+            .await
+            .map(|()| ExitCode::SUCCESS),
+        Some(cli::EditCmd::RecoverSources) => commands::edit::recover_sources(workspace, output)
+            .await
+            .map(|()| ExitCode::SUCCESS),
         Some(cli::EditCmd::Triggers { file }) => {
             let value = commands::triggers::edit(workspace, commands::triggers::read_input(file)?)?;
             commands::triggers::write(output, &value).await?;
@@ -916,6 +1097,15 @@ async fn run_runtime_command(
     command: Option<cli::RuntimeCmd>,
 ) -> Result<ExitCode> {
     match command {
+        Some(cli::RuntimeCmd::Worker {
+            listen,
+            root,
+            options,
+            token_file,
+            private_proc_mounts: _,
+        }) => commands::runtime::worker::run(listen, root, &options, &token_file)
+            .await
+            .map(|()| ExitCode::SUCCESS),
         Some(cli::RuntimeCmd::Start { target }) => {
             let target = resolve_required_target(workspace, target)?;
             commands::runtime::start(workspace, output, &target).await
@@ -978,22 +1168,46 @@ async fn run_auth_command(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn run_cache_command(
     workspace: &Path,
     xdg: &Xdg,
     output: Output,
     command: Option<cli::CacheCmd>,
+    resource_limits: &ResourceLimits,
 ) -> Result<ExitCode> {
     match command {
+        Some(cli::CacheCmd::Serve {
+            listen,
+            data_dir,
+            token_file,
+            max_size,
+        }) => {
+            commands::cache::serve::run(
+                listen,
+                &data_dir,
+                &token_file,
+                max_size.bytes(),
+                resource_limits,
+            )
+            .await?;
+            Ok(ExitCode::SUCCESS)
+        }
         Some(cli::CacheCmd::Stats) => {
             let cache = crate::cache_provider::resolve(workspace, xdg)?;
-            commands::cache::print_stats(&cache, cli::DEFAULT_CACHE_SIZE_CAP_BYTES, output)
+            commands::cache::print_stats(&cache, cache_retention::cap_bytes(workspace)?, output)
                 .await
                 .map(|()| ExitCode::SUCCESS)
         }
         Some(cli::CacheCmd::Gc { max_size, dry_run }) => {
             let cache = crate::cache_provider::resolve(workspace, xdg)?;
-            let cap = max_size.map_or(cli::DEFAULT_CACHE_SIZE_CAP_BYTES, cli::CacheSize::bytes);
+            let cap = match max_size {
+                Some(size) => size.bytes(),
+                None => match cache_retention::cap_bytes(workspace)? {
+                    0 => cli::DEFAULT_CACHE_SIZE_CAP_BYTES,
+                    cap => cap,
+                },
+            };
             commands::cache::gc(&cache, cap, dry_run, output)
                 .await
                 .map(|()| ExitCode::SUCCESS)
@@ -1004,7 +1218,7 @@ async fn run_cache_command(
                 Some(cli::CacheBlobCmd::Put { path }) => commands::cache::put_blob(
                     &cache,
                     path.as_deref(),
-                    cli::DEFAULT_CACHE_SIZE_CAP_BYTES,
+                    cache_retention::cap_bytes(workspace)?,
                     output,
                 )
                 .await
@@ -1047,7 +1261,7 @@ async fn run_cache_command(
                         .into_iter()
                         .map(cli::OutputDigest::into_inner)
                         .collect(),
-                    cli::DEFAULT_CACHE_SIZE_CAP_BYTES,
+                    cache_retention::cap_bytes(workspace)?,
                     output,
                 )
                 .await
@@ -1088,15 +1302,16 @@ async fn dispatch_run(workspace: &Path, xdg: &Xdg, args: RunDispatchArgs) -> Res
         resource_limits,
         arguments,
         remote,
-        resolved,
+        mut resolved,
     } = args;
     let resolved_target = resolve_required_target(workspace, target.clone())?;
-    if let Some(graph) = commands::graph::load_graph_for_capability_with_configuration(
+    if let Some((graph, loading)) = commands::graph::load_graph_for_capability_with_configuration(
         workspace,
         &resolved_target,
         "run",
         &resolved,
     )? {
+        resolved.loading = loading;
         if runtime_rpc || runtime_rpc_socket.is_some() {
             anyhow::bail!("--runtime-rpc is only supported for executable script targets");
         }
@@ -1199,20 +1414,42 @@ fn resolve_required_target(workspace: &Path, target: Option<String>) -> Result<S
     resolve_target_arg(workspace, &raw)
 }
 
-fn resolve_build_targets(
+/// Building a resolver root builds every target it materialized, so building
+/// those targets again on their own only repeats their uncached actions.
+fn without_targets_built_by_selected_resolvers(
     workspace: &Path,
-    target: Option<String>,
-    all: bool,
-) -> Result<Vec<String>> {
-    resolve_capability_targets(workspace, target, all, "build")
-}
-
-fn resolve_lint_targets(
-    workspace: &Path,
-    target: Option<String>,
-    all: bool,
-) -> Result<Vec<String>> {
-    resolve_capability_targets(workspace, target, all, "lint")
+    targets: Vec<String>,
+    resolved: &commands::graph::ResolvedConfiguration,
+) -> Vec<String> {
+    if targets.len() < 2 {
+        return targets;
+    }
+    let (Ok(graph), Ok(schemas)) = (
+        resolved.load_graph(workspace),
+        struo_frontend::target_kind_schemas_for_workspace(workspace),
+    ) else {
+        return targets;
+    };
+    let resolver_kinds = schemas
+        .into_iter()
+        .filter(struo_frontend::TargetKindSchema::has_resolver)
+        .map(|schema| schema.kind)
+        .collect::<std::collections::BTreeSet<_>>();
+    let selected = targets
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    let built = graph
+        .iter()
+        .filter(|target| {
+            resolver_kinds.contains(&target.kind) && selected.contains(target.label.id.as_str())
+        })
+        .flat_map(|root| root.dependency_ids().cloned())
+        .collect::<std::collections::BTreeSet<_>>();
+    targets
+        .into_iter()
+        .filter(|target| !built.contains(target))
+        .collect()
 }
 
 fn resolve_capability_targets(
@@ -1220,6 +1457,7 @@ fn resolve_capability_targets(
     target: Option<String>,
     all: bool,
     capability: &str,
+    resolved: &commands::graph::ResolvedConfiguration,
 ) -> Result<Vec<String>> {
     if let Some(target) = target {
         return Ok(vec![resolve_target_arg(workspace, &target)?]);
@@ -1234,7 +1472,7 @@ fn resolve_capability_targets(
         }
         return Ok(targets);
     }
-    let selection = select_workspace_owned(workspace, capability)?;
+    let selection = select_workspace_owned(workspace, capability, resolved)?;
     if !selection.targets.is_empty() {
         return Ok(selection.targets);
     }
@@ -1267,11 +1505,10 @@ struct WorkspaceOwnedSelection {
 /// Targets that count as workspace-owned for the given capability, plus any
 /// resolver-kind candidates the caller can surface in an error.
 ///
-/// Owned means declared by a manifest Struo loaded from the project root, not
-/// synthesized by transitive dependency resolution. Struo does not yet carry an
-/// explicit origin marker on `GraphTarget`, so the primary rule is heuristic:
-/// "any target whose dependency chain reaches one of the resolver-declared
-/// anchor points". Anchor points are the direct dependencies of every
+/// Standalone seeds admitted by native discovery are workspace-owned directly.
+/// For resolver-produced targets, ownership is still inferred from whether the
+/// target's dependency chain reaches a resolver-declared anchor point. Anchor
+/// points are the direct dependencies of every
 /// resolver-kind root plus the entries the resolver lists under its
 /// `_default_test_roots` attribute (filtered to ones that actually expose the
 /// `test` capability, to reduce the risk of a vendored id sneaking through
@@ -1280,14 +1517,18 @@ struct WorkspaceOwnedSelection {
 /// heuristic still leaks when an anchor id itself points at vendored code;
 /// replacing it with a modeled origin marker is tracked as a follow-up.
 ///
-/// The single-resolver fallback kicks in when the primary rule finds nothing,
+/// The single-resolver fallback kicks in when primary selection finds nothing,
 /// or when the resolver itself refuses to load: if exactly one
 /// manifest-declared target is of a resolver kind whose schema exposes the
-/// capability, that target is returned as the sole selection. This preserves
+/// capability, that target is added to the selection. This preserves
 /// the bare-native-project shape where the resolver itself is the buildable
 /// thing. Multi-candidate graphs are returned via `resolver_candidates` for
 /// the caller to render as an actionable error.
-fn select_workspace_owned(workspace: &Path, capability: &str) -> Result<WorkspaceOwnedSelection> {
+fn select_workspace_owned(
+    workspace: &Path,
+    capability: &str,
+    resolved: &commands::graph::ResolvedConfiguration,
+) -> Result<WorkspaceOwnedSelection> {
     let schemas = struo_frontend::target_kind_schemas_for_workspace(workspace)?;
     let resolver_kinds = schemas
         .iter()
@@ -1305,8 +1546,13 @@ fn select_workspace_owned(workspace: &Path, capability: &str) -> Result<Workspac
         })
         .map(|schema| schema.kind.clone())
         .collect::<std::collections::BTreeSet<_>>();
-    let graph_result = struo_frontend::load_graph_workspace(workspace);
-    if let Ok(graph) = graph_result.as_ref() {
+    let eligible = |target: &struo_frontend::GraphTarget| {
+        capability != "build"
+            || target.attrs.get("_default_build") != Some(&struo_frontend::AttrValue::Bool(false))
+    };
+    let graph_result = resolved.load_graph_with_native_seeds(workspace);
+    if let Ok((graph, native_seeds)) = graph_result.as_ref() {
+        let mut selected = std::collections::BTreeSet::new();
         let has_capability = |target: &struo_frontend::GraphTarget| {
             target
                 .capabilities
@@ -1323,28 +1569,34 @@ fn select_workspace_owned(workspace: &Path, capability: &str) -> Result<Workspac
             .flat_map(|root| root.dependency_ids().map(String::as_str))
             .collect::<std::collections::BTreeSet<_>>();
         enrich_seed_with_declared_test_roots(graph, &resolver_kinds, &by_id, &mut root_seed);
-        let mut selected = graph
+        for target in graph
             .iter()
-            .filter(|target| has_capability(target))
-            .filter(|target| reaches_any_root(target, &by_id, &root_seed))
-            .map(|target| target.label.id.clone())
-            .collect::<Vec<_>>();
-        selected.sort();
-        selected.dedup();
+            .filter(|target| has_capability(target) && eligible(target))
+        {
+            let id = &target.label.id;
+            if reaches_any_root(target, &by_id, &root_seed)
+                || (native_seeds.contains(id) && !resolver_kinds.contains(&target.kind))
+            {
+                selected.insert(id.clone());
+            }
+        }
         if !selected.is_empty() {
             return Ok(WorkspaceOwnedSelection {
-                targets: selected,
+                targets: selected.into_iter().collect(),
                 resolver_candidates: Vec::new(),
             });
         }
     }
     let mut resolver_candidates = match graph_result.as_ref() {
-        Ok(graph) => graph
+        Ok((graph, _)) => graph
             .iter()
+            .filter(|target| eligible(target))
             .filter(|target| capable_resolver_kinds.contains(&target.kind))
             .map(|target| target.label.id.clone())
             .collect::<Vec<_>>(),
-        Err(_) => struo_frontend::load_workspace(workspace)?
+        Err(_) => resolved
+            .workspace_targets_recorded(workspace)?
+            .0
             .iter()
             .filter(|target| capable_resolver_kinds.contains(&target.kind))
             .map(struo_frontend::Target::id)
@@ -1352,18 +1604,14 @@ fn select_workspace_owned(workspace: &Path, capability: &str) -> Result<Workspac
     };
     resolver_candidates.sort();
     resolver_candidates.dedup();
+    if resolver_candidates.is_empty() {
+        graph_result.context("loading graph")?;
+    }
     if resolver_candidates.len() == 1 {
         return Ok(WorkspaceOwnedSelection {
             targets: resolver_candidates,
             resolver_candidates: Vec::new(),
         });
-    }
-    if resolver_candidates.is_empty() {
-        // Nothing usable. If the graph itself failed to load, surface the
-        // original error so the targetless invocation does not disappear.
-        if let Err(error) = graph_result {
-            return Err(anyhow::Error::new(error).context("loading graph"));
-        }
     }
     Ok(WorkspaceOwnedSelection {
         targets: Vec::new(),

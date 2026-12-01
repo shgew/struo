@@ -13,16 +13,53 @@ use super::observation::{
     observe_host_path, observe_platform, observed_which, read_host_dir_names,
 };
 use super::{
-    cached_host_tree_digest, file_sha256_hex, git_checkouts, host_arch_str, host_os_str,
-    inherited_environment_sha256, read_bounded_host_file, selected_execution_context, sha256_hex,
-    EXECUTION_ROOT_MARKER,
+    cached_host_tree_digest, ensure_host_process_allowed, file_sha256_hex, git_checkouts,
+    host_arch_str, host_os_str, inherited_environment_sha256, read_bounded_host_file,
+    selected_execution_context, sha256_hex, EXECUTION_ROOT_MARKER,
 };
 use crate::analysis::action_history::make_history;
 use crate::analysis::store::{
     analysis_active, observe, observe_unrecordable, with_store, Observation,
     HOST_COMMAND_OUTPUT_LIMIT,
 };
-use crate::analysis::values::{unpack_string_dict, unpack_string_list, value_to_json};
+use crate::analysis::values::{
+    json_to_value, unpack_string_dict, unpack_string_list, value_to_json,
+};
+
+thread_local! {
+    static LOCK_SCOPE: std::cell::RefCell<()> = const { std::cell::RefCell::new(()) };
+}
+
+fn observed_file_sha256(path: &str) -> anyhow::Result<String> {
+    observe_host_path(Path::new(path))?;
+    let digest = with_store(|store| {
+        let store = store.ok_or_else(|| anyhow!("host file digest called outside analysis"))?;
+        store.host_cache.host_file_digest(Path::new(path), || {
+            file_sha256_hex(Path::new(path)).with_context(|| format!("hashing host file `{path}`"))
+        })
+    })?;
+    observe(Observation::FileDigest {
+        path: path.to_string(),
+        sha256: digest.clone(),
+    });
+    Ok(digest)
+}
+
+fn validate_cached_command_input(observation: &Observation) -> Result<()> {
+    let (actual, expected) = match observation {
+        Observation::FileDigest { path, sha256 } => (file_sha256_hex(Path::new(path))?, sha256),
+        Observation::TreeDigest { path, sha256 } => (
+            struo_host_tree::host_tree_sha256_hex(Path::new(path))?,
+            sha256,
+        ),
+        _ => unreachable!(),
+    };
+    anyhow::ensure!(
+        actual == *expected,
+        "host_cached_command input changed during execution"
+    );
+    Ok(())
+}
 
 #[starlark_module]
 pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
@@ -70,22 +107,74 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         Ok(host_os_str().to_string())
     }
 
-    /// Read one host environment variable. Missing variables return
-    /// `""`. Schema parsing returns `""`.
+    /// Read one host environment variable, preserving missing and empty values.
     #[allow(clippy::unnecessary_wraps)]
-    fn host_env(name: &str) -> anyhow::Result<String> {
+    fn host_env<'v>(
+        name: &str,
+        default: Option<Value<'v>>,
+        #[starlark(require = named, default = false)] preserve_absence: bool,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        let default = default.unwrap_or_else(|| {
+            if preserve_absence {
+                Value::new_none()
+            } else {
+                eval.heap().alloc("")
+            }
+        });
         if !analysis_active() {
-            return Ok(String::new());
+            return Ok(default);
         }
         let value = with_store(|store| -> Result<Option<String>> {
             let store = store.ok_or_else(|| anyhow!("host_env called outside analysis"))?;
-            Ok(store.host_cache.env(name))
+            store.host_cache.env(name)
         })?;
         observe(Observation::Env {
             name: name.to_string(),
             value: value.clone(),
         });
-        Ok(value.unwrap_or_default())
+        Ok(value.map_or(default, |value| eval.heap().alloc(value)))
+    }
+
+    fn host_env_snapshot<'v>(
+        name: &str,
+        #[starlark(require = named, default = false)] include_value: bool,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        anyhow::ensure!(
+            !name.is_empty() && !name.contains(['=', '\0']),
+            "environment snapshot requires a nonempty variable name"
+        );
+        let raw = if analysis_active() {
+            with_store(|store| {
+                store
+                    .context("host_env_snapshot called outside analysis")?
+                    .host_cache
+                    .raw_env(name)
+            })?
+        } else {
+            None
+        };
+        let state = raw
+            .as_ref()
+            .map_or(struo_core::SourceState::Absent, |value| {
+                struo_core::SourceState::of_bytes(value.as_encoded_bytes())
+            });
+        if analysis_active() {
+            observe(Observation::EnvState {
+                name: name.to_owned(),
+                state,
+            });
+        }
+        let value = if include_value {
+            raw.as_ref().and_then(|value| value.to_str())
+        } else {
+            None
+        };
+        Ok(json_to_value(
+            eval.heap(),
+            &serde_json::json!({"state": state, "value": value}),
+        ))
     }
 
     #[allow(clippy::unnecessary_wraps)]
@@ -110,6 +199,44 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         with_store(|store| -> Result<String> {
             let store = store.ok_or_else(|| anyhow!("workspace_root called outside analysis"))?;
             Ok(struo_core::command_path(&store.workspace_root))
+        })
+    }
+
+    /// Run a resolver callback exclusively with other resolvers using the same name
+    /// in this workspace.
+    fn host_with_lock<'v>(
+        name: &str,
+        callback: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> starlark::Result<Value<'v>> {
+        LOCK_SCOPE.with(|scope| {
+            let _scope = scope.try_borrow_mut().map_err(|_| {
+                starlark::Error::new_other(anyhow!("host_with_lock calls cannot be nested"))
+            })?;
+            let lock = (|| -> Result<std::fs::File> {
+                let root = with_store(|store| {
+                    store
+                        .filter(|store| store.resolving_graph)
+                        .map(|store| store.workspace_root.clone())
+                })
+                .context("host_with_lock is only available to graph resolvers")?;
+                let directory = root.join(".struo/locks/analysis");
+                std::fs::create_dir_all(&directory)?;
+                let path = directory.join(sha256_hex(name.as_bytes()));
+                let lock = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&path)
+                    .with_context(|| format!("opening analysis lock `{}`", path.display()))?;
+                lock.lock()
+                    .with_context(|| format!("acquiring analysis lock `{}`", path.display()))?;
+                Ok(lock)
+            })()
+            .map_err(starlark::Error::new_other)?;
+            let result = eval.eval_function(callback, &[], &[]);
+            drop(lock);
+            result
         })
     }
 
@@ -141,6 +268,32 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         })
     }
 
+    /// Bind a host executable to an explicitly resolved prepared-worker tool.
+    fn execution_tool<'v>(
+        path: &str,
+        resolve: Value<'v>,
+        suffix: Option<&str>,
+    ) -> anyhow::Result<String> {
+        let pooled = with_store(|store| {
+            store
+                .and_then(|store| store.execution.as_ref())
+                .is_some_and(|execution| execution.properties.contains_key("worker_pool"))
+        });
+        if !pooled {
+            return Ok(path.to_string());
+        }
+        let tool = struo_core::execution_tool::ExecutionTool {
+            path: path.to_string(),
+            resolve: unpack_string_list(resolve, "resolve")?,
+            suffix: suffix.unwrap_or("").to_string(),
+            sha256: observed_file_sha256(path)?,
+        };
+        let marker = tool.marker();
+        struo_core::execution_tool::ExecutionTool::find(&marker)
+            .map_err(|message| anyhow!(message))?;
+        Ok(marker)
+    }
+
     /// Find `name` on `PATH` and return its absolute path. Fails if
     /// the binary is not found. Schema parsing returns `""`.
     fn host_which(name: &str) -> anyhow::Result<String> {
@@ -161,6 +314,49 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         Ok(observed_which(name, "host_which_optional")?.unwrap_or_default())
     }
 
+    fn host_path_executable(name: &str, cwd: Option<&str>) -> anyhow::Result<String> {
+        if !analysis_active() {
+            return Ok(String::new());
+        }
+        anyhow::ensure!(
+            cfg!(unix),
+            "host_path_executable requires POSIX executable access"
+        );
+        let mut components = Path::new(name).components();
+        anyhow::ensure!(
+            matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none(),
+            "host_path_executable requires a bare file name"
+        );
+        let cwd = cwd.map_or_else(
+            || with_store(|store| store.unwrap().workspace_root.clone()),
+            PathBuf::from,
+        );
+        anyhow::ensure!(
+            cwd.is_absolute() && cwd.is_dir(),
+            "host_path_executable cwd must name an absolute directory"
+        );
+        let resolved = crate::analysis::store::which_on_path(name, Some(&cwd));
+        if let Some(path) = &resolved {
+            observe_host_path(&cwd.join(path))?;
+        }
+        let resolved = resolved
+            .map(|path| {
+                path.to_str()
+                    .map(str::to_owned)
+                    .context("host_path_executable requires UTF-8 candidate paths")
+            })
+            .transpose()?;
+        observe(Observation::PathExecutable {
+            name: name.into(),
+            cwd: cwd
+                .to_str()
+                .context("host_path_executable requires a UTF-8 cwd")?
+                .into(),
+            resolved: resolved.clone(),
+        });
+        Ok(resolved.unwrap_or_default())
+    }
+
     /// Run `argv[0]` with `argv[1..]` as arguments and return its
     /// stdout as a string. Fails if the process exits non-zero;
     /// includes stderr in the error message. Optional `env` is a
@@ -175,6 +371,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     /// part of the recorded observation, so a later validation re-runs the
     /// command under the same bound.
     /// Schema parsing returns `""`.
+    #[allow(clippy::too_many_arguments)]
     fn host_command<'v>(
         argv: Value<'v>,
         env: Option<Value<'v>>,
@@ -182,16 +379,34 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         merge_stderr: Option<bool>,
         check: Option<bool>,
         max_output_bytes: Option<Value<'v>>,
+        #[starlark(require = named, default = false)] read_only_workspace: bool,
+        #[starlark(require = named, default = false)] allow_network_bind: bool,
     ) -> anyhow::Result<String> {
         if !analysis_active() {
             return Ok(String::new());
         }
+        ensure_host_process_allowed()?;
+        anyhow::ensure!(
+            !allow_network_bind || read_only_workspace,
+            "allow_network_bind requires read_only_workspace"
+        );
         let argv = unpack_string_list(argv, "argv")?;
         let env = env
             .map(|value| unpack_string_dict(value, "env"))
             .transpose()?
             .unwrap_or_default();
         let merge_stderr = merge_stderr.unwrap_or(false);
+        anyhow::ensure!(
+            read_only_workspace
+                || !argv
+                    .iter()
+                    .chain(env.keys())
+                    .chain(env.values())
+                    .map(String::as_str)
+                    .chain(cwd)
+                    .any(|value| value.contains("{{struo.private_root}}")),
+            "private paths require read_only_workspace"
+        );
         let check = check.unwrap_or(true);
         let max_output_bytes = match max_output_bytes {
             None => HOST_COMMAND_OUTPUT_LIMIT,
@@ -206,6 +421,50 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                     .map_err(|_| anyhow!("expected `max_output_bytes` to be positive"))?
             }
         };
+        if read_only_workspace {
+            observe_unrecordable();
+            let program = argv
+                .first()
+                .context("host_command requires a non-empty argv")?;
+            anyhow::ensure!(Path::new(program).is_absolute(), "confined host_command requires an absolute executable path; resolve it with host_which");
+            let workspace = with_store(|store| store.unwrap().workspace_root.clone());
+            let cwd = cwd.map_or_else(|| workspace.clone(), PathBuf::from);
+            let output = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| -> Result<std::process::Output> {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()?;
+                        Ok(runtime.block_on(struo_core::capture_read_only_command(
+                            &argv,
+                            &env,
+                            &workspace,
+                            &cwd,
+                            300_000,
+                            max_output_bytes,
+                            allow_network_bind,
+                        ))?)
+                    })
+                    .join()
+                    .map_err(|_| anyhow!("confined host_command worker panicked"))?
+            })?;
+            if check && !output.status.success() {
+                anyhow::bail!(
+                    "confined host_command exited with {}: {}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            let mut stdout = String::from_utf8(output.stdout).context("non-UTF-8 stdout")?;
+            if merge_stderr {
+                anyhow::ensure!(
+                    stdout.len() as u64 + output.stderr.len() as u64 <= max_output_bytes,
+                    "host command output exceeds the analysis limit"
+                );
+                stdout.push_str(&String::from_utf8(output.stderr).context("non-UTF-8 stderr")?);
+            }
+            return Ok(stdout);
+        }
         let output = with_store(|store| -> Result<String> {
             let store = store.ok_or_else(|| anyhow!("host_command called outside analysis"))?;
             if let Some(cwd) = cwd {
@@ -273,22 +532,34 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn host_cached_command<'v>(
         argv: Value<'v>,
         inputs: Value<'v>,
         env: Option<Value<'v>>,
         cwd: Option<&str>,
         check: Option<bool>,
+        identity: Option<&str>,
+        #[starlark(require = named)] files: Option<Value<'v>>,
+        #[starlark(require = named)] merge_stderr: Option<bool>,
     ) -> anyhow::Result<String> {
         if !analysis_active() {
             return Ok(String::new());
         }
+        ensure_host_process_allowed()?;
         let argv = unpack_string_list(argv, "argv")?;
         let inputs = unpack_string_list(inputs, "inputs")?;
+        let files = files
+            .map(|value| unpack_string_dict(value, "files"))
+            .transpose()?
+            .unwrap_or_default();
+        super::command_files::validate(&files)?;
         let env = env
             .map(|value| unpack_string_dict(value, "env"))
             .transpose()?
             .unwrap_or_default();
+        let merge_stderr = merge_stderr.unwrap_or(false);
+        let check = check.unwrap_or(true);
         if cwd.is_some_and(|path| !Path::new(path).is_absolute()) {
             anyhow::bail!("host_cached_command cwd must be absolute");
         }
@@ -301,45 +572,166 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             .context("host_cached_command requires a non-empty argv")?;
         let resolved = observed_which(program, "host_cached_command")?
             .context("host_cached_command executable not found")?;
+        let mut resolved_argv = argv.clone();
+        resolved_argv[0].clone_from(&resolved);
+        let executable = crate::analysis::store::executable_access(Path::new(&resolved));
+        observe(Observation::ExecutableAccess {
+            path: resolved.clone(),
+            allowed: executable,
+        });
+        anyhow::ensure!(executable, "host_cached_command executable access denied");
+        if !cfg!(unix) {
+            observe_unrecordable();
+            return with_store(|store| {
+                let store = store.context("host_cached_command called outside analysis")?;
+                super::command_files::with_files(&files, &env, |env| {
+                    store.host_cache.run_command(
+                        &resolved_argv,
+                        env,
+                        Some(&cwd),
+                        merge_stderr,
+                        check,
+                        HOST_COMMAND_OUTPUT_LIMIT,
+                    )
+                })
+                .map(|(output, _)| output)
+            });
+        }
         let environment = inherited_environment_sha256();
         observe(Observation::EnvironmentDigest {
             sha256: environment.clone(),
         });
-        let ((output, success), digests) = with_store(|store| -> Result<_> {
+        let ((output, success), observations) = with_store(|store| -> Result<_> {
             let store = store.context("host_cached_command called outside analysis")?;
-            let mut digests = Vec::new();
+            let mut observations = Vec::new();
             for path in std::iter::once(&resolved).chain(inputs.iter()) {
                 if !Path::new(path).is_absolute() {
-                    anyhow::bail!("host_cached_command inputs must be absolute file paths");
+                    anyhow::bail!(
+                        "host_cached_command inputs must be absolute file or directory paths"
+                    );
                 }
                 store.host_cache.observe_path(Path::new(path));
-                let digest = store
-                    .host_cache
-                    .host_file_digest(Path::new(path), || file_sha256_hex(Path::new(path)))?;
-                digests.push((path.clone(), digest));
+                let observation = if Path::new(path).is_dir() {
+                    Observation::TreeDigest {
+                        path: path.clone(),
+                        sha256: cached_host_tree_digest(
+                            &store.host_cache,
+                            &store.workspace_root,
+                            Path::new(path),
+                        )?,
+                    }
+                } else {
+                    Observation::FileDigest {
+                        path: path.clone(),
+                        sha256: file_sha256_hex(Path::new(path))?,
+                    }
+                };
+                observations.push(observation);
             }
-            let slot = sha256_hex(&serde_json::to_vec(&(&argv, &env, &cwd))?);
-            let key = sha256_hex(&serde_json::to_vec(&(&digests, &environment))?);
+            let slot = sha256_hex(&serde_json::to_vec(&(
+                &argv,
+                &env,
+                &cwd,
+                merge_stderr,
+                check,
+            ))?);
+            let key = sha256_hex(&serde_json::to_vec(&(
+                "validated-inputs-v3",
+                &observations,
+                &environment,
+                identity,
+                executable,
+                &files,
+            ))?);
             let output =
                 crate::analysis::metadata::command(&store.workspace_root, &slot, &key, || {
-                    store.host_cache.run_command(
-                        &argv,
-                        &env,
-                        Some(&cwd),
-                        false,
-                        check.unwrap_or(true),
-                        HOST_COMMAND_OUTPUT_LIMIT,
-                    )
+                    let stamps = observations
+                        .iter()
+                        .map(|observation| -> Result<_> {
+                            let (Observation::FileDigest { path, .. }
+                            | Observation::TreeDigest { path, .. }) = observation
+                            else {
+                                unreachable!()
+                            };
+                            let stamp = crate::analysis::metadata::input_stamp(Path::new(path))?;
+                            validate_cached_command_input(observation)?;
+                            Ok(stamp)
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    let output = super::command_files::with_files(&files, &env, |env| {
+                        store.host_cache.run_command(
+                            &resolved_argv,
+                            env,
+                            Some(&cwd),
+                            merge_stderr,
+                            check,
+                            HOST_COMMAND_OUTPUT_LIMIT,
+                        )
+                    })?;
+                    for (observation, stamp) in observations.iter().zip(stamps) {
+                        let (Observation::FileDigest { path, .. }
+                        | Observation::TreeDigest { path, .. }) = observation
+                        else {
+                            unreachable!()
+                        };
+                        anyhow::ensure!(
+                            crate::analysis::metadata::input_stamp(Path::new(path))? == stamp,
+                            "host_cached_command input changed during execution"
+                        );
+                        validate_cached_command_input(observation)?;
+                    }
+                    anyhow::ensure!(
+                        inherited_environment_sha256() == environment
+                            && crate::analysis::store::executable_access(Path::new(&resolved)),
+                        "host_cached_command execution environment changed"
+                    );
+                    Ok(output)
                 })?;
-            Ok((output, digests))
+            Ok((output, observations))
         })?;
-        for (path, sha256) in digests {
-            observe(Observation::FileDigest { path, sha256 });
+        for observation in observations {
+            observe(observation);
         }
         if !success {
             observe_unrecordable();
         }
         Ok(output)
+    }
+
+    fn host_file_mode(path: &str) -> anyhow::Result<i64> {
+        if !analysis_active() {
+            return Ok(0);
+        }
+        anyhow::ensure!(cfg!(unix), "host_file_mode requires POSIX permissions");
+        observe_host_path(Path::new(path))?;
+        let metadata = std::fs::metadata(path)?;
+        anyhow::ensure!(metadata.is_file(), "host_file_mode requires a regular file");
+        let mode = struo_host_tree::host_file_mode(&metadata);
+        observe(Observation::FileMode {
+            path: path.to_owned(),
+            mode,
+        });
+        Ok(i64::from(mode & 0o7777))
+    }
+
+    fn host_path_mode(path: &str) -> anyhow::Result<i64> {
+        if !analysis_active() {
+            return Ok(0);
+        }
+        anyhow::ensure!(cfg!(unix), "host_path_mode requires POSIX permissions");
+        observe_host_path(Path::new(path))?;
+        let metadata = std::fs::metadata(path)?;
+        anyhow::ensure!(
+            metadata.is_file() || metadata.is_dir(),
+            "host_path_mode requires a regular file or directory"
+        );
+        let mode = struo_host_tree::host_file_mode(&metadata);
+        observe(Observation::PathMode {
+            path: path.into(),
+            mode,
+            directory: metadata.is_dir(),
+        });
+        Ok(i64::from(mode & 0o7777))
     }
 
     /// Return the SHA-256 digest of one host file as lowercase hex.
@@ -349,19 +741,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         if !analysis_active() {
             return Ok(String::new());
         }
-        observe_host_path(Path::new(path))?;
-        let digest = with_store(|store| {
-            let store = store.ok_or_else(|| anyhow!("host_file_sha256 called outside analysis"))?;
-            store.host_cache.host_file_digest(Path::new(path), || {
-                file_sha256_hex(Path::new(path))
-                    .with_context(|| format!("hashing host file `{path}`"))
-            })
-        })?;
-        observe(Observation::FileDigest {
-            path: path.to_string(),
-            sha256: digest.clone(),
-        });
-        Ok(digest)
+        observed_file_sha256(path)
     }
 
     /// Return the size in bytes of one host file. This lets a deferred
@@ -430,15 +810,20 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     }
 
     /// Return whether one host path currently exists as a file.
-    fn host_file_exists(path: &str) -> anyhow::Result<bool> {
+    fn host_file_exists(
+        path: &str,
+        #[starlark(require = named)] no_follow: Option<bool>,
+    ) -> anyhow::Result<bool> {
         if !analysis_active() {
             return Ok(false);
         }
         observe_host_path(Path::new(path))?;
-        let exists = Path::new(path).is_file();
+        let no_follow = no_follow.unwrap_or(false);
+        let exists = super::observation::host_is_file(path, no_follow);
         observe(Observation::FileExists {
             path: path.to_string(),
             exists,
+            no_follow,
         });
         Ok(exists)
     }
@@ -457,6 +842,30 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             exists,
         });
         Ok(exists)
+    }
+
+    fn host_path_canonicalize(path: &str) -> anyhow::Result<String> {
+        if !analysis_active() {
+            return Ok(String::new());
+        }
+        let source = Path::new(path);
+        anyhow::ensure!(
+            source.is_absolute(),
+            "host_path_canonicalize requires an absolute path"
+        );
+        observe_host_path(source)?;
+        let resolved = source
+            .canonicalize()
+            .with_context(|| format!("canonicalizing host path `{path}`"))?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow!("canonical host path `{path}` is not UTF-8"))?;
+        observe_host_path(Path::new(&resolved))?;
+        observe(Observation::CanonicalPath {
+            path: path.to_owned(),
+            resolved: resolved.clone(),
+        });
+        Ok(resolved)
     }
 
     /// Return whether one existing host path resolves within another existing
@@ -485,17 +894,47 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     }
 
     /// Read one host file as UTF-8 text.
-    fn host_file_read(path: &str) -> anyhow::Result<String> {
-        if !analysis_active() {
-            return Ok(String::new());
+    fn host_file_read<'v>(
+        path: &str,
+        #[starlark(require = named, default = false)] capture_errors: bool,
+        #[starlark(require = named, default = false)] optional: bool,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        let bytes = if analysis_active() {
+            observe_host_path(Path::new(path))?;
+            let bytes = match read_bounded_host_file(path) {
+                Ok(bytes) => bytes,
+                Err(_) if optional => {
+                    observe_unrecordable();
+                    return Ok(if capture_errors {
+                        json_to_value(
+                            eval.heap(),
+                            &serde_json::json!({"value": null, "error": "could not read bounded host file"}),
+                        )
+                    } else {
+                        Value::new_none()
+                    });
+                }
+                Err(error) => return Err(error),
+            };
+            observe(Observation::FileText {
+                path: path.to_string(),
+                sha256: sha256_hex(&bytes),
+            });
+            bytes
+        } else {
+            Vec::new()
+        };
+        let text = String::from_utf8(bytes)
+            .with_context(|| format!("host file `{path}` is not UTF-8 text"));
+        if !capture_errors {
+            return Ok(eval.heap().alloc(text?));
         }
-        observe_host_path(Path::new(path))?;
-        let bytes = read_bounded_host_file(path)?;
-        observe(Observation::FileText {
-            path: path.to_string(),
-            sha256: sha256_hex(&bytes),
-        });
-        String::from_utf8(bytes).with_context(|| format!("host file `{path}` is not UTF-8 text"))
+        let envelope = match text {
+            Ok(value) => serde_json::json!({"value": value, "error": null}),
+            Err(error) => serde_json::json!({"value": null, "error": error.to_string()}),
+        };
+        Ok(json_to_value(eval.heap(), &envelope))
     }
 
     /// Read the encapsulated content of one host CMS `SignedData` file, such
@@ -543,6 +982,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     /// non-directory paths (and schema parsing) return an empty list.
     /// Names are bare file names, letting rules enumerate host toolchains
     /// (for example SDK version directories) without a host shell.
+    #[allow(clippy::unnecessary_wraps)]
     fn host_read_dir<'v>(
         path: &str,
         eval: &mut Evaluator<'v, '_, '_>,
@@ -551,8 +991,10 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         if !analysis_active() {
             return Ok(heap.alloc(Vec::<String>::new()));
         }
-        observe_host_path(Path::new(path))?;
-        let names = read_host_dir_names(path);
+        let (names, complete) = read_host_dir_names(path);
+        if !complete {
+            observe_unrecordable();
+        }
         observe(Observation::ReadDir {
             path: path.to_string(),
             names: names.clone(),

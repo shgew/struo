@@ -5,6 +5,9 @@ defmodule StruoSiteWeb.Docs.Sidebar do
   Two trees are selected by URL prefix (`tab_for_slug/1`): the reference tree
   under `/docs/reference` and the guide tree everywhere else. Slugs are the full
   `/docs/...` paths, so no path rewriting is needed at render time.
+
+  A group may have its own page, the introduction to its section. The sidebar
+  links the group's label to it instead of listing it as an item.
   """
 
   defmodule Item do
@@ -14,7 +17,7 @@ defmodule StruoSiteWeb.Docs.Sidebar do
 
   defmodule Group do
     @moduledoc false
-    defstruct [:label, items: []]
+    defstruct [:label, :slug, items: []]
   end
 
   @doc "Top navigation shown in the docs header."
@@ -53,7 +56,7 @@ defmodule StruoSiteWeb.Docs.Sidebar do
       slug
       |> tab_for_slug()
       |> tree_for_tab()
-      |> Enum.flat_map(&flatten_pages(&1.items))
+      |> Enum.flat_map(&pages/1)
 
     case Enum.find_index(pages, &(&1.slug == slug)) do
       nil ->
@@ -67,6 +70,40 @@ defmodule StruoSiteWeb.Docs.Sidebar do
     end
   end
 
+  @doc """
+  The navigation trail to a page: its group, any parent items, then the page,
+  each as `%{label:, slug:}` with `slug` nil for entries without their own page.
+  Empty when the page is not in the navigation.
+  """
+  def trail(slug) do
+    slug
+    |> tab_for_slug()
+    |> tree_for_tab()
+    |> Enum.find_value([], fn %Group{label: label, slug: group_slug, items: items} ->
+      cond do
+        group_slug == slug -> [%{label: label, slug: slug}]
+        path = item_trail(items, slug) -> [%{label: label, slug: group_slug} | path]
+        true -> nil
+      end
+    end)
+  end
+
+  defp item_trail(items, slug) do
+    Enum.find_value(items, fn %Item{label: label, slug: item_slug, items: children} ->
+      cond do
+        item_slug == slug -> [%{label: label, slug: slug}]
+        path = item_trail(children, slug) -> [%{label: label, slug: item_slug} | path]
+        true -> nil
+      end
+    end)
+  end
+
+  @doc "A group's pages in reading order: its own page, when it has one, then its items'."
+  def pages(%Group{slug: slug, label: label, items: items}) do
+    page = if is_binary(slug), do: [%Item{label: label, slug: slug}], else: []
+    page ++ flatten_pages(items)
+  end
+
   defp flatten_pages(items) do
     Enum.flat_map(items, fn item ->
       page = if is_binary(item.slug), do: [item], else: []
@@ -77,26 +114,25 @@ defmodule StruoSiteWeb.Docs.Sidebar do
   def guide_tree do
     [
       %Group{
-        label: "Start Here",
+        label: "Get Started",
+        slug: "/docs/guide",
         items: [
-          %Item{label: "Overview", slug: "/docs/guide"},
           %Item{label: "Getting Started", slug: "/docs/guide/getting-started"},
-          %Item{label: "Why Struo", slug: "/docs/guide/why"},
-          %Item{label: "Coding Harnesses", slug: "/docs/guide/harness"}
+          %Item{label: "Why Struo", slug: "/docs/guide/why"}
         ]
       },
       %Group{
         label: "Scripted Automation",
+        slug: "/docs/guide/scripted",
         items: [
-          %Item{label: "Overview", slug: "/docs/guide/scripted"},
           %Item{label: "Caching", slug: "/docs/guide/scripted/caching"},
-          %Item{label: "Manual Cache Access", slug: "/docs/guide/scripted/runtime"}
+          %Item{label: "Cache CLI", slug: "/docs/guide/scripted/runtime"}
         ]
       },
       %Group{
         label: "Typed Graph",
+        slug: "/docs/guide/graph",
         items: [
-          %Item{label: "Overview", slug: "/docs/guide/graph"},
           %Item{label: "Ecosystems", slug: "/docs/guide/graph/ecosystems"},
           %Item{label: "Configurations", slug: "/docs/guide/graph/configuration"},
           %Item{label: "Testing and Scheduling", slug: "/docs/guide/graph/testing"},
@@ -147,52 +183,65 @@ defmodule StruoSiteWeb.Docs.Sidebar do
             label: "Unchanged Builds",
             slug: "/docs/guide/local-execution/unchanged-builds"
           },
-          %Item{label: "The Sound of Your Build", slug: "/docs/guide/local-execution/sound"},
           %Item{
             label: "Terminal Integration",
             slug: "/docs/guide/local-execution/terminal-controls"
-          }
+          },
+          %Item{label: "The Sound of Your Build", slug: "/docs/guide/local-execution/sound"}
         ]
       },
       %Group{
         label: "Infrastructure",
+        slug: "/docs/guide/infrastructure",
         items: [
-          %Item{label: "Overview", slug: "/docs/guide/infrastructure"},
+          %Item{label: "Remote Execution", slug: "/docs/guide/infrastructure/remote-execution"},
+          %Item{label: "Artifacts", slug: "/docs/guide/infrastructure/artifacts"},
+          %Item{label: "Triggers (Experimental)", slug: "/docs/guide/infrastructure/triggers"},
+          %Item{label: "Buildkite (Example)", slug: "/docs/guide/infrastructure/buildkite"},
           %Item{
             label: "Become a Provider",
             slug: "/docs/guide/infrastructure/providers"
-          },
-          %Item{label: "Artifacts", slug: "/docs/guide/infrastructure/artifacts"},
-          %Item{label: "Connect A Project", slug: "/docs/guide/infrastructure/connect"},
-          %Item{label: "Remote Execution", slug: "/docs/guide/infrastructure/remote-execution"},
-          %Item{label: "Triggers (Experimental)", slug: "/docs/guide/infrastructure/triggers"},
-          %Item{label: "Buildkite", slug: "/docs/guide/infrastructure/buildkite"},
+          }
+        ]
+      },
+      %Group{
+        label: "Infrastructure Providers",
+        items: [
+          %Item{label: "Tuist", slug: "/docs/guide/infrastructure/tuist"},
+          %Item{label: "Blaxel", slug: "/docs/guide/infrastructure/blaxel"},
+          %Item{label: "Boat", slug: "/docs/guide/infrastructure/boat"},
+          %Item{label: "Cloudflare", slug: "/docs/guide/infrastructure/cloudflare"},
+          %Item{label: "Daytona", slug: "/docs/guide/infrastructure/daytona"},
           %Item{label: "Docker", slug: "/docs/guide/infrastructure/docker"},
-          %Item{
-            label: "Microsandbox",
-            slug: "/docs/guide/infrastructure/microsandbox",
-            icon: "microsandbox"
-          },
-          %Item{label: "E2B", slug: "/docs/guide/infrastructure/e2b", icon: "e2b"},
-          %Item{
-            label: "Daytona",
-            slug: "/docs/guide/infrastructure/daytona",
-            icon: "daytona"
-          },
-          %Item{label: "Tuist", slug: "/docs/guide/infrastructure/tuist", icon: "tuist"}
+          %Item{label: "E2B", slug: "/docs/guide/infrastructure/e2b"},
+          %Item{label: "HTTP Cache", slug: "/docs/guide/infrastructure/http-cache"},
+          %Item{label: "LangSmith", slug: "/docs/guide/infrastructure/langsmith"},
+          %Item{label: "Microsandbox", slug: "/docs/guide/infrastructure/microsandbox"},
+          %Item{label: "Northflank", slug: "/docs/guide/infrastructure/northflank"},
+          %Item{label: "Object Storage", slug: "/docs/guide/infrastructure/object-storage"},
+          %Item{label: "OpenSandbox", slug: "/docs/guide/infrastructure/opensandbox"},
+          %Item{label: "Runloop", slug: "/docs/guide/infrastructure/runloop"},
+          %Item{label: "Sprites", slug: "/docs/guide/infrastructure/sprites"},
+          %Item{label: "Tensorlake", slug: "/docs/guide/infrastructure/tensorlake"},
+          %Item{label: "Together", slug: "/docs/guide/infrastructure/together"},
+          %Item{label: "Vercel Sandbox", slug: "/docs/guide/infrastructure/vercel"}
         ]
       },
       %Group{
-        label: "Memory",
+        label: "Coding Agents",
         items: [
-          %Item{label: "Overview", slug: "/docs/guide/memory"},
-          %Item{label: "Evidence", slug: "/docs/guide/memory/evidence"}
+          %Item{label: "Coding Harnesses", slug: "/docs/guide/harness"},
+          %Item{
+            label: "Memory",
+            slug: "/docs/guide/memory",
+            items: [%Item{label: "Evidence", slug: "/docs/guide/memory/evidence"}]
+          }
         ]
       },
       %Group{
-        label: "Language Libraries",
+        label: "SDKs",
+        slug: "/docs/guide/sdk",
         items: [
-          %Item{label: "Overview", slug: "/docs/guide/sdk"},
           %Item{label: "Rust", slug: "/docs/guide/sdk/rust", icon: "rust"},
           %Item{label: "Swift", slug: "/docs/guide/sdk/swift", icon: "swift"},
           %Item{label: "Ruby", slug: "/docs/guide/sdk/ruby", icon: "ruby"},
@@ -206,9 +255,9 @@ defmodule StruoSiteWeb.Docs.Sidebar do
   def reference_tree do
     [
       %Group{
-        label: "References",
+        label: "Reference",
+        slug: "/docs/reference",
         items: [
-          %Item{label: "Overview", slug: "/docs/reference"},
           %Item{label: "Manifest", slug: "/docs/reference/manifest"},
           %Item{
             label: "Infrastructure Providers",
@@ -233,8 +282,8 @@ defmodule StruoSiteWeb.Docs.Sidebar do
       },
       %Group{
         label: "Commands",
+        slug: "/docs/reference/cli",
         items: [
-          %Item{label: "Overview", slug: "/docs/reference/cli"},
           %Item{label: "artifact", slug: "/docs/reference/cli/artifact"},
           %Item{label: "auth", slug: "/docs/reference/cli/auth"},
           %Item{label: "build", slug: "/docs/reference/cli/build"},
@@ -253,77 +302,95 @@ defmodule StruoSiteWeb.Docs.Sidebar do
       },
       %Group{
         label: "Target Kinds",
-        items:
-          [%Item{label: "Overview", slug: "/docs/reference/prelude"}] ++
-            [
-              target_group(
-                "Linting",
-                ~w(ruff_lint eslint_lint golangci_lint swiftlint_lint detekt_lint credo_lint rubocop_lint)
-              ),
-              target_group(
-                "Apple",
-                ~w(apple_library apple_system_module swift_macro apple_framework apple_application
-                apple_executable apple_resource_bundle apple_thinned_package apple_test_bundle
-                apple_xcframework_import swift_package_workspace swift_package_dependencies swift_package_pin
-                swift_package_build_tools)
-              ),
-              target_group("Core", ~w(archive_download artifact script)),
-              target_group("Containers", ~w(dockerfile_image oci_layer oci_image oci_index
-                oci_pull oci_import oci_load oci_push)),
-              target_group("Shell", ~w(shellspec_test)),
-              target_group("Bazel", ~w(bazel_workspace bazel_target bazel_test bazel_binary)),
-              target_group("Xcode", ~w(xcode_workspace)),
-              target_group("Android", ~w(android_resource android_library android_local_test
+        slug: "/docs/reference/prelude",
+        items: [
+          target_group("Core", ~w(archive_download archive_extract artifact script)),
+          target_group("Android", ~w(android_resource android_library android_local_test
                 android_instrumentation_test android_binary)),
-              target_group("Cross-platform", ~w(swift_android_library kotlin_apple_framework)),
-              target_group(
-                "Kotlin",
-                ~w(kotlin_jvm_library kotlin_jvm_binary kotlin_jvm_test java_import)
-              ),
-              target_group("C and C++", ~w(c_library)),
-              target_group("CMake", ~w(cmake_project cmake_test cmake_workspace cmake_target)),
-              target_group("Elixir", ~w(mix_workspace mix_dependencies mix_package mix_project
-                mix_release elixir_library elixir_test)),
-              target_group("Python", ~w(pytest_test)),
-              target_group("Ruby", ~w(rspec_test minitest_test)),
-              target_group("JavaScript", ~w(javascript_build vitest_test jest_test)),
-              target_group("Nx", ~w(nx_workspace nx_task nx_test)),
-              target_group("Turborepo", ~w(turbo_workspace turbo_task turbo_test)),
-              target_group(
-                "React Native",
-                ~w(react_native_dependencies react_native_module
+          target_group(
+            "Apple",
+            ~w(apple_library apple_system_module swift_macro apple_framework apple_application
+                apple_executable apple_resource_bundle apple_thinned_package apple_test_bundle
+                apple_xcframework_import apple_artifact_bundle_import swift_package_workspace
+                swift_package_dependencies swift_package_pin swift_package_build_tools
+                swift_package_catalog swift_package_lock_update swift_package_metadata)
+          ),
+          target_group(
+            "Bazel",
+            ~w(bazel_workspace bazel_target bazel_test bazel_binary
+                bazel_module_metadata bazel_module_resolution bazel_repository_content bazel_resolved_graph)
+          ),
+          target_group("C and C++", ~w(c_library)),
+          target_group(
+            "CMake",
+            ~w(cmake_native_workspace cmake_workspace cmake_project cmake_target cmake_test)
+          ),
+          target_group("Containers", ~w(dockerfile_image oci_layer oci_image oci_index
+                oci_pull oci_import oci_load oci_push)),
+          target_group("Cross-platform", ~w(swift_android_library kotlin_apple_framework)),
+          target_group("Elixir", ~w(mix_workspace mix_dependencies mix_package mix_project
+                mix_release elixir_library elixir_test mix_hex_metadata mix_hex_source
+                mix_repository_metadata mix_resolved_dependencies mix_source_metadata)),
+          target_group(
+            "Go",
+            ~w(go_workspace go_dependencies go_module go_module_resolution go_module_metadata
+               go_resolved_graph go_package_probe go_package_dependencies go_source go_library
+               go_binary go_test)
+          ),
+          target_group(
+            "JavaScript",
+            ~w(javascript_dependencies javascript_build javascript_berry_package
+                javascript_lockfile javascript_node_modules javascript_package
+                javascript_package_build javascript_registry_metadata
+                javascript_runtime_metadata vitest_test jest_test node_test)
+          ),
+          target_group(
+            "Kotlin",
+            ~w(kotlin_jvm_library kotlin_jvm_binary kotlin_jvm_test java_import
+               gradle_workspace gradle_java_compile gradle_dependencies maven_artifact gradle_classpath gradle_metadata_response gradle_lock_update gradle_declarations)
+          ),
+          target_group(
+            "Linting",
+            ~w(ruff_lint eslint_lint golangci_lint swiftlint_lint detekt_lint credo_lint rubocop_lint)
+          ),
+          target_group("Nx", ~w(nx_workspace nx_task nx_test)),
+          target_group("pnpm", ~w(pnpm_workspace pnpm_build pnpm_test)),
+          target_group("Python", ~w(pytest_test)),
+          target_group(
+            "React Native",
+            ~w(react_native_workspace react_native_dependencies react_native_module
                 react_native_bundle react_native_codegen react_native_autolinking
                 react_native_apple_application react_native_android_application react_native_metro)
-              ),
-              target_group(
-                "Go",
-                ~w(go_dependencies go_module go_source go_library go_binary go_test)
-              ),
-              target_group(
-                "Rust",
-                ~w(cargo_workspace cargo_dependencies rust_library rust_mobile_library
-                rust_binary rust_test rust_crate rust_proc_macro)
-              ),
-              target_group(
-                "Zig",
-                ~w(zig_dependencies zig_package zig_library zig_generated_library
+          ),
+          target_group("Ruby", ~w(rspec_test minitest_test)),
+          target_group(
+            "Rust",
+            ~w(cargo_workspace cargo_dependencies rust_library rust_mobile_library
+                rust_binary rust_test rust_crate rust_proc_macro cargo_compile_unit
+                cargo_graph_definitions cargo_lock_output cargo_lockfile cargo_registry_metadata cargo_source)
+          ),
+          target_group("Shell", ~w(shellspec_test)),
+          target_group("Turborepo", ~w(turbo_workspace turbo_task turbo_test)),
+          target_group("Xcode", ~w(xcode_workspace xcode_package_catalog)),
+          target_group(
+            "Zig",
+            ~w(zig_dependencies zig_dependency_update zig_package_source zig_package_probe zig_manifest_proposal
+                zig_package zig_library zig_generated_library zig_options
                 zig_c_library zig_binary zig_static_library zig_shared_library zig_test zig_configure
                 zig_configure_binary zig_configure_test)
-              )
-            ]
+          )
+        ]
       },
       %Group{
         label: "Model Context Protocol",
+        slug: "/docs/reference/mcp",
         items: [
-          %Item{label: "Overview", slug: "/docs/reference/mcp"},
           %Item{label: "Tools", slug: "/docs/reference/mcp/tools"}
         ]
       },
       %Group{
         label: "Live Run Event Protocol",
-        items: [
-          %Item{label: "Overview", slug: "/docs/reference/events"}
-        ]
+        slug: "/docs/reference/events"
       }
     ]
   end

@@ -11,21 +11,25 @@ use crate::target::{AttrValue, Target};
 use crate::target_ref::{normalize_manifest_target, validate_target_name};
 use crate::TOML_BUILD_FILE_NAME;
 
+type Manifest = ManifestData<Vec<TargetToml>>;
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct Manifest {
+struct ManifestData<Targets> {
     workspace: WorkspaceToml,
     infrastructure: InfrastructureToml,
     infrastructures: BTreeMap<String, InfrastructureProviderToml>,
     cache_provider: Option<CacheProviderToml>,
     reporting: Option<ReportingToml>,
+    local_cache: Option<LocalCacheToml>,
+    local_execution_state: Option<LocalExecutionStateToml>,
     modules: Option<ModulesToml>,
     rules: Option<ModulesToml>,
     trigger: Option<toml::Value>,
-    target: Vec<TargetToml>,
+    target: Targets,
 }
 
-impl Manifest {
+impl<Targets: Default + serde::de::DeserializeOwned> ManifestData<Targets> {
     fn parse(path: &str, src: &str, package: &str) -> Result<Self> {
         let manifest: Self = toml::from_str(src).map_err(|source| Error::Parse {
             path: path.to_string(),
@@ -43,8 +47,140 @@ impl Manifest {
                 diagnostics,
             })?;
         }
+        if let Some(config) = &manifest.local_execution_state {
+            if !package.is_empty() {
+                return Err(Error::ManifestSchema {
+                    path: path.to_string(),
+                    kind: ManifestSchemaError::LocalExecutionStateInPackage,
+                });
+            }
+            if config.enabled && config.max_size.is_none_or(|size| size.0 == 0) {
+                return Err(Error::ManifestSchema {
+                    path: path.to_string(),
+                    kind: ManifestSchemaError::LocalExecutionStateBudget,
+                });
+            }
+        }
         Ok(manifest)
     }
+}
+
+/// Settings for this machine's local cache, which every workspace on it
+/// shares.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct LocalCacheToml {
+    max_size: Option<SizeToml>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct LocalExecutionStateToml {
+    enabled: bool,
+    max_size: Option<SizeToml>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalExecutionStateConfig {
+    pub max_size: u64,
+}
+
+pub fn load_local_execution_state(root: &Path) -> Result<Option<LocalExecutionStateConfig>> {
+    let path = root.join(TOML_BUILD_FILE_NAME);
+    let source = match std::fs::read_to_string(&path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(Error::Read {
+                path: path.display().to_string(),
+                source,
+            })
+        }
+    };
+    let path = path.display().to_string();
+    let manifest = ManifestData::<serde::de::IgnoredAny>::parse(&path, &source, "")?;
+    let Some(config) = manifest
+        .local_execution_state
+        .filter(|config| config.enabled)
+    else {
+        return Ok(None);
+    };
+    let max_size = config
+        .max_size
+        .expect("enabled configuration was validated")
+        .0;
+    Ok(Some(LocalExecutionStateConfig { max_size }))
+}
+
+/// A size written as a byte count or as text such as `"50GB"`, checked
+/// against [`parse_size`] when the manifest is parsed.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(try_from = "SizeInput")]
+struct SizeToml(u64);
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SizeInput {
+    Bytes(u64),
+    Text(String),
+}
+
+impl TryFrom<SizeInput> for SizeToml {
+    type Error = String;
+
+    fn try_from(input: SizeInput) -> std::result::Result<Self, String> {
+        match input {
+            SizeInput::Bytes(bytes) => Ok(Self(bytes)),
+            SizeInput::Text(text) => parse_size(&text)
+                .map(Self)
+                .map_err(|error| format!("invalid size `{text}`: {error}")),
+        }
+    }
+}
+
+/// `[local_cache] max_size` from a root manifest, in bytes.
+pub fn load_local_cache_max_size_toml_str(path: &str, src: &str) -> Result<Option<u64>> {
+    let manifest = Manifest::parse(path, src, "")?;
+    Ok(manifest
+        .local_cache
+        .and_then(|local_cache| local_cache.max_size)
+        .map(|size| size.0))
+}
+
+/// Parse a byte size with an optional decimal (KB/MB/GB/TB, powers of
+/// 1000) or binary (KiB/MiB/GiB/TiB, powers of 1024) suffix. A bare
+/// number, or a `B` suffix, is bytes. Case-insensitive; surrounding
+/// whitespace and a space before the unit are allowed.
+pub fn parse_size(raw: &str) -> std::result::Result<u64, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("expected a size such as `500MB`, `2GiB`, or a byte count".into());
+    }
+    let digits_end = trimmed
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(digits_end);
+    if number.is_empty() {
+        return Err(format!("`{raw}` must start with a number"));
+    }
+    let value: u64 = number
+        .parse()
+        .map_err(|_| format!("`{number}` is not a valid whole number of units"))?;
+    let multiplier = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 1_u64,
+        "kb" => 1_000,
+        "mb" => 1_000_000,
+        "gb" => 1_000_000_000,
+        "tb" => 1_000_000_000_000,
+        "kib" | "k" => 1_024,
+        "mib" | "m" => 1_024 * 1_024,
+        "gib" | "g" => 1_024 * 1_024 * 1_024,
+        "tib" | "t" => 1_024 * 1_024 * 1_024 * 1_024,
+        other => return Err(format!("unknown size unit `{other}`")),
+    };
+    value
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("`{raw}` overflows a 64-bit byte count"))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -263,6 +399,12 @@ pub(crate) fn load_toml_with_configuration(
             kind: ManifestSchemaError::ReportingInPackage,
         });
     }
+    if manifest.local_cache.is_some() && !package.is_empty() {
+        return Err(Error::ManifestSchema {
+            path: display_name.to_string(),
+            kind: ManifestSchemaError::LocalCacheInPackage,
+        });
+    }
     manifest
         .target
         .into_iter()
@@ -281,7 +423,7 @@ pub fn load_infrastructure_toml_str(
     path: &str,
     src: &str,
 ) -> Result<crate::cache_provider::InfrastructureConfig> {
-    let manifest = Manifest::parse(path, src, "")?;
+    let manifest = ManifestData::<serde::de::IgnoredAny>::parse(path, src, "")?;
     let cache = if let Some(raw) = manifest.infrastructure.cache {
         Some(raw.into_config(path)?)
     } else {
@@ -331,23 +473,21 @@ pub(crate) fn load_module_paths_toml_str(path: &str, src: &str) -> Result<Vec<St
 }
 
 pub(crate) fn load_workspace_toml_str(path: &str, src: &str) -> Result<WorkspaceToml> {
-    let manifest = Manifest::parse(path, src, "")?;
+    let manifest = ManifestData::<serde::de::IgnoredAny>::parse(path, src, "")?;
     Ok(manifest.workspace)
 }
 
 pub fn load_workspace_configuration(root: &Path) -> Result<BuildConfiguration> {
+    load_workspace_configuration_recorded(root, &mut crate::LoadingInputs::default())
+}
+
+pub fn load_workspace_configuration_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<BuildConfiguration> {
     let path = root.join(TOML_BUILD_FILE_NAME);
-    let source = match std::fs::read_to_string(&path) {
-        Ok(source) => source,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(BuildConfiguration::host());
-        }
-        Err(source) => {
-            return Err(Error::Read {
-                path: path.display().to_string(),
-                source,
-            });
-        }
+    let Some(source) = loading.read_configuration(&path)? else {
+        return Ok(BuildConfiguration::host());
     };
     let workspace = load_workspace_toml_str(TOML_BUILD_FILE_NAME, &source)?;
     BuildConfiguration::from_toml(workspace.configuration)
@@ -590,6 +730,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn infrastructure_lookup_leaves_target_schema_validation_to_graph_loading() {
+        let source = r#"
+[infrastructure.execution]
+provider = "workers"
+properties = { capabilities = ["compile", "link"] }
+[[target]]
+name = "example"
+kind = "fixture"
+unknown_target_field = { nested = [1, 2, 3] }
+"#;
+        let config = load_infrastructure_toml_str("struo.toml", source).unwrap();
+        assert_eq!(config.execution.unwrap().name, "workers");
+        assert!(load_toml_str("struo.toml", source)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown_target_field"));
+        for source in [
+            "unknown_root_field = true",
+            "[infrastructure]\nunknown_field = true",
+            "[infrastructure.execution]\nprovider = 42",
+            "[[target]]\nname = [",
+            "[[target]]\nname = 'first'\nname = 'duplicate'",
+        ] {
+            assert!(load_infrastructure_toml_str("struo.toml", source).is_err());
+        }
+    }
+
+    #[test]
     fn execution_properties_are_generic_and_not_cache_configuration() {
         let config = load_infrastructure_toml_str("struo.toml", r#"
 [infrastructure.execution]
@@ -716,6 +884,25 @@ image = "node:22-bookworm"
     }
 
     #[test]
+    fn northflank_requires_image_and_deployment_plan() {
+        for fields in [
+            "",
+            "image = 'node:22'",
+            "deployment_plan = 'plan'",
+            "image = ''\ndeployment_plan = 'plan'",
+            "image = 'node:22'\ndeployment_plan = ' '",
+        ] {
+            let manifest = format!("[infrastructures.tests]\nkind = 'northflank'\n{fields}");
+            assert!(load_infrastructure_toml_str("struo.toml", &manifest).is_err());
+        }
+        let config = load_infrastructure_toml_str("struo.toml", "[infrastructures.tests]\nkind = 'northflank'\nimage = 'node:22'\ndeployment_plan = 'plan'").unwrap();
+        assert!(matches!(
+            config.providers["tests"],
+            crate::InfrastructureProviderConfig::Northflank(_)
+        ));
+    }
+
+    #[test]
     fn loads_hosted_execution_providers() {
         let config = load_infrastructure_toml_str(
             "struo.toml",
@@ -727,6 +914,22 @@ template = "vitest-v1"
 [infrastructures.daytona_tests]
 kind = "daytona"
 image = "node:22-bookworm"
+
+[infrastructures.self_hosted]
+kind = "opensandbox"
+image = "node:22-bookworm"
+
+[infrastructures.boat_tests]
+kind = "boat"
+snapshot = "node-tests-v1"
+
+[infrastructures.vercel_tests]
+kind = "vercel"
+runtime = "node24"
+
+[infrastructures.blaxel_tests]
+kind = "blaxel"
+image = "blaxel/base-image:version"
 "#,
         )
         .unwrap();
@@ -749,6 +952,17 @@ image = "node:22-bookworm"
                 )
             )
         );
+        assert_eq!(
+            config.providers.get("vercel_tests"),
+            Some(&crate::InfrastructureProviderConfig::Vercel(
+                crate::VercelExecutionProviderConfig {
+                    runtime: "node24".into(),
+                }
+            ))
+        );
+        assert!(
+            matches!(config.providers.get("blaxel_tests"), Some(crate::InfrastructureProviderConfig::Blaxel(config)) if config.image == "blaxel/base-image:version")
+        );
     }
 
     #[test]
@@ -762,6 +976,26 @@ template = ""
             r#"
 [infrastructures.remote_tests]
 kind = "daytona"
+image = "   "
+"#,
+            r#"
+[infrastructures.remote_tests]
+kind = "opensandbox"
+image = "   "
+"#,
+            r#"
+[infrastructures.remote_tests]
+kind = "boat"
+snapshot = "   "
+"#,
+            r#"
+[infrastructures.remote_tests]
+kind = "vercel"
+runtime = "   "
+"#,
+            r#"
+[infrastructures.remote_tests]
+kind = "blaxel"
 image = "   "
 "#,
         ] {
@@ -866,6 +1100,38 @@ paths = ["rules/*.star"]
     }
 
     #[test]
+    fn local_cache_size_is_root_only_and_accepts_text_or_bytes() {
+        let text = "[local_cache]\nmax_size = '50GB'\n";
+        assert_eq!(
+            load_local_cache_max_size_toml_str("struo.toml", text).unwrap(),
+            Some(50_000_000_000)
+        );
+        assert_eq!(
+            load_local_cache_max_size_toml_str("struo.toml", "[local_cache]\nmax_size = 0\n")
+                .unwrap(),
+            Some(0)
+        );
+        assert!(load_toml_with("struo.toml", text, Path::new("."), "").is_ok());
+        let error = load_toml_with("apps/struo.toml", text, Path::new("."), "apps").unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("local cache settings are only loaded from the root"));
+        assert!(
+            load_local_cache_max_size_toml_str("struo.toml", "[local_cache]\nmax_bytes = 1\n")
+                .is_err()
+        );
+        let error = load_toml_with(
+            "struo.toml",
+            "[local_cache]\nmax_size = 'lots'\n",
+            Path::new("."),
+            "",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("invalid size `lots`"), "{error}");
+    }
+
+    #[test]
     fn loads_workspace_scan_config() {
         let src = r#"
 [workspace]
@@ -875,6 +1141,48 @@ exclude = ["fixtures/**"]
         let workspace = load_workspace_toml_str("struo.toml", src).unwrap();
         assert_eq!(workspace.include, vec!["crates/*/struo.toml"]);
         assert_eq!(workspace.exclude, vec!["fixtures/**"]);
+    }
+
+    #[test]
+    fn workspace_configuration_leaves_target_schema_validation_to_graph_loading() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("struo.toml");
+        let source = r#"
+[workspace.configuration]
+os = "linux"
+arch = "aarch64"
+tokens = ["optimized"]
+[[target]]
+name = "example"
+kind = "fixture"
+unknown_target_field = { nested = [1, 2, 3] }
+"#;
+        std::fs::write(&path, source).unwrap();
+        let configuration = load_workspace_configuration(root.path()).unwrap();
+        assert_eq!(configuration.os, "linux");
+        assert_eq!(configuration.arch, "aarch64");
+        assert!(configuration
+            .tokens
+            .iter()
+            .any(|token| token == "optimized"));
+        assert!(load_toml_str("struo.toml", source)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown_target_field"));
+        for source in [
+            "unknown_root_field = true",
+            "[workspace]\nunknown_field = true",
+            "[workspace.configuration]\nos = 42",
+            "[workspace.configuration]\ntokens = ['']",
+            "[[target]]\nname = [",
+            "[[target]]\nname = 'first'\nname = 'duplicate'",
+        ] {
+            std::fs::write(&path, source).unwrap();
+            assert!(
+                load_workspace_configuration(root.path()).is_err(),
+                "{source}"
+            );
+        }
     }
 
     #[test]

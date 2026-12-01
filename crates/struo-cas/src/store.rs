@@ -4,7 +4,7 @@ use tokio::fs::{self, File};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::filesystem::{
-    ensure_dir, rename_into_place, write_durably, write_with_durable_contents,
+    ensure_dir, mark_used, rename_into_place, write_durably, write_with_durable_contents,
 };
 use crate::integrity::{self, CorruptBlob};
 use crate::{blob, ActionResult, Digest, Error, Result};
@@ -28,7 +28,8 @@ const STREAM_CHUNK: usize = 256 * 1024;
 /// output digests in the same store.
 ///
 /// [`open`](Self::open) performs no I/O. Directories are created lazily on the
-/// first write, so a read-only consumer never changes the store.
+/// first write. Reads that find an entry refresh its modification time, which
+/// garbage collection reads as its last use.
 #[derive(Debug, Clone)]
 pub struct Cas {
     root: PathBuf,
@@ -99,6 +100,7 @@ impl Cas {
         let digest = Digest::of_bytes(bytes);
         let path = self.blob_path(&digest);
         if fs::try_exists(&path).await.unwrap_or(false) {
+            mark_used(vec![path]).await;
             return Ok(digest);
         }
         let stored = blob::encode_bytes(bytes).map_err(|source| Error::Io {
@@ -116,6 +118,7 @@ impl Cas {
         }
         let path = self.blob_path(&digest);
         if fs::try_exists(&path).await.unwrap_or(false) {
+            mark_used(vec![path]).await;
             return Ok(digest);
         }
         let stored = blob::encode_bytes(bytes).map_err(|source| Error::Io {
@@ -137,11 +140,41 @@ impl Cas {
     /// returned error or cancellation, temporary files are cleaned up.
     /// A process crash can leave scratch files that future cache invocations ignore.
     pub async fn put_stream<R: AsyncRead + Unpin>(&self, reader: R) -> Result<Digest> {
+        self.put_stream_sized(reader, None).await
+    }
+
+    /// Like [`put_stream`](Self::put_stream), validating a known byte length
+    /// before publication and using it to size the compression workspace.
+    pub async fn put_stream_sized<R: AsyncRead + Unpin>(
+        &self,
+        mut reader: R,
+        expected: Option<u64>,
+    ) -> Result<Digest> {
         let scratch = self.scratch_dir();
+        let mut first = [0_u8; 1];
+        if reader.read(&mut first).await.map_err(|source| Error::Io {
+            path: scratch.clone(),
+            source,
+        })? == 0
+        {
+            if expected.is_some_and(|size| size != 0) {
+                return Err(Error::Io {
+                    path: scratch,
+                    source: io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "blob does not match declared size",
+                    ),
+                });
+            }
+            return self.put_blob(&[]).await;
+        }
+        let reader = first.as_slice().chain(reader);
         ensure_dir(&scratch).await?;
-        let (stored, digest, file) = stream::prepare(&scratch, reader).await?;
+        let (stored, digest, file) = stream::prepare(&scratch, reader, expected).await?;
         let final_path = self.blob_path(&digest);
-        if !fs::try_exists(&final_path).await.unwrap_or(false) {
+        if fs::try_exists(&final_path).await.unwrap_or(false) {
+            mark_used(vec![final_path]).await;
+        } else {
             File::from_std(file)
                 .sync_all()
                 .await
@@ -179,7 +212,9 @@ impl Cas {
             })?;
         }
         let final_path = self.blob_path(&digest);
-        if !fs::try_exists(&final_path).await.unwrap_or(false) {
+        if fs::try_exists(&final_path).await.unwrap_or(false) {
+            mark_used(vec![final_path]).await;
+        } else {
             rename_into_place(&stored, &final_path).await?;
         }
         Ok(digest)
@@ -219,6 +254,69 @@ impl Cas {
         }
     }
 
+    /// Read a verified local blob without materializing an intermediate file.
+    /// Returns `None` without verifying contents if the decoded payload exceeds
+    /// `limit` or its compressed body exceeds `limit` plus 64 KiB.
+    /// The blocking reader retains `guard` until it finishes, even on cancellation.
+    pub async fn get_blob_bounded<G: Send + 'static>(
+        &self,
+        digest: &Digest,
+        limit: usize,
+        guard: G,
+    ) -> Result<Option<Vec<u8>>> {
+        use std::sync::{atomic::AtomicBool, Arc};
+
+        let path = self.blob_path(digest);
+        let source_path = path.clone();
+        let expected = *digest;
+        let stop = Arc::new(AtomicBool::new(false));
+        let _stop = blob::StopOnDrop(Arc::clone(&stop));
+        let result = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            }
+            let file = match options.open(&source_path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    return Err(Error::BlobNotFound(expected))
+                }
+                Err(source) => {
+                    return Err(Error::Io {
+                        path: source_path,
+                        source,
+                    })
+                }
+            };
+            let read = || {
+                if !file.metadata()?.is_file() {
+                    return Err(io::Error::other("CAS entry is not a regular file"));
+                }
+                blob::read_bounded(file, &expected, limit, &stop)
+            };
+            read().map_err(|source| Error::Io {
+                path: source_path,
+                source,
+            })
+        })
+        .await
+        .map_err(|error| Error::Io {
+            path: path.clone(),
+            source: io::Error::other(error),
+        })?;
+        if result
+            .as_ref()
+            .is_err_and(|error| error.kind() == crate::ErrorKind::Corrupt)
+        {
+            self.quarantine(digest, &path).await;
+        }
+        result
+    }
+
     /// True if a content-addressed blob exists at `digest`.
     pub async fn has_blob(&self, digest: &Digest) -> Result<bool> {
         let path = self.blob_path(digest);
@@ -236,6 +334,30 @@ impl Cas {
         write_durably(&path, &bytes).await
     }
 
+    /// Atomically retain the first complete result, returning the retained winner.
+    /// Coordinates independent processes sharing this filesystem store. Existing
+    /// records remain authoritative even when referenced blobs are unavailable.
+    /// Explicit deletion, garbage collection, or unconditional writes end this
+    /// guarantee; all producers of an immutable key must use this operation.
+    pub async fn establish_action_result(
+        &self,
+        action: &Digest,
+        result: &ActionResult,
+    ) -> Result<ActionResult> {
+        let path = self.action_path(action);
+        let bytes = serde_json::to_vec(result).expect("ActionResult is serializable");
+        crate::filesystem::establish_durably(&path, &bytes).await?;
+        self.get_action_result(action)
+            .await?
+            .ok_or_else(|| Error::Io {
+                path,
+                source: io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "established action result was removed",
+                ),
+            })
+    }
+
     pub(crate) async fn mirror_action_result(
         &self,
         action: &Digest,
@@ -247,8 +369,13 @@ impl Cas {
     }
 
     /// Look up a cached action result. `None` is a miss.
+    ///
+    /// A hit counts as a use for [`Cas::gc`]. The use is recorded before the
+    /// read, so a collection with a grace period that rechecks the entry
+    /// before deleting it keeps any result this call returns.
     pub async fn get_action_result(&self, action: &Digest) -> Result<Option<ActionResult>> {
         let path = self.action_path(action);
+        mark_used(vec![path.clone()]).await;
         match fs::read(&path).await {
             Ok(bytes) => {
                 let result =
@@ -258,6 +385,18 @@ impl Cas {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(Error::Io { path, source }),
         }
+    }
+
+    /// Record a use of each action result that is present, for callers that
+    /// reuse cached work through their own records instead of a lookup.
+    pub async fn mark_actions_used(&self, actions: impl IntoIterator<Item = Digest>) {
+        mark_used(
+            actions
+                .into_iter()
+                .map(|action| self.action_path(&action))
+                .collect(),
+        )
+        .await;
     }
 
     /// Delete a single action result. Useful for `struo cache forget`.
@@ -279,3 +418,7 @@ mod compression_benchmarks;
 mod stream_publication_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "store/establishment_tests.rs"]
+mod establishment_tests;

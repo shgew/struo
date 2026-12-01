@@ -1,0 +1,1 @@
+{"target":"library","kind":"kotlin_jvm_library","capability":"build","status":"completed","action_digest":"350cb232db28084996d6199cce1d5d72b92d9aa8789bb6f03862f095a3c4d47c","cache":"miss","output_groups":["default","jar"],"required_outputs":[],"outputs":[".struo/out/library/library.jar"]}

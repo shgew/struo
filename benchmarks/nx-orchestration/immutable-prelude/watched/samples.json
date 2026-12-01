@@ -1,0 +1,658 @@
+[
+  {
+    "variant": "baseline",
+    "phase": "seed",
+    "edit": 0,
+    "seconds": 1.025701528,
+    "cache_path": "tasks",
+    "watcher_observed": false
+  },
+  {
+    "variant": "native",
+    "phase": "seed",
+    "edit": 0,
+    "seconds": 0.473508877,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 1,
+    "seconds": 0.141392439,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 1,
+    "seconds": 0.29688045,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 1,
+    "seconds": 0.263570113,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 1,
+    "seconds": 0.09672524,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 2,
+    "seconds": 0.311009116,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 2,
+    "seconds": 0.154691985,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 2,
+    "seconds": 0.095847919,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 2,
+    "seconds": 0.261903128,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 3,
+    "seconds": 0.14000583,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 3,
+    "seconds": 0.27953891,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 3,
+    "seconds": 0.225913552,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 3,
+    "seconds": 0.090369204,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 4,
+    "seconds": 0.366228493,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 4,
+    "seconds": 0.135817992,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 4,
+    "seconds": 0.085578232,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 4,
+    "seconds": 0.224743932,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 5,
+    "seconds": 0.139092211,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 5,
+    "seconds": 0.285655506,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 5,
+    "seconds": 0.223103807,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 5,
+    "seconds": 0.097547396,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 6,
+    "seconds": 0.285059615,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 6,
+    "seconds": 0.142824162,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 6,
+    "seconds": 0.094569024,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 6,
+    "seconds": 0.282528184,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 7,
+    "seconds": 0.130907235,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 7,
+    "seconds": 0.285229304,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 7,
+    "seconds": 0.217196374,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 7,
+    "seconds": 0.097620083,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 8,
+    "seconds": 0.289401182,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 8,
+    "seconds": 0.144984745,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 8,
+    "seconds": 0.09369506,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 8,
+    "seconds": 0.221641987,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 9,
+    "seconds": 0.15489118,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 9,
+    "seconds": 0.291662194,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 9,
+    "seconds": 0.24703971,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 9,
+    "seconds": 0.097300812,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 10,
+    "seconds": 0.297844093,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 10,
+    "seconds": 0.146005185,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 10,
+    "seconds": 0.102021812,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 10,
+    "seconds": 0.276642242,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 11,
+    "seconds": 0.158659176,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 11,
+    "seconds": 0.299445945,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 11,
+    "seconds": 0.24476406,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 11,
+    "seconds": 0.101323909,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 12,
+    "seconds": 0.280662905,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 12,
+    "seconds": 0.140275017,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 12,
+    "seconds": 0.090166182,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 12,
+    "seconds": 0.21661428,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 13,
+    "seconds": 0.145413923,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 13,
+    "seconds": 0.290512583,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 13,
+    "seconds": 0.226658543,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 13,
+    "seconds": 0.090061606,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 14,
+    "seconds": 0.283499711,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 14,
+    "seconds": 0.149466205,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 14,
+    "seconds": 0.094786803,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 14,
+    "seconds": 0.25462591,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 15,
+    "seconds": 0.142258347,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 15,
+    "seconds": 0.282566195,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 15,
+    "seconds": 0.231849787,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 15,
+    "seconds": 0.096823694,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 16,
+    "seconds": 0.290317435,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 16,
+    "seconds": 0.152871661,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 16,
+    "seconds": 0.100822186,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 16,
+    "seconds": 0.251397447,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 17,
+    "seconds": 0.154984695,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 17,
+    "seconds": 0.295712092,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 17,
+    "seconds": 0.213796239,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 17,
+    "seconds": 0.098361667,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 18,
+    "seconds": 0.292700277,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 18,
+    "seconds": 0.14670426,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 18,
+    "seconds": 0.091322727,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 18,
+    "seconds": 0.235868567,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 19,
+    "seconds": 0.1498145,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 19,
+    "seconds": 0.283782714,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 19,
+    "seconds": 0.228794591,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 19,
+    "seconds": 0.095100804,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "edit",
+    "edit": 20,
+    "seconds": 0.286519752,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "edit",
+    "edit": 20,
+    "seconds": 0.144798034,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "baseline",
+    "phase": "noop",
+    "edit": 20,
+    "seconds": 0.099239098,
+    "cache_path": "tasks",
+    "watcher_observed": true
+  },
+  {
+    "variant": "native",
+    "phase": "noop",
+    "edit": 20,
+    "seconds": 0.264166966,
+    "cache_path": "existing outputs",
+    "watcher_observed": true
+  }
+]

@@ -95,6 +95,44 @@ fn echo_action(msg: &str) -> Action {
     }
 }
 
+#[tokio::test]
+async fn uncached_execution_rejects_unconfined_bind_and_source_redirects() {
+    let workspace = TempDir::new().unwrap();
+    let (_storage, cas) = fresh_cas();
+    let cache = CacheProvider::Local(cas);
+    let sentinel = workspace.path().join("sentinel");
+    for confined in [false, true] {
+        std::fs::write(&sentinel, b"original").unwrap();
+        let mut action = echo_action("mutation");
+        if let Action::RunCommand {
+            argv,
+            sandbox,
+            network,
+            outputs,
+            stdout_path,
+            ..
+        } = &mut action
+        {
+            *network = NetworkPolicy::BindOnly;
+            if confined {
+                *sandbox = SandboxMode::ReadOnlyWorkspace;
+                let path = WorkspacePath::try_from("sentinel").unwrap();
+                *outputs = vec![path.clone()];
+                *stdout_path = Some(Box::new(path));
+            } else {
+                *sandbox = SandboxMode::Off;
+                argv[2] = "printf mutation > sentinel".into();
+            }
+        }
+        let result = run_uncached(&action, workspace.path(), &cache, false).await;
+        assert!(
+            matches!(result, Err(Error::UnsupportedExecutorRequirement { .. })),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"original");
+    }
+}
+
 fn archive_bytes() -> Vec<u8> {
     let cursor = Cursor::new(Vec::new());
     let mut archive = zip::ZipWriter::new(cursor);
@@ -104,6 +142,42 @@ fn archive_bytes() -> Vec<u8> {
         .unwrap();
     std::io::Write::write_all(&mut archive, b"fixture plist").unwrap();
     archive.finish().unwrap().into_inner()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_zip_cache_hit_rejects_replaced_output_parent() {
+    let workspace = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let (_storage, cas) = fresh_cas();
+    let runner = Runner::with_cache(
+        CacheProvider::Local(cas),
+        workspace.path(),
+        RunOpts::default(),
+    );
+    let archive = archive_bytes();
+    std::fs::write(workspace.path().join("input.zip"), &archive).unwrap();
+    let action = Action::ExtractZip {
+        source: WorkspacePath::try_from("input.zip").unwrap(),
+        destination: WorkspacePath::try_from("vendor/output").unwrap(),
+        input_digest: Some(Digest::of_bytes(&archive)),
+    };
+    assert_eq!(runner.run(&action).await.unwrap().cache, CacheState::Miss);
+    let parent = workspace.path().join("vendor");
+    std::fs::remove_dir_all(&parent).unwrap();
+    assert_eq!(runner.run(&action).await.unwrap().cache, CacheState::Hit);
+    assert_eq!(
+        std::fs::read(parent.join("output/Vendor.xcframework/Info.plist")).unwrap(),
+        b"fixture plist"
+    );
+    std::fs::remove_dir_all(&parent).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &parent).unwrap();
+    let result = runner.run(&action).await;
+    assert!(!outside.path().join("output").exists());
+    assert!(result.is_err());
+    std::fs::remove_file(parent).unwrap();
+    std::fs::remove_file(workspace.path().join("input.zip")).unwrap();
+    assert!(runner.run(&action).await.is_err());
 }
 
 async fn serve_archive_once(bytes: Vec<u8>) -> String {
@@ -518,9 +592,11 @@ async fn download_and_extract_restores_a_cached_archive_directory() {
         write!(&mut checksum, "{byte:02x}").unwrap();
     }
     let url = serve_archive_once(archive).await;
-    let action = Action::DownloadAndExtract {
-        url,
-        sha256: checksum,
+    let action = Action::Download {
+        urls: vec![url],
+        integrity: crate::Integrity::new("sha256", &checksum).unwrap(),
+        extract: Some(crate::ExtractFormat::Zip),
+        strip_components: 0,
         destination: WorkspacePath::try_from("out/Vendor").unwrap(),
         authorization_env: Some("VENDOR_AUTHORIZATION".to_string()),
         input_digest: Some(Digest::of_bytes(b"vendor-archive")),
@@ -538,6 +614,66 @@ async fn download_and_extract_restores_a_cached_archive_directory() {
     assert_eq!(second.cache, CacheState::Hit);
     assert_eq!(std::fs::read(&plist).unwrap(), b"fixture plist");
     std::env::remove_var("VENDOR_AUTHORIZATION");
+}
+
+#[tokio::test]
+async fn download_file_verifies_publishes_and_restores_bytes_without_extraction() {
+    let (tmp, cache) = fresh_cas();
+    let bytes = b"downloaded bytes, not a ZIP\0\xff".to_vec();
+    let url = serve_archive_once(bytes.clone()).await;
+    let checksum = hex::encode(sha2::Sha256::digest(&bytes));
+    let destination = WorkspacePath::try_from("out/download.bin").unwrap();
+    let input_digest = Some(Digest::of_bytes(b"download-file"));
+    let action = Action::DownloadFile {
+        url: url.clone(),
+        sha256: checksum.clone(),
+        destination: destination.clone(),
+        authorization_env: None,
+        input_digest,
+    };
+    let extract = Action::Download {
+        urls: vec![url],
+        integrity: crate::Integrity::new("sha256", &checksum).unwrap(),
+        extract: Some(crate::ExtractFormat::Zip),
+        strip_components: 0,
+        destination,
+        authorization_env: None,
+        input_digest,
+    };
+    assert_ne!(action.digest(), extract.digest());
+    assert_eq!(action.input_digest(), input_digest);
+    let encoded = serde_json::to_value(&action).unwrap();
+    assert_eq!(encoded["kind"], "download_file");
+    assert_eq!(serde_json::from_value::<Action>(encoded).unwrap(), action);
+
+    let output = tmp.path().join("out/download.bin");
+    std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+    std::fs::write(&output, b"old output").unwrap();
+    let runner = Runner::new(cache, tmp.path(), RunOpts::default());
+    let first = runner.run(&action).await.unwrap();
+    assert_eq!(first.cache, CacheState::Miss);
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+
+    std::fs::remove_file(&output).unwrap();
+    let second = runner.run(&action).await.unwrap();
+    assert_eq!(second.cache, CacheState::Hit);
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+
+    let mut wrong_checksum = action.clone();
+    if let Action::DownloadFile { url, sha256, .. } = &mut wrong_checksum {
+        *url = serve_archive_once(bytes.clone()).await;
+        *sha256 = "0".repeat(64);
+    }
+    let error = runner.run(&wrong_checksum).await.unwrap_err();
+    assert!(
+        matches!(error, Error::DownloadChecksumMismatch { .. }),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read_dir(output.parent().unwrap()).unwrap().count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -1047,6 +1183,232 @@ async fn remove_path_and_ensure_dir_run_uncached() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn cancelled_private_artifact_capture_keeps_execroot_until_co_output_finishes() {
+    assert_cancelled_private_artifact_capture("out").await;
+}
+
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+#[tokio::test]
+async fn unlink_removes_a_leaf_without_following_symlinks() {
+    let (tmp, cas) = fresh_cas();
+    let cache = CacheProvider::Local(cas);
+    let shared = tempfile::tempdir().unwrap();
+    let shared_file = shared.path().join("file");
+    std::fs::write(&shared_file, "keep").unwrap();
+    std::os::unix::fs::symlink(shared.path(), tmp.path().join("alias")).unwrap();
+    std::os::unix::fs::symlink(&shared_file, tmp.path().join("leaf")).unwrap();
+    let unlink = |path| Action::PreparePath {
+        path: WorkspacePath::try_from(path).unwrap(),
+        mode: PreparePathMode::Unlink,
+        input_digest: None,
+    };
+
+    assert!(
+        run_uncached(&unlink("alias/file"), tmp.path(), &cache, false)
+            .await
+            .is_err()
+    );
+    run_uncached(&unlink("leaf"), tmp.path(), &cache, false)
+        .await
+        .unwrap();
+
+    assert!(tmp.path().join("leaf").symlink_metadata().is_err());
+    assert_eq!(std::fs::read_to_string(shared_file).unwrap(), "keep");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelled_private_artifact_capture_keeps_admission_through_receipt_storage() {
+    assert_cancelled_private_artifact_capture("artifact").await;
+}
+
+#[cfg(unix)]
+#[allow(clippy::too_many_lines)]
+async fn assert_cancelled_private_artifact_capture(gated_output: &str) {
+    let workspace = TempDir::new().unwrap();
+    let (_storage, cas) = fresh_cas();
+    let cache = CacheProvider::Local(cas.clone());
+    let root = workspace.path().to_owned();
+    let start = root.join("start");
+    let sandbox_roots = root.join(".struo/sandboxes");
+    let path = |value: &str| WorkspacePath::try_from(value).unwrap();
+    let mut action = echo_action("unused");
+    if let Action::RunCommand {
+        argv,
+        outputs,
+        sandbox,
+        timeout_ms,
+        ..
+    } = &mut action
+    {
+        *argv = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "while [ ! -f \"$1\" ]; do sleep 0.01; done; printf artifact > artifact; printf output > out".into(),
+            "test".into(),
+            start.to_str().unwrap().into(),
+        ];
+        *outputs = vec![path("artifact"), path("out")];
+        *sandbox = SandboxMode::CopiedInputs;
+        *timeout_ms = Some(5_000);
+    }
+    let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 1 << 30)));
+    let resources = ExecutorResources::new(pool.clone());
+    let request = action.resource_request().clone();
+    let lease = resources.acquire(Executor::Local, &request).await;
+    let receipts = Arc::new(std::sync::OnceLock::new());
+    let observer = tokio::spawn({
+        let root = root.clone();
+        let receipts = receipts.clone();
+        async move {
+            Runner::run_uncached_admitted_with_setup(
+                &action,
+                &root,
+                &cache,
+                false,
+                None,
+                lease,
+                &[],
+                &[],
+                &[],
+                &[],
+                crate::OutputCapture::PrivateArtifacts {
+                    limits: &BTreeMap::from([(path("artifact"), 32)]),
+                    receipts: &receipts,
+                },
+            )
+            .await
+        }
+    });
+    let sandbox = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(entry) = std::fs::read_dir(&sandbox_roots)
+                .ok()
+                .and_then(|mut entries| entries.next())
+            {
+                break entry.unwrap().path();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let output = sandbox.join("execroot").join(gated_output);
+    let (arrival, release) = crate::outputs::producer_tests::pause_capture(output.clone());
+    std::fs::write(start, b"").unwrap();
+    tokio::time::timeout(Duration::from_secs(5), arrival)
+        .await
+        .unwrap()
+        .unwrap();
+    observer.abort();
+    assert!(observer.await.unwrap_err().is_cancelled());
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            pool.acquire_required(request.clone())
+        )
+        .await
+        .is_err(),
+        "cancelled capture released active action admission"
+    );
+    if gated_output == "out" {
+        assert_eq!(std::fs::read(&output).unwrap(), b"output");
+    }
+    assert!(!root.join("out").exists());
+    assert!(!root.join("artifact").exists());
+    assert!(receipts.get().is_none());
+
+    release.send(()).unwrap();
+    let _next = tokio::time::timeout(Duration::from_secs(5), pool.acquire_required(request))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!sandbox.exists());
+    assert!(!root.join("out").exists());
+    assert!(!root.join("artifact").exists());
+    assert!(receipts.get().is_none());
+    assert_eq!(
+        cas.has_blob(&Digest::of_bytes(b"artifact")).await.unwrap(),
+        gated_output == "out",
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn input_sandbox_setup_is_private_and_restores_explicit_overlays() {
+    for sandbox in [SandboxMode::Inputs, SandboxMode::CopiedInputs] {
+        for capture in [crate::OutputCapture::Store, crate::OutputCapture::Leave] {
+            let workspace = TempDir::new().unwrap();
+            let (_storage, cas) = fresh_cas();
+            let cache = CacheProvider::Local(cas);
+            std::fs::create_dir_all(workspace.path().join("scratch")).unwrap();
+            std::fs::write(workspace.path().join("scratch/sentinel"), "host").unwrap();
+            std::fs::write(workspace.path().join("scratch/args"), "overlay").unwrap();
+            let path = |value: &str| WorkspacePath::try_from(value).unwrap();
+            let mut action = echo_action("unused");
+            if let Action::RunCommand {
+                argv,
+                inputs,
+                outputs,
+                sandbox: mode,
+                ..
+            } = &mut action
+            {
+                *argv = vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "test -d scratch/empty && test ! -e scratch/sentinel && cat scratch/args > result"
+                    .into(),
+            ];
+                *inputs = vec![path("scratch")];
+                *outputs = vec![path("result")];
+                *mode = sandbox;
+            }
+            let resources = ExecutorResources::new(Arc::new(ResourcePool::new(
+                ResourceLimits::new(1, 1 << 30),
+            )));
+            let lease = resources
+                .acquire(Executor::Local, action.resource_request())
+                .await;
+            let result = Runner::run_uncached_admitted_with_setup(
+                &action,
+                workspace.path(),
+                &cache,
+                false,
+                None,
+                lease,
+                &[path("scratch")],
+                &[path("scratch/empty")],
+                &[path("scratch/args")],
+                &[],
+                capture,
+            )
+            .await
+            .unwrap();
+            assert_eq!(result.exit_code, 0);
+            assert_eq!(
+                std::fs::read(workspace.path().join("result")).unwrap(),
+                b"overlay"
+            );
+            assert_eq!(
+                std::fs::read(workspace.path().join("scratch/sentinel")).unwrap(),
+                b"host"
+            );
+            assert!(!workspace.path().join("scratch/empty").exists());
+            let output = workspace.path().join("result");
+            let digest =
+                crate::file_blob::digest_file_blob(&output, &std::fs::metadata(&output).unwrap())
+                    .unwrap();
+            assert_eq!(
+                cache.has_blob(&digest).await.unwrap(),
+                capture == crate::OutputCapture::Store
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn command_directory_setup_does_not_capture_unrelated_files() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -1082,6 +1444,8 @@ async fn command_directory_setup_does_not_capture_unrelated_files() {
         &[],
         &[WorkspacePath::try_from("out").unwrap()],
         &[],
+        &[],
+        crate::OutputCapture::Store,
     )
     .await;
     std::fs::set_permissions(private, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -2033,4 +2397,164 @@ async fn timeout_does_not_pollute_the_cache() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn extract_archive_preserves_existing_outputs_on_invalid_input_and_budget_failure() {
+    let (tmp, cas) = fresh_cas();
+    std::fs::create_dir(tmp.path().join("out")).unwrap();
+    std::fs::write(tmp.path().join("out/previous"), b"keep").unwrap();
+    std::fs::write(tmp.path().join("source.zip"), b"invalid zip").unwrap();
+    let action = Action::ExtractArchive {
+        source: WorkspacePath::try_from("source.zip").unwrap(),
+        destination: WorkspacePath::try_from("out").unwrap(),
+        format: crate::ExtractFormat::Zip,
+        strip_components: 0,
+        input_digest: None,
+    };
+    let runner = Runner::new(cas.clone(), tmp.path(), RunOpts::default());
+    assert!(runner.run(&action).await.is_err());
+    assert_eq!(
+        std::fs::read(tmp.path().join("out/previous")).unwrap(),
+        b"keep"
+    );
+    std::fs::write(tmp.path().join("source.zip"), archive_bytes()).unwrap();
+    for limits in [
+        crate::RemoteIoLimits {
+            max_archive_bytes: 1,
+            ..Default::default()
+        },
+        crate::RemoteIoLimits {
+            max_staging_bytes: 0,
+            ..Default::default()
+        },
+        crate::RemoteIoLimits {
+            max_archive_entries: 0,
+            ..Default::default()
+        },
+        crate::RemoteIoLimits {
+            max_archive_expansion_ratio: 0,
+            ..Default::default()
+        },
+    ] {
+        let resources =
+            ExecutorResources::new(Arc::new(ResourcePool::new(ResourceLimits::new(1, 1 << 30))))
+                .with_remote_io_limits(limits);
+        let runner = Runner::new(cas.clone(), tmp.path(), RunOpts::default())
+            .with_executor_resources(resources);
+        assert!(runner.run(&action).await.is_err());
+        assert_eq!(
+            std::fs::read(tmp.path().join("out/previous")).unwrap(),
+            b"keep"
+        );
+        assert!(cas
+            .get_action_result(&action.digest())
+            .await
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[tokio::test]
+async fn extract_archive_rejects_input_overlap_including_aliases() {
+    let (tmp, cas) = fresh_cas();
+    std::fs::create_dir(tmp.path().join("data")).unwrap();
+    let bytes = archive_bytes();
+    std::fs::write(tmp.path().join("data/source.zip"), &bytes).unwrap();
+    std::fs::hard_link(
+        tmp.path().join("data/source.zip"),
+        tmp.path().join("hardlink"),
+    )
+    .unwrap();
+    let destinations = vec![
+        "data",
+        "data/source.zip",
+        "hardlink",
+        "data/source.zip/nested",
+    ];
+    #[cfg(unix)]
+    let destinations = {
+        std::os::unix::fs::symlink("data", tmp.path().join("alias")).unwrap();
+        std::os::unix::fs::symlink("missing", tmp.path().join("dangling")).unwrap();
+        [destinations, vec!["alias", "alias/source.zip", "dangling"]].concat()
+    };
+    let runner = Runner::new(cas, tmp.path(), RunOpts::default());
+    for destination in destinations {
+        let action = Action::ExtractArchive {
+            source: WorkspacePath::try_from("data/source.zip").unwrap(),
+            destination: WorkspacePath::try_from(destination).unwrap(),
+            format: crate::ExtractFormat::Zip,
+            strip_components: 0,
+            input_digest: None,
+        };
+        assert!(runner.run(&action).await.is_err(), "accepted {destination}");
+        assert_eq!(
+            std::fs::read(tmp.path().join("data/source.zip")).unwrap(),
+            bytes
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn extract_archive_rejects_symlink_sources_whose_referent_is_not_hashed() {
+    let (tmp, cas) = fresh_cas();
+    std::fs::write(tmp.path().join("actual.zip"), archive_bytes()).unwrap();
+    std::os::unix::fs::symlink("actual.zip", tmp.path().join("source.zip")).unwrap();
+    let action = Action::ExtractArchive {
+        source: WorkspacePath::try_from("source.zip").unwrap(),
+        destination: WorkspacePath::try_from("out").unwrap(),
+        format: crate::ExtractFormat::Zip,
+        strip_components: 0,
+        input_digest: None,
+    };
+    let runner = Runner::new(cas, tmp.path(), RunOpts::default());
+    assert!(runner.run(&action).await.is_err());
+    assert!(!tmp.path().join("out").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn extract_archive_checks_aliases_on_cache_hits_and_keeps_its_logical_source() {
+    let (tmp, cas) = fresh_cas();
+    let bytes = archive_bytes();
+    std::fs::create_dir_all(tmp.path().join("src/expanded")).unwrap();
+    std::fs::write(tmp.path().join("src/expanded/archive.zip"), &bytes).unwrap();
+    let action = Action::ExtractArchive {
+        source: WorkspacePath::try_from("src/expanded/archive.zip").unwrap(),
+        destination: WorkspacePath::try_from("out/expanded").unwrap(),
+        format: crate::ExtractFormat::Zip,
+        strip_components: 0,
+        input_digest: None,
+    };
+    let runner = Runner::new(cas, tmp.path(), RunOpts::default());
+    runner.run(&action).await.unwrap();
+    std::fs::remove_dir_all(tmp.path().join("out")).unwrap();
+    std::os::unix::fs::symlink("src", tmp.path().join("out")).unwrap();
+    assert!(
+        runner.run(&action).await.is_err(),
+        "cache restore accepted an overlapping alias"
+    );
+    assert_eq!(
+        std::fs::read(tmp.path().join("src/expanded/archive.zip")).unwrap(),
+        bytes
+    );
+
+    std::fs::create_dir(tmp.path().join("data")).unwrap();
+    std::os::unix::fs::symlink("../src", tmp.path().join("data/link")).unwrap();
+    let action = Action::ExtractArchive {
+        source: WorkspacePath::try_from("data/link/expanded/archive.zip").unwrap(),
+        destination: WorkspacePath::try_from("data").unwrap(),
+        format: crate::ExtractFormat::Zip,
+        strip_components: 0,
+        input_digest: None,
+    };
+    assert!(
+        runner.run(&action).await.is_err(),
+        "accepted lexical overlap through a symlink ancestor"
+    );
+    assert_eq!(
+        std::fs::read(tmp.path().join("data/link/expanded/archive.zip")).unwrap(),
+        bytes
+    );
 }

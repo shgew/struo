@@ -1,0 +1,122 @@
+diff --git a/crates/struo-frontend/prelude/rust.star b/crates/struo-frontend/prelude/rust.star
+index 076d599a..65cd154f 100644
+--- a/crates/struo-frontend/prelude/rust.star
++++ b/crates/struo-frontend/prelude/rust.star
+@@ -1073,9 +1073,6 @@ def _rust_dep_search_artifacts(deps):
+             artifacts.append(transitive)
+     return _unique(artifacts)
+
+-def _rust_raw_search_path_args(deps):
+-    return _rust_search_dir_args(_rust_dep_search_artifacts(deps))
+-
+ def _rust_search_dir_args(artifacts):
+     dirs = []
+     for artifact in artifacts:
+@@ -1124,6 +1121,7 @@ def _rust_proc_macro_search_path_args(deps):
+     return (args, artifacts)
+
+ def _rust_search_path_args(deps):
++    artifacts = _rust_dep_search_artifacts(deps)
+     # On windows, the rustc-emitted proc-macro dylib shares its output
+     # directory with MSVC sibling files (.dll.lib, .dll.exp, .pdb,
+     # incremental data). Pointing `-L dependency=` at that directory exposes
+@@ -1134,9 +1132,9 @@ def _rust_search_path_args(deps):
+     # only the dylib, and point search there. Rlibs do not have this problem
+     # and resolve fine from their original output directories.
+     if host_os() != "windows":
+-        return (_rust_raw_search_path_args(deps), [])
++        return (_rust_search_dir_args(artifacts), artifacts)
+     proc_macro_args, staged = _rust_proc_macro_search_path_args(deps)
+-    return (_rust_search_dir_args(_rust_rlib_search_artifacts(deps)) + proc_macro_args, staged)
++    return (_rust_search_dir_args(_rust_rlib_search_artifacts(deps)) + proc_macro_args, artifacts + staged)
+
+ def _rust_stage_proc_macro_for_search(ctx, output):
+     search_dir = declare_output(_rust_declared_output(ctx, "proc-macro-search"))
+@@ -1839,21 +1837,6 @@ def _rust_dep_build_script_native_inputs(deps):
+             inputs.append(input)
+     return _unique(inputs)
+
+-def _rust_dep_inputs(deps):
+-    inputs = []
+-    for dep in deps:
+-        rlib = dep.get("rlib")
+-        if rlib:
+-            inputs.append(rlib)
+-        proc_macro = dep.get("proc_macro")
+-        if proc_macro:
+-            inputs.append(proc_macro)
+-        for transitive in dep.get("transitive_rlibs") or []:
+-            inputs.append(transitive)
+-        for transitive in dep.get("transitive_proc_macros") or []:
+-            inputs.append(transitive)
+-    return _unique(inputs)
+-
+ def _rust_rlib_deps(deps):
+     # Only crates compiled as rlibs contribute rlibs that downstream target
+     # crates link against. Proc-macro dependencies carry a transitive rlib
+@@ -1974,13 +1957,11 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
+     deps = _rust_resolved_deps(ctx, include_dev = test)
+     compile_deps = _rust_metadata_deps(deps) if crate_type == "rlib" and not test else deps
+     dep_args = _rust_dep_args(compile_deps, aliases)
+-    dep_search_args, dep_search_inputs = _rust_search_path_args(compile_deps)
+-    dep_inputs = _rust_dep_inputs(compile_deps)
++    dep_search_args, dep_inputs = _rust_search_path_args(compile_deps)
+     build_deps = _rust_build_deps(ctx)
+     build_dep_args = _rust_dep_args(build_deps, aliases)
+-    build_dep_search_args, build_dep_search_inputs = _rust_search_path_args(build_deps)
++    build_dep_search_args, build_dep_inputs = _rust_search_path_args(build_deps)
+     build_dep_args.extend(build_dep_search_args)
+-    build_dep_inputs = _unique(_rust_dep_inputs(build_deps) + build_dep_search_inputs)
+     feature_flags = _rust_feature_flags(ctx)
+     build_out_dir, build_inputs, build_env, build_stdout = _rust_build_script(ctx, rustc, identity, target, host_triple, edition, build_dep_args, build_dep_inputs, build_deps, deps + build_deps, feature_flags, source_inputs, build_script_inputs)
+     compile_env = build_env if build_env else _rust_compile_action_env(ctx, target, host_triple)
+@@ -2047,7 +2028,7 @@ def _rust_compile(ctx, crate_type, default_root, output_name, test = False, prov
+         presentation = _rust_action_metadata(ctx, target or host_triple, _rust_platform_usage(ctx, target, host_triple, crate_type), crate_type),
+         source_files = _action_source_files(srcs),
+         argv = argv,
+-        inputs = _unique(srcs + source_inputs + dep_inputs + dep_search_inputs + build_inputs + dependency_build_outputs + dependency_build_inputs + linker_script_inputs + (_rust_native_dep_link_inputs(deps) if crate_type != "rlib" else []) + _rust_extra_inputs(ctx)),
++        inputs = _unique(srcs + source_inputs + dep_inputs + build_inputs + dependency_build_outputs + dependency_build_inputs + linker_script_inputs + (_rust_native_dep_link_inputs(deps) if crate_type != "rlib" else []) + _rust_extra_inputs(ctx)),
+         outputs = [output] + ([metadata] if metadata else []),
+         ready_outputs = ready_outputs,
+         input_discovery = _rust_input_discovery(output + ".d", output + ".struo-inputs", [] if materialized_sources else srcs + source_inputs + _rust_extra_inputs(ctx), environment_only = True),
+diff --git a/crates/struo-frontend/tests/prelude.rs b/crates/struo-frontend/tests/prelude.rs
+index 2b0cc379..446217fc 100644
+--- a/crates/struo-frontend/tests/prelude.rs
++++ b/crates/struo-frontend/tests/prelude.rs
+@@ -7455,6 +7455,36 @@ result = repr([dep["label_id"] for dep in _rust_resolved_deps(ctx)])
+     assert_eq!(out, "[\"crates/core\", \"crates/derive\"]");
+ }
+
++#[test]
++fn rust_dependency_search_retains_all_inputs_in_first_seen_order() {
++    let evaluate = |os: &str| {
++        let source = format!(
++            r#"{}
++def host_os():
++    return {os:?}
++
++deps = [
++    {{"rlib": "first/libone.rlib", "transitive_rlibs": ["shared/libcommon.rlib"]}},
++    {{"proc_macro": "macro/libderive.so", "transitive_rlibs": ["shared/libcommon.rlib", "host/libhost.rlib"],
++      "transitive_proc_macros": ["macro/libhelper.so", "top_level.so"],
++      "transitive_proc_macro_search": ["staged/libderive.so"]}},
++]
++result = repr(_rust_search_path_args(deps))
++"#,
++            all_prelude_source()
++        );
++        eval_prelude_source_to_repr(source).unwrap()
++    };
++    assert_eq!(
++        evaluate("linux"),
++        r#"(["-L", "dependency=first", "-L", "dependency=shared", "-L", "dependency=macro", "-L", "dependency=host"], ["first/libone.rlib", "shared/libcommon.rlib", "macro/libderive.so", "host/libhost.rlib", "macro/libhelper.so", "top_level.so"])"#
++    );
++    assert_eq!(
++        evaluate("windows"),
++        r#"(["-L", "dependency=first", "-L", "dependency=shared", "-L", "dependency=staged"], ["first/libone.rlib", "shared/libcommon.rlib", "macro/libderive.so", "host/libhost.rlib", "macro/libhelper.so", "top_level.so", "staged/libderive.so"])"#
++    );
++}
++
+ #[cfg(unix)]
+ #[test]
+ fn prelude_rust_test_declares_libtest_binary_and_runner() {

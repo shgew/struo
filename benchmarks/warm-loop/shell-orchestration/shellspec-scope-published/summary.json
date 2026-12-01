@@ -1,0 +1,50 @@
+{
+  "shellspec/noop/before": {
+    "median_ms": 628.0946670000001,
+    "p95_ms": 719.314916
+  },
+  "shellspec/noop/after": {
+    "median_ms": 545.4215795,
+    "p95_ms": 647.809486
+  },
+  "shellspec/noop/native": {
+    "median_ms": 135.180544,
+    "p95_ms": 140.967709
+  },
+  "shellspec/edit/before": {
+    "median_ms": 779.549933,
+    "p95_ms": 814.624073
+  },
+  "shellspec/edit/after": {
+    "median_ms": 690.1734765,
+    "p95_ms": 734.982286
+  },
+  "shellspec/edit/native": {
+    "median_ms": 134.74768999999998,
+    "p95_ms": 136.984026
+  },
+  "script/noop/before": {
+    "median_ms": 11.540417999999999,
+    "p95_ms": 13.281132
+  },
+  "script/noop/after": {
+    "median_ms": 12.022374,
+    "p95_ms": 13.964937
+  },
+  "script/noop/native": {
+    "median_ms": 0.8902844999999999,
+    "p95_ms": 1.066216
+  },
+  "script/edit/before": {
+    "median_ms": 12.746045,
+    "p95_ms": 14.271345
+  },
+  "script/edit/after": {
+    "median_ms": 13.6195385,
+    "p95_ms": 16.214459
+  },
+  "script/edit/native": {
+    "median_ms": 0.7708045,
+    "p95_ms": 0.950377
+  }
+}

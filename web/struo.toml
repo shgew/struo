@@ -73,6 +73,7 @@ run_task = "phx.server"
 config = ["config/**/*.exs"]
 data = [
   "assets/**/*",
+  "priv/posts/**/*.md",
   "priv/changelog/**/*.md",
   "priv/docs/guide/**/*.md",
   "priv/docs/reference/index.md",
@@ -87,8 +88,11 @@ data = [
   "priv/static/docs/*.png",
   "priv/static/fonts/*",
   "priv/static/images/*.svg",
+  "priv/static/images/*.webp",
+  "priv/static/images/languages/*.svg",
 ]
 priv = [
+  "priv/posts/**/*.md",
   "priv/changelog/**/*.md",
   "priv/docs/guide/**/*.md",
   "priv/docs/reference/index.md",
@@ -104,6 +108,8 @@ priv = [
   "priv/static/favicon.ico",
   "priv/static/fonts/*",
   "priv/static/images/*.svg",
+  "priv/static/images/*.webp",
+  "priv/static/images/languages/*.svg",
   "priv/static/robots.txt",
 ]
 env_inherit = ["PORT"]
@@ -129,6 +135,7 @@ config = ["config/**/*.exs"]
 data = [
   ".formatter.exs",
   "mix.lock",
+  "priv/posts/**/*.md",
   "priv/changelog/**/*.md",
   "priv/docs/guide/**/*.md",
   "priv/docs/reference/index.md",
@@ -143,8 +150,11 @@ data = [
   "priv/static/docs/*.png",
   "priv/static/fonts/*",
   "priv/static/images/*.svg",
+  "priv/static/images/*.webp",
+  "priv/static/images/languages/*.svg",
 ]
 priv = [
+  "priv/posts/**/*.md",
   "priv/changelog/**/*.md",
   "priv/docs/guide/**/*.md",
   "priv/docs/reference/index.md",
@@ -160,6 +170,8 @@ priv = [
   "priv/static/favicon.ico",
   "priv/static/fonts/*",
   "priv/static/images/*.svg",
+  "priv/static/images/*.webp",
+  "priv/static/images/languages/*.svg",
   "priv/static/robots.txt",
 ]
 
@@ -186,6 +198,7 @@ data = [
   "deps/phoenix_html/priv/static/*",
   "deps/phoenix_live_view/package.json",
   "deps/phoenix_live_view/priv/static/*",
+  "priv/posts/**/*.md",
   "priv/changelog/**/*.md",
   "priv/docs/guide/**/*.md",
   "priv/docs/reference/index.md",
@@ -202,6 +215,8 @@ data = [
   "priv/static/favicon.ico",
   "priv/static/fonts/*",
   "priv/static/images/*.svg",
+  "priv/static/images/*.webp",
+  "priv/static/images/languages/*.svg",
   "priv/static/robots.txt",
 ]
 tools = ["_build/esbuild-*"]
@@ -230,6 +245,7 @@ compile_args = ["--warnings-as-errors"]
 config = ["config/config.exs", "config/prod.exs"]
 data = [
   "assets/**/*",
+  "priv/posts/**/*.md",
   "priv/changelog/**/*.md",
   "priv/docs/guide/**/*.md",
   "priv/docs/reference/index.md",
@@ -244,8 +260,11 @@ data = [
   "priv/static/docs/*.png",
   "priv/static/fonts/*",
   "priv/static/images/*.svg",
+  "priv/static/images/*.webp",
+  "priv/static/images/languages/*.svg",
 ]
 priv = [
+  "priv/posts/**/*.md",
   "priv/changelog/**/*.md",
   "priv/docs/guide/**/*.md",
   "priv/docs/reference/index.md",
@@ -261,5 +280,7 @@ priv = [
   "priv/static/favicon.ico",
   "priv/static/fonts/*",
   "priv/static/images/*.svg",
+  "priv/static/images/*.webp",
+  "priv/static/images/languages/*.svg",
   "priv/static/robots.txt",
 ]

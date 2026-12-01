@@ -15,8 +15,20 @@ pub(super) async fn execute(
     clean_paths: &[String],
     create_dirs: &[String],
     arg_files: &[struo_frontend::analysis::DeclaredArgFile],
+    capture: struo_core::OutputCapture<'_>,
+    leave_outputs: bool,
 ) -> Result<ActionResult> {
-    let result = if struo_core::Executor::resolve(action)? != struo_core::Executor::Local
+    let result = if (matches!(
+        capture,
+        struo_core::OutputCapture::WorkspacePrivateArtifacts { .. }
+    ) || struo_core::Executor::resolve(action)? != struo_core::Executor::Local
+        || matches!(
+            action,
+            Action::RunCommand {
+                sandbox: struo_core::SandboxMode::Inputs | struo_core::SandboxMode::CopiedInputs,
+                ..
+            }
+        ))
         && matches!(action, Action::RunCommand { .. })
     {
         let clean_paths = clean_paths
@@ -27,20 +39,43 @@ pub(super) async fn execute(
             .iter()
             .map(|path| super::workspace_path(path, "create_dirs entry"))
             .collect::<Result<Vec<_>>>()?;
+        let private_args = super::preparation::private_arg_files(action)?;
         let post_setup_inputs = arg_files
             .iter()
+            .filter(|_| !private_args)
             .map(|file| super::workspace_path(&file.path, "arg_files path"))
+            .collect::<Result<Vec<_>>>()?;
+        let inline_files = arg_files
+            .iter()
+            .filter(|_| private_args)
+            .map(|file| {
+                Ok((
+                    super::workspace_path(&file.path, "arg_files path")?,
+                    super::lowering::declared_arg_file_content(file)?,
+                ))
+            })
             .collect::<Result<Vec<_>>>()?;
         struo_core::Runner::run_uncached_admitted_with_setup(
             action,
             workspace,
             cache,
             false,
-            None,
+            observer,
             lease,
             &clean_paths,
             &create_dirs,
             &post_setup_inputs,
+            &inline_files,
+            capture,
+        )
+        .await
+    } else if leave_outputs {
+        struo_core::run_uncached_admitted_leaving_outputs(
+            action,
+            workspace,
+            cache,
+            observer,
+            Some(lease),
         )
         .await
     } else {
@@ -58,10 +93,12 @@ pub(super) async fn replay_output(
     observer: Option<&dyn ActionOutputObserver>,
     workspace: &Path,
     lease: &ExecutionPermit,
+    ready_outputs: &[struo_frontend::analysis::DeclaredReadyOutput],
 ) -> Result<()> {
     let Some(observer) = observer else {
         return Ok(());
     };
+    let (observer, _) = super::readiness::Observer::new(ready_outputs, Some(observer));
     let parent = workspace.join(".struo/tmp");
     tokio::fs::create_dir_all(&parent).await?;
     for (digest, stream) in [
@@ -89,5 +126,6 @@ pub(super) async fn replay_output(
             observer.observe(stream, &bytes);
         }
     }
+    observer.finish();
     Ok(())
 }

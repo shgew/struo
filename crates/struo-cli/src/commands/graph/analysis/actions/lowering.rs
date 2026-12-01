@@ -10,8 +10,8 @@ use anyhow::{Context, Result};
 use struo_cas::Digest;
 use struo_core::{
     Action, ArchiveEntry, ArchiveEntryKind, ArchiveFormat, CopyPathMode, InputDigestBuilder,
-    InputFingerprintManifest, NetworkPolicy, OutputSymlinkMode, PreparePathMode, SandboxMode,
-    WorkspacePath,
+    InputFingerprintComponent, InputFingerprintManifest, NetworkPolicy, OutputSymlinkMode,
+    PreparePathMode, SandboxMode, WorkspacePath,
 };
 use struo_frontend::analysis::{
     DeclaredAction, DeclaredActionOperation, DeclaredArchiveEntryKind, DeclaredArchiveFormat,
@@ -45,6 +45,82 @@ pub(super) fn declared_to_action(
     .action)
 }
 
+/// The spelling the shell uses for the workspace when it reached it through a
+/// symlink, such as `/tmp/ws` for `/private/tmp/ws` on macOS, taken from `PWD`
+/// when that names the current directory inside the workspace.
+fn shell_workspace_spelling(workspace: &Path) -> Option<String> {
+    let cwd = env::current_dir().ok()?;
+    let relative = cwd.strip_prefix(workspace).ok()?;
+    let mut logical = std::path::PathBuf::from(env::var_os("PWD")?);
+    if logical.canonicalize().ok()? != cwd {
+        return None;
+    }
+    for _ in relative.components() {
+        logical.pop();
+    }
+    if logical.canonicalize().ok()? != workspace || logical == workspace {
+        return None;
+    }
+    Some(struo_core::command_path(&logical))
+}
+
+/// Replace `path` where it appears as a whole path in `value`: at the start
+/// or after a list separator, and followed by its end, `/`, or a separator.
+fn replace_whole_path(value: &str, path: &str, replacement: &str) -> String {
+    let mut replaced = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(index) = rest.find(path) {
+        let after = &rest[index + path.len()..];
+        let starts = index == 0 || rest[..index].ends_with([':', '=', ' ']);
+        let ends = after.is_empty() || after.starts_with(['/', ':', ' ']);
+        replaced.push_str(&rest[..index]);
+        replaced.push_str(if starts && ends { replacement } else { path });
+        rest = after;
+    }
+    replaced.push_str(rest);
+    replaced
+}
+
+/// A cacheable action that inherits the parent environment, with that
+/// environment resolved into its declared `env`; `None` for any other action.
+pub(super) fn with_inherited_env(
+    workspace: &Path,
+    declared: &DeclaredAction,
+    sandbox_override: SandboxMode,
+) -> Result<Option<DeclaredAction>> {
+    if !(declared.cacheable && declared.inherit_parent_env) {
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        effective_sandbox(declared.sandbox.as_deref(), sandbox_override)? == SandboxMode::Off,
+        "inherit_parent_env requires sandbox = \"off\""
+    );
+    let mut effective = declared.clone();
+    // The action key hashes the environment as declared, so an inherited
+    // value that names the checkout, such as `PWD`, is spelled through the
+    // execution root, which resolves to the checkout at launch.
+    let roots = std::iter::once(struo_core::command_path(workspace))
+        .chain(shell_workspace_spelling(workspace))
+        .collect::<Vec<_>>();
+    effective.env = env::vars_os()
+        .map(|(key, value)| {
+            let value = value
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("inherited environment values must be UTF-8"))?;
+            let value = roots.iter().fold(value, |value, root| {
+                replace_whole_path(&value, root, struo_core::EXECUTION_ROOT_MARKER)
+            });
+            Ok((
+                key.into_string()
+                    .map_err(|_| anyhow::anyhow!("inherited environment names must be UTF-8"))?,
+                value,
+            ))
+        })
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    effective.env.extend(declared.env.clone());
+    Ok(Some(effective))
+}
+
 pub(super) fn prepare_declared_action_with_inputs(
     workspace: &Path,
     declared: &DeclaredAction,
@@ -54,31 +130,28 @@ pub(super) fn prepare_declared_action_with_inputs(
     source_digest_cache: Option<&SourceDigestCache>,
     sandbox_override: SandboxMode,
 ) -> Result<PreparedDeclaredAction> {
-    let inherited;
-    let declared = if declared.cacheable && declared.inherit_parent_env {
+    if declared.inherit_parent_env {
         anyhow::ensure!(
             effective_sandbox(declared.sandbox.as_deref(), sandbox_override)? == SandboxMode::Off,
             "inherit_parent_env requires sandbox = \"off\""
         );
-        let mut effective = declared.clone();
-        effective.env = env::vars_os()
-            .map(|(key, value)| {
-                Ok((
-                    key.into_string().map_err(|_| {
-                        anyhow::anyhow!("inherited environment names must be UTF-8")
-                    })?,
-                    value.into_string().map_err(|_| {
-                        anyhow::anyhow!("inherited environment values must be UTF-8")
-                    })?,
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>>>()?;
-        effective.env.extend(declared.env.clone());
-        inherited = effective;
-        &inherited
-    } else {
-        declared
-    };
+        anyhow::ensure!(
+            !effective_network(declared.network.as_deref())?.is_denied(),
+            "inherit_parent_env cannot be combined with network = \"deny\" or \"bind-only\""
+        );
+    }
+    if effective_sandbox(declared.sandbox.as_deref(), sandbox_override)?
+        == SandboxMode::ReadOnlyWorkspace
+    {
+        anyhow::ensure!(
+            declared.operation.is_none() && !declared.cacheable && !declared.inherit_parent_env
+                && !declared.intermediate && declared.clean_paths.is_empty()
+                && declared.create_dirs.is_empty() && declared.arg_files.is_empty(),
+            "read-only-workspace requires an uncached local command without setup, inherited environment, or intermediate outputs"
+        );
+    }
+    let inherited = with_inherited_env(workspace, declared, sandbox_override)?;
+    let declared = inherited.as_ref().unwrap_or(declared);
     let env_keys = declared.env.keys().cloned().collect::<Vec<_>>();
     tracing::trace!(
         identifier = ?declared.identifier,
@@ -97,7 +170,22 @@ pub(super) fn prepare_declared_action_with_inputs(
         source_digest_cache,
     )?;
     let input_digest = input_fingerprint.input_digest;
-    let inputs = declared_action_inputs(declared, true)?;
+    let action = match &declared.operation {
+        None => lower_command(declared, Some(input_digest), sandbox_override)?,
+        Some(operation) => operation_to_action(operation.clone(), input_digest)?,
+    };
+    Ok(PreparedDeclaredAction {
+        action,
+        input_fingerprint,
+    })
+}
+
+pub(super) fn lower_command(
+    declared: &DeclaredAction,
+    input_digest: Option<Digest>,
+    sandbox_override: SandboxMode,
+) -> Result<Action> {
+    let inputs = declared_action_inputs(declared)?;
     let outputs = declared
         .outputs
         .iter()
@@ -118,33 +206,34 @@ pub(super) fn prepare_declared_action_with_inputs(
         .map(|path| workspace_path(path, "run_action stderr path"))
         .transpose()?
         .map(Box::new);
-    let action = match &declared.operation {
-        None => Action::RunCommand {
-            argv: declared.argv.clone(),
-            env: declared.env.clone(),
-            cwd: declared
-                .cwd
-                .as_deref()
-                .map(|cwd| workspace_path(cwd, "run_action cwd"))
-                .transpose()?,
-            input_digest: Some(input_digest),
-            inputs,
-            outputs,
-            stdout_path,
-            stderr_path,
-            output_symlink_mode: OutputSymlinkMode::default(),
-            resources: declared.resources.clone(),
-            sandbox: effective_sandbox(declared.sandbox.as_deref(), sandbox_override)?,
-            network: effective_network(declared.network.as_deref())?,
-            timeout_ms: None,
-            success_exit_codes: declared.success_exit_codes.clone(),
-            remote: None,
-        },
-        Some(operation) => operation_to_action(operation.clone(), input_digest)?,
-    };
-    Ok(PreparedDeclaredAction {
-        action,
-        input_fingerprint,
+    Ok(Action::RunCommand {
+        argv: declared
+            .argv
+            .iter()
+            .map(|value| struo_core::portable_host_value(value))
+            .collect(),
+        env: declared
+            .env
+            .iter()
+            .map(|(key, value)| (key.clone(), struo_core::portable_host_value(value)))
+            .collect(),
+        cwd: declared
+            .cwd
+            .as_deref()
+            .map(|cwd| workspace_path(cwd, "run_action cwd"))
+            .transpose()?,
+        input_digest,
+        inputs,
+        outputs,
+        stdout_path,
+        stderr_path,
+        output_symlink_mode: OutputSymlinkMode::default(),
+        resources: declared.resources.clone(),
+        sandbox: effective_sandbox(declared.sandbox.as_deref(), sandbox_override)?,
+        network: effective_network(declared.network.as_deref())?,
+        timeout_ms: declared.timeout_ms,
+        success_exit_codes: declared.success_exit_codes.clone(),
+        remote: None,
     })
 }
 
@@ -232,6 +321,7 @@ pub(super) fn operation_to_action(
             destination: workspace_path(&destination, "copy_path destination")?,
             mode: match mode {
                 DeclaredCopyPathMode::File => CopyPathMode::File,
+                DeclaredCopyPathMode::ExecutableFile => CopyPathMode::ExecutableFile,
                 DeclaredCopyPathMode::Tree => CopyPathMode::Tree,
                 DeclaredCopyPathMode::Files { strip_prefix } => CopyPathMode::Files {
                     strip_prefix: workspace_path(&strip_prefix, "copy_path strip_prefix")?,
@@ -292,6 +382,7 @@ pub(super) fn operation_to_action(
             mode: match mode {
                 DeclaredPreparePathMode::Remove => PreparePathMode::Remove,
                 DeclaredPreparePathMode::Directory => PreparePathMode::Directory,
+                DeclaredPreparePathMode::Unlink => PreparePathMode::Unlink,
             },
             input_digest: Some(input_digest),
         },
@@ -303,6 +394,23 @@ pub(super) fn operation_to_action(
             root: workspace_path(&root, "write_tree_digest root")?,
             output: workspace_path(&output, "write_tree_digest output")?,
             include_suffixes,
+            input_digest: Some(input_digest),
+        },
+        DeclaredActionOperation::MergeTestCoverage {
+            target,
+            inventory,
+            results,
+            output,
+            partial,
+        } => Action::MergeTestCoverage {
+            target,
+            inventory: workspace_path(&inventory, "coverage inventory")?,
+            results: results
+                .iter()
+                .map(|path| workspace_path(path, "coverage observation"))
+                .collect::<Result<_>>()?,
+            output: workspace_path(&output, "coverage output")?,
+            partial,
             input_digest: Some(input_digest),
         },
         DeclaredActionOperation::WriteArchive {
@@ -319,16 +427,96 @@ pub(super) fn operation_to_action(
             format,
             input_digest,
         )?,
-        DeclaredActionOperation::DownloadAndExtract {
+        DeclaredActionOperation::DownloadFile {
             url,
             sha256,
             destination,
             authorization_env,
-        } => Action::DownloadAndExtract {
+        } => Action::DownloadFile {
             url,
             sha256,
-            destination: workspace_path(&destination, "download_and_extract destination")?,
+            destination: workspace_path(&destination, "download_file destination")?,
             authorization_env,
+            input_digest: Some(input_digest),
+        },
+        DeclaredActionOperation::ExtractArchive {
+            source,
+            destination,
+            format,
+            strip_components,
+        } => Action::ExtractArchive {
+            source: workspace_path(&source, "extract_archive source")?,
+            destination: workspace_path(&destination, "extract_archive destination")?,
+            format,
+            strip_components,
+            input_digest: Some(input_digest),
+        },
+        DeclaredActionOperation::GitAcquire {
+            url,
+            revision,
+            destination,
+            submodules,
+            cache_only,
+        } => Action::GitAcquire {
+            url,
+            revision,
+            destination: workspace_path(&destination, "git_acquire destination")?,
+            submodules,
+            cache_only,
+            input_digest: Some(input_digest),
+        },
+        DeclaredActionOperation::FetchResponse {
+            url,
+            git_revision,
+            git_object_prefix,
+            destination,
+            trust_identity,
+            refresh_identity,
+            max_bytes,
+            request_headers,
+            response_headers,
+            allow_not_found,
+            integrity,
+            authorization_env,
+            cache_only,
+        } => Action::FetchResponse {
+            url,
+            git_revision,
+            git_object_prefix,
+            destination: workspace_path(&destination, "fetch_response destination")?,
+            trust_identity,
+            refresh_identity,
+            max_bytes,
+            request_headers,
+            response_headers,
+            allow_not_found,
+            integrity,
+            authorization_env,
+            cache_only,
+            input_digest: Some(input_digest),
+        },
+        DeclaredActionOperation::Download {
+            urls,
+            integrity,
+            extract,
+            strip_components,
+            destination,
+            authorization_env,
+        } => Action::Download {
+            urls,
+            integrity,
+            extract,
+            strip_components,
+            destination: workspace_path(&destination, "download destination")?,
+            authorization_env,
+            input_digest: Some(input_digest),
+        },
+        DeclaredActionOperation::ExtractZip {
+            source,
+            destination,
+        } => Action::ExtractZip {
+            source: workspace_path(&source, "extract_zip source")?,
+            destination: workspace_path(&destination, "extract_zip destination")?,
             input_digest: Some(input_digest),
         },
     })
@@ -405,10 +593,7 @@ pub(super) fn missing_declared_inputs(workspace: &Path, declared: &DeclaredActio
         .collect()
 }
 
-pub(super) fn declared_action_inputs(
-    declared: &DeclaredAction,
-    include_setup: bool,
-) -> Result<Vec<WorkspacePath>> {
+pub(super) fn declared_action_inputs(declared: &DeclaredAction) -> Result<Vec<WorkspacePath>> {
     let mut inputs = declared
         .inputs
         .iter()
@@ -416,13 +601,6 @@ pub(super) fn declared_action_inputs(
         .collect::<Result<Vec<_>>>()?;
     for arg_file in &declared.arg_files {
         inputs.push(workspace_path(&arg_file.path, "run_action arg file")?);
-    }
-    for path in &declared.create_dirs {
-        // Native input sandboxes stage private directories. Providers receive
-        // setup separately instead of inheriting mutable scratch contents.
-        if include_setup && (path == ".struo/tmp" || path.starts_with(".struo/tmp/")) {
-            inputs.push(workspace_path(path, "run_action create_dirs entry")?);
-        }
     }
     inputs.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     inputs.dedup_by(|a, b| a.as_str() == b.as_str());
@@ -440,6 +618,19 @@ pub(super) fn effective_sandbox(
             .with_context(|| format!("parsing sandbox policy `{raw}`"))?,
         None => SandboxMode::Off,
     };
+    anyhow::ensure!(
+        !matches!(
+            (declared, sandbox_override),
+            (
+                SandboxMode::ReadOnlyWorkspace,
+                SandboxMode::Inputs | SandboxMode::CopiedInputs
+            ) | (
+                SandboxMode::Inputs | SandboxMode::CopiedInputs,
+                SandboxMode::ReadOnlyWorkspace
+            )
+        ),
+        "read-only-workspace cannot be combined with input staging"
+    );
     Ok(declared.stronger(sandbox_override))
 }
 
@@ -567,17 +758,7 @@ pub(super) fn resolve_available_input<'a>(
     available_inputs: &'a BTreeMap<String, AvailableInput>,
     input: &str,
 ) -> Option<&'a AvailableInput> {
-    if let Some(available) = available_inputs.get(input) {
-        return Some(available);
-    }
-    let mut candidate = input;
-    while let Some((parent, _)) = candidate.rsplit_once('/') {
-        if let Some(available) = available_inputs.get(parent) {
-            return Some(available);
-        }
-        candidate = parent;
-    }
-    None
+    enclosing_available_output(available_inputs, input).map(|(_, available)| available)
 }
 
 /// The output path whose materialization puts `input` on disk, paired with its
@@ -586,6 +767,12 @@ pub(super) fn enclosing_available_output<'a>(
     available_inputs: &'a BTreeMap<String, AvailableInput>,
     input: &str,
 ) -> Option<(&'a String, &'a AvailableInput)> {
+    let (first, _) = available_inputs.first_key_value()?;
+    let (last, _) = available_inputs.last_key_value()?;
+    // Whole components are not ordered like paths: `a-` sorts before `a/file`.
+    if input < first.as_str() || input.as_bytes().first() > last.as_bytes().first() {
+        return None;
+    }
     if let Some((path, available)) = available_inputs.get_key_value(input) {
         return Some((path, available));
     }
@@ -617,17 +804,9 @@ pub(super) fn compose_input_fingerprint_with_available(
     available_inputs: &BTreeMap<String, AvailableInput>,
     source_digest_cache: Option<&SourceDigestCache>,
 ) -> Result<InputFingerprintManifest> {
-    let mut builder = InputDigestBuilder::new(b"struo.declared_action.input.v5\0");
+    let mut builder = InputDigestBuilder::new(b"struo.declared_action.input.v6\0");
     push_declared_action_metadata(&mut builder, declared, workspace)?;
-
-    let mut sorted_inputs = declared
-        .inputs
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    sorted_inputs.sort_unstable();
-    sorted_inputs.dedup();
-    for input in &sorted_inputs {
+    super::input_sets::compose(&declared.inputs, &mut builder, |input| {
         if let Some(available) = resolve_available_input(available_inputs, input) {
             let digest = &available.blob_digest;
             let category = if available.same_target {
@@ -635,7 +814,7 @@ pub(super) fn compose_input_fingerprint_with_available(
             } else {
                 "dependency-output"
             };
-            builder.push_keyed_component(category, *input, input.as_bytes(), digest);
+            Ok(InputFingerprintComponent::new(category, input, *digest))
         } else {
             let generated_directory = generated_input_children(available_inputs, input)
                 .next()
@@ -645,9 +824,9 @@ pub(super) fn compose_input_fingerprint_with_available(
                 _ => struo_core::digest_source_path(workspace, input),
             }
             .with_context(|| format!("hashing declared input `{input}`"))?;
-            builder.push_keyed_component("source", *input, input.as_bytes(), &digest);
+            Ok(InputFingerprintComponent::new("source", input, digest))
         }
-    }
+    })?;
 
     for (label, digest) in dep_action_digests {
         if label.starts_with("same-target:") {
@@ -664,32 +843,39 @@ pub(super) fn push_declared_action_metadata(
     declared: &DeclaredAction,
     workspace: &Path,
 ) -> Result<()> {
-    let identities = serde_json::to_vec(&(&declared.toolchain_identity, &declared.identifier))
+    let toolchain_identity = declared
+        .toolchain_identity
+        .as_deref()
+        .map(|identity| canonical_action_value(identity, workspace));
+    let identities = serde_json::to_vec(&(&toolchain_identity, &declared.identifier))
         .context("serializing declared action identities")?;
     builder.push_bytes(&identities);
-    if let Some(identity) = &declared.toolchain_identity {
+    if let Some(identity) = &toolchain_identity {
         builder.record_bytes("toolchain", "identity", identity.as_bytes());
     }
     if let Some(identifier) = &declared.identifier {
         builder.record_bytes("action", "identifier", identifier.as_bytes());
     }
     if let Some(operation) = &declared.operation {
+        let keyed = keyed_operation(operation);
         let encoded =
-            serde_json::to_vec(operation).context("serializing declared action operation")?;
+            serde_json::to_vec(&keyed).context("serializing declared action operation")?;
         builder.push_bytes_component("command", "operation", &encoded);
     }
-    let canonical_argv = declared
-        .argv
-        .iter()
-        .map(|arg| canonical_action_value(arg, workspace))
-        .collect::<Vec<_>>();
-    for arg in &canonical_argv {
-        builder.push_bytes(arg.as_bytes());
+    let canonical_argv = serde_json::to_string(
+        &declared
+            .argv
+            .iter()
+            .map(|value| canonical_action_value(value, workspace))
+            .collect::<Vec<_>>(),
+    )
+    .context("serializing declared action arguments")?;
+    builder.push_bytes(canonical_argv.as_bytes());
+    if declared.private_artifact_outputs {
+        builder.push_bytes_component("command", "workspace-private-artifacts", b"v1");
     }
-    if !canonical_argv.is_empty() {
-        let encoded =
-            serde_json::to_vec(&canonical_argv).context("serializing declared action arguments")?;
-        builder.record_bytes("command", "arguments", &encoded);
+    if !declared.argv.is_empty() {
+        builder.record_bytes("command", "arguments", canonical_argv.as_bytes());
     }
     if let Some(stdout) = &declared.stdout {
         builder.push_keyed_component(
@@ -748,10 +934,121 @@ pub(super) fn push_declared_action_metadata(
     Ok(())
 }
 
+fn keyed_operation(operation: &DeclaredActionOperation) -> DeclaredActionOperation {
+    // Where a download comes from is not what it is: mirrors and
+    // credentials stay out of the key so the pin alone decides a hit.
+    let mut keyed = operation.clone();
+    if let DeclaredActionOperation::Download {
+        urls,
+        authorization_env,
+        ..
+    } = &mut keyed
+    {
+        urls.clear();
+        *authorization_env = None;
+    }
+    if let DeclaredActionOperation::FetchResponse {
+        authorization_env,
+        cache_only,
+        ..
+    } = &mut keyed
+    {
+        *authorization_env = None;
+        *cache_only = false;
+    }
+    if let DeclaredActionOperation::GitAcquire { cache_only, .. } = &mut keyed {
+        *cache_only = false;
+    }
+    if let DeclaredActionOperation::MaterializeHostFile { source, .. }
+    | DeclaredActionOperation::MaterializeHostTree { source, .. } = &mut keyed
+    {
+        source.clear();
+    }
+    keyed
+}
+
+/// Spell workspace, data, and cache paths with markers for fingerprints
+/// and for spotting values that name the checkout. Only whole workspace
+/// paths match: with workspace `/app`, `/apps/tool` stays as it is.
 pub(super) fn canonical_action_value(value: &str, workspace: &Path) -> String {
     let workspace = workspace.to_string_lossy();
+    let workspace = workspace.trim_end_matches(['/', '\\']);
     if workspace.is_empty() {
-        return value.to_owned();
+        return struo_core::portable_host_value(value);
     }
-    value.replace(workspace.as_ref(), "{{struo.execution_root}}")
+    let mut canonical = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(index) = rest.find(workspace) {
+        let end = index + workspace.len();
+        let whole = rest[end..].chars().next().is_none_or(|next| {
+            next.is_whitespace() || matches!(next, '/' | '\\' | '"' | '\'' | ':' | ';' | '=' | ',')
+        });
+        canonical.push_str(&rest[..index]);
+        canonical.push_str(if whole {
+            "{{struo.execution_root}}"
+        } else {
+            workspace
+        });
+        rest = &rest[end..];
+    }
+    canonical.push_str(rest);
+    struo_core::portable_host_value(&canonical)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replace_whole_path;
+
+    #[test]
+    fn replaces_only_whole_paths() {
+        assert_eq!(replace_whole_path("/tmp/ws", "/tmp/ws", "R"), "R");
+        assert_eq!(
+            replace_whole_path("/tmp/ws/sub:/tmp/ws-old/bin:/data/tmp/ws/x", "/tmp/ws", "R"),
+            "R/sub:/tmp/ws-old/bin:/data/tmp/ws/x"
+        );
+        assert_eq!(replace_whole_path("-I /tmp/ws/a", "/tmp/ws", "R"), "-I R/a");
+    }
+}
+
+#[cfg(test)]
+mod git_tests {
+    use super::*;
+
+    #[test]
+    fn git_acquire_lowers_with_repository_keyed_fingerprints() {
+        let workspace = tempfile::tempdir().unwrap();
+        let declared = |url: &str, revision: &str| -> DeclaredAction {
+            serde_json::from_value(serde_json::json!({
+                "operation": {
+                    "kind": "git_acquire", "url": url, "revision": revision,
+                    "destination": "out/source", "submodules": "reject"
+                },
+                "outputs": ["out/source"]
+            }))
+            .unwrap()
+        };
+        let prepare = |declared: &DeclaredAction| {
+            declared_to_action(
+                workspace.path(),
+                declared,
+                Digest::of_bytes(b"module"),
+                &[],
+                SandboxMode::Off,
+            )
+            .unwrap()
+        };
+        let pin = "ab".repeat(20);
+        let base = prepare(&declared("https://example.test/source", &pin));
+        assert!(
+            matches!(base, Action::GitAcquire { ref submodules, .. } if submodules == "reject")
+        );
+        for other in [
+            prepare(&declared("https://example.test/other", &pin)),
+            prepare(&declared("file:///local/source", &pin)),
+            prepare(&declared("https://example.test/source", &"cd".repeat(20))),
+        ] {
+            assert_ne!(base.input_digest(), other.input_digest());
+            assert_ne!(base.digest(), other.digest());
+        }
+    }
 }

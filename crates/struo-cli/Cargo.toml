@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["linux-posix-spawn"]
+linux-posix-spawn = ["struo-core/linux-posix-spawn"]
+
 [[bin]]
 name = "struo"
 path = "src/main.rs"
@@ -17,6 +21,7 @@ struo-events-client = { version = "0.0.0", path = "../struo-events-client" }
 struo-frontend.workspace = true
 struo-host-tree.workspace = true
 
+aho-corasick.workspace = true
 anyhow.workspace = true
 bytes.workspace = true
 base64.workspace = true
@@ -35,6 +40,7 @@ reqwest.workspace = true
 rodio = { version = "0.23", default-features = false, features = ["playback", "tracing"] }
 serde.workspace = true
 serde_json.workspace = true
+zstd.workspace = true
 sysinfo = { workspace = true }
 tar.workspace = true
 tempfile.workspace = true
@@ -61,6 +67,8 @@ anstyle-query = "1.1"
 
 [dev-dependencies]
 sha2.workspace = true
+serde_yaml = "0.9"
+zip.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 bazel-remote-apis.workspace = true
 

@@ -49,6 +49,115 @@ modes, and symlinks; the cache must not extract or rewrite them. Digests
 identify uncompressed content, independent of compression used for storage
 or transfer.
 
+## Object Storage Layout
+
+The [object storage provider](/guide/infrastructure/object-storage) needs no
+service-side code. It writes plain objects under the configured prefix:
+
+```text
+<prefix>/v1/cas/<struo-digest-hex>   exact uncompressed blob bytes
+<prefix>/v1/ac/<action-digest-hex>   native action result as JSON
+```
+
+The action result JSON is the native record described above. Struo uploads
+every referenced blob before the record, checks that a remote record's blobs
+exist before reusing it, and verifies each downloaded blob's size and BLAKE3
+digest before it enters the local cache. A missing object is the only miss;
+authentication and permission errors are refusals, and other failures after
+retries are outages. `v1` versions the layout, so a later incompatible layout
+uses a new namespace instead of reinterpreting existing objects.
+Credentials come from the client environment, never from the record or the
+key: the AWS SDK credential chain for S3, including `~/.aws` profiles and SSO
+sessions, and each service's standard environment variables and ambient
+identity for Google Cloud Storage and Azure Blob Storage.
+
+Object storage and HTTP cache action records are limited to 16 MiB of JSON.
+Struo keeps larger results locally without publishing their records, so a
+fresh client sees a miss rather than an unreadable cache entry.
+
+## HTTP Cache Layout
+
+The [HTTP cache provider](/guide/infrastructure/http-cache) also needs no
+service-side code beyond plain key storage. Each key is one path segment
+appended to the configured URL and key prefix:
+
+```text
+<url>/<key_prefix>v1.cas.<struo-digest-hex>   exact uncompressed blob bytes
+<url>/<key_prefix>v1.ac.<action-digest-hex>   native action result as JSON
+```
+
+The server must answer:
+
+- **`GET`:** `200` with the exact stored bytes and a `Content-Length`, or
+  `404` when the key is absent.
+- **`HEAD`:** `200` with the stored length in `Content-Length`, or `404`.
+- **`PUT`:** any `2xx` once the whole body is stored. `409` is accepted as
+  "already stored", because content keys are immutable and a concurrent writer
+  publishes the same bytes. Never make a partial body readable.
+
+Blob downloads advertise `Accept-Encoding: zstd`. Servers may return raw bytes
+as before, or a zstd stream with `Content-Encoding: zstd`. In an encoded
+response, `Content-Length`, when present, describes the compressed body;
+`X-Struo-Uncompressed-Length` describes the decoded byte count. If the latter
+header is absent, Struo obtains the decoded size with an identity `HEAD`.
+Encoded responses may use chunked transfer framing. Decoded size and BLAKE3
+verification still apply, and zstd decoding rejects windows larger than 8 MiB.
+Servers that vary the response encoding must send `Vary: Accept-Encoding`.
+
+`HEAD`, uploads, and action record downloads request identity encoding. The
+stored v1 values remain uncompressed; compression changes only the download
+representation, not keys, digests, or the stored format. Clients that do not
+request zstd continue to receive raw responses.
+
+`401` and `403` are refusals. `408`, `429`, `5xx`, and connection failures are
+outages. Any other status is a protocol error. Ordering and verification match
+the object storage layout above.
+
+### Optional batched availability
+
+A server can advertise `X-Struo-Head-Many: 1` on a normal response. Once
+advertised, clients may send a `HEAD` to the first key's ordinary URL with
+`X-Struo-Head-Keys` containing up to 64 comma-separated versioned keys, such as
+`v1.cas.<digest>,v1.cas.<digest>`. Keys are relative to the configured cache
+namespace, not arbitrary URLs. Each key must satisfy the ordinary key rules.
+
+The authenticated batch response is `200` with `Content-Length: 0`, no body,
+and `X-Struo-Head-Sizes` listing the corresponding uncompressed sizes in
+request order. A dash (`-`) denotes absence; `0` denotes a present empty
+object. Repeated keys retain their positions. Struo's server bounds and
+validates the entire batch before looking up any keys, and returns
+`Cache-Control: no-store` to prevent stale availability responses.
+
+Clients never assume availability from an earlier check. A malformed size or
+wrong result count is a protocol error, not a miss. If a server that previously
+advertised batching stops returning the sizes header on an otherwise ordinary
+successful or missing-key response, clients retry with individual `HEAD`s.
+Authentication failures and outages remain errors. Servers without the
+advertisement receive only ordinary requests, with no capability probe.
+
+Each wire batch reserves one transfer slot. Without batch support, individual
+checks acquire and release their own slots, so a slow response does not retain
+the slots of checks that already completed. A negotiated batch that falls back
+to ordinary requests runs those requests serially within its reserved slot.
+
+### Struo's HTTP server
+
+`struo cache serve` implements these HTTP operations at the URL root with
+bearer authentication. It stores opaque keys and bytes; clients verify content
+digests when restoring blobs. It does not implement REAPI or execute actions.
+HTTP/1.1 connections support keep-alive. Each connection reserves 128 KiB
+from the server's memory budget and closes after ten seconds of network
+inactivity. `Connection: close` requests and rejected requests close immediately
+after the response.
+
+For clients accepting zstd, it streams blob downloads of at least 64 KiB using
+zstd level 3 and chunked framing, with `X-Struo-Uncompressed-Length`. Compression
+reserves 32 MiB from the server's transfer memory budget and falls back to raw
+responses immediately when the budget cannot admit the encoder. It does not
+buffer whole blobs or create compressed copies on disk.
+See [running the server](/guide/infrastructure/http-cache#run-struo-as-the-server)
+for credentials, TLS, disk budgets, and restart behavior.
+
 ## Existing REAPI Transport
 
 To serve the current Tuist adapter, implement the following gRPC REAPI v2

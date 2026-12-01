@@ -9,6 +9,171 @@ Describe 'Go graph'
     ! command -v go >/dev/null 2>&1
   }
 
+  change_tracker_unavailable() {
+    case "$(uname -s)" in Linux|Darwin) return 1 ;; esac
+    return 0
+  }
+
+  query_native_go_with_large_release_binary() {
+    mkdir -p "$WORKSPACE/dist/linux/amd64"
+    printf 'module example.test/release\n\ngo 1.24.0\n' > "$WORKSPACE/go.mod"
+    printf 'package main\nfunc main() {}\n' > "$WORKSPACE/main.go"
+    printf 'FROM scratch\nCOPY dist/linux/amd64/app /app\n' > "$WORKSPACE/Dockerfile"
+    (
+      cd "$WORKSPACE" || exit
+      GOTOOLCHAIN=local go build -o dist/linux/amd64/app . || exit
+      "$SPEC_PYTHON3" -c 'with open("dist/linux/amd64/app", "ab") as f: f.truncate(17 * 1024 * 1024)'
+    ) || return
+    if struo --format json query targets > "$SPEC_ROOT/cold.json" 2> "$SPEC_ROOT/cold.err"; then return 1; fi
+    jq -Rse 'split("\n") | map(fromjson?) | any(.error.code == "deferred_graph_incomplete")' "$SPEC_ROOT/cold.err" >/dev/null || return
+    test ! -d "$WORKSPACE/.struo/out" || return
+    struo --quiet build --sandbox inputs go_release > /dev/null || return
+    struo --format json query targets |
+      jq -e 'any(.[]; .kind == "go_binary") and any(.[]; .kind == "dockerfile_image")'
+  }
+
+  It 'discovers Go and a Docker image beside a large native release binary'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    When call query_native_go_with_large_release_binary
+    The status should be success
+    The stdout should equal 'true'
+  End
+
+  rebuild_with_new_native_embed_file() {
+    mkdir -p "$WORKSPACE/assets"
+    printf 'module example.test/release\n\ngo 1.24.0\n' > "$WORKSPACE/go.mod"
+    cat > "$WORKSPACE/main.go" <<'EOF_GO'
+package main
+
+import (
+    "embed"
+    "fmt"
+)
+
+//go:embed assets/*.txt
+var assets embed.FS
+
+func main() {
+    files, _ := assets.ReadDir("assets")
+    fmt.Println(len(files))
+}
+EOF_GO
+    printf 'first\n' > "$WORKSPACE/assets/a.txt"
+    export STRUO_CHANGE_TRACKER=1 STRUO_RESOLUTION_CACHE=1
+    struo --quiet build go_release > /dev/null || return
+    "$WORKSPACE/.struo/out/go_release/go_release" || return
+    test -s "$WORKSPACE/.struo/resolution.json" || return
+    printf 'second\n' > "$WORKSPACE/assets/b.txt"
+    rm -rf "$WORKSPACE/.struo/build-receipts"
+    struo --quiet build go_release > /dev/null || return
+    "$WORKSPACE/.struo/out/go_release/go_release"
+  }
+
+  It 're-resolves a native Go graph when an embedded file appears'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    Skip if 'filesystem change tracker requires Unix' change_tracker_unavailable
+    When call rebuild_with_new_native_embed_file
+    The status should be success
+    The line 1 of stdout should equal '1'
+    The line 2 of stdout should equal '2'
+  End
+
+  rebuild_with_changed_assembly_constraint() {
+    printf 'module example.test/release\n\ngo 1.24.0\n' > "$WORKSPACE/go.mod"
+    printf 'package main\nfunc main() {}\n' > "$WORKSPACE/main.go"
+    printf '//go:build windows\n\nNOT_AN_ASSEMBLY_INSTRUCTION\n' > "$WORKSPACE/extra.s"
+    export STRUO_CHANGE_TRACKER=1 STRUO_RESOLUTION_CACHE=1
+    struo --quiet build --sandbox inputs go_release > /dev/null || return
+    test -s "$WORKSPACE/.struo/resolution.json" || return
+    printf '//go:build !windows\n\nNOT_AN_ASSEMBLY_INSTRUCTION\n' > "$WORKSPACE/extra.s"
+    rm -rf "$WORKSPACE/.struo/build-receipts"
+    struo --quiet build --sandbox inputs go_release > /dev/null 2> "$SPEC_ROOT/build.err" && return 1
+    grep -q 'extra.s:3' "$SPEC_ROOT/build.err"
+  }
+
+  It 're-resolves a native Go graph when an assembly build constraint changes'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    Skip if 'filesystem change tracker requires Unix' change_tracker_unavailable
+    When call rebuild_with_changed_assembly_constraint
+    The status should be success
+  End
+
+  query_native_go_with_ignored_symlink() {
+    printf 'module example.test/release\n\ngo 1.24.0\n' > "$WORKSPACE/go.mod"
+    printf 'package main\nfunc main() {}\n' > "$WORKSPACE/main.go"
+    ln -s missing.s "$WORKSPACE/extra_windows.s" || return
+    struo --quiet build --sandbox inputs go_release > /dev/null || return
+    struo --format json query targets | jq -e 'any(.[]; .kind == "go_binary")'
+  }
+
+  It 'discovers native Go despite an ignored dangling assembly symlink'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    Skip if 'filesystem change tracker requires Unix' change_tracker_unavailable
+    When call query_native_go_with_ignored_symlink
+    The status should be success
+    The stdout should equal 'true'
+  End
+
+  not_unix() {
+    case $(uname -s) in Linux|Darwin) return 1;; esac
+    return 0
+  }
+
+  build_native_go_with_linked_vendor() {
+    export GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off CGO_ENABLED=0
+    printf 'module example.test/linked\n\ngo 1.24.0\n\nrequire example.test/message v1.0.0\n' > "$WORKSPACE/go.mod"
+    printf 'package main\nimport ("fmt"; "example.test/message")\nfunc main() { fmt.Println(message.Text) }\n' > "$WORKSPACE/main.go"
+    mkdir -p "$WORKSPACE/.vendor-store/example.test/message" || return
+    printf '# example.test/message v1.0.0\n## explicit\nexample.test/message\n' > "$WORKSPACE/.vendor-store/modules.txt"
+    printf 'package message\nvar Text = "vendored"\n' > "$WORKSPACE/.vendor-store/example.test/message/message.go"
+    ln -s .vendor-store "$WORKSPACE/vendor" || return
+    (cd "$WORKSPACE" && go build -mod=vendor -o "$SPEC_ROOT/native" .) || return
+    local binary="$WORKSPACE/.struo/out/go_linked/go_linked"
+    local source="$WORKSPACE/vendor/example.test/message"
+    struo --format json build --sandbox inputs go_linked > "$SPEC_ROOT/build.json" || return
+    jq -e '.cache == "miss"' "$SPEC_ROOT/build.json" >/dev/null || return
+    "$SPEC_ROOT/native" > "$SPEC_ROOT/native.out" || return
+    "$binary" > "$SPEC_ROOT/struo.out" || return
+    cmp "$SPEC_ROOT/native.out" "$SPEC_ROOT/struo.out" || return
+    cat "$SPEC_ROOT/struo.out"
+
+    struo --format json build --sandbox inputs go_linked > "$SPEC_ROOT/build.json" || return
+    jq -e '.cache == "hit"' "$SPEC_ROOT/build.json" >/dev/null || return
+    rm "$binary" || return
+    struo --format json build --sandbox inputs go_linked > "$SPEC_ROOT/build.json" || return
+    jq -e '.cache == "hit"' "$SPEC_ROOT/build.json" >/dev/null || return
+    "$binary" || return
+
+    printf 'package message\nvar Text = "edited"\n' > "$source/message.go"
+    struo --quiet build --sandbox inputs go_linked > /dev/null || return
+    "$binary" || return
+    printf 'package message\nfunc init() { Text = "added" }\n' > "$source/addition.go"
+    struo --quiet build --sandbox inputs go_linked > /dev/null || return
+    "$binary" || return
+    rm "$source/addition.go" || return
+    struo --quiet build --sandbox inputs go_linked > /dev/null || return
+    "$binary" || return
+
+    cp -R "$WORKSPACE/.vendor-store" "$WORKSPACE/.second-vendor" || return
+    printf 'package message\nvar Text = "retargeted"\n' > "$WORKSPACE/.second-vendor/example.test/message/message.go"
+    rm "$WORKSPACE/vendor" && ln -s .second-vendor "$WORKSPACE/vendor" || return
+    struo --quiet build --sandbox inputs go_linked > /dev/null || return
+    "$binary"
+  }
+
+  It 'builds native Go with a symlinked vendor directory'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    Skip if 'symbolic links require Unix' not_unix
+    When call build_native_go_with_linked_vendor
+    The status should be success
+    The line 1 of stdout should equal 'vendored'
+    The line 2 of stdout should equal 'vendored'
+    The line 3 of stdout should equal 'edited'
+    The line 4 of stdout should equal 'added'
+    The line 5 of stdout should equal 'edited'
+    The line 6 of stdout should equal 'retargeted'
+  End
+
   copy_go_example() {
     cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/go-comprehensive/." "$WORKSPACE/"
   }
@@ -65,5 +230,153 @@ Describe 'Go graph'
     The path "$WORKSPACE/.struo/out/GreetingTests/test/coverage.out" should be file
     The path "$WORKSPACE/.struo/out/GreetingTests/test/native_results.jsonl" should be file
     The path "$WORKSPACE/.struo/out/HelloLinux/HelloLinux" should be file
+  End
+
+  discover_cold_module() {
+    mkdir -p "$SPEC_ROOT/proxy/example.com/unused/@v"
+    printf 'module example.com/unused\n\ngo 1.26.0\n' > "$SPEC_ROOT/proxy/example.com/unused/@v/v1.0.0.mod"
+    printf '{"Version":"v1.0.0","Time":"2026-01-01T00:00:00Z"}\n' > "$SPEC_ROOT/proxy/example.com/unused/@v/v1.0.0.info"
+    printf 'module example.com/app\n\ngo 1.26.0\n\nrequire example.com/unused v1.0.0\n' > "$WORKSPACE/go.mod"
+    printf 'package app\n' > "$WORKSPACE/app.go"
+    printf 'GOPRIVATE=example.com\n' > "$SPEC_ROOT/goenv"
+    cp "$WORKSPACE/go.mod" "$SPEC_ROOT/original.mod"
+    export GOENV="$SPEC_ROOT/goenv" GOPROXY="file://$SPEC_ROOT/proxy" GOMODCACHE="$SPEC_ROOT/modcache"
+    export GONOPROXY=none GOSUMDB=off GOWORK=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+
+    # A native package load does not fetch the unused requirement's manifest.
+    (cd "$WORKSPACE" && go list -deps -test ./...) >/dev/null || return
+    test ! -e "$GOMODCACHE/cache/download/example.com/unused/@v/v1.0.0.mod" || return
+
+    # Ordinary builds require a declared trust pin, even for metadata-only dependencies.
+    if struo --format json build go > "$SPEC_ROOT/unpinned.json" 2> "$SPEC_ROOT/unpinned.err"; then return 1; fi
+    grep -q 'Missing supported Go checksum for example.com/unused v1.0.0/go.mod' "$SPEC_ROOT/unpinned.err" || return
+    test ! -e "$WORKSPACE/go.sum" || return
+    "$SPEC_PYTHON3" - "$SPEC_ROOT/proxy/example.com/unused/@v/v1.0.0.mod" > "$WORKSPACE/go.sum" <<'EOF_PY' || return
+import base64
+import hashlib
+import pathlib
+import sys
+
+content = pathlib.Path(sys.argv[1]).read_bytes()
+record = hashlib.sha256(content).hexdigest() + "  go.mod\n"
+checksum = base64.b64encode(hashlib.sha256(record.encode()).digest()).decode()
+print("example.com/unused v1.0.0/go.mod h1:" + checksum)
+EOF_PY
+    cp "$WORKSPACE/go.sum" "$SPEC_ROOT/original.sum" || return
+    struo --quiet build --sandbox inputs go > /dev/null || return
+    struo --format json query targets > "$SPEC_ROOT/targets.json" || return
+    cmp "$WORKSPACE/go.mod" "$SPEC_ROOT/original.mod" || return
+    cmp "$WORKSPACE/go.sum" "$SPEC_ROOT/original.sum" || return
+    metadata=$(find "$WORKSPACE/.struo/out" -name module.mod -type f) || return
+    test -n "$metadata" || return
+    cmp "$metadata" "$SPEC_ROOT/proxy/example.com/unused/@v/v1.0.0.mod" || return
+    test ! -e "$GOMODCACHE/cache/download/example.com/unused/@v/v1.0.0.mod" || return
+
+    # Restore graph-owned metadata from Struo's cache with the proxy unavailable.
+    mv "$SPEC_ROOT/proxy" "$SPEC_ROOT/offline-proxy" || return
+    rm -rf "$WORKSPACE/.struo/out"
+    struo --quiet build --sandbox inputs go > /dev/null || return
+    struo --format json query targets > "$SPEC_ROOT/offline-targets.json" || return
+    cmp "$SPEC_ROOT/targets.json" "$SPEC_ROOT/offline-targets.json" || return
+    cmp "$metadata" "$SPEC_ROOT/offline-proxy/example.com/unused/@v/v1.0.0.mod" || return
+    cmp "$WORKSPACE/go.sum" "$SPEC_ROOT/original.sum" || return
+    test ! -e "$GOMODCACHE/cache/download/example.com/unused/@v/v1.0.0.mod" || return
+
+    mv "$SPEC_ROOT/offline-proxy" "$SPEC_ROOT/proxy" || return
+    printf 'example.com/unused v1.0.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n' > "$WORKSPACE/go.sum"
+    if struo --format json build --sandbox inputs go > "$SPEC_ROOT/mismatch.json" 2> "$SPEC_ROOT/mismatch.err"; then return 1; fi
+    grep -q 'checksum mismatch' "$SPEC_ROOT/mismatch.err" || return
+    cmp "$WORKSPACE/go.mod" "$SPEC_ROOT/original.mod" || return
+    jq -er '.[] | select(.kind == "go_library") | .id' "$SPEC_ROOT/targets.json"
+  }
+
+  It 'discovers a cold module whose requirement graph needs unused manifests'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+
+    When call discover_cold_module
+    The status should be success
+    The output should equal 'go_app'
+    The path "$SPEC_ROOT/modcache/cache/download/example.com/unused/@v/v1.0.0.mod" should not be exist
+  End
+
+  exercise_test_only_import() {
+    mkdir -p "$WORKSPACE/lib" "$WORKSPACE/testdata/helper" "$WORKSPACE/testdata/variant" "$WORKSPACE/testdata_helper"
+    printf 'module example.com/app\n\ngo 1.26.0\n' > "$WORKSPACE/go.mod"
+    printf 'package helper\nconst Value = 42\n' > "$WORKSPACE/testdata/helper/value.go"
+    printf 'package helper\nimport "testing"\nfunc TestNotDiscovered(t *testing.T) { t.Fatal("not a test root") }\n' > "$WORKSPACE/testdata/helper/helper_test.go"
+    printf 'package testdata_helper\n' > "$WORKSPACE/testdata_helper/lib.go"
+    printf 'package lib\n' > "$WORKSPACE/lib/lib.go"
+    printf 'package lib\nconst TestValueInput = 17\n' > "$WORKSPACE/lib/export_test.go"
+    printf 'package variant\nimport (\n _ "embed"\n "example.com/app/lib"\n)\n//go:embed value.txt\nvar Text string\nconst Value = lib.TestValueInput\n' > "$WORKSPACE/testdata/variant/value.go"
+    printf 'embedded\n' > "$WORKSPACE/testdata/variant/value.txt"
+    cat > "$WORKSPACE/lib/lib_test.go" <<'EOF'
+package lib_test
+import (
+    "testing"
+    "example.com/app/testdata/helper"
+    "example.com/app/testdata/variant"
+)
+func TestValue(t *testing.T) {
+    if helper.Value != 42 { t.Fatal("unexpected helper value") }
+    if variant.Value != 17 || variant.Text != "embedded\n" { t.Fatal("unexpected variant value") }
+}
+EOF
+
+    (cd "$WORKSPACE" && go list ./...) > "$SPEC_ROOT/native-packages.txt" || return
+    struo --format json test --sandbox copied-inputs > "$SPEC_ROOT/tests.json" || return
+    struo --format json query targets > "$SPEC_ROOT/targets.json" || return
+    jq -e '. as $graph | .[] | select(.id == "go") |
+      [.deps[] as $ready | $graph[] | select(.id == $ready) | .deps[]] |
+      sort == ["go_lib", "go_testdata_helper"]' "$SPEC_ROOT/targets.json" >/dev/null || return
+    for input in testdata/helper/value.go testdata/variant/value.txt; do
+      struo --format json query affected-tests --changed-path "$input" > "$SPEC_ROOT/affected.json" || return
+      jq -er 'map(.id) | if . == ["go_lib_test"] then .[] else error(tostring) end' "$SPEC_ROOT/affected.json" || return
+    done
+    printf 'package helper\nconst Value = 19\n' > "$WORKSPACE/testdata/helper/value.go"
+    if struo --format json test > "$SPEC_ROOT/changed-tests.json"; then return 1; fi
+    jq -er '.runs[] | if .target == "go_lib_test" and any(.results.cases[]?; .name == "TestValue" and .status == "failed") then .target else error(tostring) end' "$SPEC_ROOT/changed-tests.json"
+  }
+
+  It 'tracks packages imported only by tests without adding their tests to the suite'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+
+    When call exercise_test_only_import
+    The status should be success
+    The line 1 of output should equal 'go_lib_test'
+    The line 2 of output should equal 'go_lib_test'
+    The line 3 of output should equal 'go_lib_test'
+    The contents of file "$SPEC_ROOT/tests.json" should not include 'go_testdata_helper_test'
+  End
+
+  exercise_unix_socket() {
+    WORKSPACE="$WORKSPACE/$(printf '%95s' x | tr ' ' a)"
+    mkdir -p "$WORKSPACE"
+    printf 'module example.com/socket\n\ngo 1.26.0\n' > "$WORKSPACE/go.mod"
+    cat > "$WORKSPACE/socket_test.go" <<'EOF'
+package socket
+import (
+    "net"
+    "os"
+    "path/filepath"
+    "testing"
+)
+func TestUnixSocket(t *testing.T) {
+    listener, err := net.Listen("unix", filepath.Join(os.TempDir(), "socket"))
+    if err != nil { t.Fatal(err) }
+    defer listener.Close()
+}
+EOF
+    (cd "$WORKSPACE" && TMPDIR="$SPEC_ROOT" go test ./...) > "$SPEC_ROOT/native.txt" || return
+    struo --format json test > "$SPEC_ROOT/socket.json" || return
+    jq -er '.runs[].results.summary.passed' "$SPEC_ROOT/socket.json"
+  }
+
+  It 'uses a short temp directory for Unix sockets in deep workspaces'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    Skip if 'Unix sockets require Linux or macOS' not_unix
+
+    When call exercise_unix_socket
+    The status should be success
+    The output should equal '1'
   End
 End

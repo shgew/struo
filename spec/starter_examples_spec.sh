@@ -37,6 +37,11 @@ verify_starter_example() {
   mkdir -p "$root"
 
   starter_run "$kind $slug materialize" "$STRUO_BIN" -C "$root" edit materialize-example "$kind" "$slug" >/dev/null || return
+  case "$kind/$slug" in
+    rust_binary/rust-binary-with-crate|cargo_workspace/rust-binary-with-crate)
+      starter_run "$kind $slug resolve" "$STRUO_BIN" -C "$root" build cargo --quiet || return
+      ;;
+  esac
   target_ids="$(
     starter_run "$kind $slug query" "$STRUO_BIN" -C "$root" --format json query targets |
       jq -r --arg kind "$kind" '.[] | select(.kind == $kind) | .id'
@@ -61,6 +66,7 @@ verify_portable_starter_examples() {
     [ -n "$kind" ] || continue
     verify_starter_example "$kind" "$slug" "$capability" || return
   done <<'EOF'
+archive_extract|archive-extract-minimal|build
 c_library|c-library-minimal|build
 cmake_project|cmake-project-minimal|build
 elixir_library|elixir-library-minimal|build
@@ -70,13 +76,14 @@ mix_release|mix-project-minimal|build
 go_binary|go-binary-minimal|build
 go_binary|go-comprehensive|build
 go_test|go-comprehensive|test
+javascript_build|javascript-locked-package|build
 jest_test|jest-test-minimal|test
 kotlin_jvm_binary|kotlin-jvm-binary-minimal|build
 kotlin_jvm_library|kotlin-jvm-library-minimal|build
 kotlin_jvm_test|kotlin-jvm-test-minimal|test
-kotlin_jvm_test|kotlin-jvm-mixed-java|test
 java_import|java-import-minimal|build
 minitest_test|minitest-test-minimal|test
+node_test|node-test-minimal|test
 pytest_test|pytest-test-minimal|test
 rspec_test|rspec-test-minimal|test
 rust_binary|rust-binary-minimal|build
@@ -96,10 +103,43 @@ zig_configure_binary|zig-configure-binary-minimal|build
 zig_configure_test|zig-configure-test-minimal|build
 zig_dependencies|zig-binary-with-package|build
 zig_library|zig-library-minimal|build
+zig_manifest_proposal|zig-manifest-proposal|build
+zig_options|zig-options-minimal|build
+zig_package_probe|zig-package-probe|build
+zig_package_source|zig-package-source-minimal|build
 zig_shared_library|zig-shared-library-minimal|build
 zig_static_library|zig-static-library-minimal|build
 zig_test|zig-test-minimal|build
 EOF
+}
+
+verify_zig_update_starter() {
+  root="$WORKSPACE/starters/zig-update"
+  mkdir -p "$root"
+  starter_run 'Zig update starter materialize' "$STRUO_BIN" -C "$root" edit materialize-example zig_dependency_update zig-dependency-update >/dev/null || return
+  starter_run 'Zig update starter build' "$STRUO_BIN" -C "$root" build update --quiet >/dev/null || return
+  starter_run 'Zig update starter query' "$STRUO_BIN" -C "$root" --format json query targets |
+    jq -e '.[] | select(.kind == "zig_dependency_update" and .id == "update")' >/dev/null || return
+  test -f "$root/.struo/out/update/proposed.zon" && test -f "$root/.struo/out/update/transaction.json"
+}
+
+mixed_kotlin_cached_results() {
+  local target=GreetingTests out="$WORKSPACE/.struo/out/GreetingTests" stale
+  starter_run 'mixed Kotlin starter materialize' "$STRUO_BIN" -C "$WORKSPACE" edit materialize-example kotlin_jvm_test kotlin-jvm-mixed-java >/dev/null || return
+  mkdir -p "$out/test/obsolete_classes" || return
+  touch "$out/test/obsolete_classes/stale.class" || return
+  starter_run 'mixed Kotlin starter cold test' "$STRUO_BIN" -C "$WORKSPACE" --quiet --format json test "$target" |
+    jq -er --arg target "$target" 'select(.target == $target) | .cache' || return
+  rm -rf "$out" || return
+  mkdir -p "$out/test/classes" || return
+  touch "$out/test/classes/stale.class" || return
+  starter_run 'mixed Kotlin starter warm test' "$STRUO_BIN" -C "$WORKSPACE" --quiet --format json test "$target" |
+    jq -er --arg target "$target" 'select(.target == $target) | .cache' || return
+  for stale in "$out/test/obsolete_classes/stale.class" "$out/test/classes/stale.class"; do
+    test ! -e "$stale" || return
+  done
+  test -f "$out/test/kotlin-jvm-test.log" && test -f "$out/test/native_results.txt" || return
+  jq -r '[.summary.total, .summary.passed] | @tsv' "$out/test/test_results.json"
 }
 
 Describe 'portable starter examples'
@@ -114,5 +154,18 @@ Describe 'portable starter examples'
     The stdout should include 'verified pytest_test pytest-test-minimal with test'
     The stdout should include 'verified rust_binary rust-binary-minimal with build'
     The stdout should include 'verified zig_test zig-test-minimal with build'
+  End
+
+  It 'builds the Zig update starter before read-only discovery'
+    When call verify_zig_update_starter
+    The status should be success
+    The stdout should be blank
+    The stderr should be blank
+  End
+
+  It 'materializes the mixed Kotlin starter and restores only its declared outputs'
+    When call mixed_kotlin_cached_results
+    The status should be success
+    The stdout should equal "$(printf 'miss\nhit\n2\t2')"
   End
 End

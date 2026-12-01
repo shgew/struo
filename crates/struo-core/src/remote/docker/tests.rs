@@ -164,6 +164,8 @@ async fn real_docker_public_execution_stages_only_inputs_and_installs_outputs() 
         &[WorkspacePath::try_from("stale").unwrap()],
         &[WorkspacePath::try_from("compiler-cache").unwrap()],
         &[],
+        &[],
+        crate::OutputCapture::Store,
     )
     .await
     .unwrap();

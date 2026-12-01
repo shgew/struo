@@ -1,0 +1,26 @@
+{
+  "before": {
+    "median_s": 0.743353794,
+    "p95_s": 0.753930838
+  },
+  "after": {
+    "median_s": 0.7142440435,
+    "p95_s": 0.719433585
+  },
+  "same_binary_adapter": {
+    "median_s": 0.7438215735,
+    "p95_s": 0.749624113
+  },
+  "native": {
+    "median_s": 0.0666118785,
+    "p95_s": 0.071120194
+  },
+  "paired_after_over_before": {
+    "median": 0.9611288901092736,
+    "after_slower_rounds": 0
+  },
+  "paired_after_over_same_binary_adapter": {
+    "median": 0.9581220141500841,
+    "after_slower_rounds": 0
+  }
+}

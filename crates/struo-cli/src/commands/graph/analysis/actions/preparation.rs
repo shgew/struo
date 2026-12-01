@@ -14,7 +14,9 @@ pub(super) async fn restore_generated_directories(
             continue;
         }
         for (path, value) in super::generated_input_children(available, input) {
-            outputs.insert(path.clone(), value.blob_digest);
+            if !value.materialized {
+                outputs.insert(path.clone(), value.blob_digest);
+            }
         }
     }
     if !outputs.is_empty() {
@@ -57,8 +59,13 @@ pub(super) async fn setup(
     declared: &DeclaredAction,
     lease: &struo_core::ExecutionPermit,
 ) -> Result<()> {
-    if declared.operation.is_none()
-        && struo_core::Executor::resolve(action)? == struo_core::Executor::Local
+    if matches!(
+        action,
+        struo_core::Action::RunCommand {
+            sandbox: struo_core::SandboxMode::Off,
+            ..
+        }
+    ) && struo_core::Executor::resolve(action)? == struo_core::Executor::Local
     {
         super::prepare_command_setup_admitted(
             context.workspace,
@@ -68,15 +75,46 @@ pub(super) async fn setup(
         )
         .await?;
     }
-    output_parents(context.workspace, &declared.outputs, lease).await?;
-    write_args(context.workspace, &declared.arg_files, lease).await
+    if !matches!(
+        action,
+        struo_core::Action::ExtractArchive { .. }
+            | struo_core::Action::RunCommand {
+                sandbox: struo_core::SandboxMode::ReadOnlyWorkspace,
+                ..
+            }
+    ) {
+        output_parents(context.workspace, action, &declared.outputs, lease).await?;
+    }
+    if !private_arg_files(action)? {
+        write_args(context.workspace, &declared.arg_files, lease).await?;
+    }
+    Ok(())
+}
+
+pub(super) fn private_arg_files(action: &struo_core::Action) -> Result<bool> {
+    Ok(matches!(
+        action,
+        struo_core::Action::RunCommand {
+            sandbox: struo_core::SandboxMode::Inputs | struo_core::SandboxMode::CopiedInputs,
+            ..
+        }
+    ) && struo_core::Executor::resolve(action)? == struo_core::Executor::Local)
 }
 
 pub(super) async fn output_parents(
     workspace: &std::path::Path,
+    action: &struo_core::Action,
     outputs: &[String],
     lease: &struo_core::ExecutionPermit,
 ) -> Result<()> {
+    if let struo_core::Action::ExtractZip {
+        source,
+        destination,
+        ..
+    } = action
+    {
+        struo_core::validate_local_zip_paths(workspace, source, destination)?;
+    }
     let workspace = workspace.to_path_buf();
     let outputs = outputs
         .iter()

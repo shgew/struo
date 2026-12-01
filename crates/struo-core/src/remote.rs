@@ -1,25 +1,42 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use futures::FutureExt;
 use struo_cas::{ActionResult, CacheProvider};
 
 use crate::{ExecutionPermit, Executor, RemoteExecution, ResourceRequest, Result, WorkspacePath};
 
 mod archive;
+mod blaxel;
+mod boat;
+mod cloudflare;
 mod daytona;
 mod docker;
 mod e2b;
 mod http;
+mod langsmith;
 mod lifecycle;
 mod microsandbox;
+mod northflank;
+mod opensandbox;
 mod output_install;
+#[cfg(target_os = "linux")]
+pub(crate) use output_install::import_private_outputs_before;
 pub(crate) use output_install::restore_output_snapshots;
+pub(crate) use output_install::{import_private_outputs, import_workspace_private_outputs};
 mod path;
+pub(crate) use path::output_roots;
 mod phase;
+mod runloop;
+mod sprites;
+mod tensorlake;
 #[cfg(test)]
 mod test_server;
+mod together;
 #[cfg(any(target_os = "linux", target_vendor = "apple"))]
 mod tuist;
+mod vercel;
+mod worker_pool;
 
 pub(crate) struct PreparedCommand<'a> {
     pub lease: Option<ExecutionPermit>,
@@ -37,7 +54,7 @@ pub(crate) struct PreparedCommand<'a> {
 #[derive(Debug, Clone, Default)]
 pub(super) struct PhasePermit {
     _action: Option<ExecutionPermit>,
-    _staging: Option<crate::executor::staging::StagingPermit>,
+    staging: Option<crate::executor::staging::StagingPermit>,
 }
 
 impl PreparedCommand<'_> {
@@ -51,6 +68,7 @@ pub(crate) struct CommandFilesystemSetup<'a> {
     pub clean_paths: &'a [WorkspacePath],
     pub create_dirs: &'a [WorkspacePath],
     pub post_setup_inputs: &'a [WorkspacePath],
+    pub inline_files: &'a [(WorkspacePath, Vec<u8>)],
 }
 
 pub(super) async fn phase_permit(
@@ -63,10 +81,11 @@ pub(super) async fn phase_permit(
     };
     Ok(PhasePermit {
         _action: lease.cloned(),
-        _staging: staging,
+        staging,
     })
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn execute_command(
     executor: Executor,
     remote: &RemoteExecution,
@@ -76,10 +95,12 @@ pub(crate) async fn execute_command(
     stream_to_parent: bool,
     setup: CommandFilesystemSetup<'_>,
 ) -> Result<ActionResult> {
-    if !matches!(executor, Executor::Docker | Executor::Tuist)
-        && (!setup.clean_paths.is_empty()
-            || !setup.create_dirs.is_empty()
-            || !setup.post_setup_inputs.is_empty())
+    if !matches!(
+        executor,
+        Executor::Docker | Executor::Tuist | Executor::Sprites
+    ) && (!setup.clean_paths.is_empty()
+        || !setup.create_dirs.is_empty()
+        || !setup.post_setup_inputs.is_empty())
     {
         return Err(executor.unsupported("explicit command filesystem setup"));
     }
@@ -92,6 +113,16 @@ pub(crate) async fn execute_command(
         "dispatching remote command"
     );
     match executor {
+        Executor::Cloudflare => {
+            cloudflare::execute_command(remote, command, workspace_root, cache, stream_to_parent)
+                .boxed()
+                .await
+        }
+        Executor::OpenSandbox => {
+            opensandbox::execute_command(remote, command, workspace_root, cache, stream_to_parent)
+                .boxed()
+                .await
+        }
         Executor::Docker => {
             Box::pin(docker::execute_command(
                 remote,
@@ -107,6 +138,57 @@ pub(crate) async fn execute_command(
             microsandbox::execute_command(remote, command, workspace_root, cache, stream_to_parent)
                 .await
         }
+        Executor::LangSmith => {
+            Box::pin(langsmith::execute_command(
+                remote,
+                command,
+                workspace_root,
+                cache,
+                stream_to_parent,
+            ))
+            .await
+        }
+        Executor::Boat => {
+            Box::pin(boat::execute_command(
+                remote,
+                command,
+                workspace_root,
+                cache,
+                stream_to_parent,
+            ))
+            .await
+        }
+        Executor::Tensorlake => {
+            Box::pin(tensorlake::execute_command(
+                remote,
+                command,
+                workspace_root,
+                cache,
+                stream_to_parent,
+            ))
+            .await
+        }
+        Executor::Sprites => {
+            Box::pin(sprites::execute_command(
+                remote,
+                command,
+                workspace_root,
+                cache,
+                stream_to_parent,
+                setup,
+            ))
+            .await
+        }
+        Executor::Blaxel => {
+            Box::pin(blaxel::execute_command(
+                remote,
+                command,
+                workspace_root,
+                cache,
+                stream_to_parent,
+            ))
+            .await
+        }
         Executor::Daytona => {
             Box::pin(daytona::execute_command(
                 remote,
@@ -117,8 +199,48 @@ pub(crate) async fn execute_command(
             ))
             .await
         }
+        Executor::Vercel => {
+            Box::pin(vercel::execute_command(
+                remote,
+                command,
+                workspace_root,
+                cache,
+                stream_to_parent,
+            ))
+            .await
+        }
+        Executor::Together => {
+            Box::pin(together::execute_command(
+                remote,
+                command,
+                workspace_root,
+                cache,
+                stream_to_parent,
+            ))
+            .await
+        }
+        Executor::Runloop => {
+            Box::pin(runloop::execute_command(
+                remote,
+                command,
+                workspace_root,
+                cache,
+                stream_to_parent,
+            ))
+            .await
+        }
         Executor::E2b => {
             Box::pin(e2b::execute_command(
+                remote,
+                command,
+                workspace_root,
+                cache,
+                stream_to_parent,
+            ))
+            .await
+        }
+        Executor::Northflank => {
+            Box::pin(northflank::execute_command(
                 remote,
                 command,
                 workspace_root,

@@ -1,6 +1,89 @@
 use super::*;
 
 #[test]
+fn cargo_implicit_strip_preserves_requested_debug_information() {
+    for (profile, dep_debug, user_flags, stripped) in [
+        ("debug = false", "false", "[]", true),
+        ("debug = 0", "0", "[]", true),
+        ("debug = 'none'", "'none'", "[]", true),
+        ("debug = false", "true", "[]", false),
+        ("debug = false", "'line-tables-only'", "[]", false),
+        ("debug = true", "false", "[]", false),
+        ("debug = false\nstrip = false", "false", "[]", false),
+        ("debug = false\nstrip = 'none'", "false", "[]", false),
+        ("debug = false", "false", "['-C', 'debuginfo=2']", false),
+        ("debug = false", "false", "['--codegen=strip=none']", false),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        let root = workspace.path();
+        std::fs::write(root.join("lib.rs"), "pub fn value() -> u32 { 42 }\n").unwrap();
+        std::fs::write(
+            root.join("main.rs"),
+            "fn main() { println!(\"{}\", dep::value()); }\n",
+        )
+        .unwrap();
+        let source = format!(
+            r#"{prelude}
+def compile(name, settings, deps, flags):
+    attrs = {{"crate_name": name, "crate_root": "lib.rs" if name == "dep" else "main.rs", "rustc_flags": flags}}
+    _cargo_profile_debug_attrs(attrs, settings)
+    attrs["_cargo_profile_flags"] = _cargo_profile_rustc_flags(settings)
+    ctx = {{"label": {{"package": "", "name": name, "id": name}}, "attr": attrs, "deps": deps, "srcs": ["*.rs"]}}
+    return _rust_compile(ctx, "rlib" if name == "dep" else "bin", attrs["crate_root"], "libdep.rlib" if name == "dep" else "app")
+dep = compile("dep", toml_decode({dep_profile:?}), [], [])
+app = compile("app", toml_decode({profile:?}), [dep], {user_flags})
+result = "ok"
+"#,
+            prelude = all_prelude_source(),
+            dep_profile = format!("debug = {dep_debug}"),
+        );
+        let (store, result) =
+            with_active_store(store_for(root, ""), || eval_prelude_source_to_repr(source));
+        result.unwrap();
+        let app = action_by_identifier(&store, "app:rustc");
+        assert_eq!(
+            app.argv.iter().any(|arg| arg == "-Cstrip=debuginfo"),
+            stripped,
+            "profile={profile}, dep_debug={dep_debug}, flags={user_flags}: {:?}",
+            app.argv
+        );
+        let resolve =
+            |value: &str| value.replace("{{struo.execution_root}}", root.to_str().unwrap());
+        for action in &store.actions {
+            for path in &action.outputs {
+                std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            }
+            assert!(action.operation.is_none(), "{action:?}");
+            assert!(action.arg_files.is_empty(), "{action:?}");
+            let output = Command::new(resolve(&action.argv[0]))
+                .args(action.argv[1..].iter().map(|arg| resolve(arg)))
+                .envs(action.env.iter().map(|(key, value)| (key, resolve(value))))
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{action:?}: {output:?}");
+        }
+        let binary = root.join(&app.outputs[0]);
+        let output = Command::new(&binary).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"42\n");
+        if cfg!(target_os = "linux") {
+            if let Ok(sections) = Command::new("readelf").arg("-SW").arg(binary).output() {
+                assert!(sections.status.success(), "{sections:?}");
+                assert_eq!(
+                    String::from_utf8(sections.stdout)
+                        .unwrap()
+                        .split_whitespace()
+                        .any(|part| part == ".debug_info"),
+                    !stripped,
+                    "profile={profile}, dep_debug={dep_debug}, flags={user_flags}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn build_script_generated_output_matches_crate_debug_assertions() {
     let cases: &[(&[&str], bool)] = &[
         (&[], true),
@@ -48,6 +131,8 @@ fn build_generated_crate(flags: &[&str]) -> String {
     std::fs::write(
             root.join("build.rs"),
             r#"
+#[cfg(not(struo_config_flag))]
+compile_error!("Cargo configuration flags must reach build script compilation");
 fn main() {
     assert!(cfg!(panic = "unwind"), "build scripts must retain host panic semantics");
     let name = if cfg!(debug_assertions) { "debug.rs" } else { "release.rs" };
@@ -79,6 +164,7 @@ ctx = {{
         "crate_root": "main.rs",
         "build_script": "build.rs",
         "rustc_flags": {flags:?} + ["-Cpanic=abort"],
+        "_cargo_build_script_flags": ["--cfg", "struo_config_flag"],
     }},
     "deps": [],
     "srcs": ["*.rs"],
@@ -286,4 +372,102 @@ result = repr("ok")
         .unwrap();
     assert!(output.status.success(), "{compile:?}: {output:?}");
     assert_eq!(std::fs::read_to_string(&seen).unwrap(), expected);
+}
+
+#[test]
+fn only_native_build_scripts_reserve_extra_jobs() {
+    let source = format!(
+        r#"{prelude}
+def jobs(build_deps, attrs = {{}}):
+    attr = {{"build_script": "build.rs"}}
+    attr.update(attrs)
+    ctx = {{
+        "label": {{"package": "", "name": "app", "id": "app"}},
+        "attr": attr,
+        "deps_by_role": {{"build_deps": [{{"label_id": name, "package_name": name}} for name in build_deps]}},
+    }}
+    return _rust_build_script_jobs(ctx)
+result = repr([
+    jobs([]),
+    jobs(["serde", "version_check"]),
+    jobs(["cc"]),
+    jobs(["cmake"]),
+    jobs(["autotools"]),
+    jobs(["cc"], {{"build_script_jobs": 2}}),
+    jobs(["serde"], {{"build_script_jobs": 2}}),
+])
+"#,
+        prelude = all_prelude_source()
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        "[1, 1, 4, 4, 4, 2, 1]"
+    );
+}
+
+#[test]
+fn rust_action_estimates_scale_with_native_build_jobs() {
+    for (execution, build_deps, jobs, expected_jobs, (compiler_mib, script_mib)) in [
+        ("None", "[]", 4, 1, (512, 512)),
+        ("None", "[cc]", 4, 4, (512, 2048)),
+        ("None", "[cc]", 2, 2, (512, 1024)),
+        ("{'provider': 'local'}", "[]", 4, 1, (512, 512)),
+        (
+            "{'provider': 'workers', 'executor': 'local'}",
+            "[]",
+            4,
+            1,
+            (512, 512),
+        ),
+        (
+            "{'provider': 'workers', 'executor': 'docker'}",
+            "[]",
+            4,
+            1,
+            (2048, 2048),
+        ),
+        ("{'provider': 'e2b'}", "[cc]", 2, 2, (2048, 2048)),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        let source = format!(
+            r#"{prelude}
+def execution_context():
+    return {execution}
+cc = {{"label_id": "cc", "package_name": "cc"}}
+ctx = {{
+    "label": {{"package": "", "name": "app", "id": "app"}},
+    "attr": {{"crate_root": "lib.rs", "build_script": "build.rs", "build_script_jobs": {jobs}}},
+    "deps": [],
+    "deps_by_role": {{"build_deps": {build_deps}}},
+    "srcs": ["*.rs"],
+}}
+_rust_compile(ctx, "rlib", "lib.rs", "libapp.rlib")
+result = repr("ok")
+"#,
+            prelude = all_prelude_source(),
+        );
+        let (store, result) = with_active_store(store_for(workspace.path(), "app"), || {
+            eval_prelude_source_to_repr(source)
+        });
+        result.unwrap();
+        for identifier in ["app:rustc", "app:build-script-rustc", "app:build-script"] {
+            let action = action_by_identifier(&store, identifier);
+            let slots = if identifier == "app:build-script" {
+                expected_jobs
+            } else {
+                1
+            };
+            assert_eq!(action.resources.cpu_slots, slots, "{identifier}");
+            let memory_mib = if identifier == "app:build-script" {
+                script_mib
+            } else {
+                compiler_mib
+            };
+            assert_eq!(
+                action.resources.memory_bytes,
+                memory_mib * 1024 * 1024,
+                "{identifier}"
+            );
+        }
+    }
 }

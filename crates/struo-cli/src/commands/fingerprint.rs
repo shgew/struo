@@ -8,14 +8,16 @@
 //! use, so the categorized components share one shape across the
 //! system.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use struo_cas::Digest;
 use struo_core::{digest_source_path, InputDigestBuilder, InputFingerprintComponent};
-use struo_frontend::{GraphTarget, TOML_BUILD_FILE_NAME};
+use struo_frontend::{AttrValue, GraphTarget, TOML_BUILD_FILE_NAME};
 
 /// Wire schema for the graph fingerprint record.
 pub const GRAPH_FINGERPRINT_SCHEMA: &str = "struo.graph_fingerprint.v1";
@@ -93,18 +95,7 @@ pub fn graph_fingerprint(
 
     let mut source_count = 0usize;
     if options.include_sources {
-        let mut sources = BTreeSet::new();
-        for target in &ordered {
-            let resolved = struo_frontend::analysis::expand_globs_with_excludes(
-                workspace_root,
-                &target.label.package,
-                &target.srcs,
-                &[],
-            )
-            .with_context(|| format!("resolving sources for {}", target.label.id))?;
-            sources.extend(resolved);
-        }
-        for path in &sources {
+        for path in &resolve_sources(workspace_root, &ordered)? {
             if let Some(digest) = optional_digest(workspace_root, path)? {
                 builder.push_keyed_component("source", path.as_str(), path.as_bytes(), &digest);
                 source_count += 1;
@@ -141,6 +132,122 @@ pub fn graph_fingerprint(
     })
 }
 
+fn resolve_sources(root: &Path, targets: &[GraphTarget]) -> Result<BTreeSet<String>> {
+    let strings = |target: &GraphTarget, name| match target.attrs.get(name) {
+        Some(AttrValue::List(values)) => values
+            .iter()
+            .filter_map(AttrValue::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let mut sources = BTreeSet::new();
+    let mut filterable = BTreeSet::new();
+    let mut policies = BTreeSet::new();
+    for target in targets {
+        let excludes = strings(target, "srcs_exclude");
+        let respect_gitignore =
+            target.attrs.get("srcs_respect_gitignore") == Some(&AttrValue::Bool(true));
+        if !policies.insert((
+            &target.label.package,
+            &target.srcs,
+            excludes.clone(),
+            respect_gitignore,
+        )) {
+            continue;
+        }
+        let resolved = struo_frontend::analysis::expand_globs_with_excludes(
+            root,
+            &target.label.package,
+            &target.srcs,
+            &excludes,
+        )
+        .with_context(|| format!("resolving sources for {}", target.label.id))?;
+        if respect_gitignore {
+            filterable.extend(resolved);
+        } else {
+            sources.extend(resolved);
+        }
+    }
+    if filterable.is_empty() {
+        return Ok(sources);
+    }
+    let Some(tracked) = tracked_paths(root) else {
+        sources.extend(filterable);
+        return Ok(sources);
+    };
+    let options = glob::MatchOptions {
+        require_literal_separator: true,
+        ..glob::MatchOptions::new()
+    };
+    sources.extend(struo_frontend::analysis::retain_unignored(
+        root,
+        filterable.iter().cloned().collect(),
+        &[".gitignore".to_string()],
+    ));
+    filterable.retain(|path| !sources.contains(path));
+    let mut exceptions = BTreeMap::<String, Vec<glob::Pattern>>::new();
+    for pattern in targets
+        .iter()
+        .flat_map(|target| strings(target, "srcs_ignore_exceptions"))
+        .collect::<BTreeSet<_>>()
+    {
+        let prefix = pattern
+            .find(['*', '?', '['])
+            .map_or(pattern.as_str(), |index| {
+                pattern[..index]
+                    .rsplit_once('/')
+                    .map_or("", |(parent, _)| parent)
+            });
+        exceptions
+            .entry(prefix.to_owned())
+            .or_default()
+            .push(glob::Pattern::new(&pattern)?);
+    }
+    sources.extend(filterable.into_iter().filter(|path| {
+        tracked.contains(path.as_bytes())
+            || std::iter::once("")
+                .chain(path.match_indices('/').map(|(index, _)| &path[..index]))
+                .chain(std::iter::once(path.as_str()))
+                .filter_map(|prefix| exceptions.get(prefix))
+                .flatten()
+                .any(|glob| glob.matches_with(path, options))
+    }));
+    Ok(sources)
+}
+
+fn tracked_paths(root: &Path) -> Option<BTreeSet<Vec<u8>>> {
+    const MAX_LISTING_BYTES: u64 = 16 * 1024 * 1024;
+    if !root.ancestors().any(|dir| dir.join(".git").exists()) {
+        return Some(BTreeSet::new());
+    }
+    let mut child = Command::new("git")
+        .args(["ls-files", "-z", "--cached", "--", "."])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut listing = Vec::new();
+    let read = child
+        .stdout
+        .take()?
+        .take(MAX_LISTING_BYTES + 1)
+        .read_to_end(&mut listing);
+    let status = child.wait().ok()?;
+    if !status.success() || read.is_err() || listing.len() as u64 > MAX_LISTING_BYTES {
+        return None;
+    }
+    Some(
+        listing
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect(),
+    )
+}
+
 fn optional_digest(workspace_root: &Path, ws_rel: &str) -> Result<Option<Digest>> {
     match digest_source_path(workspace_root, ws_rel) {
         Ok(digest) => Ok(Some(digest)),
@@ -158,6 +265,8 @@ mod tests {
 
     fn target(id: &str, package: &str, name: &str, kind: &str, srcs: &[&str]) -> GraphTarget {
         GraphTarget {
+            deferred: None,
+            definition_deps: Vec::new(),
             label: TargetLabel {
                 package: package.to_string(),
                 name: name.to_string(),

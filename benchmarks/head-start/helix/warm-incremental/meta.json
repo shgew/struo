@@ -1,0 +1,63 @@
+{
+  "date": "2026-11-28T12:00:27.939Z",
+  "publication": "unpublished experiment",
+  "revision": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+  "root_target": "cargo_helix_term_bin_hx",
+  "runs": 20,
+  "setup": "Disables Helix's tree-sitter grammar download (HELIX_DISABLE_AUTO_GRAMMAR_BUILD) and sets debug = 0 in the dev profile, which Struo applies only when a profile names it. Both tools use the Rust toolchain mise selects for this repository.",
+  "edit_files": [
+    "helix-term/src/commands.rs",
+    "helix-core/src/lib.rs"
+  ],
+  "native_build": "cargo build --locked --quiet -p helix-term --bin hx",
+  "binaries": {
+    "patched": {
+      "sha256": "4c9d97a59f76318026d9da6cbab952ffb39084dc24a53c2c6a5c6feb9b661af0",
+      "version": "struo 0.0.0",
+      "source_revision": "d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7",
+      "build_origin": "local unpublished working tree; exact patch retained with results"
+    }
+  },
+  "evidence_sha256": {
+    "project.sh": "842bff59a6d6d99981ceef845679c31aafc0b8ed8eff35c775f8fa529dd587e7",
+    "setup.patch": "a8a9e3b6cc270fd67655a741eef3edf81f52444ef09f97e1ff5bf70eff44badf",
+    "harness-source.patch": "d3575b0513ddc79c9241faeeb43248e8d19ecf516d0ccb8b48a393c1e9b83669",
+    "warm-edit.sh": "3a26d6a83a46233b77fcc554c361158004dade70ac49b4931c32241c88c0a7ea",
+    "warm-edit-summary.mjs": "46e7ffa46b5b77c5bba87935049d84e866508b8daf8b27e020882a69de108f32",
+    "source-hashes.json": "6e674a30b3bb0506d16a2e1bc3d35cf6afb2d50fe9825572741924ae0a5269a1"
+  },
+  "stable_working_path": "/workspace/amp/repo/target/warm-edit-scratch/head-start-warm.IadnA0fd/work",
+  "machine": {
+    "hostname": "sbx-90ec6a9a",
+    "platform": "linux",
+    "release": "6.1.155+",
+    "arch": "x64",
+    "cpus": 16,
+    "cpu_model": "AMD EPYC",
+    "host_memory_bytes": 8350429184
+  },
+  "native_version": "cargo 1.99.0 (5f94df478 2026-08-27)",
+  "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
+  "config": {
+    "local_execution_state": {
+      "enabled": true,
+      "max_size": "2GiB",
+      "applies_to": "patched only"
+    },
+    "shared_cache": false,
+    "change_tracker": false,
+    "comment_prefix": "//",
+    "cargo_incremental": "unset; native profile default",
+    "memory_limit": "CLI default for both Struo variants; native tool default",
+    "snapshot_method": "tar, preserving timestamps; same root inode and path; independent tool caches",
+    "setup_contract": "Input is already prepared. Copy pinned tracked tree plus recorded setup.patch; do not call setup() twice."
+  },
+  "limitations": [
+    "Descriptive statistics only. Twenty observations permit an exploratory build p95, not parity or equivalence.",
+    "OS page caches are not flushed; snapshot I/O can warm them. Snapshot/fetch/assertion time is excluded.",
+    "No network proxy profiles, shared-output restore, remote publication check, failure recovery, compatibility or disk-pressure matrix.",
+    "Compiler warmth is seeded, not asserted from elapsed time. Inspect raw compiler/state telemetry; no compile count or stage timing is fabricated.",
+    "Optional behavior hooks compare changed and reverted behavior only; no automatic clean-build semantic oracle.",
+    "Source file hashing and binary hashing are streaming. Full disk snapshots need space beyond the 2GiB runtime state budget."
+  ]
+}

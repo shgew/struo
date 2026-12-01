@@ -12,6 +12,34 @@ use crate::remote::path::validate_output_tree;
 use crate::{outputs, RemoteIoLimits, Result, WorkspacePath};
 
 impl OutputStaging {
+    pub(super) async fn capture_owned(
+        self,
+        roots: &[WorkspacePath],
+        outputs: &[WorkspacePath],
+        cache: &CacheProvider,
+        phase: crate::remote::PhasePermit,
+    ) -> Result<(Self, crate::remote::PhasePermit, BTreeMap<String, Digest>)> {
+        validate_output_tree(
+            &self.files_dir,
+            roots,
+            self.limits,
+            0,
+            Some(&self.workspace_dir),
+        )?;
+        let owner = std::sync::Arc::new((self, phase));
+        let captured =
+            outputs::capture_remote_owned(outputs, owner.0.files(), cache, owner.clone()).await?;
+        let (mut staging, phase) = std::sync::Arc::try_unwrap(owner).map_err(|_| {
+            host_error(
+                "capture_private_outputs",
+                Path::new(""),
+                std::io::Error::other("capture worker still owns staging"),
+            )
+        })?;
+        staging.captured = true;
+        Ok((staging, phase, captured))
+    }
+
     pub(in crate::remote) async fn capture(
         &mut self,
         roots: &[WorkspacePath],
@@ -83,6 +111,7 @@ pub(crate) async fn restore(
                 &staging.files.join(output.as_str()),
                 reader,
                 true,
+                limits,
             )?;
             if !roots
                 .iter()
@@ -91,17 +120,22 @@ pub(crate) async fn restore(
                 roots.push(output);
             }
         }
-        super::lock::with_output_lock(&staging.workspace_dir, || {
-            super::publish::install_outputs(
-                &staging.files_dir,
-                &staging.backup_dir,
-                &staging.workspace_dir,
-                &roots,
-                staging.limits,
-                &staging.directory_modes,
-                true,
-            )
-        })
+        super::lock::with_output_lock(
+            &staging.workspace_dir,
+            || Ok(()),
+            || {
+                super::publish::install_outputs(
+                    &staging.files_dir,
+                    &staging.backup_dir,
+                    &staging.workspace_dir,
+                    &roots,
+                    staging.limits,
+                    &staging.directory_modes,
+                    true,
+                    || Ok(()),
+                )
+            },
+        )
     })
     .await
     .map_err(|source| {

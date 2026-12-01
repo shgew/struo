@@ -14,6 +14,21 @@ use struo_frontend::analysis::{
 use struo_frontend::{built_in_target_kind_schema, graph_from_targets, Target};
 use tempfile::TempDir;
 
+#[path = "prelude/host_queries.rs"]
+mod host_queries;
+
+#[path = "prelude/text_codecs.rs"]
+mod text_codecs;
+
+#[path = "prelude/xml_codec.rs"]
+mod xml_codec;
+
+#[path = "prelude/git_acquire.rs"]
+mod git_acquire;
+
+#[path = "prelude/fetch_response.rs"]
+mod fetch_response;
+
 #[path = "prelude/swift_package_traits.rs"]
 mod swift_package_traits;
 
@@ -32,14 +47,62 @@ mod swift_testing_results;
 #[path = "prelude/elixir_test_results.rs"]
 mod elixir_test_results;
 
+#[path = "prelude/elixir_coverage.rs"]
+mod elixir_coverage;
+
 #[path = "prelude/elixir_execution.rs"]
 mod elixir_execution;
+
+#[path = "prelude/mix_resolution.rs"]
+mod mix_resolution;
+
+#[path = "prelude/mix_solver.rs"]
+mod mix_solver;
 
 #[path = "prelude/rust_test_results.rs"]
 mod rust_test_results;
 
 #[path = "prelude/jvm_test_results.rs"]
 mod jvm_test_results;
+
+#[path = "prelude/jvm_coverage.rs"]
+mod jvm_coverage;
+
+#[path = "prelude/cmake_coverage.rs"]
+mod cmake_coverage;
+
+#[path = "prelude/zig_coverage.rs"]
+mod zig_coverage;
+
+#[path = "prelude/zig_manifest.rs"]
+mod zig_manifest;
+
+#[path = "prelude/bazel_coverage.rs"]
+mod bazel_coverage;
+
+#[path = "prelude/bazel_dependencies.rs"]
+mod bazel_dependencies;
+
+#[path = "prelude/shellspec_coverage.rs"]
+mod shellspec_coverage;
+
+#[path = "prelude/gradle_dependencies.rs"]
+mod gradle_dependencies;
+
+#[path = "prelude/gradle_selection.rs"]
+mod gradle_selection;
+
+#[path = "prelude/gradle_variants.rs"]
+mod gradle_variants;
+
+#[path = "prelude/gradle_discovery.rs"]
+mod gradle_discovery;
+
+#[path = "prelude/gradle_pom.rs"]
+mod gradle_pom;
+
+#[path = "prelude/gradle_repositories.rs"]
+mod gradle_repositories;
 
 #[path = "prelude/android_archives.rs"]
 mod android_archives;
@@ -54,6 +117,15 @@ mod rust_build_script;
 #[path = "prelude/test_result_adapters.rs"]
 mod test_result_adapters;
 
+#[path = "prelude/go_coverage.rs"]
+mod go_coverage;
+
+#[path = "prelude/ruby_coverage.rs"]
+mod ruby_coverage;
+
+#[path = "prelude/javascript_coverage.rs"]
+mod javascript_coverage;
+
 #[path = "prelude/apple_modules.rs"]
 mod apple_modules;
 
@@ -66,6 +138,9 @@ mod apple_linux;
 #[path = "prelude/apple_resources.rs"]
 mod apple_resources;
 
+#[path = "prelude/apple_bundle_metadata.rs"]
+mod apple_bundle_metadata;
+
 #[path = "prelude/native_graphs.rs"]
 mod native_graphs;
 
@@ -75,12 +150,47 @@ mod cargo_paths;
 #[path = "prelude/cargo_sources.rs"]
 mod cargo_sources;
 
+#[path = "prelude/cargo_lock.rs"]
+mod cargo_lock;
+
+#[path = "prelude/cargo_solver.rs"]
+mod cargo_solver;
+
+#[path = "prelude/cargo_features.rs"]
+mod cargo_features;
+
+#[path = "prelude/cargo_contexts.rs"]
+mod cargo_contexts;
+
+#[path = "prelude/cargo_local.rs"]
+mod cargo_local;
+
+#[path = "prelude/go_resolution.rs"]
+mod go_resolution;
+
+#[path = "prelude/go_state.rs"]
+mod go_state;
+#[path = "prelude/rust_local_state.rs"]
+mod rust_local_state;
+
+#[path = "prelude/swift_local_state.rs"]
+mod swift_local_state;
+
 #[path = "prelude/swift_package_paths.rs"]
 mod swift_package_paths;
+
+#[path = "prelude/swift_package_artifact_bundles.rs"]
+mod swift_package_artifact_bundles;
 
 #[cfg(unix)]
 #[path = "prelude/swift_package_git.rs"]
 mod swift_package_git;
+
+#[cfg(unix)]
+#[path = "prelude/swift_package_git_protocol.rs"]
+mod swift_package_git_protocol;
+#[path = "prelude/swift_package_static.rs"]
+mod swift_package_static;
 
 #[path = "prelude/xcode_scripts.rs"]
 mod xcode_scripts;
@@ -174,8 +284,13 @@ fn fake_android_ndk_for_mobile_test(workspace: &Path) -> std::path::PathBuf {
 
 fn apple_prelude_source() -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\ndef host_os():\n    return \"macos\"\n",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\ndef host_os():\n    return \"macos\"\n",
         include_str!("../prelude/common.star"),
+        include_str!("../prelude/test_coverage.star"),
+        include_str!("../prelude/llvm_coverage.star"),
+        include_str!("../prelude/apple_coverage.star"),
+        include_str!("../prelude/shellspec_coverage.star"),
+        include_str!("../prelude/apple_incremental.star"),
         include_str!("../prelude/apple_modules.star"),
         include_str!("../prelude/apple_execution.star"),
         include_str!("../prelude/apple_linux.star"),
@@ -197,7 +312,9 @@ fn archive_prelude_source() -> String {
 fn android_prelude_source() -> String {
     [
         include_str!("../prelude/common.star"),
+        include_str!("../prelude/test_coverage.star"),
         include_str!("../prelude/jvm_test_runner.star"),
+        include_str!("../prelude/jvm_coverage.star"),
         include_str!("../prelude/android.star"),
     ]
     .join("\n")
@@ -206,8 +323,21 @@ fn android_prelude_source() -> String {
 fn react_native_prelude_source() -> String {
     [
         include_str!("../prelude/common.star"),
+        include_str!("../prelude/test_coverage.star"),
+        include_str!("../prelude/javascript_coverage.star"),
+        include_str!("../prelude/javascript_semver.star"),
+        include_str!("../prelude/javascript_resolution.star"),
+        include_str!("../prelude/javascript_yarn_resolution.star"),
+        include_str!("../prelude/javascript_npm_resolution.star"),
+        include_str!("../prelude/javascript_bun_resolution.star"),
+        include_str!("../prelude/javascript_dependencies.star"),
+        include_str!("../prelude/javascript_lifecycle.star"),
+        include_str!("../prelude/javascript_berry_resolution.star"),
+        include_str!("../prelude/javascript_berry.star"),
+        include_str!("../prelude/javascript_registry.star"),
         include_str!("../prelude/javascript.star"),
         include_str!("../prelude/jvm_test_runner.star"),
+        include_str!("../prelude/jvm_coverage.star"),
         include_str!("../prelude/android.star"),
         include_str!("../prelude/react_native.star"),
     ]
@@ -215,18 +345,47 @@ fn react_native_prelude_source() -> String {
 }
 
 fn go_prelude_source() -> String {
-    format!(
-        "{}\n{}",
+    [
         include_str!("../prelude/common.star"),
-        include_str!("../prelude/go.star")
-    )
+        include_str!("../prelude/go.star"),
+        include_str!("../prelude/go_state.star"),
+        include_str!("../prelude/go_resolution.star"),
+        include_str!("../prelude/go_graph.star"),
+        include_str!("../prelude/go_packages.star"),
+        include_str!("../prelude/go_import_reader.star"),
+        include_str!("../prelude/go_update.star"),
+    ]
+    .join("\n")
 }
+
+const SWIFT_NATIVE_OBSERVATION_FIXTURE: &str = r#"
+def host_env_snapshot(name, include_value = False):
+    return {"state": {"kind": "sha256", "digest": "a" * 64}, "value": "/fixture/home"} if name == "HOME" else {"state": {"kind": "absent"}, "value": None}
+def _swiftpm_native_observation(swift, environment, request):
+    if request["operation"] == "registry":
+        locations = {"schema": 1, "home": "/fixture/home", "library": None, "cache": None}
+        return dict({kind: {path.replace("\x00home", locations["home"]): None for path in request["fallback"][kind] + (request["common_files"] if kind == "files" else [])} for kind in ["files", "directories"]}, locations = locations)
+    return {"files": {path: None for path in request["files"]}, "directories": {path: None for path in request["directories"]}}
+"#;
 
 fn xcode_prelude_source() -> String {
     format!(
-        "{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{SWIFT_NATIVE_OBSERVATION_FIXTURE}",
         apple_prelude_source(),
-        include_str!("../prelude/xcode.star")
+        include_str!("../prelude/swift_package_traits.star"),
+        include_str!("../prelude/xcode.star"),
+        include_str!("../prelude/swift_package_resolution_manifests.star"),
+        include_str!("../prelude/swift_package_resolution.star"),
+        include_str!("../prelude/swift_package_git_protocol.star"),
+        include_str!("../prelude/swift_package_git_metadata.star"),
+        include_str!("../prelude/swift_package_lock.star"),
+        include_str!("../prelude/swift_package_static.star"),
+        include_str!("../prelude/swift_package_locations.star"),
+        include_str!("../prelude/swift_package_registry.star"),
+        include_str!("../prelude/swift_package_metadata.star"),
+        include_str!("../prelude/swift_package_aliases.star"),
+        include_str!("../prelude/swift_package_graph.star"),
+        include_str!("../prelude/xcode_packages.star")
     )
 }
 
@@ -254,6 +413,47 @@ result = repr(_unique_args(
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"["--profile", "--forward", "--needs-value", "--forward", "first", "--forward", "--flag", "--forward", "--needs-value", "--forward", "second", "--pair", "one", "--pair", "two"]"#
+    );
+}
+
+#[test]
+fn prelude_native_entry_point_prefers_earlier_patterns_and_reports_ambiguity() {
+    let entry_point = |files: &str| {
+        eval_prelude_source_to_repr(format!(
+            r#"{}
+def glob(patterns):
+    return {files}
+ctx = {{"label": {{"package": "apps/tool", "name": "seed", "id": "apps/tool/seed"}}, "attr": {{}}}}
+result = repr(native_entry_point(ctx, "native_workspace", "entry", [
+    "*.suite/suite.manifest",
+    ["*.proj/build.manifest", "*.proj/build.v2.manifest"],
+]))
+"#,
+            include_str!("../prelude/common.star")
+        ))
+    };
+
+    assert_eq!(
+        entry_point(r#"["apps/tool/Main.suite/suite.manifest", "apps/tool/A.proj/build.manifest", "apps/tool/B.proj/build.manifest"]"#).unwrap(),
+        r#""apps/tool/Main.suite""#
+    );
+    assert_eq!(
+        entry_point(r#"["apps/tool/A.proj/build.manifest", "apps/tool/A.proj/build.v2.manifest", "apps/tool/nested/B.proj/build.manifest", "apps/other/C.proj/build.manifest"]"#).unwrap(),
+        r#""apps/tool/A.proj""#
+    );
+    assert_eq!(entry_point("[]").unwrap(), "None");
+
+    let error = entry_point(r#"["apps/tool/B.proj/build.v2.manifest", "apps/tool/A.proj/build.manifest", "apps/tool/Main.suite/other.manifest"]"#)
+        .unwrap_err();
+    assert!(
+        error.contains(r#""code":"native_entry_point_ambiguous""#),
+        "{error}"
+    );
+    assert!(error.contains(r#""attribute":"entry""#), "{error}");
+    assert!(error.contains("A.proj, B.proj"), "{error}");
+    assert!(
+        error.contains(r#"Declare the target in `apps/tool/struo.toml` to use `B.proj`:\n\n[[target]]\nname = \"seed\"\nkind = \"native_workspace\"\n\n[target.attrs]\nentry = \"B.proj\""#),
+        "{error}"
     );
 }
 
@@ -540,19 +740,19 @@ fn react_native_resolver_accepts_version_ranges_and_nested_hermes() {
     let source = format!(
         r#"{}
 ctx = {{
-    "label": {{"id": "Dependencies"}},
+    "label": {{"id": "Dependencies", "name": "Dependencies", "package": ""}},
     "attrs": {{
         "package_json": "package.json",
         "lockfile": "package-lock.json",
     }},
     "files": {{
         "package.json": "{{\"dependencies\":{{\"react-native\":\"^0.86.0\"}}}}",
-        "package-lock.json": "{{\"packages\":{{\"node_modules/react-native\":{{\"version\":\"0.86.0\"}},\"node_modules/react-native/node_modules/hermes-compiler\":{{\"version\":\"250829098.0.14\"}}}}}}",
+        "package-lock.json": "{{\"lockfileVersion\":3,\"packages\":{{\"\":{{\"dependencies\":{{\"react-native\":\"^0.86.0\"}}}},\"node_modules/react-native\":{{\"version\":\"0.86.0\",\"resolved\":\"https://example.test/rn.tgz\",\"integrity\":\"sha512-dGVzdA==\",\"dependencies\":{{\"hermes-compiler\":\"250829098.0.14\"}}}},\"node_modules/react-native/node_modules/hermes-compiler\":{{\"version\":\"250829098.0.14\",\"resolved\":\"https://example.test/hermes.tgz\",\"integrity\":\"sha512-dGVzdA==\"}}}}}}",
     }},
 }}
 result = repr(_react_native_dependencies_resolver(ctx))
 "#,
-        react_native_prelude_source()
+        format_args!("{}\ndef host_file_exists(path):\n    return False\ndef workspace_root():\n    return '/test'\n", react_native_prelude_source())
     );
 
     let result = eval_prelude_source_to_repr(source).unwrap();
@@ -569,38 +769,38 @@ fn react_native_resolver_supports_pnpm_yarn_and_bun_lockfiles() {
         (
             "pnpm",
             "pnpm-lock.yaml",
-            "lockfileVersion: '9.0'\npackages:\n  hermes-compiler@250829098.0.14:\n    resolution: {}\n  react-native@0.86.0:\n    resolution: {}\n  react-native-safe-area-context@5.8.0:\n    resolution: {}\n",
+            "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react-native: {specifier: ^0.86.0, version: 0.86.0}\n      hermes-compiler: {specifier: 250829098.0.14, version: 250829098.0.14}\n      react-native-safe-area-context: {specifier: 5.8.0, version: 5.8.0}\npackages:\n  hermes-compiler@250829098.0.14:\n    resolution: {integrity: sha512-dGVzdA==}\n  react-native@0.86.0:\n    resolution: {integrity: sha512-dGVzdA==}\n  react-native-safe-area-context@5.8.0:\n    resolution: {integrity: sha512-dGVzdA==}\nsnapshots:\n  hermes-compiler@250829098.0.14: {}\n  react-native@0.86.0: {}\n  react-native-safe-area-context@5.8.0: {}\n",
         ),
         (
             "yarn",
             "yarn.lock",
-            "__metadata:\n  version: 8\n\"hermes-compiler@npm:250829098.0.14\":\n  version: 250829098.0.14\n\"react-native@npm:0.86.0\":\n  version: 0.86.0\n\"react-native-safe-area-context@npm:^5.5.2\":\n  version: 5.8.0\n",
+            "\"hermes-compiler@250829098.0.14\":\n  version \"250829098.0.14\"\n  resolved \"https://example.test/hermes.tgz\"\n  integrity sha512-dGVzdA==\n\"react-native@^0.86.0\":\n  version \"0.86.0\"\n  resolved \"https://example.test/rn.tgz\"\n  integrity sha512-dGVzdA==\n\"react-native-safe-area-context@5.8.0\":\n  version \"5.8.0\"\n  resolved \"https://example.test/safe.tgz\"\n  integrity sha512-dGVzdA==\n",
         ),
         (
             "bun",
             "bun.lock",
-            "{\n  \"lockfileVersion\": 1,\n  \"packages\": {\n    \"hermes-compiler\": [\"hermes-compiler@250829098.0.14\", \"\", {}],\n    \"react-native\": [\"react-native@0.86.0\", \"\", {}],\n    \"react-native-safe-area-context\": [\"react-native-safe-area-context@5.8.0\", \"\", {}],\n  },\n}\n",
+            "{\n  \"lockfileVersion\": 1,\n  \"workspaces\": {\"\": {\"dependencies\": {\"react-native\":\"^0.86.0\",\"hermes-compiler\":\"250829098.0.14\",\"react-native-safe-area-context\":\"5.8.0\"}}},\n  \"packages\": {\n    \"hermes-compiler\": [\"hermes-compiler@250829098.0.14\", \"\", {}, \"sha512-dGVzdA==\"],\n    \"react-native\": [\"react-native@0.86.0\", \"\", {}, \"sha512-dGVzdA==\"],\n    \"react-native-safe-area-context\": [\"react-native-safe-area-context@5.8.0\", \"\", {}, \"sha512-dGVzdA==\"],\n  },\n}\n",
         ),
     ];
     for (manager, lockfile, contents) in cases {
         let source = format!(
             r#"{}
 ctx = {{
-    "label": {{"id": "Dependencies"}},
+    "label": {{"id": "Dependencies", "name": "Dependencies", "package": ""}},
     "attrs": {{
         "package_json": "package.json",
         "lockfile": "{lockfile}",
         "modules_snapshot": "react-native-modules.json",
     }},
     "files": {{
-        "package.json": "{{\"dependencies\":{{\"react-native\":\"^0.86.0\"}}}}",
+        "package.json": "{{\"dependencies\":{{\"react-native\":\"^0.86.0\",\"hermes-compiler\":\"250829098.0.14\",\"react-native-safe-area-context\":\"5.8.0\"}}}}",
         "{lockfile}": {contents:?},
         "react-native-modules.json": "{{\"schema\":\"struo.react_native.modules.v1\",\"react_native_version\":\"0.86.0\",\"modules\":[{{\"name\":\"react-native-safe-area-context\"}}]}}",
     }},
 }}
 result = repr(_react_native_dependencies_resolver(ctx))
 "#,
-            react_native_prelude_source()
+            format_args!("{}\ndef host_file_exists(path):\n    return False\ndef workspace_root():\n    return '/test'\n", react_native_prelude_source())
         );
 
         let result = eval_prelude_source_to_repr(source).unwrap();
@@ -629,18 +829,18 @@ fn react_native_resolver_detects_yarn_classic_from_package_manager() {
     let source = format!(
         r#"{}
 ctx = {{
-    "label": {{"id": "Dependencies"}},
+    "label": {{"id": "Dependencies", "name": "Dependencies", "package": ""}},
     "attrs": {{
         "package_json": "package.json",
     }},
     "files": {{
-        "package.json": "{{\"packageManager\":\"yarn@1.22.22\",\"dependencies\":{{\"react-native\":\"0.86.0\"}}}}",
-        "yarn.lock": "\"hermes-compiler@250829098.0.14\":\n  version \"250829098.0.14\"\n\"react-native@0.86.0\":\n  version \"0.86.0\"\n",
+        "package.json": "{{\"packageManager\":\"yarn@1.22.22\",\"dependencies\":{{\"react-native\":\"0.86.0\",\"hermes-compiler\":\"250829098.0.14\"}}}}",
+        "yarn.lock": "\"hermes-compiler@250829098.0.14\":\n  version \"250829098.0.14\"\n  resolved \"https://example.test/hermes.tgz\"\n  integrity sha512-dGVzdA==\n\"react-native@0.86.0\":\n  version \"0.86.0\"\n  resolved \"https://example.test/rn.tgz\"\n  integrity sha512-dGVzdA==\n",
     }},
 }}
 result = repr(_react_native_dependencies_resolver(ctx))
 "#,
-        react_native_prelude_source()
+        format_args!("{}\ndef host_file_exists(path):\n    return False\ndef workspace_root():\n    return '/test'\n", react_native_prelude_source())
     );
 
     let result = eval_prelude_source_to_repr(source).unwrap();
@@ -661,7 +861,7 @@ result = repr(_react_native_dependencies_resolver(ctx))
 }
 
 #[test]
-fn react_native_resolver_rejects_credentials_in_package_manager_configuration() {
+fn react_native_resolver_rejects_native_configuration_overrides() {
     let source = format!(
         r#"{}
 ctx = {{
@@ -685,13 +885,13 @@ result = repr(_react_native_dependencies_resolver(ctx))
     let error = eval_prelude_source_to_repr(source).unwrap_err();
 
     assert!(
-        error.contains("must not contain authentication tokens"),
+        error.contains("javascript.native_install_attribute"),
         "{error}"
     );
 }
 
 #[test]
-fn react_native_dependency_install_does_not_stage_the_module_snapshot() {
+fn react_native_dependency_provider_preserves_its_graph_layout() {
     let workspace = TempDir::new().unwrap();
     let package = workspace.path().join("app");
     std::fs::create_dir_all(&package).unwrap();
@@ -705,16 +905,6 @@ fn react_native_dependency_install_does_not_stage_the_module_snapshot() {
     let prelude = react_native_prelude_source();
     let source = format!(
         r#"{prelude}
-def _react_native_tools(ctx, include_package_manager = False):
-    return {{
-        "node": "/tools/node",
-        "node_version": "v24.0.0",
-        "package_manager": "/tools/npm",
-        "package_manager_name": "npm",
-        "package_manager_version": "11.0.0",
-        "identity": "node-v24-npm-v11",
-    }}
-
 ctx = {{
     "label": {{"package": "app", "name": "Dependencies", "id": "app/Dependencies"}},
     "attr": {{
@@ -724,10 +914,14 @@ ctx = {{
         "_react_native_version": "0.86.0",
         "_hermes_version": "250829098.0.14",
         "modules_snapshot": "react-native-modules.json",
-        "allow_network": True,
     }},
     "configuration": {{"tokens": []}},
-    "deps": [],
+    "deps": [{{
+        "javascript_dependency_set": True,
+        "javascript_root": ".struo/out/app/Dependencies.js.node_modules/javascript",
+        "javascript_source_root": "app",
+        "node_modules": ".struo/out/app/Dependencies.js.node_modules/javascript/node_modules",
+    }}],
     "srcs": ["package.json", "package-lock.json", "react-native-modules.json"],
     "build_dir": ".struo/out/app/Dependencies",
     "scratch_dir": ".struo/tmp/analysis/app/Dependencies",
@@ -744,80 +938,26 @@ result = repr(_react_native_dependencies_impl(ctx))
 
     let (store, result) = with_active_store(store, || eval_prelude_source_to_repr(source));
 
-    assert!(result
-        .unwrap()
-        .contains("\"react_native_dependency_set\": True"));
-    assert!(!store.actions.iter().any(|action| {
-        action
-            .identifier
-            .as_deref()
-            .is_some_and(|identifier| identifier.contains("react-native-modules.json"))
-    }));
-    let install = action_by_identifier(&store, "app/Dependencies:package-install");
-    assert!(!install
-        .inputs
-        .iter()
-        .any(|input| input.ends_with("react-native-modules.json")));
+    let result = result.unwrap();
+    assert!(result.contains("\"react_native_dependency_set\": True"));
+    assert!(result.contains("Dependencies.js.node_modules/javascript"));
+    assert!(store.actions.is_empty());
 }
 
 #[test]
-fn react_native_package_managers_use_frozen_offline_install_plans() {
-    let cases = [
-        ("npm", "11.0.0", &["\"ci\"", "\"--offline\""][..]),
-        (
-            "pnpm",
-            "11.0.0",
-            &[
-                "\"--frozen-lockfile\"",
-                "\"--public-hoist-pattern\"",
-                "\"@react-native/*\"",
-                "\"--store-dir\"",
-                "\"--offline\"",
-            ],
-        ),
-        (
-            "yarn",
-            "1.22.22",
-            &["\"--frozen-lockfile\"", "\"--offline\""],
-        ),
-        (
-            "yarn",
-            "4.17.1",
-            &[
-                "\"--immutable\"",
-                "\"YARN_NODE_LINKER\": \"node-modules\"",
-                "\"YARN_ENABLE_NETWORK\": \"0\"",
-            ],
-        ),
-        (
-            "bun",
-            "1.3.11",
-            &[
-                "\"--frozen-lockfile\"",
-                "\"--linker\"",
-                "\"hoisted\"",
-                "\"--prefer-offline\"",
-            ],
-        ),
-    ];
-    for (manager, version, expected) in cases {
+fn react_native_package_managers_cannot_dispatch_native_installers() {
+    for manager in ["npm", "pnpm", "yarn", "bun"] {
         let source = format!(
             r#"{}
-tools = {{
-    "package_manager": "/tools/{manager}",
-    "package_manager_name": "{manager}",
-    "package_manager_version": "{version}",
-}}
-result = repr(_react_native_install_plan(tools, False, ".struo/cache"))
+result = repr(_react_native_dependencies_resolver({{"label": {{"id": "Dependencies"}}, "attrs": {{"package_manager_executable": "{manager}"}}}}))
 "#,
             react_native_prelude_source()
         );
-
-        let result = eval_prelude_source_to_repr(source).unwrap();
-
-        for value in expected {
-            assert!(result.contains(value), "{manager}: {result}");
-        }
+        let error = eval_prelude_source_to_repr(source).unwrap_err();
+        assert!(
+            error.contains("javascript.native_install_attribute"),
+            "{manager}: {error}"
+        );
     }
 }
 
@@ -1467,7 +1607,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-provider = _dockerfile_buildkit_impl(ctx)
+provider = _dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx)))
 result = repr(provider)
 "#,
         dockerfile_prelude_source()
@@ -1561,7 +1701,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-provider = _dockerfile_buildkit_impl(ctx)
+provider = _dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx)))
 result = repr(provider)
 "#,
         dockerfile_prelude_source()
@@ -1631,7 +1771,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/image",
     "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -1679,7 +1819,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/image",
     "capability": "metadata",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -1748,7 +1888,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -1815,7 +1955,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -1870,7 +2010,7 @@ ctx = {{
     "scratch_dir": ".struo/tmp/analysis/containers/demo/image",
     "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -1932,7 +2072,7 @@ ctx = {{
     "deps_by_role": {{"caches": [{{"layer_cache": ".struo/out/base/layer-cache"}}]}},
     "srcs": [], "capability": "build",
 }}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
         dockerfile_prelude_source()
     );
@@ -2016,7 +2156,7 @@ def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True
         return "buildx v1"
     return "Driver: {driver}\nBuildKit version: v0.29.0\n"
 ctx = {{"label": {{"package": "", "name": "image", "id": "image"}}, "attr": {attrs}, "srcs": [], "capability": "build"}}
-result = repr(_dockerfile_buildkit_impl(ctx))
+result = repr(_dockerfile_buildkit_impl(ctx, _dockerfile_path(ctx), _dockerfile_context(ctx, _dockerfile_path(ctx))))
 "#,
             dockerfile_prelude_source()
         );
@@ -2198,10 +2338,10 @@ fn go_action_paths_remain_workspace_relative_for_nested_modules() {
         r#"{}
 ctx = {{
     "label": {{"package": "apps/hello", "name": "Hello", "id": "apps/hello/Hello"}},
-    "attr": {{}},
+    "attr": {{"_go_toolchain": {{"goroot": "/toolchains/go"}}}},
     "deps": [],
 }}
-module = {{"workspace_file": "apps/hello/go.work"}}
+module = {{"workspace_file": "apps/hello/go.work", "module_cache": ""}}
 result = repr(_go_action_env(ctx, module, ".struo/tmp/analysis/apps/hello/Hello/go-build"))
 "#,
         go_prelude_source()
@@ -2209,9 +2349,12 @@ result = repr(_go_action_env(ctx, module, ".struo/tmp/analysis/apps/hello/Hello/
 
     let out = eval_prelude_source_to_repr(source).unwrap();
 
-    assert!(out
-        .contains("{{struo.execution_root}}/.struo/tmp/analysis/apps/hello/Hello/go-build/cache"));
+    assert!(out.contains("{{struo.execution_root}}/.struo/tmp/go-build-cache"));
+    assert!(out.contains(
+        "{{struo.execution_root}}/.struo/tmp/analysis/apps/hello/Hello/go-build/modules"
+    ));
     assert!(out.contains("{{struo.execution_root}}/apps/hello/go.work"));
+    assert!(out.contains("\"GOROOT\": \"/toolchains/go\""));
     assert!(!out.contains("../"));
 }
 
@@ -2242,6 +2385,9 @@ result = repr(_go_dependencies_resolver(ctx))
 #[test]
 fn go_binary_declares_offline_cross_platform_build_action() {
     let workspace = TempDir::new().unwrap();
+    let installation = workspace.path().join("toolchains/go");
+    std::fs::create_dir_all(installation.join("bin")).unwrap();
+    std::fs::write(installation.join("bin/go"), "fixture driver").unwrap();
     std::fs::create_dir_all(workspace.path().join("cmd/hello")).unwrap();
     std::fs::create_dir_all(workspace.path().join("vendor/example.com/message")).unwrap();
     std::fs::write(
@@ -2299,7 +2445,8 @@ provider = _go_binary_impl(ctx)
 result = repr(provider)
 "#,
         go_prelude_source()
-    );
+    )
+    .replace("/toolchains/go", installation.to_str().unwrap());
     let store = store_for(workspace.path(), "");
 
     let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
@@ -2332,6 +2479,9 @@ result = repr(provider)
 #[test]
 fn go_test_declares_normalized_runner_and_coverage_outputs() {
     let workspace = TempDir::new().unwrap();
+    let installation = workspace.path().join("toolchains/go");
+    std::fs::create_dir_all(installation.join("bin")).unwrap();
+    std::fs::write(installation.join("bin/go"), "fixture driver").unwrap();
     std::fs::create_dir_all(workspace.path().join("greeting")).unwrap();
     std::fs::write(
         workspace.path().join("greeting/greeting_test.go"),
@@ -2380,7 +2530,8 @@ provider = _go_test_impl(ctx)
 result = repr(provider["test_info"])
 "#,
         go_prelude_source()
-    );
+    )
+    .replace("/toolchains/go", installation.to_str().unwrap());
     let store = store_for(workspace.path(), "");
 
     let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
@@ -3255,46 +3406,54 @@ fn prelude_mix_rebar_package_declares_script_helpers_and_staged_metadata() {
     // assembles the application must list the staged metadata output itself;
     // Struo only links an input to the producer of that path or a parent of it.
     let workspace = TempDir::new().unwrap();
+    let tree = ".struo/out/web/mix-ranch-source/source";
+    let real_root = format!("{tree}/package");
+    std::fs::create_dir_all(workspace.path().join("web")).unwrap();
+    for file in ["rebar.config", "priv/config.script", "ebin/ranch.app"] {
+        let path = workspace.path().join(&real_root).join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+    #[cfg(unix)]
+    let root = {
+        let alias = format!("{tree}/alias");
+        std::os::unix::fs::symlink("package", workspace.path().join(&alias)).unwrap();
+        alias
+    };
+    #[cfg(not(unix))]
+    let root = real_root;
     let source = format!(
         r#"{}
-def workspace_root():
-    return "/ws"
 def host_env(name):
     return ""
-def glob(patterns):
-    if patterns[0].endswith("/ebin/**/*"):
-        return ["deps/ranch/ebin/ranch.app"]
-    if patterns == ["deps/ranch/**/*"]:
-        return ["deps/ranch/rebar.config", "deps/ranch/priv/config.script"]
-    return []
 def _elixir_rebar_toolchain():
     return {{"elixir": "elixir", "rebar3": "rebar3", "path": "/bin", "identity": "rebar"}}
 ctx = {{
-    "label": {{"package": "", "name": "mix-ranch", "id": "mix-ranch"}},
-    "attr": {{}},
-    "srcs": ["deps/ranch/**/*"],
-    "build_dir": ".struo/out/mix-ranch",
-    "scratch_dir": ".struo/tmp/mix-ranch",
+    "label": {{"package": "web", "name": "mix-ranch", "id": "web/mix-ranch"}},
+    "attr": {{"_mix_repository_root": "../{tree}"}},
+    "srcs": ["{root}/**/*"],
+    "build_dir": ".struo/out/web/mix-ranch",
+    "scratch_dir": ".struo/tmp/web/mix-ranch",
 }}
-app_dir = ".struo/out/mix-ranch/mix/prod/lib/ranch"
+app_dir = ".struo/out/web/mix-ranch/mix/prod/lib/ranch"
 result = repr(_mix_rebar_package_action(
-    ctx, "deps/ranch", "ranch", "prod", [], app_dir, app_dir + "/ebin",
-    ".struo/out/mix-ranch/compile.log", ".struo/out/mix-ranch/warnings.log", "ranch",
+    ctx, "../{root}", "ranch", "prod", [], app_dir, app_dir + "/ebin",
+    ".struo/out/web/mix-ranch/compile.log", ".struo/out/web/mix-ranch/warnings.log", "ranch",
 ))
 "#,
         all_prelude_source()
     );
-    let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+    let (store, result) = with_active_store(store_for(workspace.path(), "web"), || {
         eval_prelude_source_to_repr(source)
     });
     result.unwrap();
 
-    let config = action_by_identifier(&store, "mix-ranch:rebar-config");
+    let config = action_by_identifier(&store, "web/mix-ranch:rebar-config");
     assert!(config
         .inputs
-        .contains(&"deps/ranch/priv/config.script".into()));
-    let metadata = action_by_identifier(&store, "mix-ranch:rebar-metadata");
-    let app = action_by_identifier(&store, "mix-ranch:rebar-app");
+        .contains(&format!("{root}/priv/config.script")));
+    let metadata = action_by_identifier(&store, "web/mix-ranch:rebar-metadata");
+    let app = action_by_identifier(&store, "web/mix-ranch:rebar-app");
     for output in &metadata.outputs {
         assert!(app.inputs.contains(output), "{:?}", app.inputs);
     }
@@ -4730,6 +4889,7 @@ ctx = {{
         "defines": ["NATIVE=1"],
         "copts": ["-Wall"],
         "archiver_identity": "ar test identity",
+        "deterministic_archive": True,
     }},
     "deps": [],
     "srcs": ["src/*.c"],
@@ -4770,7 +4930,8 @@ result = repr(_c_library_impl(ctx))
 
     let archive = action_by_identifier(&store, "pkg/native:c-archive");
     assert_eq!(archive.argv[0], "/tools/ar");
-    assert!(archive.depends_on_prior_actions);
+    assert!(!archive.depends_on_prior_actions);
+    assert_eq!(archive.inputs, compile.outputs);
     assert_eq!(archive.argv[1], "crs");
     assert!(archive
         .outputs
@@ -4783,12 +4944,12 @@ fn prelude_c_library_preserves_source_paths_for_object_outputs() {
     let source_dir = tmp.path().join("pkg/src");
     std::fs::create_dir_all(&source_dir).unwrap();
     std::fs::write(
-        source_dir.join("foo-bar.c"),
+        source_dir.join("foo-bar.cpp"),
         "int dash(void) { return 1; }\n",
     )
     .unwrap();
     std::fs::write(
-        source_dir.join("foo_bar.c"),
+        source_dir.join("foo_bar.cpp"),
         "int underscore(void) { return 2; }\n",
     )
     .unwrap();
@@ -4805,15 +4966,15 @@ def host_os():
     return "linux"
 
 def host_which(name):
-    if name == "cc":
-        return "/tools/cc"
+    if name == "c++":
+        return "/tools/cxx"
     if name == "ar":
         return "/tools/ar"
     fail("unexpected host_which: " + name)
 
 def host_command(argv, env = None, merge_stderr = None):
-    if argv == ["/tools/cc", "--version"]:
-        return "cc test\n"
+    if argv == ["/tools/cxx", "--version"]:
+        return "cxx test\n"
     fail("unexpected host_command: " + repr(argv))
 
 ctx = {{
@@ -4824,7 +4985,7 @@ ctx = {{
     }},
     "attr": {{}},
     "deps": [],
-    "srcs": ["src/*.c"],
+    "srcs": ["src/*.cpp"],
     "build_dir": ".struo/out/pkg/native",
     "scratch_dir": ".struo/tmp/analysis/pkg/native",
     "capability": "build",
@@ -4841,8 +5002,8 @@ result = repr(_c_library_impl(ctx))
         .iter()
         .flat_map(|action| action.outputs.iter().map(String::as_str))
         .collect::<Vec<_>>();
-    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo-bar.c.o"));
-    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo_bar.c.o"));
+    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo-bar.cpp.o"));
+    assert!(outputs.contains(&".struo/out/pkg/native/objects/pkg/src/foo_bar.cpp.o"));
 }
 
 #[test]
@@ -5390,13 +5551,9 @@ result = repr(_zig_test_impl(ctx))
     assert!(!run.argv.last().unwrap().contains("CreateDirectory"));
     assert!(run.argv.last().unwrap().contains("'--summary' 'all'"));
 
-    let prepare = action_by_identifier(&store, "pkg/suite:zig-test-prepare");
     assert_eq!(
-        prepare.operation,
-        Some(DeclaredActionOperation::PreparePath {
-            path: ".struo/out/pkg/suite/test".to_string(),
-            mode: DeclaredPreparePathMode::Directory,
-        })
+        run.create_dirs,
+        vec![".struo/out/pkg/suite/test".to_string()]
     );
 }
 
@@ -6036,10 +6193,13 @@ fn prelude_c_collect_linkopts_preserves_paired_flags() {
     let prelude = all_prelude_source();
     let out = eval_prelude_function_in(
         prelude,
-        "_c_collect_linkopts",
-        r#"([
-            {"transitive_linkopts": ["-framework", "Foundation", "-framework", "CoreData"]},
-        ], [])"#,
+        "_linkopts_of_groups",
+        r#"(_linkopt_groups("pkg/app", [], [
+            _dep_linkopt_groups(
+                {"transitive_linkopts": ["-framework", "Foundation", "-framework", "CoreData"]},
+                ["-framework", "Foundation", "-framework", "CoreData"],
+            ),
+        ]))"#,
     )
     .unwrap();
 
@@ -6054,10 +6214,10 @@ fn prelude_zig_collect_linkopts_preserves_paired_flags() {
     let prelude = all_prelude_source();
     let out = eval_prelude_function_in(
         prelude,
-        "_zig_collect_linkopts",
-        r#"([
+        "_linkopts_of_groups",
+        r#"(_zig_collect_linkopt_groups({"label": {"id": "pkg/app"}}, [
             {"c_provider": True, "transitive_linkopts": ["-framework", "Foundation", "-framework", "CoreData"]},
-        ], [])"#,
+        ], []))"#,
     )
     .unwrap();
 
@@ -6152,6 +6312,7 @@ result = repr(provider["framework_path"])
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn prelude_kotlin_jvm_library_separates_compile_and_runtime_roles() {
     let prelude = all_prelude_source();
     let workspace = TempDir::new().unwrap();
@@ -6169,6 +6330,12 @@ fn prelude_kotlin_jvm_library_separates_compile_and_runtime_roles() {
     let stdlib = stdlib.to_string_lossy();
     let source = format!(
         r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which_optional(name):
+    return ""
+
 def host_command(argv, env = None, merge_stderr = None):
     if argv == ["/tools/kotlinc", "-version"]:
         return "kotlinc 2.4.0\n"
@@ -6185,6 +6352,9 @@ ctx = {{
         "label_id": "libs/core",
         "transitive_compile_jars": [".struo/out/libs/core/Core.jar"],
         "transitive_runtime_jars": [".struo/out/libs/core/Core.jar"],
+        "transitive_asset_roots": ["core/assets"],
+        "transitive_asset_files": ["core/assets/message.txt"],
+        "transitive_android_native_libraries": [{{"abi": "arm64-v8a", "path": "core/lib.so"}}],
     }}],
     "deps_by_role": {{
         "deps": [],
@@ -6202,11 +6372,16 @@ ctx = {{
             "label_id": "libs/provided",
             "transitive_compile_jars": [".struo/out/libs/provided/Provided.jar"],
             "transitive_runtime_jars": [".struo/out/libs/provided/Provided.jar"],
+            "transitive_asset_files": ["provided.asset"],
+            "transitive_android_native_libraries": [{{"abi": "x86_64", "path": "provided.so"}}],
         }}],
         "runtime_deps": [{{
             "label_id": "libs/runtime",
             "transitive_compile_jars": [".struo/out/libs/runtime/Runtime.jar"],
             "transitive_runtime_jars": [".struo/out/libs/runtime/Runtime.jar"],
+            "transitive_asset_roots": ["runtime/assets"],
+            "transitive_asset_files": ["runtime/assets/message.txt"],
+            "transitive_android_native_libraries": [{{"abi": "x86", "path": "runtime/lib.so"}}],
         }}],
     }},
     "srcs": ["src/**/*.kt"],
@@ -6224,6 +6399,16 @@ result = repr(_kotlin_jvm_library_impl(ctx))
     let out = out.unwrap();
     assert!(out.contains("libs/runtime/Runtime.jar"), "{out}");
     assert!(!out.contains("libs/provided/Provided.jar\", \".struo/out/libs/runtime"));
+    for path in [
+        "core/assets/message.txt",
+        "runtime/assets/message.txt",
+        "core/lib.so",
+        "runtime/lib.so",
+    ] {
+        assert!(out.contains(path), "{out}");
+    }
+    assert!(!out.contains("provided.asset"), "{out}");
+    assert!(!out.contains("provided.so"), "{out}");
     let compile = action_by_identifier(&store, "kotlin_jvm_compile:apps/hello/Greeting");
     let classpath = compile
         .argv
@@ -6252,6 +6437,12 @@ fn prelude_kotlin_jvm_binary_run_uses_runtime_role() {
     let stdlib = stdlib.to_string_lossy();
     let source = format!(
         r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which_optional(name):
+    return ""
+
 def host_command(argv, env = None, merge_stderr = None):
     if argv == ["/tools/kotlinc", "-version"]:
         return "kotlinc 2.4.0\n"
@@ -6313,6 +6504,12 @@ fn prelude_kotlin_jvm_test_emits_test_info_and_uses_runtime_role() {
     let stdlib = stdlib.to_string_lossy();
     let source = format!(
         r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which_optional(name):
+    return ""
+
 def host_command(argv, env = None, merge_stderr = None):
     if argv == ["/tools/kotlinc", "-version"]:
         return "kotlinc 2.4.0\n"
@@ -7122,8 +7319,13 @@ result = repr(_android_native_libraries(consumer, consumer["deps"]))
     assert_eq!(core_actions, 1);
     let left = action_by_identifier(&store, "Left:rustc:android");
     assert!(left.argv.iter().any(|arg| {
-        arg.starts_with("core=") && arg.contains("rust-mobile/Core/android/libcore-CORE.rlib")
+        arg.starts_with("core=")
+            && arg.contains("rust-mobile/Core/android/metadata/libcore-CORE.rmeta")
     }));
+    assert!(left
+        .inputs
+        .iter()
+        .any(|path| path.ends_with("rust-mobile/Core/android/metadata/libcore-CORE.rmeta")));
     let root = action_by_identifier(&store, "Root:rustc:android");
     assert!(root.argv.iter().any(|arg| arg.starts_with("left=")
         && Path::new(arg)
@@ -7522,6 +7724,11 @@ result = repr(provider["transitive_data"])
 fn prelude_apple_application_embeds_framework_self_path_output() {
     let prelude = macos_prelude_source();
     let workspace = TempDir::new().unwrap();
+    std::fs::write(
+        workspace.path().join("link.rsp"),
+        "@rpath/PrivateFrameworks -output-file-map custom.json\n",
+    )
+    .unwrap();
     let package_dir = workspace.path().join("app/Sources");
     std::fs::create_dir_all(&package_dir).unwrap();
     std::fs::write(package_dir.join("App.swift"), "import Shared\n").unwrap();
@@ -7576,6 +7783,8 @@ ctx = {{
         "sdk_variant": "simulator",
         "families": ["iphone"],
         "enable_testing": True,
+        "swift_flags": ["-enable-batch-mode", "-j1"],
+        "linkopts": ["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../PrivateFrameworks"],
         "defines": ["DEBUG"],
         "private_header_dirs": ["Sources"],
         "entitlements": "App.entitlements",
@@ -7626,6 +7835,7 @@ ctx = {{
 }}
 provider = _apple_application_impl(ctx)
 result = repr([
+    _apple_swift_link_has_response_file(["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../link.rsp"]),
     provider["app_path"],
     provider["transitive_exported_header_dirs"],
     provider["transitive_modulemaps"],
@@ -7635,9 +7845,14 @@ result = repr([
     );
     let store = store_for(workspace.path(), "app");
 
+    let run_source = source.clone();
     let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
 
     let out = out.unwrap();
+    assert!(
+        out.starts_with("[True,"),
+        "Swift response file hidden behind a Darwin runpath token: {out}"
+    );
     assert!(out.contains("App.app"), "{out}");
     assert!(out.contains("app/Sources"), "{out}");
     assert!(out.contains(".struo/out/shared/module.modulemap"), "{out}");
@@ -7659,6 +7874,30 @@ result = repr([
     let generated_header = ".struo/out/shared/Headers/Shared/Shared-Swift.h";
     let compile = action_by_identifier(&store, "apple_application_compile_App");
     assert!(!compile.depends_on_prior_actions);
+    assert!(
+        compile.argv.iter().any(|arg| arg == "-enable-batch-mode"),
+        "application compilation dropped the explicitly requested Swift batch mode"
+    );
+    assert!(compile.argv.iter().any(|arg| arg.ends_with("Legacy.m.o")));
+    let link_map = ".struo/out/app/Objects/output-file-map.json";
+    let swift_objects = ".struo/out/app/Objects/Swift";
+    assert!(compile
+        .argv
+        .windows(2)
+        .any(|args| args == ["-output-file-map", link_map]));
+    assert!(compile.inputs.iter().any(|input| input == link_map));
+    assert!(compile.outputs.iter().any(|output| output == swift_objects));
+    let map_action = action_by_identifier(&store, &format!("write_path:{link_map}"));
+    let Some(DeclaredActionOperation::WriteFile { bytes, .. }) = &map_action.operation else {
+        panic!("application object map must be a file action");
+    };
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(bytes).unwrap(),
+        serde_json::json!({"app/Sources/App.swift": {
+            "object": format!("{swift_objects}/0.o"),
+            "llvm-bc": format!("{swift_objects}/0.bc"),
+        }})
+    );
     assert!(!compile.argv.iter().any(|arg| arg.contains("WidgetOnly")));
     assert!(compile.inputs.iter().any(|input| input == generated_header));
     assert!(compile
@@ -7885,7 +8124,41 @@ result = repr([
     assert!(codesign
         .inputs
         .iter()
-        .any(|input| input.ends_with("SharedResources.bundle/_CodeSignature/CodeResources")));
+        .any(|input| input.ends_with("/SharedResources.bundle")));
+    std::fs::create_dir(workspace.path().join("executable_path")).unwrap();
+    std::fs::copy(
+        workspace.path().join("link.rsp"),
+        workspace.path().join("executable_path/Frameworks"),
+    )
+    .unwrap();
+    let store = store_for(workspace.path(), "app");
+    let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(run_source.clone()));
+    out.unwrap();
+    let compile = action_by_identifier(&store, "apple_application_compile_App");
+    assert!(
+        !compile.argv.iter().any(|arg| arg == "-output-file-map"),
+        "application replaced an output map hidden behind its built-in runpath"
+    );
+    let run_source = format!(
+        "{}ctx[\"capability\"] = \"run\"\nprovider = _apple_application_impl(ctx)\nresult = repr(provider[\"app_path\"])\n",
+        run_source.split("provider = _apple_application_impl(ctx)").next().unwrap()
+    );
+    let store = store_for(workspace.path(), "app");
+    let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(run_source));
+    out.unwrap();
+    // The launch finds or creates the simulator in the same action, so it
+    // holds the slot test batches take before they create one.
+    let launch = action_by_identifier(&store, "apple_application_run_App");
+    assert!(
+        launch.argv.last().unwrap().contains("simctl create"),
+        "{launch:?}"
+    );
+    assert_eq!(
+        launch.resources.slots.get("apple-simulator-create"),
+        Some(&1),
+        "{:?}",
+        launch.resources
+    );
 }
 
 #[cfg(unix)]
@@ -8009,6 +8282,127 @@ result = repr(provider["app_path"])
     assert!(plist.contains("<key>UILaunchStoryboardName</key>"));
     assert!(!plist.contains("$(EXECUTABLE_NAME)"));
     assert!(!plist.contains("${PRODUCT_BUNDLE_IDENTIFIER}"));
+}
+
+#[cfg(unix)]
+fn watchos_application_plist(attrs: &str, template: Option<&str>) -> String {
+    let prelude = macos_prelude_source();
+    let workspace = TempDir::new().unwrap();
+    std::fs::create_dir_all(workspace.path().join("watch")).unwrap();
+    std::fs::write(workspace.path().join("watch/main.swift"), "print(1)\n").unwrap();
+    if let Some(template) = template {
+        std::fs::write(workspace.path().join("watch/Info.plist"), template).unwrap();
+    }
+    let source = format!(
+        r#"{prelude}
+def host_which(name):
+    return "/usr/bin/" + name
+
+def host_command(argv, env = None, merge_stderr = None):
+    if "--find" in argv:
+        return "/toolchain/" + argv[len(argv) - 1] + "\n"
+    if "--show-sdk-path" in argv:
+        return "/sdks/WatchSimulator.sdk\n"
+    if "--version" in argv:
+        return "Swift version test\n"
+    if "-print-resource-dir" in argv:
+        return "/toolchain/resource\n"
+    fail("unexpected host_command: " + str(argv))
+
+attrs = {{"platform": "watchos", "bundle_id": "dev.example.watch", "minimum_os": "10.0", "sdk_variant": "simulator"}}
+attrs.update({attrs})
+_apple_application_impl({{
+    "label": {{"package": "watch", "name": "WatchApp", "id": "watch/WatchApp"}},
+    "attr": attrs,
+    "deps": [],
+    "srcs": ["*.swift"],
+    "build_dir": ".struo/out/watch/WatchApp",
+    "capability": "build",
+}})
+result = "ok"
+"#
+    );
+    let store = store_for(workspace.path(), "watch");
+    let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
+    out.unwrap();
+    let plist = action_by_identifier(
+        &store,
+        "write_path:.struo/out/watch/WatchApp.app/Info.plist",
+    );
+    let Some(DeclaredActionOperation::WriteFile { bytes, .. }) = &plist.operation else {
+        panic!("expected application property list");
+    };
+    String::from_utf8(bytes.clone()).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_apple_application_generates_watchos_property_list_like_rules_apple() {
+    let plist = watchos_application_plist(
+        r#"{
+    "build_version": "",
+    "short_version_string": "",
+    "info_plist_entries": {
+        "WKCompanionAppBundleIdentifier": "\"dev.example & co\"",
+        "UISupportedInterfaceOrientations": "[\"UIInterfaceOrientationPortrait\"]",
+        "UIApplicationSceneManifest": "{\"UIApplicationSupportsMultipleScenes\":true,\"UISceneConfigurations\":{}}",
+    },
+}"#,
+        None,
+    );
+    for expected in [
+        "\t<key>WKApplication</key>\n\t<true/>",
+        "\t<key>UIDeviceFamily</key>\n\t<array>\n\t\t<integer>4</integer>\n\t</array>",
+        "\t<key>WKCompanionAppBundleIdentifier</key>\n\t<string>dev.example &amp; co</string>",
+        "\t<key>UISupportedInterfaceOrientations</key>\n\t<array>\n\t\t<string>UIInterfaceOrientationPortrait</string>\n\t</array>",
+        "\t<key>UIApplicationSceneManifest</key>\n\t<dict>\n\t\t<key>UIApplicationSupportsMultipleScenes</key>\n\t\t<true/>\n\t\t<key>UISceneConfigurations</key>\n\t\t<dict/>\n\t</dict>",
+    ] {
+        assert!(plist.contains(expected), "missing {expected:?} in {plist}");
+    }
+    for absent in [
+        "LSRequiresIPhoneOS",
+        "CFBundleVersion",
+        "CFBundleShortVersionString",
+    ] {
+        assert!(!plist.contains(absent), "unexpected {absent} in {plist}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_apple_application_merges_entries_into_a_template_like_swift_build() {
+    let plist = watchos_application_plist(
+        r#"{
+    "info_plist": "Info.plist",
+    "build_version": "42",
+    "info_plist_entries": {
+        "CFBundleDisplayName": "\"New\"",
+        "UISupportedInterfaceOrientations": "[\"UIInterfaceOrientationPortrait\",\"UIInterfaceOrientationLandscapeLeft\"]",
+        "NSAppTransportSecurity": "{\"B\":true}",
+    },
+}"#,
+        Some("<plist version=\"1.0\"><dict><key>CFBundleDisplayName</key><string>Old</string><key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array><key>NSAppTransportSecurity</key><dict><key>A</key><true/></dict><key>UIDeviceFamily</key><array><integer>1</integer></array><key>CFBundleVersion</key><string>1</string></dict></plist>"),
+    );
+    let compact: String = plist.chars().filter(|c| !c.is_whitespace()).collect();
+    for expected in [
+        "<key>CFBundleDisplayName</key><string>New</string>",
+        "<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string></array>",
+        "<key>NSAppTransportSecurity</key><dict><key>A</key><true/><key>B</key><true/></dict>",
+        "<key>UIDeviceFamily</key><array><integer>4</integer></array>",
+        "<key>WKApplication</key><true/>",
+        "<key>CFBundleVersion</key><string>42</string>",
+        "<key>CFBundleExecutable</key><string>WatchApp</string>",
+        "<key>CFBundleIdentifier</key><string>dev.example.watch</string>",
+    ] {
+        assert!(compact.contains(expected), "missing {expected:?} in {plist}");
+    }
+    for absent in [
+        "<string>Old</string>",
+        "<string>1</string>",
+        "CFBundleShortVersionString",
+    ] {
+        assert!(!compact.contains(absent), "unexpected {absent} in {plist}");
+    }
 }
 
 #[cfg(unix)]
@@ -8233,13 +8627,17 @@ ctx = {{
         "minimum_os": "17.0",
         "sdk_variant": "simulator",
         "private_header_dirs": ["Vendor/include"],
+        "defines": ["SHARED"],
+        "swift_defines": ["SWIFT_ONLY"],
+        "clang_defines": ["CLANG_ONLY"],
     }},
     "deps": [{{
         "label_id": "vendor/Binary",
+        "transitive_archives": [".struo/vendor/Binary.framework/Versions/A/Binary"],
         "transitive_link_framework_bundles": [{{
             "path": ".struo/vendor/Binary.framework",
             "module_name": "Binary",
-            "files": [".struo/vendor/Binary.framework/Binary"],
+            "files": [".struo/vendor/Binary.framework/Binary", ".struo/vendor/Binary.framework/Versions/A/Binary"],
             "label_id": "vendor/Binary",
             "linkage": "static",
         }}],
@@ -8266,10 +8664,28 @@ result = repr([
         r#"[".struo/out/framework/Plugin/Plugin.framework", [".struo/vendor"], [".struo/vendor/Binary.framework/Binary"]]"#
     );
     let compile = action_by_identifier(&store, "apple_framework_compile_Plugin");
+    let archive = ".struo/vendor/Binary.framework/Versions/A/Binary";
+    assert!(compile.inputs.iter().any(|input| input == archive));
+    assert!(compile
+        .argv
+        .windows(2)
+        .any(|pair| pair == ["-Xlinker", archive]));
+    assert!(!compile.argv.iter().any(|arg| arg == "-force_load"));
     assert!(compile
         .argv
         .windows(4)
         .any(|args| { args == ["-Xcc", "-I", "-Xcc", "framework/Vendor/include"] }));
+    for define in [
+        ["-D", "SHARED"],
+        ["-D", "SWIFT_ONLY"],
+        ["-Xcc", "-DSHARED"],
+        ["-Xcc", "-DCLANG_ONLY"],
+    ] {
+        assert!(
+            compile.argv.windows(2).any(|args| args == define),
+            "missing {define:?}"
+        );
+    }
     assert!(action_has_input_suffix(
         compile,
         "framework/Vendor/include/yoga/YGEnums.h"
@@ -8691,6 +9107,10 @@ result = repr(provider["test_bundle_path"])
     assert!(compile
         .argv
         .windows(2)
+        .any(|args| args == ["-Xlinker".to_string(), "-reproducible".to_string()]));
+    assert!(compile
+        .argv
+        .windows(2)
         .any(|args| { args == ["-framework".to_string(), "Security".to_string()] }));
     assert!(compile.argv.windows(4).any(|args| {
         args == [
@@ -8981,12 +9401,43 @@ result = repr(provider["test_info"]["command"]["argv"])
             );
             assert!(!script.contains("simctl"), "{script}");
             assert!(!script.contains("simulator_id"), "{script}");
+            assert!(run.resources.slots.is_empty(), "{:?}", run.resources);
+            assert!(!store.actions.iter().any(|action| action
+                .identifier
+                .as_deref()
+                .is_some_and(|id| id.starts_with("apple_simulator_select:"))));
         } else {
             assert!(
                 script.contains("-destination \"id=$simulator_id\""),
                 "{script}"
             );
             assert!(script.contains("simctl bootstatus"), "{script}");
+            // Another bundle hosted by the same app would relaunch it on the
+            // same simulator and kill this run before it connects.
+            assert_eq!(
+                run.resources
+                    .slots
+                    .get("apple-simulator-host:dev.struo.App"),
+                Some(&1),
+                "{:?}",
+                run.resources
+            );
+            // Parallel batches would each create the missing simulator, so
+            // finding or creating it runs in its own action under one slot.
+            let select = action_by_identifier(&store, "apple_simulator_select:tests/HostedTests");
+            assert!(!select.cacheable);
+            assert_eq!(
+                select.resources.slots.get("apple-simulator-create"),
+                Some(&1),
+                "{:?}",
+                select.resources
+            );
+            assert!(
+                select.argv.last().unwrap().contains("simctl create"),
+                "{select:?}"
+            );
+            assert!(!script.contains("simctl create"), "{script}");
+            assert!(run.inputs.contains(&select.outputs[0]), "{run:?}");
         }
         assert_eq!(run.inputs.contains(&app_plist), hosted);
         assert!(run
@@ -9070,7 +9521,7 @@ result = repr(provider["test_bundle_path"])
     assert!(codesign
         .inputs
         .iter()
-        .any(|input| input.ends_with("Data_Data.bundle/_CodeSignature/CodeResources")));
+        .any(|input| input.ends_with("/Data_Data.bundle")));
 }
 
 #[test]
@@ -9169,6 +9620,56 @@ fn apple_test_bundle_store() -> (AnalysisStore, TempDir) {
         ".struo/out/tests/PluginTests".to_string(),
     );
     (store, workspace)
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_apple_test_bundle_exposes_native_failure_output() {
+    for status in [149, 0] {
+        let (store, workspace) = apple_test_bundle_store();
+        let native_runner = workspace.path().join("native-runner");
+        write_executable(
+            &native_runner,
+            &format!(
+                "#!/bin/sh\nprintf 'runner stdout\\n'\nprintf 'runner stderr\\n' >&2\nexit {status}\n"
+            ),
+        );
+        let source = apple_test_bundle_source("test", "").replace(
+            "return \"/usr/bin/xcodebuild\"",
+            &format!(
+                "return {}",
+                starlark_string_literal(&native_runner.display().to_string())
+            ),
+        );
+        let (store, result) = with_active_store(store, || eval_prelude_source_to_repr(source));
+        result.unwrap();
+        let runner = action_by_identifier(&store, "apple_xctest:tests/PluginTests");
+        let test_dir = workspace.path().join(".struo/out/tests/PluginTests/test");
+        std::fs::create_dir_all(&test_dir).unwrap();
+        let output = Command::new(&runner.argv[0])
+            .args(&runner.argv[1..])
+            .current_dir(workspace.path())
+            .env("HOME", workspace.path().join("home"))
+            .output()
+            .unwrap();
+
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let expected = b"runner stdout\nrunner stderr\n";
+        assert_eq!(
+            std::fs::read(test_dir.join("xctest.log")).unwrap(),
+            expected
+        );
+        assert_eq!(
+            std::fs::read(test_dir.join("native_results.txt")).unwrap(),
+            expected
+        );
+        if status == 0 {
+            assert!(output.stderr.is_empty(), "{output:?}");
+        } else {
+            assert_eq!(output.stderr, expected, "native failure output was hidden");
+        }
+    }
 }
 
 #[test]
@@ -9530,8 +10031,10 @@ fn assert_android_local_test_actions(store: &AnalysisStore, out: &str) {
         assert!(runner_compile.inputs.iter().any(|input| input == jar));
     }
     let run = action_by_identifier(store, "android_local_test:apps/hello/GreetingTests");
-    assert_eq!(run.argv[0], "/jdk/bin/java");
-    assert_eq!(run.argv[1], "-Duser.language=en");
+    assert_eq!(
+        run.argv[..3],
+        ["/jdk/bin/java", "-ea", "-Duser.language=en"]
+    );
     assert_eq!(
         run.env.get("ANDROID_HOST_FLAG").map(String::as_str),
         Some("host-value")
@@ -9950,6 +10453,31 @@ result = repr([
 }
 
 #[test]
+fn prelude_apple_swift_batch_outputs_follow_driver_modes() {
+    let prelude = apple_prelude_source();
+    let source = format!(
+        r#"{prelude}
+result = repr([
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-disable-batch-mode"]),
+    _apple_swift_needs_batch_map(["-disable-batch-mode", "-enable-batch-mode"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-force-single-frontend-invocation"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-num-threads", "2"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-no-whole-module-optimization"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-file-compilation-dir", "-wmo"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-Xfrontend", "-disable-batch-mode"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-I", "-lto=llvm-thin"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-output-file-map=custom.json"]),
+    _apple_swift_needs_batch_map(["-enable-batch-mode", "-save-temps"]),
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        "[False, True, False, False, True, True, True, True, False, False]"
+    );
+}
+
+#[test]
 fn prelude_apple_disables_batch_mode_for_combined_swift_links() {
     let prelude = apple_prelude_source();
     let source = format!(
@@ -10144,6 +10672,111 @@ fn write_executable(path: &Path, contents: &str) {
     std::fs::set_permissions(path, permissions).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn prelude_host_cached_command_partitions_persisted_output_and_check_policy() {
+    let workspace = TempDir::new().unwrap();
+    let tool = workspace.path().join("probe");
+    write_executable(
+        &tool,
+        "#!/bin/sh\nprintf x >> count\nprintf stdout\nprintf stderr >&2\n",
+    );
+    for _ in 0..2 {
+        for (options, expected) in [
+            ("", "stdout"),
+            (", merge_stderr = False, check = True", "stdout"),
+            (", merge_stderr = True", "stdoutstderr"),
+            (", check = False", "stdout"),
+            (", merge_stderr = True, check = False", "stdoutstderr"),
+        ] {
+            let source = format!(
+                "result = host_cached_command([{}], inputs = []{options})\n",
+                starlark_string_literal(tool.to_str().unwrap()),
+            );
+            let (_, result) = with_active_store(store_for(workspace.path(), "probe"), || {
+                eval_prelude_source_to_repr(source)
+            });
+            assert_eq!(result.unwrap(), expected, "{options}");
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("count")).unwrap(),
+        "xxxx"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_host_cached_command_unchecked_failures_cannot_bypass_checked_calls() {
+    let workspace = TempDir::new().unwrap();
+    let tool = workspace.path().join("probe");
+    write_executable(
+        &tool,
+        "#!/bin/sh\nprintf x >> count\nprintf stdout\nprintf stderr >&2\nexit 17\n",
+    );
+    for (merge, expected) in [("False", "stdout"), ("True", "stdoutstderr")] {
+        for check in [", check = False", "", ", check = True"] {
+            let source = format!(
+                "result = host_cached_command([{}], inputs = [], merge_stderr = {merge}{check})\n",
+                starlark_string_literal(tool.to_str().unwrap()),
+            );
+            let (_, result) = with_active_store(store_for(workspace.path(), "probe"), || {
+                eval_prelude_source_to_repr(source)
+            });
+            if check == ", check = False" {
+                assert_eq!(result.unwrap(), expected);
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains("17"), "{error}");
+                assert!(error.contains("stderr"), "{error}");
+            }
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("count")).unwrap(),
+        "xxxxxx"
+    );
+    assert!(!workspace.path().join(".struo/metadata-v1").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_host_cached_command_tracks_directory_payloads_across_stores() {
+    use struo_frontend::analysis::Observation;
+
+    let workspace = TempDir::new().unwrap();
+    let tool = workspace.path().join("probe");
+    let directory = workspace.path().join("lib");
+    std::fs::create_dir(&directory).unwrap();
+    let payload = directory.join("payload");
+    std::fs::write(&payload, "first").unwrap();
+    write_executable(&tool, "#!/bin/sh\nprintf x >> count\ncat lib/payload\n");
+    let source = format!(
+        "result = host_cached_command([{}], inputs = [{}])\n",
+        starlark_string_literal(tool.to_str().unwrap()),
+        starlark_string_literal(directory.to_str().unwrap()),
+    );
+    for expected in ["first", "other"] {
+        std::fs::write(&payload, expected).unwrap();
+        for _ in 0..2 {
+            let (store, result) = with_active_store(store_for(workspace.path(), "probe"), || {
+                eval_prelude_source_to_repr(source.clone())
+            });
+            assert_eq!(result.unwrap(), expected);
+            assert!(store.observations.entries().iter().any(|observation| {
+                matches!(observation, Observation::TreeDigest { path, .. } if Path::new(path) == directory)
+            }));
+            assert!(!store.observations.entries().iter().any(|observation| {
+                matches!(observation, Observation::FileDigest { path, .. } if Path::new(path) == directory)
+            }));
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("count")).unwrap(),
+        "xx"
+    );
+}
+
 #[test]
 fn prelude_resolve_select_picks_matching_branch() {
     let out = eval_prelude_function(
@@ -10243,39 +10876,6 @@ fn prelude_cargo_dependencies_declares_graph_resolver() {
     );
 }
 
-#[test]
-fn prelude_cargo_metadata_uses_declared_cargo_config() {
-    let prelude = all_prelude_source();
-    let source = format!(
-        r#"{prelude}
-def workspace_root():
-    return "/workspace"
-
-commands = []
-def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
-    commands.append([argv, env, cwd])
-    return "{{\"argv\": []}}"
-
-ctx = {{
-    "label": {{"package": "examples/rust", "name": "deps", "id": "examples/rust/deps"}},
-    "attr": {{}},
-    "files": {{".cargo/config.toml": "[source.crates-io]\nreplace-with = 'vendored'\n"}},
-}}
-_cargo_metadata_for_platform(ctx, "cargo", "examples/rust/Cargo.toml", "x86_64-unknown-linux-gnu")
-result = repr(commands[0])
-"#
-    );
-    let out = eval_prelude_source_to_repr(source).unwrap();
-
-    assert!(
-        out.contains(
-            "[[\"cargo\", \"--config\", \"/workspace/examples/rust/.cargo/config.toml\", \"metadata\""
-        ),
-        "{out}"
-    );
-    assert!(out.ends_with(", \"/workspace\"]"), "{out}");
-}
-
 fn wasm_host_context_metadata() -> serde_json::Value {
     let registry = "registry+https://github.com/rust-lang/crates.io-index";
     let git = "git+https://github.com/wasm-bindgen/wasm-bindgen?rev=0123abcd#0123abcd";
@@ -10347,82 +10947,6 @@ fn wasm_host_context_metadata() -> serde_json::Value {
 }
 
 #[test]
-fn prelude_cargo_host_tools_keep_features_of_proc_macros_only_the_target_reaches() {
-    let metadata = wasm_host_context_metadata();
-    // `cargo tree --prefix indent --charset ascii` output for each platform.
-    // `serde_derive` is a unix-only dependency and `wasm-bindgen` a wasm-only
-    // one, so on wasm32 `syn` is reached only through a git-sourced proc
-    // macro, whose source Cargo prints after `(proc-macro)`. `getrandom` is
-    // both a normal and a build dependency; only its build occurrence runs on
-    // the host, so the wasm-only `js` feature must not reach the host build.
-    let wasm_tree = "app v0.1.0 (/workspace/app)|
-|-- getrandom v0.2.17|js,js-sys
-|   `-- js-sys v0.3.107|default
-`-- wasm-bindgen v0.2.130|default
-    `-- wasm-bindgen-macro v0.2.130 (proc-macro) (https://github.com/wasm-bindgen/wasm-bindgen?rev=0123abcd#0123abcd)|
-        `-- wasm-bindgen-macro-support v0.2.130 (https://github.com/wasm-bindgen/wasm-bindgen?rev=0123abcd#0123abcd)|
-            `-- syn v3.0.10|derive,full,parsing,visit-mut
-[build-dependencies]
-`-- getrandom v0.2.17|
-";
-    let host_tree = "app v0.1.0 (/workspace/app)|
-|-- getrandom v0.2.17|
-`-- serde_derive v1.0.229 (proc-macro)|default
-    `-- syn v3.0.10|derive,parsing
-[build-dependencies]
-`-- getrandom v0.2.17| (*)
-";
-    let prelude = all_prelude_source();
-    let source = format!(
-        r#"{prelude}
-def workspace_root():
-    return "/workspace"
-
-def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
-    if "metadata" in argv:
-        return {metadata:?}
-    return {wasm_tree:?} if "wasm32-unknown-unknown" in argv else {host_tree:?}
-
-ctx = {{
-    "label": {{"package": "", "name": "deps", "id": "deps"}},
-    "attr": {{}},
-    "attrs": {{"target": "wasm32-unknown-unknown", "vendor_dir": "vendor"}},
-    "files": {{}},
-}}
-target_metadata = _cargo_metadata_for_platform(ctx, "cargo", "Cargo.toml", "wasm32-unknown-unknown")
-host_metadata = _cargo_metadata_for_platform(ctx, "cargo", "Cargo.toml", "x86_64-unknown-linux-gnu")
-specs = _cargo_metadata_targets(ctx, target_metadata, host_metadata)
-result = repr({{spec["name"]: [spec["attrs"]["features"], spec["deps"]] for spec in specs if spec.get("host_tool")}})
-"#,
-        metadata = metadata.to_string(),
-    );
-    let out = eval_prelude_source_to_repr(source).unwrap();
-    let host_tools: serde_json::Value = serde_json::from_str(&out).unwrap();
-
-    assert_eq!(
-        host_tools["syn-3.0.10-wasm32-unknown-unknown-host"][0],
-        serde_json::json!(["derive", "full", "parsing", "visit-mut"]),
-        "{out}"
-    );
-    assert_eq!(
-        host_tools["wasm-bindgen-macro-support-0.2.130-wasm32-unknown-unknown-host"][1],
-        serde_json::json!(["./syn-3.0.10-wasm32-unknown-unknown-host"]),
-        "{out}"
-    );
-    assert_eq!(
-        host_tools["getrandom-0.2.17-wasm32-unknown-unknown-host"],
-        serde_json::json!([[], []]),
-        "{out}"
-    );
-    assert!(
-        host_tools
-            .get("js-sys-0.3.107-wasm32-unknown-unknown-host")
-            .is_none(),
-        "{out}"
-    );
-}
-
-#[test]
 fn prelude_first_party_crate_inherits_its_cargo_package_environment() {
     let metadata = wasm_host_context_metadata();
     let prelude = all_prelude_source();
@@ -10455,14 +10979,15 @@ result = repr([
     let values: serde_json::Value = serde_json::from_str(&out).unwrap();
 
     // The target's own rustc_env wins over the inherited package values, and
-    // the manifest directory is the package's, not the consuming target's.
+    // the manifest directory is the package's, not the consuming target's,
+    // spelled against the execution root so the key names no checkout.
     assert_eq!(
         values[0],
         serde_json::json!({
             "CARGO_PKG_NAME": "app",
             "CARGO_PKG_VERSION": "9.9.9",
             "CARGO_PKG_VERSION_MINOR": "1",
-            "CARGO_MANIFEST_DIR": "/workspace/app",
+            "CARGO_MANIFEST_DIR": "{{struo.execution_root}}/app",
             "CARGO_CRATE_NAME": "",
         }),
         "{out}"
@@ -11336,7 +11861,7 @@ fn prelude_swift_package_resolved_supports_legacy_and_current_schemas() {
         })"#,
     )
     .unwrap();
-    assert!(legacy.contains("\"identity\": \"nio\""), "{legacy}");
+    assert!(legacy.contains("\"identity\": \"swift-nio\""), "{legacy}");
     assert!(legacy.contains("\"branch\": \"main\""), "{legacy}");
     assert!(
         legacy.contains("\"location\": \"https://github.com/apple/swift-nio.git\""),
@@ -11551,23 +12076,6 @@ result = repr(_swift_package_dependencies_resolver(ctx))
 }
 
 #[test]
-fn prelude_swift_package_build_directory_uses_canonical_triple() {
-    let macos = eval_prelude_string_function(
-        "_swiftpm_build_triple_dir",
-        r#"("macos", "simulator", "arm64")"#,
-    )
-    .unwrap();
-    assert_eq!(macos, "arm64-apple-macosx");
-
-    let ios = eval_prelude_string_function(
-        "_swiftpm_build_triple_dir",
-        r#"("ios", "simulator", "arm64")"#,
-    )
-    .unwrap();
-    assert_eq!(ios, "arm64-apple-ios-simulator");
-}
-
-#[test]
 fn prelude_apple_swiftmodule_triple_uses_framework_module_layout() {
     let ios = eval_prelude_string_function(
         "_apple_swiftmodule_triple",
@@ -11657,10 +12165,54 @@ fn prelude_swift_package_example_expands_local_dependency_pin() {
 }
 
 #[test]
+fn prelude_cargo_published_external_starter_loads_unmodified() {
+    for (kind, slug) in [
+        ("cargo_dependencies", "cargo-path-dependencies"),
+        ("rust_binary", "rust-binary-with-crate"),
+        ("cargo_workspace", "rust-binary-with-crate"),
+    ] {
+        let schema = built_in_target_kind_schema(kind).unwrap();
+        let bundle = struo_frontend::load_target_kind_example(&schema, slug).unwrap();
+        let workspace = TempDir::new().unwrap();
+        for file in bundle.files {
+            let path = workspace.path().join(&file.path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, file.decoded_contents().unwrap()).unwrap();
+        }
+        let lock = std::fs::read(workspace.path().join("Cargo.lock")).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        assert!(graph.iter().all(|target| target.diagnostics.is_empty()));
+        assert!(graph.iter().any(|target| target.kind == kind));
+        assert!(graph.iter().any(|target| target.kind == "rust_binary"));
+        if kind == "cargo_dependencies" {
+            let dependency = graph
+                .iter()
+                .find(|target| target.kind == "rust_crate")
+                .unwrap();
+            let Some(struo_frontend::AttrValue::String(path)) = dependency.attrs.get("crate_root")
+            else {
+                panic!("path dependency has no crate root");
+            };
+            assert_eq!(
+                std::fs::canonicalize(workspace.path().join(path)).unwrap(),
+                std::fs::canonicalize(workspace.path().join("greeting/src/lib.rs")).unwrap()
+            );
+        }
+        assert!(struo_frontend::validate_workspace(workspace.path())
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            std::fs::read(workspace.path().join("Cargo.lock")).unwrap(),
+            lock
+        );
+    }
+}
+
+#[test]
 fn prelude_cargo_dependencies_expands_locked_packages_into_graph_targets() {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("prelude/examples/rust-binary-with-crate");
-    let graph = struo_frontend::load_graph_workspace(&root).expect("Cargo example graph loads");
+    let workspace = cargo_sources::bound_cargo_example();
+    let graph =
+        struo_frontend::load_graph_workspace(workspace.path()).expect("Cargo example graph loads");
     let owner = graph
         .iter()
         .find(|target| target.label.id == "cargo_dependencies")
@@ -12443,7 +12995,7 @@ result = repr("ok")
         .find(|action| action.identifier.as_deref() == Some("crates/app/app:build-script"))
         .and_then(|action| action.argv.get(2))
         .unwrap();
-    assert_eq!(script.matches("done <").count(), 1, "{script}");
+    assert_eq!(script.matches("cargo::metadata=*)").count(), 1, "{script}");
 }
 
 #[test]
@@ -13041,9 +13593,14 @@ result = repr("ok")
         .inputs
         .iter()
         .any(|input| input == ".struo/tmp/analysis/crates/app/app/rustc.rsp"));
-    // Only the toolchain and the response-file reference remain on the command
-    // line; everything else is written to the response file.
-    assert_eq!(rustc.argv.len(), 2);
+    // Only the toolchain, the source path remap whose execution root resolves
+    // at launch, and the response-file reference remain on the command line;
+    // everything else is written to the response file.
+    assert_eq!(rustc.argv.len(), 3);
+    assert_eq!(
+        rustc.argv[1],
+        "--remap-path-prefix={{struo.execution_root}}=."
+    );
     assert_eq!(rustc.arg_files.len(), 1);
     let arg_file = &rustc.arg_files[0];
     assert_eq!(
@@ -13396,7 +13953,7 @@ fn assert_release_dependency_response_file(store: &AnalysisStore) {
         rustc.identifier.as_deref(),
         Some("crates/struo-core/struo_core_x86_64_pc_windows_msvc:rustc")
     );
-    assert_eq!(rustc.argv.len(), 2);
+    assert_eq!(rustc.argv.len(), 3);
     assert_eq!(rustc.arg_files.len(), 1);
     let arg_file = &rustc.arg_files[0];
     assert_eq!(
@@ -13955,22 +14512,6 @@ result = repr([
 }
 
 #[test]
-fn prelude_ios_simulator_selection_filters_to_iphone_and_ipad() {
-    let out =
-        eval_prelude_string_function("_ios_simulator_selection_script", r#"("/usr/bin/xcrun")"#)
-            .unwrap();
-
-    assert!(out.contains("STRUO_APPLE_SIMULATOR_UDID"), "{out}");
-    assert!(out.contains("simctl list devices booted"), "{out}");
-    assert!(out.contains("simctl list devices available"), "{out}");
-    assert!(out.contains("/iPhone/ s/^.*"), "{out}");
-    assert!(out.contains("/iPad/ s/^.*"), "{out}");
-    assert!(out.contains("(Booted)[[:space:]]*$"), "{out}");
-    assert!(out.contains("(Shutdown)[[:space:]]*$"), "{out}");
-    assert!(!out.contains("sed -n 's/.*"), "{out}");
-}
-
-#[test]
 fn prelude_apple_ui_test_install_replaces_the_application_under_test() {
     let script = eval_prelude_string_function(
         "_apple_ui_test_install_script",
@@ -13993,76 +14534,243 @@ fn prelude_apple_ui_test_install_replaces_the_application_under_test() {
 }
 
 #[cfg(unix)]
-#[test]
-fn prelude_ios_simulator_selection_script_picks_booted_ios_device() {
-    let tmp = TempDir::new().unwrap();
-    let xcrun = tmp.path().join("xcrun");
-    write_executable(
-        &xcrun,
-        r#"#!/bin/sh
-if [ "${1:-}" = "simctl" ] && [ "${2:-}" = "list" ] && [ "${3:-}" = "devices" ] && [ "${4:-}" = "booted" ]; then
-  printf '%s\n' '    Apple TV (AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA) (Booted)'
-  printf '%s\n' '    iPhone Preview (BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB) (Extra) (Booted)'
-  printf '%s\n' '    iPhone 15 Pro (11111111-1111-1111-1111-111111111111) (Booted)'
-  exit 0
-fi
-if [ "${1:-}" = "simctl" ] && [ "${2:-}" = "list" ] && [ "${3:-}" = "devices" ] && [ "${4:-}" = "available" ]; then
-  printf '%s\n' '    iPad Pro (22222222-2222-2222-2222-222222222222) (Shutdown)'
-  exit 0
-fi
-exit 1
-"#,
-    );
+fn run_simulator_selection(xcrun: &Path, platform: &str) -> std::process::Output {
+    run_simulator_selection_for(xcrun, platform, "", "")
+}
+
+#[cfg(unix)]
+fn run_simulator_selection_for(
+    xcrun: &Path,
+    platform: &str,
+    device_type: &str,
+    os_version: &str,
+) -> std::process::Output {
     let call = format!(
-        "({})",
-        starlark_string_literal(&xcrun.display().to_string())
+        "({}, {}, {}, {})",
+        starlark_string_literal(&xcrun.display().to_string()),
+        starlark_string_literal(platform),
+        starlark_string_literal(device_type),
+        starlark_string_literal(os_version)
     );
     let selection_script =
-        eval_prelude_string_function("_ios_simulator_selection_script", &call).unwrap();
-    let output = Command::new("/bin/sh")
+        eval_prelude_string_function("_apple_simulator_selection_script", &call).unwrap();
+    Command::new("/bin/sh")
         .arg("-c")
         .arg(format!("{selection_script}\nprintf '%s' \"$simulator_id\""))
         .output()
-        .unwrap();
+        .unwrap()
+}
 
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "11111111-1111-1111-1111-111111111111"
+#[cfg(unix)]
+fn write_stateful_simctl(dir: &Path) -> std::path::PathBuf {
+    let xcrun = dir.join("xcrun");
+    let state = dir.join("created");
+    write_executable(
+        &xcrun,
+        &format!(
+            r#"#!/bin/sh
+state='{state}'
+if [ "$1" = "--sdk" ] && [ "$3" = "--show-sdk-version" ]; then
+  case "$2" in
+    iphonesimulator) echo 17.5 ;;
+    watchsimulator) echo 11.0 ;;
+    appletvsimulator) echo 17.5 ;;
+    xrsimulator) echo 1.2 ;;
+  esac
+  exit 0
+fi
+[ "$1" = "simctl" ] || exit 1
+case "$2 $3 $4" in
+  "list runtimes available")
+    echo '== Runtimes =='
+    echo 'iOS 17.5 (17.5 - 21F79) - com.apple.CoreSimulator.SimRuntime.iOS-17-5'
+    echo 'iOS 18.2 (18.2 - 22C150) - com.apple.CoreSimulator.SimRuntime.iOS-18-2'
+    echo 'tvOS 17.5 (17.5 - 21L569) - com.apple.CoreSimulator.SimRuntime.tvOS-17-5'
+    echo 'watchOS 10.2 (10.2 - 21S364) - com.apple.CoreSimulator.SimRuntime.watchOS-10-2'
+    echo 'watchOS 10.5 (10.5 - 21T575) - com.apple.CoreSimulator.SimRuntime.watchOS-10-5'
+    echo 'visionOS 1.2 (1.2 - 21O5565d) - com.apple.CoreSimulator.SimRuntime.xrOS-1-2'
+    ;;
+  "list devices available")
+    echo '-- iOS 17.5 --'
+    echo '    iPhone 15 Pro (11111111-1111-1111-1111-111111111111) (Booted) '
+    echo '    Apple Watch Series 9 (45mm) (22222222-2222-2222-2222-222222222222) (Shutdown) '
+    cat "$state" 2>/dev/null
+    ;;
+  create*)
+    udid=$(printf '%08d-0000-0000-0000-000000000000' "$(($(cat "$state" 2>/dev/null | wc -l) + 1))")
+    printf '    %s (%s) (Shutdown) \n' "$3" "$udid" >> "$state"
+    printf '%s\n' "$*" | sed 's/^simctl //' >> "$state.log"
+    echo "$udid"
+    ;;
+  *) exit 1 ;;
+esac
+"#,
+            state = state.display()
+        ),
     );
+    xcrun
 }
 
 #[cfg(unix)]
 #[test]
-fn prelude_ios_simulator_selection_script_errors_without_ios_device() {
+fn prelude_simulator_selection_creates_then_reuses_a_dedicated_simulator() {
+    let tmp = TempDir::new().unwrap();
+    let xcrun = write_stateful_simctl(tmp.path());
+
+    for (platform, created) in [
+        (
+            "ios",
+            "create Struo iPhone 15 (iOS 17.5) iPhone 15 com.apple.CoreSimulator.SimRuntime.iOS-17-5",
+        ),
+        (
+            "watchos",
+            "create Struo Apple Watch Series 9 (45mm) (watchOS 10.5) Apple Watch Series 9 (45mm) com.apple.CoreSimulator.SimRuntime.watchOS-10-5",
+        ),
+        (
+            "tvos",
+            "create Struo Apple TV 4K (3rd generation) (tvOS 17.5) Apple TV 4K (3rd generation) com.apple.CoreSimulator.SimRuntime.tvOS-17-5",
+        ),
+        (
+            "visionos",
+            "create Struo Apple Vision Pro (visionOS 1.2) Apple Vision Pro com.apple.CoreSimulator.SimRuntime.xrOS-1-2",
+        ),
+    ] {
+        let first = run_simulator_selection(&xcrun, platform);
+        let second = run_simulator_selection(&xcrun, platform);
+
+        assert!(first.status.success(), "{platform}: {first:?}");
+        assert!(second.status.success(), "{platform}: {second:?}");
+        let simulator_id = String::from_utf8(first.stdout).unwrap();
+        assert_eq!(String::from_utf8(second.stdout).unwrap(), simulator_id, "{platform}");
+        assert!(!simulator_id.starts_with("1111") && !simulator_id.starts_with("2222"), "{platform}: {simulator_id}");
+        let log = std::fs::read_to_string(tmp.path().join("created.log")).unwrap();
+        assert_eq!(log.lines().last(), Some(created), "{platform}: {log}");
+        assert_eq!(log.matches(created).count(), 1, "{platform}: {log}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_simulator_selection_honours_device_type_and_os_version() {
+    let tmp = TempDir::new().unwrap();
+    let xcrun = write_stateful_simctl(tmp.path());
+
+    let output = run_simulator_selection_for(&xcrun, "ios", "iPad Air 11-inch (M2)", "18.2");
+
+    assert!(output.status.success(), "{output:?}");
+    let log = std::fs::read_to_string(tmp.path().join("created.log")).unwrap();
+    assert_eq!(
+        log.trim_end(),
+        "create Struo iPad Air 11-inch (M2) (iOS 18.2) iPad Air 11-inch (M2) com.apple.CoreSimulator.SimRuntime.iOS-18-2"
+    );
+
+    let missing = run_simulator_selection_for(&xcrun, "ios", "", "16.4");
+
+    assert!(!missing.status.success(), "{missing:?}");
+    assert!(String::from_utf8(missing.stderr)
+        .unwrap()
+        .contains("no iOS 16.4 simulator runtime is installed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_run_simulator_selection_prefers_the_best_existing_simulator() {
     let tmp = TempDir::new().unwrap();
     let xcrun = tmp.path().join("xcrun");
     write_executable(
         &xcrun,
         r#"#!/bin/sh
-if [ "${1:-}" = "simctl" ] && [ "${2:-}" = "list" ] && [ "${3:-}" = "devices" ]; then
-  printf '%s\n' '    Apple TV (AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA) (Booted)'
+[ "$1" = "--sdk" ] && { echo 17.5; exit 0; }
+case "$2 $3" in
+  "list devicetypes")
+    echo '== Device Types =='
+    echo 'iPhone 15 (com.apple.CoreSimulator.SimDeviceType.iPhone-15)'
+    echo 'iPhone 16 Pro (com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro)'
+    echo 'iPad Air 11-inch (M2) (com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2)'
+    echo 'Apple Watch Series 9 (45mm) (com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-9-45mm)'
+    ;;
+  "list devices")
+    echo '== Devices =='
+    cat "$DEVICES"
+    ;;
+  "list runtimes")
+    echo 'tvOS 17.5 (17.5 - 21L569) - com.apple.CoreSimulator.SimRuntime.tvOS-17-5'
+    ;;
+  create*) echo CREATED ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+    let booted = tmp.path().join("booted");
+    std::fs::write(
+        &booted,
+        "-- iOS 16.4 --\n    iPhone 16 Pro (AAAA) (Booted) \n-- iOS 17.5 --\n    iPad Air 11-inch (M2) (BBBB) (Booted) \n    iPhone 15 (CCCC) (Shutdown) \n    iPhone 16 Pro (DDDD) (Shutdown) \n-- watchOS 10.5 --\n    Apple Watch Series 9 (45mm) (EEEE) (Booted) \n",
+    )
+    .unwrap();
+    let shutdown = tmp.path().join("shutdown");
+    std::fs::write(
+        &shutdown,
+        "-- iOS 17.5 --\n    iPad Air 11-inch (M2) (BBBB) (Shutdown) \n    iPhone 15 (CCCC) (Shutdown) \n    iPhone 16 Pro (DDDD) (Shutdown) \n    iPhone 15 (FFFF) (Shutdown) \n",
+    )
+    .unwrap();
+
+    for (devices, platform, minimum_os, device_type, os_version, expected) in [
+        (&booted, "ios", "17.0", "", "", "BBBB"),
+        (&booted, "ios", "17.0", "iPhone 15", "", "CCCC"),
+        (&booted, "ios", "13.0", "", "16.4", "AAAA"),
+        (&booted, "watchos", "10.0", "", "", "EEEE"),
+        (&booted, "tvos", "17.0", "", "", "CREATED"),
+        (&shutdown, "ios", "17.0", "", "", "DDDD"),
+    ] {
+        let call = format!(
+            "({}, {}, {}, {}, {})",
+            starlark_string_literal(&xcrun.display().to_string()),
+            starlark_string_literal(platform),
+            starlark_string_literal(minimum_os),
+            starlark_string_literal(device_type),
+            starlark_string_literal(os_version)
+        );
+        let script =
+            eval_prelude_string_function("_apple_simulator_run_selection_script", &call).unwrap();
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("{script}\nprintf '%s' \"$simulator_id\""))
+            .env("DEVICES", devices)
+            .output()
+            .unwrap();
+
+        assert!(output.status.success(), "{platform}: {output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            expected,
+            "{platform} {minimum_os} {device_type:?} {os_version:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_simulator_selection_errors_without_a_runtime_for_the_platform() {
+    let tmp = TempDir::new().unwrap();
+    let xcrun = tmp.path().join("xcrun");
+    write_executable(
+        &xcrun,
+        r#"#!/bin/sh
+if [ "${1:-}" = "simctl" ] && [ "${2:-}" = "list" ]; then
+  echo 'iOS 17.5 (17.5 - 21F79) - com.apple.CoreSimulator.SimRuntime.iOS-17-5'
   exit 0
 fi
+[ "${1:-}" = "--sdk" ] && exit 0
 exit 1
 "#,
     );
-    let call = format!(
-        "({})",
-        starlark_string_literal(&xcrun.display().to_string())
-    );
-    let selection_script =
-        eval_prelude_string_function("_ios_simulator_selection_script", &call).unwrap();
-    let output = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(format!("{selection_script}\nprintf '%s' \"$simulator_id\""))
-        .output()
-        .unwrap();
+
+    let output = run_simulator_selection(&xcrun, "watchos");
 
     assert!(!output.status.success(), "{output:?}");
     assert!(String::from_utf8(output.stderr)
         .unwrap()
-        .contains("no booted or available iOS simulator found"));
+        .contains("no watchOS simulator runtime is installed"));
 }
 
 #[test]
@@ -14132,7 +14840,7 @@ fn prelude_swift_testing_macros_plugin_rejects_unexpected_swiftc_path() {
 }
 
 #[test]
-fn prelude_ios_simulator_selection_helper_feeds_run_and_test_scripts() {
+fn prelude_simulator_selection_helper_feeds_run_and_test_scripts() {
     let source = include_str!("../prelude/apple.star");
 
     // The helper is defined once and called from exactly two sites:
@@ -14143,10 +14851,10 @@ fn prelude_ios_simulator_selection_helper_feeds_run_and_test_scripts() {
     // doesn't need to be subtracted out.
     assert_eq!(
         source
-            .matches("def _ios_simulator_selection_script(")
+            .matches("def _apple_simulator_selection_script(")
             .count(),
         1,
-        "expected exactly one definition of _ios_simulator_selection_script"
+        "expected exactly one definition of _apple_simulator_selection_script"
     );
     // Match the helper concatenated with the surrounding `+ """` to
     // exclude the `def` line and to anchor each call site to its
@@ -14154,17 +14862,17 @@ fn prelude_ios_simulator_selection_helper_feeds_run_and_test_scripts() {
     // pass `xcrun` and `runner_xcrun` respectively.
     assert_eq!(
         source
-            .matches("_ios_simulator_selection_script(xcrun) + \"\"\"")
+            .matches("_apple_simulator_run_selection_script(xcrun, platform, minimum_os, device_type, os_version) + \"\"\"")
             .count(),
         1,
-        "expected the application run script to call _ios_simulator_selection_script(xcrun)"
+        "expected the application run script to call _apple_simulator_run_selection_script"
     );
     assert_eq!(
         source
-            .matches("_ios_simulator_selection_script(runner_xcrun) + \"\"\"")
+            .matches("\"set -eu\\n\" + _apple_simulator_selection_script(runner_xcrun, platform, attrs.get(\"device_type\") or \"\", attrs.get(\"os_version\") or \"\") + ")
             .count(),
         1,
-        "expected the test runner to call _ios_simulator_selection_script(runner_xcrun)"
+        "expected the test runner to pass the device_type and os_version attributes"
     );
 }
 
@@ -15501,17 +16209,17 @@ phase = _xcode_shell_script_phases(
     {{"label": {{"package": "App", "id": "App/Seed"}}, "attr": {{"project": "App.xcodeproj"}}}},
     objects,
     objects["TARGET"],
-    {{"PRODUCT_NAME": "App", "CONFIGURATION": "Debug", "DEPENDENCY_ROOT": "${{SRCROOT}}/Dependencies"}},
+    {{"PRODUCT_NAME": "App", "CONFIGURATION": "Debug", "DEPENDENCY_ROOT": "${{SRCROOT}}/Dependencies", "SEARCH_FLAGS": "-I ${{SRCROOT}}/A -I ${{SRCROOT}}/B"}},
     "App",
     "App",
 )
 action = json_decode(phase["actions"][0])
-result = repr([phase["sources"], action["inputs"], action["outputs"], action["cwd"], action["env"]["DERIVED_FILE_DIR"], action["env"]["DEPENDENCY_ROOT"], action["env"]["PROJECT"], action["cacheable"]])
+result = repr([phase["sources"], action["inputs"], action["outputs"], action["cwd"], action["env"]["DERIVED_FILE_DIR"], action["env"]["DEPENDENCY_ROOT"], action["env"]["SEARCH_FLAGS"], action["env"]["PROJECT"], action["cacheable"]])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[[".struo/out/App/App/SecretKey.swift"], ["App/buildscripts/secrets.gyb"], [".struo/out/App/App/SecretKey.swift"], "App", "/workspace/.struo/out/App/App", "/workspace/App/Dependencies", "App", True]"#
+        r#"[[".struo/out/App/App/SecretKey.swift"], ["App/buildscripts/secrets.gyb"], [".struo/out/App/App/SecretKey.swift"], "App", "{{struo.execution_root}}/.struo/out/App/App", "{{struo.execution_root}}/App/Dependencies", "-I {{struo.execution_root}}/App/A -I {{struo.execution_root}}/App/B", "App", True]"#
     );
 }
 
@@ -15828,6 +16536,51 @@ result = repr([product_name, attrs["bundle_id"], attrs["info_plist"], attrs["inf
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"["Example App", "org.example.Example-App", "App/Info.plist", {"EXECUTABLE_NAME": "Example App", "PRODUCT_BUNDLE_IDENTIFIER": "org.example.Example-App", "SRCROOT": "/workspace"}]"#
+    );
+}
+
+#[test]
+fn prelude_xcode_generated_info_plist_follows_settings_platform_and_product_type() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+keys = {{
+    "PRODUCT_NAME": "App",
+    "GENERATE_INFOPLIST_FILE": "YES",
+    "INFOPLIST_KEY_CFBundleDisplayName": "$(PRODUCT_NAME) Display",
+    "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
+    "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "NO",
+    "INFOPLIST_KEY_UIStatusBarHidden": "NO",
+    "INFOPLIST_KEY_WKCompanionAppBundleIdentifier": "",
+    "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad": "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft",
+    "CURRENT_PROJECT_VERSION": "7",
+    "MARKETING_VERSION": "$(MAJOR).1",
+    "DEVELOPMENT_LANGUAGE": "fr",
+}}
+subs = {{"PRODUCT_NAME": "App", "MAJOR": "2"}}
+generated = {{"GENERATE_INFOPLIST_FILE": "YES"}}
+result = repr([
+    _xcode_generated_info_plist_attrs(keys, subs, "ios", "application"),
+    _xcode_generated_info_plist_attrs(generated, subs, "ios", "extension"),
+    _xcode_generated_info_plist_attrs(generated, subs, "watchos", "application"),
+    _xcode_generated_info_plist_attrs(generated, subs, "watchos", "watch_app"),
+    _xcode_generated_info_plist_attrs({{"INFOPLIST_KEY_CFBundleDisplayName": "App"}}, subs, "ios", "application"),
+    _xcode_families({{"TARGETED_DEVICE_FAMILY": "1,2,3,4,7"}}),
+    _xcode_info_plist_file({{"GENERATE_INFOPLIST_FILE": "YES", "INFOPLIST_FILE": "App/Info.plist"}}, subs),
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        concat!(
+            r#"[{"build_version": "7", "short_version_string": "2.1", "info_plist_entries": {"CFBundleDevelopmentRegion": "\"fr\"", "LSRequiresIPhoneOS": "true", "CFBundleDisplayName": "\"App Display\"", "UILaunchScreen": "{\"UILaunchScreen\":{}}", "UIStatusBarHidden": "false", "UISupportedInterfaceOrientations~ipad": "[\"UIInterfaceOrientationPortrait\",\"UIInterfaceOrientationLandscapeLeft\"]", "WKCompanionAppBundleIdentifier": "\"\""}}, "#,
+            r#"{"build_version": "", "short_version_string": "", "info_plist_entries": {"CFBundleDevelopmentRegion": "\"en\""}}, "#,
+            r#"{"build_version": "", "short_version_string": "", "info_plist_entries": {"CFBundleDevelopmentRegion": "\"en\"", "MinimumOSVersion~ipad": "\"9.0\""}}, "#,
+            r#"{"build_version": "", "short_version_string": "", "info_plist_entries": {"CFBundleDevelopmentRegion": "\"en\"", "WKWatchKitApp": "true"}}, "#,
+            r#"{}, "#,
+            r#"["iphone", "ipad", "tv", "watch", "vision"], "#,
+            r#""App/Info.plist"]"#,
+        )
     );
 }
 
@@ -16271,6 +17024,38 @@ result = repr([
 }
 
 #[test]
+fn prelude_download_file_declares_a_checksum_pinned_regular_output() {
+    let workspace = TempDir::new().unwrap();
+    let store = store_for(workspace.path(), "downloads/File");
+    let (store, result) = with_active_store(store, || {
+        eval_prelude_source_to_repr(
+            r#"
+download_file(
+    "https://downloads.example.test/tool.bin",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "vendor/tool.bin",
+    authorization_env = "VENDOR_AUTHORIZATION",
+)
+result = repr("ok")
+"#
+            .into(),
+        )
+    });
+    assert_eq!(result.unwrap(), r#""ok""#);
+    assert_eq!(store.actions.len(), 1);
+    assert_eq!(store.actions[0].outputs, ["vendor/tool.bin"]);
+    assert_eq!(
+        store.actions[0].operation,
+        Some(DeclaredActionOperation::DownloadFile {
+            url: "https://downloads.example.test/tool.bin".into(),
+            sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+            destination: "vendor/tool.bin".into(),
+            authorization_env: Some("VENDOR_AUTHORIZATION".into()),
+        })
+    );
+}
+
+#[test]
 fn prelude_archive_download_omits_an_empty_authorization_env() {
     let prelude = archive_prelude_source();
     let source = format!(
@@ -16294,13 +17079,40 @@ result = repr("ok")
     assert_eq!(store.actions.len(), 1);
     assert_eq!(
         store.actions[0].operation,
-        Some(DeclaredActionOperation::DownloadAndExtract {
-            url: "https://downloads.example.test/Vendor.zip".to_string(),
-            sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        Some(DeclaredActionOperation::Download {
+            urls: vec!["https://downloads.example.test/Vendor.zip".to_string()],
+            integrity: struo_core::Integrity::new(
+                "sha256",
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            )
+            .unwrap(),
+            extract: Some(struo_core::ExtractFormat::Zip),
+            strip_components: 0,
             destination: ".struo/out/downloads/Vendor/archive".to_string(),
             authorization_env: None,
         })
     );
+}
+
+#[test]
+fn prelude_archive_extract_declares_the_local_zip_as_a_cache_input() {
+    let prelude = archive_prelude_source();
+    let source = format!(
+        r#"{prelude}
+result = repr(_archive_extract_impl({{
+    "label": {{"id": "vendor/Extract", "package": "vendor"}},
+    "attr": {{"source": "Binary.zip"}},
+}})["artifact_root"])
+"#
+    );
+    let workspace = TempDir::new().unwrap();
+    let (store, result) = with_active_store(store_for(workspace.path(), "vendor/Extract"), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(result.unwrap(), r#"".struo/out/vendor/Extract/archive""#);
+    assert_eq!(store.actions.len(), 1);
+    assert_eq!(store.actions[0].inputs.to_vec(), ["vendor/Binary.zip"]);
+    assert!(store.actions[0].cacheable);
 }
 
 #[test]
@@ -16350,7 +17162,7 @@ fn prelude_xcode_lowers_swift_macros_as_transitive_host_tools() {
     let prelude = xcode_prelude_source();
     let source = format!(
         r#"{prelude}
-def _xcode_package_files(pattern):
+def _xcode_package_files(pattern, files = None):
     if "AppMacros" in pattern:
         return ["Packages/AppMacros/Sources/AppMacros/Plugin.swift"]
     if "SyntaxSupport" in pattern:
@@ -16427,7 +17239,7 @@ fn prelude_xcode_package_configuration_matches_defines_and_conditional_settings(
     ] {
         let source = format!(
             r#"{prelude}
-def _xcode_swift_package_target_sources(package_path, target):
+def _xcode_swift_package_target_sources(package_path, target, files = None):
     return ["Sources/" + target["name"] + ".swift"]
 
 def host_file_read(path):
@@ -16717,25 +17529,185 @@ fn prelude_apple_application_compiles_asset_catalogs() {
 }
 
 #[test]
-fn prelude_xcode_asset_catalog_dir_recovers_catalog() {
-    // A synchronized glob yields files inside a `.xcassets`; the catalog is
-    // recovered as the directory up to `.xcassets`, and non-catalog paths yield
-    // nothing.
+fn prelude_xcode_finds_the_app_icon_of_a_project_in_a_nested_package() {
+    // Catalog paths are workspace-relative, while the resolver runs in the
+    // project's package, so an icon set must still be found when that package
+    // is not the workspace root.
+    let workspace = tempfile::tempdir().unwrap();
+    for icon_set in [
+        "app/Assets.xcassets/AppIcon.appiconset",
+        "app/Assets.xcassets/Icons/Beta.appiconset",
+        "app/Assets.xcassets/AccentColor.colorset",
+    ] {
+        std::fs::create_dir_all(workspace.path().join(icon_set)).unwrap();
+        std::fs::write(workspace.path().join(icon_set).join("Contents.json"), "{}").unwrap();
+    }
+    let source = format!(
+        r#"{}
+result = repr([
+    _xcode_app_icon_exists(["app/Assets.xcassets"], "AppIcon"),
+    _xcode_app_icon_exists(["app/Assets.xcassets"], "Beta"),
+    _xcode_app_icon_exists(["app/Assets.xcassets"], "Missing"),
+    _xcode_asset_set_exists(["app/Assets.xcassets"], "AccentColor", [".colorset"]),
+    _xcode_asset_set_exists(["app/Assets.xcassets"], "AppIcon", [".colorset"]),
+])
+"#,
+        xcode_prelude_source()
+    );
+    let (_, result) = with_active_store(store_for(workspace.path(), "app"), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(result.unwrap(), "[True, True, False, True, False]");
+}
+
+#[cfg(unix)]
+#[test]
+fn prelude_apple_application_passes_device_families_and_accent_color_to_actool() {
+    let workspace = TempDir::new().unwrap();
+    std::fs::create_dir_all(workspace.path().join("app/Sources")).unwrap();
+    std::fs::create_dir_all(workspace.path().join("app/Assets.xcassets")).unwrap();
+    std::fs::write(workspace.path().join("app/Sources/App.swift"), "").unwrap();
+    let source = format!(
+        r#"{}
+def host_which(name):
+    return "/usr/bin/" + name
+
+def host_command(argv, env = None, merge_stderr = None):
+    if "--find" in argv:
+        return "/toolchain/" + argv[len(argv) - 1] + "\n"
+    if "--show-sdk-path" in argv:
+        return "/sdks/iPhoneSimulator.sdk\n"
+    if "--version" in argv:
+        return "Swift version test\n"
+    if "-print-resource-dir" in argv:
+        return "/toolchain/resource\n"
+    fail("unexpected host_command: " + str(argv))
+
+ctx = {{
+    "label": {{"package": "app", "name": "App", "id": "app/App"}},
+    "attr": {{
+        "platform": "ios",
+        "bundle_id": "dev.struo.App",
+        "minimum_os": "17.0",
+        "sdk_variant": "simulator",
+        "families": ["iphone", "ipad"],
+        "asset_catalogs": ["Assets.xcassets"],
+        "accent_color": "AccentColor",
+    }},
+    "deps": [],
+    "srcs": ["Sources/**/*.swift"],
+    "build_dir": ".struo/out/app/App",
+    "capability": "build",
+}}
+result = repr(_apple_application_impl(ctx)["app_path"])
+"#,
+        macos_prelude_source()
+    );
+    let (store, result) = with_active_store(store_for(workspace.path(), "app"), || {
+        eval_prelude_source_to_repr(source)
+    });
+    result.unwrap();
+    let compile = action_by_identifier(&store, "apple_application_assets_App");
+    for flag in [
+        ["--target-device", "iphone"],
+        ["--target-device", "ipad"],
+        ["--accent-color", "AccentColor"],
+    ] {
+        assert!(
+            compile.argv.windows(2).any(|pair| pair == flag),
+            "{flag:?} missing from {:?}",
+            compile.argv
+        );
+    }
+}
+
+#[test]
+fn prelude_apple_application_merges_the_asset_catalog_info_plist() {
+    // `actool` declares the app icon in a partial Info.plist; the bundle's
+    // Info.plist must carry it, and must stay untouched when the catalog
+    // contributes nothing.
+    let workspace = tempfile::tempdir().unwrap();
+    let base = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<!-- template -->\n\t<key>CFBundleExecutable</key>\n\t<string>ReproApp</string>\n\t<key>UIDeviceFamily</key>\n\t<array>\n\t\t<integer>1</integer>\n\t</array>\n</dict>\n</plist>\n";
+    let icon = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleIcons</key>\n\t<dict>\n\t\t<key>CFBundlePrimaryIcon</key>\n\t\t<dict>\n\t\t\t<key>CFBundleIconFiles</key>\n\t\t\t<array>\n\t\t\t\t<string>AppIcon60x60</string>\n\t\t\t</array>\n\t\t\t<key>CFBundleIconName</key>\n\t\t\t<string>AppIcon</string>\n\t\t</dict>\n\t</dict>\n</dict>\n</plist>\n";
+    let empty =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict/>\n</plist>\n";
+    for (name, contents) in [
+        ("base.plist", base),
+        ("icon.plist", icon),
+        ("empty.plist", empty),
+    ] {
+        std::fs::write(workspace.path().join(name), contents).unwrap();
+    }
+    let merged = |partial: &str| {
+        let source = format!(
+            r#"{}
+apple_info_plist_merge_plan({{"args": {{"base": "base.plist", "partial": "{partial}", "output": "Info.plist"}}}})
+result = repr(None)
+"#,
+            apple_prelude_source()
+        );
+        let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_prelude_source_to_repr(source)
+        });
+        result.unwrap();
+        store
+            .actions
+            .iter()
+            .find_map(|action| match &action.operation {
+                Some(DeclaredActionOperation::WriteFile { path, bytes })
+                    if path == "Info.plist" =>
+                {
+                    Some(String::from_utf8(bytes.clone()).unwrap())
+                }
+                _ => None,
+            })
+            .expect("Info.plist was not written")
+    };
+
+    let with_icon = plist::Value::from_reader_xml(merged("icon.plist").as_bytes())
+        .unwrap()
+        .into_dictionary()
+        .unwrap();
+    assert_eq!(
+        with_icon["CFBundleExecutable"].as_string(),
+        Some("ReproApp")
+    );
+    assert_eq!(
+        with_icon["UIDeviceFamily"].as_array().unwrap()[0].as_signed_integer(),
+        Some(1)
+    );
+    let primary = with_icon["CFBundleIcons"].as_dictionary().unwrap()["CFBundlePrimaryIcon"]
+        .as_dictionary()
+        .unwrap();
+    assert_eq!(primary["CFBundleIconName"].as_string(), Some("AppIcon"));
+    assert_eq!(merged("empty.plist"), base);
+}
+
+#[test]
+fn prelude_xcode_synced_group_recovers_asset_catalog_roots() {
     let prelude = xcode_prelude_source();
     let source = format!(
         r#"{prelude}
-result = repr([
-    _xcode_asset_catalog_dir("App/Assets.xcassets/AppIcon.appiconset/icon.png"),
-    _xcode_asset_catalog_dir("App/Assets.xcassets"),
-    _xcode_asset_catalog_dir("App/AppIcon.icon/icon.json"),
-    _xcode_asset_catalog_dir("App/AppIcon.icon"),
-    _xcode_asset_catalog_dir("App/Sources/View.swift"),
-])
+def classify():
+    buckets = {{"asset_catalogs": [], "resources": [], "sources": []}}
+    for path in [
+        "App/Assets.xcassets/AppIcon.appiconset/icon.png",
+        "App/Assets.xcassets",
+        "App/AppIcon.icon/icon.json",
+        "App/AppIcon.icon",
+        "App/Resources.bundle/Nested.xcassets/Contents.json",
+        "App/Contents.docc/Excluded.xcassets/Contents.json",
+        "App/Sources/View.swift",
+    ]:
+        _xcode_classify_synced_path(path, "App", buckets, [])
+    return [_unique(buckets["asset_catalogs"]), buckets["resources"], buckets["sources"]]
+
+result = repr(classify())
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["App/Assets.xcassets", "App/Assets.xcassets", "App/AppIcon.icon", "App/AppIcon.icon", ""]"#
+        r#"[["App/Assets.xcassets", "App/AppIcon.icon"], ["App/Resources.bundle"], ["App/Sources/View.swift"]]"#
     );
 }
 
@@ -16747,7 +17719,9 @@ fn prelude_apple_application_exposes_bridging_header() {
     assert_target_kind_attrs("apple_application", &["bridging_header"]);
     let source = include_str!("../prelude/apple.star");
     assert!(
-        source.contains("\"-import-objc-header\", _package_relative(ctx, bridging_header)"),
+        source.contains(
+            "\"-import-objc-header\", _apple_external_input(ctx, _package_relative(ctx, bridging_header))"
+        ),
         "apple_application must import the bridging header"
     );
     // The main and testable-module compiles both run with a cleared
@@ -17491,7 +18465,7 @@ fn prelude_xcode_merge_settings_resolves_inherited_lists() {
         r#"{prelude}
 lower = {{"OTHER_SWIFT_FLAGS": "-DA -DB", "PRODUCT_NAME": "Base"}}
 higher = {{"OTHER_SWIFT_FLAGS": "$(inherited) -DC", "PRODUCT_NAME": "Override"}}
-merged = _xcode_merge_settings(lower, higher)
+merged = _xcode_merge_setting_layers({{}}, [lower, higher])
 result = repr([merged["OTHER_SWIFT_FLAGS"], merged["PRODUCT_NAME"]])
 "#
     );
@@ -17513,12 +18487,14 @@ result = repr([
     _xcode_resolve_vars("${{TARGET_NAME}}/${{PRODUCT_NAME}}", subs),
     _xcode_resolve_vars("$(PODS_TARGET_SRCROOT)/Sources", subs),
     _xcode_resolve_vars("$(UNKNOWN_VAR)", subs),
+    _xcode_resolve_vars("$(UNKNOWN_VAR)/$(TARGET_NAME)/${{UNKNOWN_VAR}}/${{PRODUCT_NAME}}", subs),
+    _xcode_resolve_vars(" ".join(["$(UNKNOWN_" + str(index) + ")" for index in range(20)] + ["$(TARGET_NAME)"]), subs).split(" ")[-1],
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["AppTests", "dev.struo.App", "App/App", "Pods/Library/Sources", "$(UNKNOWN_VAR)"]"#
+        r#"["AppTests", "dev.struo.App", "App/App", "Pods/Library/Sources", "$(UNKNOWN_VAR)", "$(UNKNOWN_VAR)/App/${UNKNOWN_VAR}/App", "App"]"#
     );
 }
 
@@ -17547,6 +18523,42 @@ result = repr([
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"["Dependencies/Framework.framework", "App"]"#
+    );
+}
+
+#[test]
+fn prelude_xcode_setting_subs_derive_toolchain_directories_like_xcode() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+def host_env(name):
+    return ""
+
+def host_which(name):
+    return "/usr/bin/" + name
+
+def host_command(argv, env = None, check = True):
+    return ""
+
+ctx = {{"attr": {{}}}}
+clt = _xcode_setting_subs(ctx, "App", "App", "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk", sdk_name = "macosx")
+xcode = _xcode_setting_subs(
+    ctx,
+    "App",
+    "App",
+    "/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+    {{"TOOLCHAIN_DIR": ""}},
+    sdk_name = "macosx",
+)
+result = repr([
+    [clt.get(key) for key in ["DEVELOPER_DIR", "TOOLCHAIN_DIR", "DT_TOOLCHAIN_DIR", "PLATFORM_DIR"]],
+    [xcode.get(key) for key in ["TOOLCHAIN_DIR", "DT_TOOLCHAIN_DIR"]],
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["/Library/Developer/CommandLineTools", "/Library/Developer/CommandLineTools", "/Library/Developer/CommandLineTools", None], ["", "/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain"]]"#
     );
 }
 
@@ -17598,20 +18610,52 @@ def host_file_exists(path):
 
 def host_file_read(path):
     if path == "Base.xcconfig":
-        return "#include \"Shared.xcconfig\"\nPRODUCT_NAME = FromBase\nOTHER_SWIFT_FLAGS = $(inherited) -warnings-as-errors\n#include? \"User.xcconfig\"\n"
+        return "#include \"Shared.xcconfig\"\nPRODUCT_NAME = $(inherited)-Base\nOTHER_SWIFT_FLAGS = $(inherited) -warnings-as-errors\n#include? \"User.xcconfig\"\nFEATURE[sdk=macosx*] = $(inherited)-Base\n"
     if path == "Shared.xcconfig":
-        return "PRODUCT_NAME = FromShared // overridden\nSWIFT_VERSION = 5.9\nOTHER_SWIFT_FLAGS = -D SHARED\n"
+        return "#include \"Base.xcconfig\"\nPRODUCT_NAME = FromShared // extended\nSWIFT_VERSION = 5.9\nOTHER_SWIFT_FLAGS = -D SHARED\nFEATURE[sdk=macosx*] = Shared\n"
     if path == "User.xcconfig":
-        return "OTHER_SWIFT_FLAGS = $(inherited) -no-warnings-as-errors\n"
+        return "OTHER_SWIFT_FLAGS = $(inherited) -no-warnings-as-errors\nFEATURE[sdk=macosx*] = $(inherited)-User\n"
     return ""
 
-flat = _xcode_read_xcconfig({{}}, "Base.xcconfig")
-result = repr([flat.get("PRODUCT_NAME"), flat.get("SWIFT_VERSION"), _xcode_setting_to_list(flat.get("OTHER_SWIFT_FLAGS"))])
+flat = _xcode_read_xcconfig({{}}, "Base.xcconfig")["settings"]
+result = repr([list(flat.keys()), flat["PRODUCT_NAME"], flat["SWIFT_VERSION"], _xcode_setting_to_list(flat["OTHER_SWIFT_FLAGS"]), flat["FEATURE[sdk=macosx*]"]])
 "##
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["FromBase", "5.9", ["-D", "SHARED", "-warnings-as-errors", "-no-warnings-as-errors"]]"#
+        r#"[["PRODUCT_NAME", "SWIFT_VERSION", "OTHER_SWIFT_FLAGS", "FEATURE[sdk=macosx*]"], "FromShared-Base", "5.9", ["-D", "SHARED", "-warnings-as-errors", "-no-warnings-as-errors"], "-User-Base"]"#
+    );
+}
+
+#[test]
+fn prelude_xcode_reuses_only_top_level_xcconfig_reads_within_a_resolution() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r##"{prelude}
+def workspace_root():
+    return ""
+
+def host_file_exists(path):
+    return path in ["A.xcconfig", "B.xcconfig"]
+
+reads = []
+def host_file_read(path):
+    reads.append(path)
+    if path == "A.xcconfig":
+        return "#include \"B.xcconfig\"\nVALUE = $(inherited)-A\n"
+    return "#include \"A.xcconfig\"\nVALUE = $(inherited)-B\n"
+
+ctx = {{"_xcconfig_cache": {{}}}}
+first = _xcode_read_xcconfig(ctx, "A.xcconfig")
+again = _xcode_read_xcconfig(ctx, "A.xcconfig")
+other_root = _xcode_read_xcconfig(ctx, "B.xcconfig")
+fresh = _xcode_read_xcconfig({{"_xcconfig_cache": {{}}}}, "A.xcconfig")
+result = repr([first["settings"]["VALUE"], again["settings"]["VALUE"], other_root["settings"]["VALUE"], fresh["settings"]["VALUE"], reads])
+"##
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["-B-A", "-B-A", "-A-B", "-B-A", ["A.xcconfig", "B.xcconfig", "B.xcconfig", "A.xcconfig", "A.xcconfig", "B.xcconfig"]]"#
     );
 }
 
@@ -17623,14 +18667,32 @@ fn prelude_xcode_test_host_ref_resolves_host_application() {
     // host application target name.
     let source = format!(
         r#"{prelude}
-settings = {{
-    "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App",
+settings = {{"TEST_HOST": "$(BUILT_PRODUCTS_DIR)/$(HOST_PRODUCT).app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App"}}
+subs = {{"HOST_PRODUCT": "App", "UI_TARGET": "App-iOS"}}
+name_map = {{"App": "App", "App-macOS": "App-macOS", "App-iOS": "App-iOS"}}
+objects = {{
+    "LIB": {{"isa": "PBXNativeTarget", "name": "App", "productType": "com.apple.product-type.library.static"}},
+    "MAC": {{"isa": "PBXNativeTarget", "name": "App-macOS", "productType": "com.apple.product-type.application", "productReference": "APP_PRODUCT"}},
+    "IOS": {{"isa": "PBXNativeTarget", "name": "App-iOS", "productType": "com.apple.product-type.application", "productReference": "APP_PRODUCT"}},
+    "APP_PRODUCT": {{"isa": "PBXFileReference", "path": "App.app"}},
+    "DEP": {{"isa": "PBXTargetDependency", "target": "IOS"}},
+    "HELPER": {{"isa": "PBXNativeTarget", "name": "Helper", "productType": "com.apple.product-type.application", "productReference": "HELPER_PRODUCT"}},
+    "HELPER_PRODUCT": {{"isa": "PBXFileReference", "path": "Helper.app"}},
+    "HELPER_DEP": {{"isa": "PBXTargetDependency", "target": "HELPER"}},
 }}
-name_map = {{"App": "App", "Feature": "Feature"}}
-result = repr(_xcode_test_host_ref({{}}, settings, name_map))
+single_host = {{key: value for key, value in objects.items() if key != "MAC"}}
+result = repr([
+    _xcode_test_host_ref(single_host, {{"dependencies": ["HELPER_DEP"]}}, settings, name_map, subs),
+    _xcode_test_host_ref(objects, {{"dependencies": ["DEP"]}}, settings, name_map, subs),
+    _xcode_test_host_ref(objects, {{}}, settings, name_map, subs),
+    _xcode_test_host_ref(objects, {{"productType": "com.apple.product-type.bundle.ui-testing"}}, {{"TEST_TARGET_NAME": "$(UI_TARGET)"}}, name_map, subs),
+])
 "#
     );
-    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), r#""App""#);
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["App-iOS", "App-iOS", "", "App-iOS"]"#
+    );
 }
 
 #[test]
@@ -18064,7 +19126,7 @@ result = repr([
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["Sparkle", "MASShortcut", ["Sparkle@Sparkle", "MASShortcut@MASShortcut"]]"#
+        r#"["Sparkle", "MASShortcut", ["Sparkle@sparkle", "MASShortcut@masshortcut"]]"#
     );
 }
 
@@ -18106,7 +19168,7 @@ fn prelude_xcode_recovers_built_framework_target_dependencies() {
     let source = format!(
         r#"{prelude}
 objects = json_decode({objects:?})
-result = repr(_xcode_framework_product_dependencies(objects, objects["APP"], {{"Pods-Sample Mac": "Pods-Sample_Mac"}}))
+result = repr(_xcode_framework_product_dependencies(objects, objects["APP"], {{"Pods-Sample Mac": "Pods-Sample_Mac"}}, "macos"))
 "#
     );
     assert_eq!(
@@ -18137,6 +19199,7 @@ result = repr(_xcode_xcframework_dependencies(
     objects["FEATURE"],
     {{"DEPENDENCY": "Vendor/DependencyModule.xcframework"}},
     {{"Vendor/DependencyModule.xcframework": "XCFramework_Vendor_DependencyModule.xcframework"}},
+    "macos",
 ))
 "#
     );
@@ -18173,6 +19236,7 @@ result = repr(_xcode_xcframework_dependencies(
     objects["FEATURE"],
     {{"DEPENDENCY": "Vendor/DependencyModule.xcframework"}},
     {{"Vendor/DependencyModule.xcframework": "XCFramework_Vendor_DependencyModule.xcframework"}},
+    "macos",
 ))
 "#
     );
@@ -18229,6 +19293,7 @@ result = repr(_xcode_xcframework_dependencies(
     objects["FEATURE"],
     {{"DEPENDENCY": "/cache/hash/DependencyModule.xcframework"}},
     _xcode_xcframework_name_map(specs),
+    "macos",
 ))
 "#
     );
@@ -18634,6 +19699,7 @@ result = repr(_xcode_xcframework_dependencies(
     objects["FEATURE"],
     {{"DEPENDENCY": "Vendor/DependencyModule.xcframework"}},
     {{"Vendor/DependencyModule.xcframework": "XCFramework_Vendor_DependencyModule.xcframework"}},
+    "macos",
 ))
 "#
     );
@@ -18808,17 +19874,29 @@ fn prelude_xcode_synced_group_honors_membership_exceptions() {
         r#"{prelude}
 objects = json_decode({objects:?})
 
-def glob(patterns):
+def workspace_root():
+    return "/workspace"
+
+def glob(patterns, workspace_relative = False):
+    if not workspace_relative or patterns != ["App/**"]:
+        fail("synchronized group paths are workspace-relative")
     return ["App/Main.swift", "App/Widget/WidgetData.swift", "App/Info.plist", "App/Assets.xcassets", "App/Localizable.xcstrings", "App/mul.lproj/Main.xcstrings", "App/Guide.help/Contents/Info.plist", "App/Guide.help/Contents/Resources/fr.lproj/InfoPlist.strings", "App/Data.bundle/Resource.swift", "App/core.css", "App/template.html", "App/main.js", "App/Templates/Helper.swift", "App/Templates/theme.custom", "App/Excluded/image.png"]
 
-path_maps = {{"files": {{}}, "groups": {{"G": "App"}}, "additive": {{}}}}
+def host_path_exists(path):
+    return path == "/workspace/Shared.framework/shared.datprobe"
+
+path_maps = {{
+    "files": {{}},
+    "groups": {{"G": "/workspace/App"}},
+    "additive": {{"App": [{{"group_id": "SHARED", "base": "/workspace/Shared.framework", "relatives": ["shared.datprobe"]}}]}},
+}}
 files = _xcode_synced_group_files({{}}, objects, objects["APPTGT"], "", path_maps)
 result = repr([files["sources"], files["asset_catalogs"], files["resources"], files["structured_resources"]])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["App/Main.swift"], ["App/Assets.xcassets"], ["App/Templates", "App/Localizable.xcstrings", "App/mul.lproj/Main.xcstrings", "App/Guide.help", "App/Data.bundle", "App/core.css", "App/template.html", "App/main.js"], ["App/Templates"]]"#
+        r#"[["App/Main.swift"], ["App/Assets.xcassets"], ["App/Templates", "App/Localizable.xcstrings", "App/mul.lproj/Main.xcstrings", "App/Guide.help", "App/Data.bundle", "App/core.css", "App/template.html", "App/main.js", "Shared.framework/shared.datprobe"], ["App/Templates"]]"#
     );
 }
 

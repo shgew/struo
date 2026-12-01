@@ -57,7 +57,7 @@ def tool(name, executables = []):
         "executables": executables or [name],
     }
 
-def example(slug, name, use_when, path = None, platforms = None):
+def example(slug, name, use_when, path = None, platforms = None, entrypoint = None):
     return {
         "_struo_example": True,
         "slug": slug,
@@ -65,6 +65,7 @@ def example(slug, name, use_when, path = None, platforms = None):
         "use_when": use_when,
         "path": path or ("examples/" + slug),
         "platforms": platforms or [],
+        "entrypoint": entrypoint,
     }
 
 def source_reference(system, symbol, url, use_when, content_digest = None):
@@ -77,7 +78,7 @@ def source_reference(system, symbol, url, use_when, content_digest = None):
         "content_digest": content_digest,
     }
 
-def native_project(target_kind, markers, name = None, target_name = None, docs = "", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = "descend", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = []):
+def native_project(target_kind, markers, name = None, target_name = None, docs = "", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = "descend", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = "", package_claimed_by = [], export_workspace = False, export_manifest_filter = None):
     return {
         "_struo_native_project": True,
         "target_kind": target_kind,
@@ -85,21 +86,53 @@ def native_project(target_kind, markers, name = None, target_name = None, docs =
         "target_name": target_name,
         "docs": docs,
         "markers": markers,
+        "marker_exclude": marker_exclude,
+        "primary_json_pointer": primary_json_pointer,
         "inputs": inputs,
         "exclude": exclude,
         "input_exclude": input_exclude,
         "manifests": manifests,
+        "export_roots": export_roots,
+        "export_workspace": export_workspace,
+        "export_manifest_filter": export_manifest_filter,
         "on_match": on_match,
         "max_depth": max_depth,
         "requires_tools": requires_tools,
         "owns_descendants": owns_descendants,
+        "owned_descendant_dirs": owned_descendant_dirs,
         "workspace_markers": workspace_markers,
+        "enclosing_on_demand": enclosing_on_demand,
+        "claimed_by": claimed_by,
+        "package_claimed_by": package_claimed_by,
     }
+
+# Version managers that put a shim named after each tool on PATH, a symbolic
+# link to the manager itself, which picks the real binary from the user's
+# environment and configuration. An action runs with neither, so the shim
+# fails there; `<manager> which <tool>` names the binary it would run instead.
+_VERSION_MANAGERS = ["mise", "rtx"]
+
+# The binary a version-manager shim at `path` runs for `name`, or "" when the
+# manager selects none here. A path that is not such a shim comes back as is.
+def _version_manager_tool(name, path):
+    if not path:
+        return ""
+    target = host_symlink_target(path)
+    if not target or target.split("/")[-1] not in _VERSION_MANAGERS:
+        return path
+    if not target.startswith("/"):
+        target = path.rsplit("/", 1)[0] + "/" + target
+    real = host_command([target, "which", name], cwd = workspace_root(), check = False).strip()
+    if real.startswith("/") and host_file_exists(real):
+        return real
+    return ""
 
 def _native_project_generated_dirs():
     return ["_build", "deps", "target", "third_party", "vendor"]
 
-def target_kind(kind = None, docs = "", attrs = [], deps = [], providers = [], capabilities = [], examples = [], impl = None, resolver = None, tools = [], source_references = []):
+def target_kind(kind = None, docs = "", attrs = [], deps = [], providers = [], capabilities = [], examples = [], impl = None, resolver = None, tools = [], source_references = [], accepts_ready_dependencies = False):
+    if type(accepts_ready_dependencies) != "bool":
+        fail("accepts_ready_dependencies must be a bool")
     return {
         "_struo_target_kind": True,
         "kind": kind,
@@ -113,9 +146,10 @@ def target_kind(kind = None, docs = "", attrs = [], deps = [], providers = [], c
         "source_references": source_references,
         "impl": impl,
         "resolver": resolver,
+        "accepts_ready_dependencies": accepts_ready_dependencies,
     }
 
-def rule(kind = None, docs = "", attrs = [], deps = [], providers = [], capabilities = [], examples = [], impl = None, resolver = None, tools = [], source_references = []):
+def rule(kind = None, docs = "", attrs = [], deps = [], providers = [], capabilities = [], examples = [], impl = None, resolver = None, tools = [], source_references = [], accepts_ready_dependencies = False):
     return target_kind(
         kind = kind,
         docs = docs,
@@ -128,6 +162,7 @@ def rule(kind = None, docs = "", attrs = [], deps = [], providers = [], capabili
         resolver = resolver,
         tools = tools,
         source_references = source_references,
+        accepts_ready_dependencies = accepts_ready_dependencies,
     )
 
 def _resolver_snapshot_inputs(files, excluded_paths = []):
@@ -155,17 +190,41 @@ def _filter_by_extensions(paths, extensions):
                 break
     return out
 
-def _file_globs(patterns):
+def _glob_literal(path):
+    return "".join(["[" + character + "]" if character in "[]*?" else character for character in path.elems()])
+
+def _file_globs(patterns, exclude = [], ignore_symlinks = False):
     expanded = []
     for pattern in patterns:
         expanded.append(pattern)
         if _ends_with(pattern, "/**"):
             expanded.append(pattern + "/*")
-    return glob(expanded)
+    return glob(expanded, exclude = exclude, ignore_symlinks = ignore_symlinks) if ignore_symlinks else glob(expanded, exclude = exclude)
+
+def _javascript_stable_inputs(paths):
+    out = []
+    for path in paths:
+        parts = path.replace("\\", "/").split("/")
+        if "node_modules" in parts:
+            nested = parts[parts.index("node_modules") + 1:]
+            name = parts[-1]
+            if ".vite" in nested or ".cache" in nested or name in [".modules.yaml", ".package-lock.json", ".yarn-state.yml", ".yarn-integrity"] or name.startswith(".pnpm-workspace-state") and name.endswith(".json"):
+                continue
+        out.append(path)
+    return out
 
 def _package_relative(ctx, path):
     if not path:
         return path
+    if path.startswith("../"):
+        package = ctx["label"]["package"]
+        parts = package.split("/") if package else []
+        for part in path.split("/"):
+            if part == ".." and parts and parts[-1] != "..":
+                parts.pop()
+            elif part and part != ".":
+                parts.append(part)
+        return "/".join(parts)
     if path.startswith("/") or path.startswith("."):
         return path
     package = ctx["label"]["package"]
@@ -238,6 +297,66 @@ def _parent_dir(path):
         return ""
     return path[:idx]
 
+# Kotlin Multiplatform source sets compiled as kotlinc fragments, the way the
+# Kotlin Gradle plugin compiles one platform target. `source_sets` maps a name
+# such as `commonMain` to source patterns and `depends_on` mirrors `dependsOn`
+# between them. Files in `platform_files` outside every source set form the
+# `platform` fragment, which refines every declared source set. Returns the
+# sources to compile and the kotlinc flags. Each file gets its own
+# -Xfragment-sources flag, which kotlinc merges, so a large module never
+# exceeds the per-argument length limit.
+def _kotlin_source_set_fragments(label_id, source_sets, depends_on, platform_files, platform, extensions):
+    if not source_sets and not depends_on:
+        return (platform_files, [])
+    names = sorted(source_sets.keys())
+    for name in names:
+        if name == platform or ":" in name or "," in name or not name:
+            fail(label_id + ": source set name `" + name + "` is reserved or contains `:` or `,`; rename it, for example `commonMain`")
+    for name, parents in depends_on.items():
+        for candidate in [name] + parents:
+            if candidate not in source_sets:
+                fail(label_id + ": source_set_depends_on names `" + candidate + "`, which is not a key of source_sets; declared source sets: " + ", ".join(names))
+    for name in names:
+        reached = {}
+        pending = list(depends_on.get(name) or [])
+        for _ in range(len(names) * len(names) + 1):
+            if not pending:
+                break
+            parent = pending.pop()
+            if parent == name:
+                fail(label_id + ": source_set_depends_on has a cycle through `" + name + "`; a source set cannot depend on itself")
+            if parent not in reached:
+                reached[parent] = True
+                pending.extend(depends_on.get(parent) or [])
+    owner = {}
+    fragments = []
+    for name in names:
+        files = _filter_by_extensions(glob(source_sets[name]), extensions)
+        for path in files:
+            if path in owner:
+                fail(label_id + ": `" + path + "` matches source sets `" + owner[path] + "` and `" + name + "`; each file belongs to one source set")
+            owner[path] = name
+        fragments.append((name, files))
+    fragments.append((platform, [path for path in platform_files if path not in owner]))
+    refines = []
+    for name in names:
+        for parent in sorted(depends_on.get(name) or []):
+            refines.append(name + ":" + parent)
+        refines.append(platform + ":" + name)
+    sources = []
+    args = [
+        "-Xmulti-platform",
+        "-Xfragments=" + ",".join([name for name, _ in fragments]),
+        "-Xfragment-refines=" + ",".join(refines),
+    ]
+    for name, files in fragments:
+        sources.extend(files)
+        for path in files:
+            if "," in path:
+                fail(label_id + ": Kotlin source set file `" + path + "` contains `,`, which kotlinc cannot pass in -Xfragment-sources; rename the file")
+            args.append("-Xfragment-sources=" + name + ":" + path)
+    return (sources, args)
+
 def _unique(values):
     seen = {}
     out = []
@@ -250,14 +369,59 @@ def _unique(values):
 def _action_source_files(paths):
     return {"_struo_workspace_source_files": paths}
 
+def _transitive_list(value):
+    """Items of a provider field that holds a list or a transitive set."""
+    if type(value) == "transitive_set":
+        return value.to_list()
+    return value or []
+
+def _linkopt_group(label_id, linkopts):
+    return label_id + "\x00" + "\x00".join(linkopts)
+
+def _linkopt_groups(label_id, own, transitive):
+    """Each library's link options once, as a transitive set of groups.
+
+    Options are not deduplicated one by one, because an option and its
+    argument, such as `-framework Foo`, must stay together, and a library
+    reached along several paths contributes its group once. `transitive`
+    holds what `_dep_linkopt_groups` returns for each dependency.
+    """
+    return transitive_set(direct = [_linkopt_group(label_id, own)] if own else [], transitive = transitive)
+
+def _dep_linkopt_groups(dep, flat):
+    """A dependency's link option groups, or its flat `flat` list as one group
+    when its target kind does not provide groups."""
+    groups = dep.get("transitive_linkopt_groups")
+    if groups != None:
+        return groups
+    if flat:
+        return [_linkopt_group(dep.get("label_id") or "", flat)]
+    return None
+
+def _linkopts_of_groups(groups):
+    out = []
+    for group in groups.to_list(order = "topological"):
+        out.extend(group.split("\x00")[1:])
+    return out
+
 def _collect_transitive(deps, key, own_values):
     out = []
     for value in own_values:
         out.append(value)
     for dep in deps:
-        for value in dep.get(key) or []:
+        for value in _transitive_list(dep.get(key)):
             out.append(value)
     return _unique(out)
+
+def _with_android_runtime(provider, deps):
+    for key in ["transitive_asset_roots", "transitive_asset_files", "transitive_android_native_libraries"]:
+        values = []
+        for dep in deps:
+            for value in _transitive_list(dep.get(key)):
+                if value not in values:
+                    values.append(value)
+        provider[key] = values
+    return provider
 
 def _unique_args(values, option_arity = {}, forwarder = "", forwarded_option_arity = {}):
     seen = {}
@@ -295,7 +459,7 @@ def _unique_args(values, option_arity = {}, forwarder = "", forwarded_option_ari
 def _collect_transitive_args(deps, key, own_values):
     out = list(own_values)
     for dep in deps:
-        out.extend(dep.get(key) or [])
+        out.extend(_transitive_list(dep.get(key)))
     return out
 
 def _struo_executable_fields(path, runtime_files = [], os = "", architecture = "", variant = "", linkage = "unknown"):
@@ -443,7 +607,55 @@ def _json_string(value):
     return "".join(out)
 
 def _diagnostic_fail(code, attribute, message, repair):
-    fail("struo.diagnostic.v1 " + _json_encode({"code": code, "message": message, "attribute": attribute, "repairs": [repair]}))
+    fail("struo.diagnostic.v1 " + _json_encode({"code": code, "message": message, "attribute": attribute, "repairs": [repair] if type(repair) == "string" else repair}))
+
+def _native_entry_point_matches(relative, pattern):
+    segments = relative.split("/")
+    expected = pattern.split("/")
+    if len(segments) != len(expected):
+        return False
+    for index in range(len(segments)):
+        part = expected[index]
+        if part.startswith("*"):
+            if not _ends_with(segments[index], part[1:]):
+                return False
+        elif segments[index] != part:
+            return False
+    return True
+
+def native_entry_point(ctx, kind, attribute, preferences):
+    # Each preference is a pattern, or a list of equally preferred patterns,
+    # relative to the package. The entry point is the top-level file or
+    # directory a pattern matched.
+    package = ctx["label"]["package"]
+    prefix = package + "/" if package else ""
+    for preference in preferences:
+        patterns = preference if type(preference) == "list" else [preference]
+        entries = []
+        for path in glob(patterns):
+            if not path.startswith(prefix):
+                continue
+            relative = path[len(prefix):]
+            if not any([_native_entry_point_matches(relative, pattern) for pattern in patterns]):
+                continue
+            entry = relative.split("/")[0]
+            if entry not in entries:
+                entries.append(entry)
+        if len(entries) == 1:
+            return prefix + entries[0]
+        if len(entries) > 1:
+            entries = sorted(entries)
+            manifest = prefix + "struo.toml"
+            _diagnostic_fail(
+                "native_entry_point_ambiguous",
+                attribute,
+                ctx["label"]["id"] + ": " + str(len(entries)) + " entry points match " + ", ".join(["`" + pattern + "`" for pattern in patterns]) + ": " + ", ".join(entries) + ". Set `" + attribute + "` to choose one.",
+                [
+                    "Declare the target in `" + manifest + "` to use `" + entry + "`:\n\n[[target]]\nname = \"" + ctx["label"]["name"] + "\"\nkind = \"" + kind + "\"\n\n[target.attrs]\n" + attribute + " = \"" + entry + "\""
+                    for entry in entries
+                ],
+            )
+    return None
 
 def _json_encode(value):
     if value == None:

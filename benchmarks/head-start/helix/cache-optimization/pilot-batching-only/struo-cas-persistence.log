@@ -1,0 +1,14 @@
+[1m[92m   Compiling[0m struo-cas v0.0.0 (/workspace/amp/repo/crates/struo-cas)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 4.16s
+[1m[92m     Running[0m tests/persistence.rs (target/debug/deps/persistence-a7923d7d47b4809e)
+
+running 6 tests
+test blobs_survive_dropping_and_reopening_the_cas ... ok
+test isolated_cas_instances_do_not_share_state ... ok
+test forget_action_persists_across_reopen ... ok
+test action_results_survive_reopen ... ok
+test stats_aggregates_across_reopens ... ok
+test put_stream_then_reopen_observes_blob ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

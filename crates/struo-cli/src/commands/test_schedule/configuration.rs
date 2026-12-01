@@ -1,0 +1,165 @@
+use std::io::{Read, Write};
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use struo_core::RemoteExecution;
+
+mod discovery;
+mod schedule;
+pub(crate) use discovery::{DiscoveryAdmission, DiscoveryHandoff};
+pub(super) use schedule::ScheduleAdmission;
+
+const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
+
+struct BoundedWriter<W> {
+    inner: W,
+    remaining: u64,
+}
+
+impl<W: Write> Write for BoundedWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() as u64 > self.remaining {
+            return Err(std::io::Error::other(
+                "internal test snapshot exceeds size limit",
+            ));
+        }
+        let written = self.inner.write(bytes)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Configuration {
+    pub overrides: Vec<String>,
+    pub execution: Option<RemoteExecution>,
+    pub path_suffix: String,
+    #[serde(default)]
+    pub discovery: DiscoveryHandoff,
+}
+
+impl Configuration {
+    pub(super) fn read_path_suffix(path: &Path) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Header {
+            path_suffix: String,
+        }
+        let file = std::fs::File::open(path)?;
+        anyhow::ensure!(
+            file.metadata()?.len() <= MAX_SNAPSHOT_BYTES,
+            "internal test snapshot exceeds size limit"
+        );
+        let header: Header = serde_json::from_reader(file.take(MAX_SNAPSHOT_BYTES + 1))
+            .context("reading internal test configuration header")?;
+        Ok(header.path_suffix)
+    }
+
+    pub fn read(path: &Path) -> Result<Self> {
+        let file = std::fs::File::open(path)?;
+        anyhow::ensure!(
+            file.metadata()?.len() <= MAX_SNAPSHOT_BYTES,
+            "internal test snapshot exceeds size limit"
+        );
+        serde_json::from_reader(file.take(MAX_SNAPSHOT_BYTES + 1))
+            .context("reading internal test configuration")
+    }
+
+    pub fn snapshot(&self) -> Result<tempfile::NamedTempFile> {
+        let file = tempfile::NamedTempFile::new()?;
+        serde_json::to_writer(
+            BoundedWriter {
+                inner: file.as_file(),
+                remaining: MAX_SNAPSHOT_BYTES,
+            },
+            self,
+        )?;
+        Ok(file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_headers_do_not_decode_or_reserve_the_handoff() {
+        let snapshot = tempfile::NamedTempFile::new().unwrap();
+        serde_json::to_writer(
+            snapshot.as_file(),
+            &serde_json::json!({
+                "overrides": [], "execution": null, "path_suffix": "/cfg-example",
+                "discovery": {"payload": "x".repeat(1024 * 1024)},
+            }),
+        )
+        .unwrap();
+        let resources = std::sync::Arc::new(struo_core::ResourcePool::new(
+            struo_core::ResourceLimits::new(1, 1024),
+        ));
+        struo_frontend::analysis::with_analysis_resources_blocking(resources, || {
+            assert_eq!(
+                Configuration::read_path_suffix(snapshot.path()).unwrap(),
+                "/cfg-example"
+            );
+            assert!(Configuration::read(snapshot.path()).is_err());
+        });
+    }
+
+    #[test]
+    fn snapshot_and_handoff_writes_are_bounded() {
+        let mut bytes = Vec::new();
+        let mut writer = BoundedWriter {
+            inner: &mut bytes,
+            remaining: 3,
+        };
+        writer.write_all(b"abc").unwrap();
+        assert!(writer.write_all(b"d").is_err());
+        assert_eq!(bytes, b"abc");
+        let snapshot = tempfile::NamedTempFile::new().unwrap();
+        snapshot.as_file().set_len(MAX_SNAPSHOT_BYTES + 1).unwrap();
+        assert!(Configuration::read(snapshot.path()).is_err());
+    }
+
+    #[test]
+    fn snapshot_preserves_resolved_execution_and_configuration_identity() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(workspace.path().join("struo.toml"), "").unwrap();
+        let overrides = vec!["os=linux".into(), "token=release".into()];
+        let mut execution = RemoteExecution::provider("workers");
+        execution.executor = Some("docker".into());
+        execution.environment = Some(format!("sha256:{}", "a".repeat(64)));
+        execution
+            .properties
+            .insert("version".into(), serde_json::json!(2));
+        let parent =
+            crate::commands::graph::resolve_invocation_configuration(workspace.path(), &overrides)
+                .unwrap()
+                .with_execution(execution.clone())
+                .unwrap();
+        let configuration = Configuration {
+            overrides,
+            execution: Some(execution),
+            path_suffix: parent.path_suffix.clone(),
+            ..Default::default()
+        };
+        let snapshot = configuration.snapshot().unwrap();
+        let child = Configuration::read(snapshot.path()).unwrap();
+        assert_eq!(child.overrides, configuration.overrides);
+        assert_eq!(child.execution, configuration.execution);
+        let resolved = crate::commands::graph::resolve_invocation_configuration(
+            workspace.path(),
+            &child.overrides,
+        )
+        .unwrap()
+        .with_execution(child.execution.unwrap())
+        .unwrap();
+        assert_eq!(resolved.digest, parent.digest);
+        assert_eq!(resolved.path_suffix, child.path_suffix);
+        assert_eq!(resolved.path_suffix, parent.path_suffix);
+    }
+}

@@ -7,6 +7,11 @@ use crate::remote::PhasePermit;
 use crate::{Error, RemoteIoLimits, Result, WorkspacePath};
 
 mod lock;
+mod private;
+pub(crate) use private::import as import_private_outputs;
+#[cfg(target_os = "linux")]
+pub(crate) use private::import_before as import_private_outputs_before;
+pub(crate) use private::import_with_receipts as import_workspace_private_outputs;
 mod publish;
 mod snapshots;
 pub(crate) use snapshots::restore as restore_output_snapshots;
@@ -15,10 +20,21 @@ mod tests;
 #[cfg(all(test, not(any(target_os = "linux", target_vendor = "apple"))))]
 mod unsupported;
 
+type CleanupFailure = Box<dyn FnOnce(&std::io::Error) + Send + Sync>;
+type CheckedCleanup = (PhasePermit, CleanupFailure);
+
+struct StagingRoot {
+    path: PathBuf,
+    parent: Option<Parent>,
+    checked: Option<CheckedCleanup>,
+}
+
 pub(super) struct OutputStaging {
     root: PathBuf,
     files: PathBuf,
-    root_parent: Parent,
+    cleanup: StagingRoot,
+    #[cfg(test)]
+    after_preflight: Option<Box<dyn FnOnce() + Send + Sync>>,
     files_dir: Directory,
     backup_dir: Directory,
     workspace_dir: Directory,
@@ -37,6 +53,14 @@ impl OutputStaging {
     }
 
     pub(super) fn create_limited(workspace_root: &Path, limits: RemoteIoLimits) -> Result<Self> {
+        Self::create_with_cleanup(workspace_root, limits, None)
+    }
+
+    fn create_with_cleanup(
+        workspace_root: &Path,
+        limits: RemoteIoLimits,
+        checked: Option<CheckedCleanup>,
+    ) -> Result<Self> {
         let parent = workspace_root.join(".struo/tmp");
         let workspace_dir = Directory::open(workspace_root)
             .map_err(|source| host_error("open_remote_output_workspace", workspace_root, source))?;
@@ -59,8 +83,16 @@ impl OutputStaging {
                 std::process::id()
             ));
             let root = parent.join(&name);
+            let root_parent = parent_dir
+                .parent(&name, false)
+                .map_err(|source| host_error("create_remote_output_staging", &name, source))?;
             match parent_dir.mkdir(&name) {
                 Ok(()) => {
+                    let cleanup = StagingRoot {
+                        path: root.clone(),
+                        parent: Some(root_parent),
+                        checked,
+                    };
                     let files = root.join("files");
                     let root_dir = parent_dir.descend(&name, false).map_err(|source| {
                         host_error("create_remote_output_staging", &name, source)
@@ -75,6 +107,8 @@ impl OutputStaging {
                                     source,
                                 )
                             })?;
+                    #[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
+                    tests::fail_backup_creation()?;
                     let backup_dir =
                         root_dir
                             .descend(Path::new("backup"), true)
@@ -85,13 +119,12 @@ impl OutputStaging {
                                     source,
                                 )
                             })?;
-                    let root_parent = parent_dir.parent(&name, false).map_err(|source| {
-                        host_error("create_remote_output_staging", &name, source)
-                    })?;
                     return Ok(Self {
                         root,
                         files,
-                        root_parent,
+                        cleanup,
+                        #[cfg(test)]
+                        after_preflight: None,
                         files_dir,
                         backup_dir,
                         workspace_dir,
@@ -151,11 +184,40 @@ impl OutputStaging {
         _workspace_root: &Path,
         lease: PhasePermit,
     ) -> Result<()> {
+        self.install_before(outputs, lease, None).await
+    }
+
+    pub(super) async fn install_before(
+        self,
+        outputs: &[WorkspacePath],
+        lease: PhasePermit,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<()> {
         let outputs = outputs.to_vec();
-        tokio::task::spawn_blocking(move || {
+        let (interest, observer) = tokio::sync::oneshot::channel::<()>();
+        let result = tokio::task::spawn_blocking(move || {
             let _lease = lease;
-            let staging = self;
-            lock::with_output_lock(&staging.workspace_dir, || {
+            let mut staging = self;
+            let check = || {
+                if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+                    return Err(host_error(
+                        "install_remote_outputs",
+                        Path::new(".struo/tmp"),
+                        std::io::ErrorKind::TimedOut.into(),
+                    ));
+                }
+                if interest.is_closed() {
+                    return Err(host_error(
+                        "install_remote_outputs",
+                        Path::new(".struo/tmp"),
+                        std::io::ErrorKind::Interrupted.into(),
+                    ));
+                }
+                Ok(())
+            };
+            #[cfg(test)]
+            let after_preflight = staging.after_preflight.take();
+            let result = lock::with_output_lock(&staging.workspace_dir, check, || {
                 publish::install_outputs(
                     &staging.files_dir,
                     &staging.backup_dir,
@@ -164,8 +226,21 @@ impl OutputStaging {
                     staging.limits,
                     &staging.directory_modes,
                     staging.captured,
+                    || {
+                        #[cfg(test)]
+                        if let Some(pause) = after_preflight {
+                            pause();
+                        }
+                        check()
+                    },
                 )
-            })
+            });
+            if staging.cleanup.checked.is_some() {
+                staging.cleanup.remove().map_err(|source| {
+                    host_error("remove_remote_output_staging", &staging.root, source)
+                })?;
+            }
+            result
         })
         .await
         .map_err(|source| {
@@ -174,15 +249,35 @@ impl OutputStaging {
                 Path::new(".struo/tmp"),
                 std::io::Error::other(source.to_string()),
             )
-        })?
+        })?;
+        drop(observer);
+        result
     }
 }
 
-impl Drop for OutputStaging {
+impl StagingRoot {
+    fn remove(&mut self) -> std::io::Result<()> {
+        let Some(parent) = self.parent.take() else {
+            return Ok(());
+        };
+        let result = parent.remove();
+        if let Err(error) = &result {
+            if let Some((phase, on_failure)) = self.checked.take() {
+                // Keep the disk reservation while the failed staging tree remains.
+                // The callback quarantines the worker without leaking its drain registration.
+                std::mem::forget(phase.staging);
+                on_failure(error);
+            }
+        }
+        result
+    }
+}
+
+impl Drop for StagingRoot {
     fn drop(&mut self) {
-        if let Err(error) = self.root_parent.remove() {
+        if let Err(error) = self.remove() {
             if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(path = %self.root.display(), %error, "failed to remove remote output staging directory");
+                tracing::warn!(path = %self.path.display(), %error, "failed to remove remote output staging directory");
             }
         }
     }

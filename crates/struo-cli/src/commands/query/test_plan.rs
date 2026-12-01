@@ -1,9 +1,11 @@
 mod inputs;
+mod mentions;
 pub(crate) mod portable;
 mod replay;
 mod selection;
 
 pub(crate) use replay::explicit_batch_plan;
+pub(crate) use selection::catalog_roots;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -13,6 +15,29 @@ use struo_core::{TestBatch, TestSelectionPolicy, TestSelectionReport, TEST_SELEC
 use struo_frontend::GraphTarget;
 
 pub(crate) use struo_core::{SelectedTest as AffectedTestRecord, TestPlan};
+
+fn ensure_target_closures_resolved<'a>(
+    graph: &'a [GraphTarget],
+    roots: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    let targets = graph
+        .iter()
+        .map(|target| (target.label.id.as_str(), target))
+        .collect::<BTreeMap<_, _>>();
+    let mut pending = roots.into_iter().collect::<Vec<_>>();
+    let mut visited = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let target = targets
+            .get(id)
+            .with_context(|| format!("no target matches `{id}`"))?;
+        super::ensure_graph_resolved(std::slice::from_ref(*target))?;
+        pending.extend(target.dependency_ids().map(String::as_str));
+    }
+    Ok(())
+}
 
 pub(crate) fn affected_tests(
     workspace: &Path,
@@ -36,7 +61,7 @@ pub(crate) fn default_plan(
     graph: &[GraphTarget],
     resolver_kinds: &BTreeSet<String>,
 ) -> Result<TestPlan> {
-    let selection = selection::default_selection_report(graph, resolver_kinds);
+    let selection = selection::default_selection_report(graph, resolver_kinds)?;
     plan_from_selection_with_graph(workspace, graph, selection)
 }
 
@@ -45,6 +70,7 @@ pub(crate) fn explicit_plan(
     graph: &[GraphTarget],
     targets: &[String],
 ) -> Result<TestPlan> {
+    ensure_target_closures_resolved(graph, targets.iter().map(String::as_str))?;
     let by_id = graph
         .iter()
         .map(|target| (target.label.id.as_str(), target))
@@ -91,6 +117,7 @@ pub(crate) fn explicit_unit_plan(
     target_id: &str,
     test_unit: &str,
 ) -> Result<TestPlan> {
+    ensure_target_closures_resolved(graph, [target_id])?;
     let target = graph
         .iter()
         .find(|target| target.label.id == target_id)
@@ -124,6 +151,7 @@ pub(crate) fn plan_from_selection_with_graph(
     graph: &[GraphTarget],
     selection: TestSelectionReport,
 ) -> Result<TestPlan> {
+    ensure_target_closures_resolved(graph, selection.tests.iter().map(|test| test.id.as_str()))?;
     let mut batches = Vec::new();
     for test in &selection.tests {
         let Some(manifest) = super::stored_test_manifest_record(workspace, &test.id)? else {
@@ -236,6 +264,8 @@ mod tests {
     fn explicit_plan_rejects_target_without_test_capability() {
         let workspace = TempDir::new().unwrap();
         let graph = vec![GraphTarget {
+            deferred: None,
+            definition_deps: Vec::new(),
             label: TargetLabel {
                 package: String::new(),
                 name: "application".to_string(),
@@ -274,7 +304,13 @@ mod tests {
             vec![unit("a", "one.py")],
         );
 
-        let plan = plan_from_selection_with_graph(workspace.path(), &[], selection()).unwrap();
+        let graph = vec![serde_json::from_value(serde_json::json!({
+            "label": {"package": "tests", "name": "unit", "id": "tests/unit"},
+            "kind": "pytest_test",
+            "capabilities": []
+        }))
+        .unwrap()];
+        let plan = plan_from_selection_with_graph(workspace.path(), &graph, selection()).unwrap();
 
         assert_eq!(
             plan.batches,

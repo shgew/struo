@@ -1,0 +1,22 @@
+{
+  "series": "Head Start",
+  "project": "Helix",
+  "repository": "https://github.com/helix-editor/helix",
+  "revision": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+  "revision_date": "2026-11-20T20:15:14+09:00",
+  "root_target": "cargo_helix_term_bin_hx",
+  "edits": "helix-term/src/commands.rs helix-core/src/lib.rs",
+  "date": "2026-11-28T07:44:53Z",
+  "struo": "struo 2.33.0",
+  "struo_source_revision": "d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7",
+  "struo_binary_sha256": "591d98e027b7ea3e5c6e1e238f633d7ee587daa9e8cb9a770e4de323cc5a35cc",
+  "struo_build_origin": "Unpublished Linux release CI artifact, GitHub Actions run 46075910899",
+  "native": "cargo 1.99.0 (5f94df478 2026-08-27)",
+  "native_build": "cargo build --locked --quiet -p helix-term --bin hx",
+  "setup": "Disables Helix's tree-sitter grammar download (HELIX_DISABLE_AUTO_GRAMMAR_BUILD) and sets debug = 0 in the dev profile, which Struo applies only when a profile names it. Both tools use the Rust toolchain mise selects for this repository.",
+  "machine": "Linux x86_64, 16 CPUs, 8 GiB",
+  "runs": 3,
+  "profiles": "loopback:0:0 rtt-10ms:10:0 rtt-50ms:50:0 rtt-150ms:150:0 same-region:2:5000 office:20:1000 home:40:200",
+  "cache_reset": "Shared cache restored to the seed snapshot before each measured Struo build; copies and server startup are outside the timer.",
+  "history_commits": 500
+}

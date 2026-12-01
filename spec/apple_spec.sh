@@ -165,6 +165,9 @@ if [ "\${1:-}" = "--sdk" ]; then
   shift 2
 fi
 case "\${1:-}" in
+  --show-sdk-version)
+    printf '%s\\n' '17.5'
+    ;;
   --find)
     case "\${2:-}" in
       swiftc) printf '%s\\n' '$WORKSPACE/bin/swiftc' ;;
@@ -177,9 +180,16 @@ case "\${1:-}" in
     ;;
   simctl)
     printf '%s\\n' "\$*" >> "\$log"
-    if [ "\${2:-}" = "list" ] && [ "\${3:-}" = "devices" ] && [ "\${4:-}" = "booted" ]; then
-      printf '%s\\n' '    Apple TV (TV-DEVICE) (Booted)'
-      printf '%s\\n' '    iPhone 15 (11111111-1111-1111-1111-111111111111) (Booted)'
+    if [ "\${2:-}" = "list" ] && [ "\${3:-}" = "devicetypes" ]; then
+      printf '%s\\n' 'iPhone 15 Pro (com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro)'
+      printf '%s\\n' 'iPad Pro (com.apple.CoreSimulator.SimDeviceType.iPad-Pro)'
+    fi
+    if [ "\${2:-}" = "list" ] && [ "\${3:-}" = "devices" ]; then
+      printf '%s\\n' '== Devices ==' '-- tvOS 17.5 --'
+      printf '%s\\n' '    Apple TV (AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA) (Booted)'
+      printf '%s\\n' '-- iOS 17.5 --'
+      printf '%s\\n' '    iPad Pro (22222222-2222-2222-2222-222222222222) (Shutdown)'
+      printf '%s\\n' '    iPhone 15 Pro (11111111-1111-1111-1111-111111111111) (Booted)'
     fi
     ;;
   *)
@@ -192,22 +202,27 @@ SH
   }
 
   create_mock_apple_test_fixture() {
+    platform="${1:-ios}"
+    extra_attrs="${2:-}"
+    minimum_os=17.0
+    [ "$platform" = "watchos" ] && minimum_os=10.0
     mkdir -p "$WORKSPACE/toolchain/usr/bin" "$WORKSPACE/bin" "$WORKSPACE/apps/ios/Tests/AppTests" "$WORKSPACE/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks" "$WORKSPACE/Platforms/iPhoneSimulator.platform/Developer/usr/lib"
     cat > "$WORKSPACE/apps/ios/Tests/AppTests/AppTests.swift" <<'SWIFT'
 import Testing
 
 @Test func examplePasses() {}
 SWIFT
-    cat > "$WORKSPACE/apps/ios/struo.toml" <<'TOML'
+    cat > "$WORKSPACE/apps/ios/struo.toml" <<TOML
 [[target]]
 name = "AppTests"
 kind = "apple_test_bundle"
 srcs = ["Tests/AppTests/**/*.swift"]
 
 [target.attrs]
-platform = "ios"
+platform = "$platform"
 sdk_variant = "simulator"
-minimum_os = "17.0"
+minimum_os = "$minimum_os"
+$extra_attrs
 TOML
     cat > "$WORKSPACE/bin/codesign" <<'SH'
 #!/bin/sh
@@ -247,10 +262,15 @@ SH
 log='$WORKSPACE/xcrun.log'
 swiftc_path='$WORKSPACE/toolchain/usr/bin/swiftc'
 platform_path='$WORKSPACE/Platforms/iPhoneSimulator.platform'
+sdk=''
 if [ "\${1:-}" = "--sdk" ]; then
+  sdk="\$2"
   shift 2
 fi
 case "\${1:-}" in
+  --show-sdk-version)
+    if [ "\$sdk" = watchsimulator ]; then printf '%s\\n' '10.5'; else printf '%s\\n' '17.5'; fi
+    ;;
   --find)
     case "\${2:-}" in
       swiftc) printf '%s\\n' "\$swiftc_path" ;;
@@ -266,11 +286,19 @@ case "\${1:-}" in
     ;;
   simctl)
     printf '%s\\n' "\$*" >> "\$log"
-    if [ "\${2:-}" = "list" ] && [ "\${3:-}" = "devices" ] && [ "\${4:-}" = "booted" ]; then
-      printf '%s\\n' '    iPhone 15 (11111111-1111-1111-1111-111111111111) (Booted)'
+    if [ "\${2:-}" = "list" ] && [ "\${3:-}" = "runtimes" ]; then
+      printf '%s\\n' 'iOS 17.5 (17.5 - 21F79) - com.apple.CoreSimulator.SimRuntime.iOS-17-5'
+      printf '%s\\n' 'iOS 18.2 (18.2 - 22C150) - com.apple.CoreSimulator.SimRuntime.iOS-18-2'
+      printf '%s\\n' 'watchOS 10.5 (10.5 - 21T575) - com.apple.CoreSimulator.SimRuntime.watchOS-10-5'
     fi
-    if [ "\${2:-}" = "list" ] && [ "\${3:-}" = "devices" ] && [ "\${4:-}" = "available" ]; then
-      printf '%s\\n' '    iPad Pro (22222222-2222-2222-2222-222222222222) (Shutdown)'
+    if [ "\${2:-}" = "list" ] && [ "\${3:-}" = "devices" ]; then
+      printf '%s\\n' '    iPhone 15 (11111111-1111-1111-1111-111111111111) (Booted)'
+      printf '%s\\n' '    Apple Watch Series 9 (45mm) (33333333-3333-3333-3333-333333333333) (Shutdown)'
+      cat '$WORKSPACE/simulators' 2>/dev/null
+    fi
+    if [ "\${2:-}" = "create" ]; then
+      printf '    %s (44444444-4444-4444-4444-444444444444) (Shutdown)\\n' "\$3" >> '$WORKSPACE/simulators'
+      printf '%s\\n' '44444444-4444-4444-4444-444444444444'
     fi
     ;;
   *)
@@ -290,7 +318,7 @@ SH
     The stdout should include 'apps/ios/AppCore (apple_library) [build]'
     The stdout should include 'apps/ios/DesignSystem (apple_framework) [build]'
     The stdout should include 'apps/ios/App (apple_application) [build, run, artifact]'
-    The stdout should include 'apps/ios/AppTests (apple_test_bundle) [build, test]'
+    The stdout should include 'apps/ios/AppTests (apple_test_bundle) [build, test, test-discovery]'
   End
 
   It 'exposes runnable Apple application artifacts'
@@ -400,6 +428,282 @@ TOML
     The status should be success
   End
 
+  It 'compiles a Swift-only framework with its conditional compilation conditions'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    build_conditional_framework() {
+      cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "Conditional"
+kind = "apple_framework"
+srcs = ["Value.swift"]
+[target.attrs]
+platform = "macos"
+defines = ["SHARED_CONDITION"]
+swift_defines = ["SWIFT_CONDITION"]
+TOML
+      cat > "$WORKSPACE/Value.swift" <<'SWIFT'
+#if SHARED_CONDITION && SWIFT_CONDITION
+public func value() -> Int { 1 }
+#else
+#error("conditions are missing")
+#endif
+SWIFT
+      struo --memory-limit 2GiB build Conditional --format json
+    }
+
+    When call build_conditional_framework
+    The status should be success
+    The stdout should include '"status":"completed"'
+  End
+
+  It 'loads Swift-only framework dependency archive members on demand unless alwayslink is set'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    build_framework_with_static_dependencies() {
+      cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "First"
+kind = "apple_library"
+srcs = ["first.c", "required.c"]
+[target.attrs]
+platform = "macos"
+
+[[target]]
+name = "Second"
+kind = "apple_library"
+srcs = ["second.c", "other.c"]
+deps = ["Forced"]
+[target.attrs]
+platform = "macos"
+
+[[target]]
+name = "Forced"
+kind = "apple_library"
+srcs = ["forced.c"]
+[target.attrs]
+platform = "macos"
+alwayslink = true
+
+[[target]]
+name = "ArchiveConsumer"
+kind = "apple_framework"
+srcs = ["Answer.swift"]
+deps = ["First", "Second"]
+[target.attrs]
+platform = "macos"
+TOML
+      printf '%s\n' 'int duplicate(void) { return 1; }' > "$WORKSPACE/first.c"
+      printf '%s\n' 'int duplicate(void) { return 2; }' > "$WORKSPACE/second.c"
+      printf '%s\n' 'int required_member(void) { return 42; }' > "$WORKSPACE/required.c"
+      printf '%s\n' 'int other_member(void) { return 3; }' > "$WORKSPACE/other.c"
+      printf '%s\n' 'int forced_member(void) { return 17; }' > "$WORKSPACE/forced.c"
+      cat > "$WORKSPACE/Answer.swift" <<'SWIFT'
+@_silgen_name("required_member")
+private func required() -> CInt
+
+@_silgen_name("other_member")
+private func other() -> CInt
+
+public func answer() -> CInt { required() + other() }
+SWIFT
+
+      struo --memory-limit 5GiB --format json build ArchiveConsumer >/dev/null &&
+        xcrun nm -gjU "$WORKSPACE/.struo/out/ArchiveConsumer/ArchiveConsumer.framework/ArchiveConsumer"
+    }
+
+    When call build_framework_with_static_dependencies
+    The status should be success
+    The stdout should not include '_duplicate'
+    The stdout should include '_required_member'
+    The stdout should include '_other_member'
+    The stdout should include '_forced_member'
+  End
+
+  It 'exposes a Swift-only framework to Swift and Objective-C consumers'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "InventedFramework"
+kind = "apple_framework"
+srcs = ["Toy.swift"]
+deps = ["./Models"]
+[target.attrs]
+platform = "macos"
+exported_deps = ["./Models"]
+
+[[target]]
+name = "Models"
+kind = "apple_library"
+srcs = ["Models.swift"]
+[target.attrs]
+platform = "macos"
+
+[[target]]
+name = "UseFramework"
+kind = "apple_library"
+srcs = ["UseFramework.m", "UseModule.m"]
+deps = ["./InventedFramework"]
+[target.attrs]
+platform = "macos"
+enable_modules = true
+
+[[target]]
+name = "UseSwift"
+kind = "apple_library"
+srcs = ["UseSwift.swift"]
+deps = ["./InventedFramework"]
+[target.attrs]
+platform = "macos"
+TOML
+    cat > "$WORKSPACE/Models.swift" <<'SWIFT'
+import Foundation
+@objc open class Value: NSObject {}
+SWIFT
+    cat > "$WORKSPACE/Toy.swift" <<'SWIFT'
+import Foundation
+import Models
+@objc public final class Toy: Value {
+    @objc public static func value() -> Int { 42 }
+    @objc public static func make() -> Value { Value() }
+}
+SWIFT
+    cat > "$WORKSPACE/UseFramework.m" <<'OBJC'
+#import <InventedFramework/InventedFramework-Swift.h>
+long value(void) { return [Toy value]; }
+OBJC
+    cat > "$WORKSPACE/UseModule.m" <<'OBJC'
+@import InventedFramework;
+long useModule(void) { return [Toy value]; }
+OBJC
+    cat > "$WORKSPACE/UseSwift.swift" <<'SWIFT'
+import InventedFramework
+public func consume() -> Int { Toy.value() }
+SWIFT
+
+    build_swift_and_objc_consumers() {
+      (cd "$WORKSPACE" && struo --format json build ./UseSwift && struo --format json build ./UseFramework)
+    }
+
+    When call build_swift_and_objc_consumers
+    The status should be success
+    The stdout should include 'UseSwift'
+    The stdout should include 'UseFramework'
+    The stderr should equal ''
+    The path "$WORKSPACE/.struo/out/InventedFramework/InventedFramework.framework/Headers/InventedFramework-Swift.h" should be file
+    The contents of file "$WORKSPACE/.struo/out/InventedFramework/InventedFramework.framework/Modules/module.modulemap" should include 'header "InventedFramework-Swift.h"'
+  End
+
+  It 'keeps private Clang module maps out of framework consumers'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    for side in Left Right; do
+      mkdir "$WORKSPACE/$side"
+      printf 'module InternalShim {}\n' > "$WORKSPACE/$side/module.modulemap"
+      printf 'public func value() -> Int { 42 }\n' > "$WORKSPACE/$side.swift"
+      cat >> "$WORKSPACE/struo.toml" <<TOML
+[[target]]
+name = "${side}Shim"
+kind = "apple_system_module"
+[target.attrs]
+modulemap = "$side/module.modulemap"
+
+[[target]]
+name = "$side"
+kind = "apple_framework"
+srcs = ["$side.swift"]
+deps = ["./${side}Shim"]
+[target.attrs]
+platform = "macos"
+TOML
+    done
+    cat >> "$WORKSPACE/struo.toml" <<'TOML'
+swift_objc_header_name = ""
+exported_deps = ["./RightShim"]
+
+[[target]]
+name = "Consumer"
+kind = "apple_library"
+srcs = ["Consumer.m"]
+deps = ["./Left", "./Right"]
+[target.attrs]
+platform = "macos"
+enable_modules = true
+TOML
+    printf '@import Left;\nlong consume(void) { return 42; }\n' > "$WORKSPACE/Consumer.m"
+
+    When call struo --format json build Consumer
+    The status should be success
+    The stdout should include '"status":"completed"'
+  End
+
+  It 'shares a Swift framework Headers directory with bundled resources'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    mkdir -p "$WORKSPACE/Headers/entry" "$WORKSPACE/Payload/Headers/nested"
+    printf 'resource data\n' > "$WORKSPACE/Headers/data.txt"
+    printf 'directory entry\n' > "$WORKSPACE/Headers/entry/child.txt"
+    printf 'overlaid data\n' > "$WORKSPACE/Payload/Headers/data.txt"
+    printf 'file entry\n' > "$WORKSPACE/Payload/Headers/entry"
+    printf 'nested resource\n' > "$WORKSPACE/Payload/Headers/nested/data.txt"
+    printf 'import Foundation\n@objc public final class Toy: NSObject {}\n' > "$WORKSPACE/Toy.swift"
+    printf '@import HeaderKit;\nToy *makeToy(void) { return [Toy new]; }\n' > "$WORKSPACE/Use.m"
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "HeaderKit"
+kind = "apple_framework"
+srcs = ["Toy.swift"]
+[target.attrs]
+platform = "macos"
+module_name = "HeaderKit"
+product_name = "DisplayKit"
+resources = ["Payload", "Headers"]
+structured_resources = ["Headers"]
+
+[[target]]
+name = "Use"
+kind = "apple_library"
+srcs = ["Use.m"]
+deps = ["./HeaderKit"]
+[target.attrs]
+platform = "macos"
+enable_modules = true
+TOML
+
+    build_named_framework_with_and_without_resources() {
+      headers="$WORKSPACE/.struo/out/HeaderKit/DisplayKit.framework/Headers"
+      chmod 555 "$WORKSPACE/Headers" || return
+      result=0
+      struo --format json build Use || result=$?
+      chmod 755 "$WORKSPACE/Headers" || return
+      test "$result" -eq 0 || return "$result"
+      test "$(stat -f '%Lp' "$headers")" = 555 || return
+      test "$(cat "$headers/data.txt")" = 'resource data' || return
+      test "$(cat "$headers/entry/child.txt")" = 'directory entry' || return
+      test -f "$headers/nested/data.txt" || return
+      rm "$WORKSPACE/Payload/Headers/nested/data.txt"
+      printf 'replacement resource\n' > "$WORKSPACE/Payload/Headers/new.txt"
+      sed 's/"Payload", "Headers"/"Headers", "Payload"/' "$WORKSPACE/struo.toml" > "$WORKSPACE/reordered.toml"
+      mv "$WORKSPACE/reordered.toml" "$WORKSPACE/struo.toml"
+      struo --format json build Use || return
+      test "$(cat "$headers/data.txt")" = 'overlaid data' || return
+      test "$(cat "$headers/entry")" = 'file entry' || return
+      test ! -e "$headers/nested/data.txt" || return
+      test -f "$headers/new.txt" || return
+      sed '/^resources = /d; /^structured_resources = /d' "$WORKSPACE/struo.toml" > "$WORKSPACE/no-resources.toml"
+      mv "$WORKSPACE/no-resources.toml" "$WORKSPACE/struo.toml"
+      printf '\n/* Rebuild the Objective-C consumer. */\n' >> "$WORKSPACE/Use.m"
+      struo --format json build Use || return
+      test ! -e "$headers/new.txt"
+    }
+
+    When call build_named_framework_with_and_without_resources
+    The status should be success
+    The stdout should include '"status":"completed"'
+    The path "$WORKSPACE/.struo/out/HeaderKit/DisplayKit.framework/Headers/HeaderKit-Swift.h" should be file
+  End
+
   It 'evaluates package manifests with the host SDK when building for iOS'
     Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
     ios_sdk_unavailable() { ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; }
@@ -438,6 +742,121 @@ TOML
     The stdout should include '"target":"Feature"'
     The stdout should include '"status":"completed"'
     The path "$WORKSPACE/.struo/out/Feature/Feature.framework/Feature" should be file
+  End
+
+  It 'uses the linked XCFramework slice for a build-products module map flag'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    prepare_xcframework_modulemap() {
+      local slice="$WORKSPACE/Vendor/Prebuilt.xcframework/macos"
+      local framework="$slice/Shared.framework"
+      cp -R "$REPO_ROOT/fixtures/xcode_xcframework_modulemap/." "$WORKSPACE/" || return
+      mkdir -p "$framework/Versions/A/"{Headers,Modules,Resources} || return
+      printf '%s\n' 'int vendor_value(void);' > "$framework/Versions/A/Headers/Shared.h"
+      printf '%s\n' 'framework module Shared { umbrella header "Shared.h" export * }' > "$framework/Versions/A/Modules/module.modulemap"
+      printf '%s\n' 'int vendor_value(void) { return 37; }' | xcrun --sdk macosx clang -x c -dynamiclib - \
+        -arch "$(uname -m)" -mmacosx-version-min=14.0 -install_name @rpath/Shared.framework/Versions/A/Shared \
+        -o "$framework/Versions/A/Shared" || return
+      cat > "$framework/Versions/A/Resources/Info.plist" <<'PLIST'
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.struo.Shared</string><key>CFBundleExecutable</key><string>Shared</string><key>CFBundlePackageType</key><string>FMWK</string><key>CFBundleVersion</key><string>1</string></dict></plist>
+PLIST
+      ln -s A "$framework/Versions/Current" || return
+      for entry in Shared Resources Headers Modules; do
+        ln -s "Versions/Current/$entry" "$framework/$entry" || return
+      done
+      cat > "$slice/../Info.plist" <<PLIST
+<plist version="1.0"><dict><key>CFBundlePackageType</key><string>XFWK</string><key>XCFrameworkFormatVersion</key><string>1.0</string><key>AvailableLibraries</key><array>
+<dict><key>LibraryIdentifier</key><string>ios-arm64</string><key>LibraryPath</key><string>Shared.framework</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string></dict>
+<dict><key>LibraryIdentifier</key><string>macos</string><key>LibraryPath</key><string>Shared.framework</string><key>SupportedArchitectures</key><array><string>$(uname -m)</string></array><key>SupportedPlatform</key><string>macos</string></dict>
+</array></dict></plist>
+PLIST
+    }
+
+    build_with_xcframework_modulemap() {
+      prepare_xcframework_modulemap || return
+      struo --format json build Consumer || return
+      struo --format json query target Consumer
+    }
+
+    When call build_with_xcframework_modulemap
+    The status should be success
+    The stdout should include '"status":"completed"'
+    The stdout should include '"-Xcc","-fmodule-map-file=Vendor/Prebuilt.xcframework/macos/Shared.framework/Modules/module.modulemap"'
+    The stdout should include '"-Xcc","-fmodule-map-file=./Authored.modulemap"'
+    The stdout should not include '-fmodule-map-file=.struo/out/Consumer/Shared.framework/'
+    The path "$WORKSPACE/.struo/out/Consumer/Consumer.framework/Consumer" should be file
+  End
+
+  It 'does not redirect module maps whose resolved framework is different or ambiguous'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    query_xcframework_modulemap_flags() {
+      local project="$WORKSPACE/Consumer.xcodeproj/project.pbxproj"
+      local vendor="$WORKSPACE/Vendor"
+      cp -R "$REPO_ROOT/fixtures/xcode_xcframework_modulemap/." "$WORKSPACE/" || return
+      mkdir -p "$vendor/Prebuilt.xcframework/macos/Shared.framework/Modules" || return
+      touch "$vendor/Prebuilt.xcframework/macos/Shared.framework/Modules/module.modulemap" || return
+      cat > "$vendor/Prebuilt.xcframework/Info.plist" <<PLIST
+<plist version="1.0"><dict><key>AvailableLibraries</key><array><dict><key>LibraryIdentifier</key><string>macos</string><key>LibraryPath</key><string>Shared.framework</string><key>SupportedArchitectures</key><array><string>$(uname -m)</string></array><key>SupportedPlatform</key><string>macos</string></dict></array></dict></plist>
+PLIST
+      sed -i '' \
+        -e '/OTHER_SWIFT_FLAGS/i\
+          MAP__struo_out_Consumer = Authored; MAP___STRUO_BUILT_PRODUCTS_DIR__ = Shared;\
+' \
+        -e 's|)/Shared.framework|)/$(MAP_$(BUILT_PRODUCTS_DIR:c99extidentifier)).framework|' "$project" || return
+      struo --format json query target Consumer | jq -cer '.attrs.swift_flags' || return
+
+      cp -R "$vendor/Prebuilt.xcframework" "$vendor/A_B.xcframework" || return
+      cp -R "$vendor/Prebuilt.xcframework" "$vendor/A B.xcframework" || return
+      sed -i '' 's/Shared.framework/Other.framework/' "$vendor/A B.xcframework/Info.plist" || return
+      sed -i '' \
+        -e 's|Vendor/Prebuilt.xcframework|"Vendor/A B.xcframework"|' \
+        -e '/isa = PBXBuildFile; fileRef = A00000000000000000000009/i\
+          A00000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Vendor/A_B.xcframework; sourceTree = "<group>"; };\
+' \
+        -e 's/0000000000000000000000A, A000/0000000000000000000000A, A00000000000000000000010, A000/' \
+        -e 's/$(MAP_$(BUILT_PRODUCTS_DIR:c99extidentifier))/Shared/' "$project" || return
+      struo --format json query target Consumer | jq -cer '.attrs.swift_flags' || return
+
+      sed -i '' \
+        -e 's|"Vendor/A B.xcframework"|Vendor/Prebuilt.xcframework|' \
+        -e 's/targets = (A0000000000000000000000F)/targets = (A0000000000000000000000F, A00000000000000000000011)/' \
+        -e '/isa = PBXNativeTarget/i\
+          A00000000000000000000011 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000004; buildPhases = (A0000000000000000000000D); name = XCFramework_Vendor_Prebuilt.xcframework; productType = "com.apple.product-type.library.static"; };\
+' "$project" || return
+      struo --format json query target Consumer | jq -cer '.attrs.swift_flags' || return
+
+      sed -i '' \
+        -e 's/com.apple.product-type.library.static/com.apple.product-type.tool.host-build/' \
+        -e '/isa = PBXFrameworksBuildPhase/i\
+          A00000000000000000000012 = {isa = PBXBuildFile; fileRef = A00000000000000000000010; };\
+' \
+        -e 's/files = (A0000000000000000000000C)/files = (A0000000000000000000000C, A00000000000000000000012)/' "$project" || return
+      struo --format json query target Consumer | jq -cer '.attrs.swift_flags'
+    }
+
+    When call query_xcframework_modulemap_flags
+    The status should be success
+    The line 1 of stdout should include '-fmodule-map-file=.struo/out/Consumer/Authored.framework/Modules/module.modulemap'
+    The line 2 of stdout should include '-fmodule-map-file=.struo/out/Consumer/Shared.framework/Modules/module.modulemap'
+    The line 3 of stdout should include '-fmodule-map-file=.struo/out/Consumer/Shared.framework/Modules/module.modulemap'
+    The line 4 of stdout should include '-fmodule-map-file=.struo/out/Consumer/Shared.framework/Modules/module.modulemap'
+  End
+
+  It 'imports only the XCFrameworks a project references'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+    copy_xcode_xcframework_import_fixture
+    for copy in .build/artifacts/pkg unrelated/vendor .struo/swift-package-packages/pkg; do
+      mkdir -p "$WORKSPACE/$copy"
+      cp -R "$WORKSPACE/Vendor/RustComponents.xcframework" "$WORKSPACE/$copy/"
+    done
+    xcframework_imports() {
+      struo --format json query targets | jq -r '.[] | select(.kind == "apple_xcframework_import") | .name'
+    }
+
+    When call xcframework_imports
+    The status should be success
+    The stdout should equal 'XCFramework_Vendor_RustComponents.xcframework'
   End
 
   It 'lowers a Firefox-style multi-library project from a real .xcodeproj'
@@ -561,6 +980,19 @@ TOML
     return 0
   }
 
+  run_apple_tests() {
+    struo --format json test "$@"
+    status=$?
+    if [ "$status" -ne 0 ]; then
+      for log in "$WORKSPACE"/.struo/out/*/test/xctest.log; do
+        [ -f "$log" ] || continue
+        printf '\n--- %s ---\n' "$log" >&2
+        tail -c 32768 "$log" >&2
+      done
+    fi
+    return "$status"
+  }
+
   It 'runs the cache-substituted style test bundle on a simulator'
     Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
     Skip if 'no iOS simulator available on this host' ios_simulator_unavailable
@@ -575,7 +1007,7 @@ srcs = ["Client.xcodeproj/project.pbxproj"]
 project = "Client.xcodeproj"
 TOML
 
-    When call struo --format json test ClientTests
+    When call run_apple_tests ClientTests
     The status should be success
     The stdout should include '"target":"ClientTests"'
     The stdout should include '"status":"completed"'
@@ -605,7 +1037,7 @@ TOML
     Skip if 'no iOS simulator available on this host' ios_simulator_unavailable
     copy_xcode_modular_workspace_fixture
 
-    When call struo --format json test
+    When call run_apple_tests
     The status should be success
     The stdout should include '"target":"CatalogFeatureTests"'
     The stdout should include '"target":"HarborTests"'
@@ -647,6 +1079,7 @@ TOML
     The contents of file "$WORKSPACE/.struo/out/apps/ios/App/run/run.json" should include '"status":"launched"'
     The contents of file "$WORKSPACE/.struo/out/apps/ios/App/run/run.json" should include '"simulator_id":"11111111-1111-1111-1111-111111111111"'
     The contents of file "$WORKSPACE/xcrun.log" should include 'simctl launch 11111111-1111-1111-1111-111111111111 dev.struo.App'
+    The contents of file "$WORKSPACE/xcrun.log" should not include 'simctl create'
   End
 
   It 'exposes testable Apple test bundle artifacts'
@@ -673,6 +1106,119 @@ printf "spawn_count=%s\n" "$(grep -c "simctl spawn" "$2/xcrun.log")"' sh "$STRUO
     The stdout should include '"capability":"test"'
     The stdout should include '"cache":"bypass"'
     The stdout should include 'spawn_count=2'
+  End
+
+  It 'creates and reuses a watchOS simulator for watchOS test bundles while an iPhone is booted'
+    Skip if 'Apple test runtimes require macOS' macos_runtime_unavailable
+    create_mock_apple_test_fixture watchos
+
+    When call env PATH="$WORKSPACE/toolchain/usr/bin:$PATH" /bin/sh -c '"$1" -C "$2" --format json test apps/ios/AppTests >/dev/null
+"$1" -C "$2" --format json test apps/ios/AppTests >/dev/null
+printf "created=%s\n" "$(grep -c "simctl create" "$2/xcrun.log")"
+grep "simctl create\|simctl spawn" "$2/xcrun.log"' sh "$STRUO_BIN" "$WORKSPACE"
+    The status should be success
+    The line 1 of stdout should eq 'created=1'
+    The line 2 of stdout should eq 'simctl create Struo Apple Watch Series 9 (45mm) (watchOS 10.5) Apple Watch Series 9 (45mm) com.apple.CoreSimulator.SimRuntime.watchOS-10-5'
+    The line 3 of stdout should start with 'simctl spawn 44444444-4444-4444-4444-444444444444 '
+    The line 4 of stdout should start with 'simctl spawn 44444444-4444-4444-4444-444444444444 '
+    The lines of stdout should eq 4
+  End
+
+  It 'runs Apple test bundles on the simulator chosen by device_type and os_version'
+    Skip if 'Apple test runtimes require macOS' macos_runtime_unavailable
+    create_mock_apple_test_fixture ios 'device_type = "iPad Air 11-inch (M2)"
+os_version = "18.2"'
+
+    When call env PATH="$WORKSPACE/toolchain/usr/bin:$PATH" /bin/sh -c '"$1" -C "$2" --format json test apps/ios/AppTests >/dev/null
+grep "simctl create\|simctl spawn" "$2/xcrun.log"' sh "$STRUO_BIN" "$WORKSPACE"
+    The status should be success
+    The line 1 of stdout should eq 'simctl create Struo iPad Air 11-inch (M2) (iOS 18.2) iPad Air 11-inch (M2) com.apple.CoreSimulator.SimRuntime.iOS-18-2'
+    The line 2 of stdout should start with 'simctl spawn 44444444-4444-4444-4444-444444444444 '
+    The lines of stdout should eq 2
+  End
+
+  ui_test_toolchain_unavailable() {
+    apple_toolchain_unavailable ||
+      ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1 ||
+      ! xcodebuild -version | awk 'NR == 1 { split($2, v, "."); exit !(v[1] > 26 || (v[1] == 26 && v[2] >= 4)) }'
+  }
+
+  build_ui_test_runner() {
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "App"
+kind = "apple_application"
+srcs = ["App.swift"]
+[target.attrs]
+platform = "ios"
+sdk_variant = "simulator"
+minimum_os = "17.0"
+bundle_id = "dev.struo.uitestfixture"
+
+[[target]]
+name = "UITests"
+kind = "apple_test_bundle"
+srcs = ["UITests.swift"]
+deps = ["App"]
+[target.attrs]
+platform = "ios"
+sdk_variant = "simulator"
+minimum_os = "17.0"
+ui_testing = true
+swift_testing = true
+swift_flags = ["-Xfrontend", "-enable-cross-import-overlays"]
+TOML
+    cat > "$WORKSPACE/App.swift" <<'SWIFT'
+import SwiftUI
+
+@main
+struct FixtureApp: SwiftUI.App {
+    var body: some Scene { WindowGroup { Text("UI fixture ready") } }
+}
+SWIFT
+    cat > "$WORKSPACE/UITests.swift" <<'SWIFT'
+import Testing
+import UIKit
+import XCTest
+
+final class UITests: XCTestCase {
+    @MainActor
+    func testLabel() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["UI fixture ready"].exists)
+        if #available(iOS 26.0, *) {
+            Attachment.record(app.screenshot().image, named: "label.png")
+        }
+    }
+}
+SWIFT
+    local platform_path runner frameworks framework
+    platform_path="$(xcrun --sdk iphonesimulator --show-sdk-platform-path)" || return 1
+    runner="$WORKSPACE/.struo/out/UITests/UITests-Runner.app"
+    frameworks="$runner/Frameworks"
+    if [ ! -d "$platform_path/Developer/Library/PrivateFrameworks/XCUnit.framework" ]; then
+      mkdir -p "$frameworks/XCUnit.framework" || return 1
+      printf 'stale XCUnit\n' > "$frameworks/XCUnit.framework/XCUnit"
+    fi
+    STRUO_CHANGE_TRACKER=0 struo --format json build UITests > "$WORKSPACE/build.json" || return 1
+    [ -x "$runner/UITests-Runner" ] && [ -x "$runner/PlugIns/UITests.xctest/UITests" ] || return 1
+    for framework in XCTest Testing XCUIAutomation XCTAutomationSupport XCTestCore XCTestSupport; do
+      [ -s "$frameworks/$framework.framework/$framework" ] || return 1
+    done
+    [ -s "$frameworks/libXCTestSwiftSupport.dylib" ] || return 1
+    if [ -d "$platform_path/Developer/Library/PrivateFrameworks/XCUnit.framework" ]; then
+      [ -s "$frameworks/XCUnit.framework/XCUnit" ]
+    else
+      [ ! -e "$frameworks/XCUnit.framework" ]
+    fi
+  }
+
+  It 'builds an iOS UI test runner with or without XCUnit in the selected Xcode'
+    Skip if 'requires Xcode 26.4 or newer with the iOS Simulator SDK' ui_test_toolchain_unavailable
+    When call build_ui_test_runner
+    The status should be success
+    The output should equal ''
   End
 
   It 'tests Apple test bundle artifacts through the graph command'
@@ -742,11 +1288,12 @@ JSON
     printf '%s\n' '<?xml version="1.0"?><plist version="1.0"><dict><key>greeting</key><string>Aide</string></dict></plist>' > "$WORKSPACE/Guide.help/Contents/Resources/fr.lproj/Localizable.strings"
 
     compiled_messages() {
+      local resources="$WORKSPACE/.struo/out/Messages/Messages.bundle/Contents/Resources"
       struo --format json build Messages >/dev/null &&
-        plutil -extract greeting raw -o - "$WORKSPACE/.struo/out/Messages/Messages.bundle/en.lproj/Localizable.strings" &&
-        plutil -extract greeting raw -o - "$WORKSPACE/.struo/out/Messages/Messages.bundle/fr.lproj/Localizable.strings" &&
-        plutil -extract greeting raw -o - "$WORKSPACE/.struo/out/Messages/Messages.bundle/Guide.help/Contents/Resources/fr.lproj/Localizable.strings" &&
-        osascript "$WORKSPACE/.struo/out/Messages/Messages.bundle/Arithmetic.scpt"
+        plutil -extract greeting raw -o - "$resources/en.lproj/Localizable.strings" &&
+        plutil -extract greeting raw -o - "$resources/fr.lproj/Localizable.strings" &&
+        plutil -extract greeting raw -o - "$resources/Guide.help/Contents/Resources/fr.lproj/Localizable.strings" &&
+        osascript "$resources/Arithmetic.scpt"
     }
 
     When call compiled_messages
@@ -758,6 +1305,9 @@ JSON
     The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Localizable.xcstrings" should not be exist
     The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Empty.xcstrings" should not be exist
     The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Arithmetic.applescript" should not be exist
+    The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Contents/Resources/Localizable.xcstrings" should not be exist
+    The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Contents/Resources/Empty.xcstrings" should not be exist
+    The path "$WORKSPACE/.struo/out/Messages/Messages.bundle/Contents/Resources/Arithmetic.applescript" should not be exist
   End
 
   It 'links Swift runtime compatibility libraries once when all archives are loaded'
@@ -784,6 +1334,69 @@ SWIFT
     The status should be success
     The stdout should include '"status":"completed"'
     The contents of file "$WORKSPACE/.struo/out/CompatibilityTests/test/test_results.json" should include '"passed":1'
+  End
+
+  link_static_xcframework() {
+    local slice="$WORKSPACE/Twin.xcframework/macos"
+    local search_flag="${1:-}"
+    local framework_flag='"-framework", "Twin"'
+    [ "$#" -lt 2 ] || framework_flag="$2"
+    mkdir -p "$slice/Twin.framework" || return
+    cat > "$WORKSPACE/struo.toml" <<TOML
+[[target]]
+name = "Twin"
+kind = "apple_xcframework_import"
+[target.attrs]
+platform = "macos"
+bundle = "Twin.xcframework"
+
+[[target]]
+name = "Consumer"
+kind = "apple_framework"
+srcs = ["consumer.c"]
+deps = ["Twin"]
+[target.attrs]
+platform = "macos"
+minimum_os = "26.0"
+linkopts = ["-Xlinker", "-all_load", "-Xlinker", "-dead_strip", $search_flag $framework_flag]
+TOML
+    cat > "$WORKSPACE/Twin.xcframework/Info.plist" <<PLIST
+<plist version="1.0"><dict><key>AvailableLibraries</key><array><dict><key>LibraryIdentifier</key><string>macos</string><key>LibraryPath</key><string>Twin.framework</string><key>SupportedArchitectures</key><array><string>$(uname -m)</string></array><key>SupportedPlatform</key><string>macos</string></dict></array></dict></plist>
+PLIST
+    printf '%s\n' 'int duplicate(void) { return 1; }' > "$WORKSPACE/twin.c"
+    printf '%s\n' 'int consumer(void) { return 2; }' > "$WORKSPACE/consumer.c"
+    xcrun clang -mmacosx-version-min=26.0 -c "$WORKSPACE/twin.c" -o "$WORKSPACE/twin.o" &&
+      xcrun libtool -static -o "$slice/Twin.framework/Twin" "$WORKSPACE/twin.o" || return
+    if [ -n "$search_flag" ]; then
+      mkdir -p "$slice/Alternate/Twin.framework" || return
+      printf '%s\n' 'int named_only(void) { return 3; }' > "$WORKSPACE/named.c"
+      xcrun clang -mmacosx-version-min=26.0 -c "$WORKSPACE/named.c" -o "$WORKSPACE/named.o" &&
+        xcrun libtool -static -o "$slice/Alternate/Twin.framework/Twin" "$WORKSPACE/named.o" || return
+    fi
+    struo --format json build Consumer >/dev/null &&
+      xcrun nm -Uj "$WORKSPACE/.struo/out/Consumer/Consumer.framework/Consumer"
+  }
+
+  It 'links a static XCFramework only once when also named in linkopts'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+    When call link_static_xcframework
+    The status should be success
+    The stdout should include '_duplicate'
+  End
+
+  It 'keeps a named framework that resolves to a different archive'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+    When call link_static_xcframework '"-Xlinker", "-F", "-Xlinker", "Twin.xcframework/macos/Alternate",'
+    The status should be success
+    The stdout should include '_duplicate'
+    The stdout should include '_named_only'
+  End
+
+  It 'links a static XCFramework only once with a fully forwarded framework flag'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+    When call link_static_xcframework '' '"-Xlinker", "-framework", "-Xlinker", "Twin"'
+    The status should be success
+    The stdout should include '_duplicate'
   End
 
   It 'runs Swift Testing Apple tests through the generic test capability'
@@ -1069,6 +1682,50 @@ EOF
     End
   End
 
+  Describe 'Xcode application bundle parity'
+    It 'writes PkgInfo and the Info.plist build keys Xcode reports for the selected SDK'
+      Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+      verify_xcode_bundle_parity() {
+        printf '%s\n' 'import SwiftUI' '@main struct ReproApp: App { var body: some Scene { WindowGroup { Text("Hi") } } }' > "$WORKSPACE/App.swift"
+        cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "ReproApp"
+kind = "apple_application"
+srcs = ["App.swift"]
+[target.attrs]
+platform = "ios"
+sdk_variant = "simulator"
+bundle_id = "dev.example.repro"
+minimum_os = "17.0"
+TOML
+        struo build ReproApp >/dev/null 2>&1 || return
+        app="$WORKSPACE/.struo/out/ReproApp/ReproApp.app"
+        [ "$(cat "$app/PkgInfo")" = 'APPL????' ] || return
+        codesign --verify --strict "$app" || return
+        sdk_version="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+        sdk_build="$(xcrun --sdk iphonesimulator --show-sdk-build-version)"
+        xcode_version="$(xcodebuild -version | awk 'NR == 1 { split($2, v, "."); printf "%02d%d%d", v[1], v[2], v[3] }')"
+        xcode_build="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
+        for entry in \
+          "DTSDKName=iphonesimulator$sdk_version" \
+          "DTSDKBuild=$sdk_build" \
+          "DTPlatformVersion=$sdk_version" \
+          "DTPlatformBuild=$sdk_build" \
+          "DTCompiler=com.apple.compilers.llvm.clang.1_0" \
+          "DTXcode=$xcode_version" \
+          "DTXcodeBuild=$xcode_build" \
+          "BuildMachineOSBuild=$(sw_vers -buildVersion)"; do
+          actual="$(plutil -extract "${entry%%=*}" raw -o - "$app/Info.plist")" || return
+          [ "$actual" = "${entry#*=}" ] || { printf '%s: %s\n' "$entry" "$actual" >&2; return 1; }
+        done
+      }
+
+      When call verify_xcode_bundle_parity
+      The status should be success
+    End
+  End
+
   Describe 'apple_framework + apple_application end-to-end'
     It 'compiles a static library, a dynamic framework that links it, and an app that embeds the framework'
       Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
@@ -1157,6 +1814,38 @@ EOF
   End
 
   Describe 'native macOS application bundles'
+    It 'builds and runs a Swift application with requested batch mode'
+      Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+      cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "App"
+kind = "apple_application"
+srcs = ["A.swift", "main.swift"]
+
+[target.attrs]
+platform = "macos"
+bundle_id = "dev.struo.batch"
+minimum_os = "14.0"
+swift_flags = ["-enable-batch-mode", "-j1"]
+linkopts = ["-Xlinker", "-rpath", "-Xlinker", "@loader_path/../PrivateFrameworks"]
+TOML
+      printf '%s\n' 'func a() -> Int { 7 }' > "$WORKSPACE/A.swift"
+      printf '%s\n' 'print(a())' > "$WORKSPACE/main.swift"
+
+      build_and_run_batched_app() {
+        struo --format json build App > "$SPEC_ROOT/build.json" || return
+        "$WORKSPACE/.struo/out/App/App.app/Contents/MacOS/App" || return
+        if [ ! -f "$WORKSPACE/.struo/out/App/Objects/output-file-map.json" ]; then
+          printf '%s\n' 'Swift batch mode was requested but the app link has no object output file map' >&2
+          return 1
+        fi
+      }
+
+      When call build_and_run_batched_app
+      The status should be success
+      The stdout should equal '7'
+    End
+
     It 'loads resources and a versioned framework after building, rebuilding, and restoring from cache'
       Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
 

@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -18,6 +19,12 @@ pub enum DeclaredActionOperation {
         implementation: String,
         args: serde_json::Value,
         build_dir: String,
+        #[serde(
+            default,
+            skip_serializing_if = "BTreeMap::is_empty",
+            deserialize_with = "deserialize_artifact_limits"
+        )]
+        read_artifacts: BTreeMap<String, u32>,
     },
     WriteFile {
         path: String,
@@ -53,6 +60,13 @@ pub enum DeclaredActionOperation {
         output: String,
         include_suffixes: Vec<String>,
     },
+    MergeTestCoverage {
+        target: String,
+        inventory: String,
+        results: Vec<String>,
+        output: String,
+        partial: bool,
+    },
     WriteArchive {
         entries: Vec<DeclaredArchiveEntry>,
         output: String,
@@ -60,12 +74,99 @@ pub enum DeclaredActionOperation {
         uncompressed_sha256_output: Option<String>,
         format: DeclaredArchiveFormat,
     },
-    DownloadAndExtract {
+    DownloadFile {
         url: String,
         sha256: String,
         destination: String,
         authorization_env: Option<String>,
     },
+    ExtractArchive {
+        source: String,
+        destination: String,
+        format: struo_core::ExtractFormat,
+        #[serde(default)]
+        strip_components: u32,
+    },
+    GitAcquire {
+        url: String,
+        revision: String,
+        destination: String,
+        submodules: String,
+        #[serde(default)]
+        cache_only: bool,
+    },
+    FetchResponse {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git_revision: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        git_object_prefix: bool,
+        destination: String,
+        trust_identity: String,
+        refresh_identity: String,
+        max_bytes: u64,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        request_headers: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        response_headers: Vec<String>,
+        #[serde(default)]
+        allow_not_found: bool,
+        integrity: Option<struo_core::Integrity>,
+        authorization_env: Option<String>,
+        #[serde(default)]
+        cache_only: bool,
+    },
+    /// A content-pinned fetch. `urls` and `authorization_env` choose where
+    /// the bytes come from, not what they are, so they stay out of the
+    /// action's cache key.
+    Download {
+        urls: Vec<String>,
+        integrity: struo_core::Integrity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extract: Option<struo_core::ExtractFormat>,
+        #[serde(default)]
+        strip_components: u32,
+        destination: String,
+        authorization_env: Option<String>,
+    },
+    ExtractZip {
+        source: String,
+        destination: String,
+    },
+}
+
+fn deserialize_artifact_limits<'de, D>(
+    deserializer: D,
+) -> std::result::Result<BTreeMap<String, u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let limits = BTreeMap::deserialize(deserializer)?;
+    validate_artifact_limits(&limits).map_err(serde::de::Error::custom)?;
+    Ok(limits)
+}
+
+pub(super) fn validate_artifact_limits(limits: &BTreeMap<String, u32>) -> Result<()> {
+    anyhow::ensure!(
+        limits.len() <= 64,
+        "read_artifacts accepts at most 64 paths"
+    );
+    anyhow::ensure!(
+        limits.values().all(|limit| *limit > 0),
+        "read_artifacts limits must be positive integers"
+    );
+    anyhow::ensure!(
+        limits.values().map(|&limit| u64::from(limit)).sum::<u64>() <= 8 * 1024 * 1024,
+        "read_artifacts total limit exceeds 8 MiB"
+    );
+    for path in limits.keys() {
+        let normalized = struo_core::WorkspacePath::try_from(path.as_str())?;
+        anyhow::ensure!(
+            !path.is_empty() && normalized.as_str() == path,
+            "read_artifacts requires canonical workspace path `{path}`"
+        );
+    }
+    Ok(())
 }
 
 impl DeclaredActionOperation {
@@ -124,6 +225,7 @@ pub enum DeclaredArchiveFormat {
 #[serde(rename_all = "snake_case")]
 pub enum DeclaredCopyPathMode {
     File,
+    ExecutableFile,
     Tree,
     Files { strip_prefix: String },
 }
@@ -133,6 +235,7 @@ pub enum DeclaredCopyPathMode {
 pub enum DeclaredPreparePathMode {
     Remove,
     Directory,
+    Unlink,
 }
 
 /// A single action declared by a target kind impl.
@@ -142,6 +245,8 @@ pub enum DeclaredPreparePathMode {
     reason = "each flag is an independent field of the declaration run_action records"
 )]
 pub struct DeclaredAction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_state: Option<DeclaredLocalState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presentation: Option<struo_presentation::ActionPresentation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,12 +258,12 @@ pub struct DeclaredAction {
     pub resources: struo_core::ResourceRequest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<DeclaredActionOperation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub argv: Vec<String>,
+    #[serde(default, skip_serializing_if = "super::DeclaredArgs::is_empty")]
+    pub argv: super::DeclaredArgs,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arg_files: Vec<DeclaredArgFile>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "super::DeclaredInputs::is_empty")]
+    pub inputs: super::DeclaredInputs,
     pub outputs: Vec<String>,
     /// Workspace-relative file the command's stdout is redirected into,
     /// captured as an ordinary output. `None` keeps stream capture.
@@ -183,6 +288,8 @@ pub struct DeclaredAction {
     /// so the graph record stays a plain declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
     #[serde(
         default = "default_success_exit_codes",
         skip_serializing_if = "is_default_success_exit_codes"
@@ -202,6 +309,8 @@ pub struct DeclaredAction {
     /// needs them, instead of restoring them when the target finishes.
     #[serde(default, skip_serializing_if = "is_false")]
     pub intermediate: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub private_artifact_outputs: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toolchain_identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,13 +319,58 @@ pub struct DeclaredAction {
     pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_discovery: Option<DeclaredInputDiscovery>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ready_outputs: Vec<DeclaredReadyOutput>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredLocalState {
+    pub path: String,
+    pub compatibility: String,
+    pub estimated_growth_bytes: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compatibility_inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timestamp_inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredReadyOutput {
+    pub path: String,
+    pub stream: String,
+    pub event: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_field: Option<String>,
+}
+
+/// Inputs a command reports reading, so the cache can leave the ones it did
+/// not read out of its key.
+///
+/// The command writes `depfile` in Make dependency syntax, as compilers do.
+/// When Struo runs the command locally without a sandbox, `candidates` leave
+/// the action's cache key, and Struo writes `record`, which it caches as an
+/// extra output of the action, with the digest of every
+/// workspace file the depfile names, or of every candidate when the command
+/// wrote no depfile. A cached result is reused only while those files still
+/// have those digests.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DeclaredInputDiscovery {
+    pub depfile: String,
+    pub record: String,
+    pub candidates: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct DeclaredArgFile {
     pub path: String,
     pub format: DeclaredArgFileFormat,
-    pub args: Vec<String>,
+    pub args: super::DeclaredArgs,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -273,11 +427,20 @@ pub enum Observation {
         name: String,
         value: Option<String>,
     },
+    EnvState {
+        name: String,
+        state: struo_core::SourceState,
+    },
     EnvironmentDigest {
         sha256: String,
     },
     Which {
         name: String,
+        resolved: Option<String>,
+    },
+    PathExecutable {
+        name: String,
+        cwd: String,
         resolved: Option<String>,
     },
     Command {
@@ -309,10 +472,19 @@ pub enum Observation {
         path: String,
         mode: u32,
     },
+    ExecutableAccess {
+        path: String,
+        allowed: bool,
+    },
     /// The size in bytes of one host file.
     FileSize {
         path: String,
         bytes: i64,
+    },
+    PathMode {
+        path: String,
+        mode: u32,
+        directory: bool,
     },
     /// Where one host path links to, or empty when it is not a link.
     SymlinkTarget {
@@ -326,12 +498,18 @@ pub enum Observation {
     FileExists {
         path: String,
         exists: bool,
+        #[serde(default)]
+        no_follow: bool,
     },
     /// Whether anything is at the path, of any kind. Distinct from
     /// `FileExists`, which asks whether a regular file is.
     PathExists {
         path: String,
         exists: bool,
+    },
+    CanonicalPath {
+        path: String,
+        resolved: String,
     },
     /// Whether one path resolves to somewhere inside another. Both sides are
     /// resolved through their symlinks, so this is a question about the
@@ -442,7 +620,9 @@ pub struct AnalysisStore {
     pub workspace_root: PathBuf,
     pub package: String,
     pub build_dir: String,
+    pub resolving_graph: bool,
     pub execution: Option<struo_core::RemoteExecution>,
+    pub local_execution_state: bool,
     pub declared_outputs: Vec<String>,
     pub actions: Vec<DeclaredAction>,
     /// This target's own observations. The host cache below is shared with
@@ -451,6 +631,7 @@ pub struct AnalysisStore {
     /// per target or a replay would revalidate the whole workspace.
     pub observations: AnalysisObservations,
     pub(super) host_cache: HostCache,
+    pub(super) graph_expansion: bool,
 }
 
 impl AnalysisStore {
@@ -470,11 +651,14 @@ impl AnalysisStore {
             workspace_root,
             package,
             build_dir,
+            resolving_graph: false,
             execution: None,
+            local_execution_state: false,
             declared_outputs: Vec::new(),
             actions: Vec::new(),
             observations: AnalysisObservations::default(),
             host_cache,
+            graph_expansion: false,
         }
     }
 }
@@ -483,6 +667,7 @@ impl AnalysisStore {
 pub(super) fn observe(observation: Observation) {
     with_store_mut(|store| {
         if let Some(store) = store {
+            store.host_cache.record_receipt_observation(&observation);
             store.observations.record(observation);
         }
     });
@@ -494,6 +679,7 @@ pub(super) fn observe(observation: Observation) {
 pub(super) fn observe_unrecordable() {
     with_store_mut(|store| {
         if let Some(store) = store {
+            store.host_cache.mark_receipt_incomplete();
             store.observations.incomplete = true;
         }
     });
@@ -544,7 +730,7 @@ struct GlobKey {
     excludes: Vec<String>,
 }
 
-type HostEnvLookup = dyn Fn(&str) -> Option<String> + Send + Sync;
+type HostEnvLookup = dyn Fn(&str) -> Result<Option<std::ffi::OsString>> + Send + Sync;
 
 /// A lookup that is computed at most once for its key, however many callers ask
 /// at once.
@@ -595,12 +781,13 @@ impl<K: Ord + Clone, V: Clone> SingleFlight<K, V> {
         Ok(value)
     }
 
-    /// Every answer given so far, for callers that persist what was learned.
-    fn answers(&self) -> Vec<(K, V)> {
+    /// Selected answers given so far, for callers that persist what was learned.
+    fn answers(&self, include: impl Fn(&K) -> bool) -> Vec<(K, V)> {
         self.slots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
+            .filter(|(key, _)| include(key))
             .filter_map(|(key, slot)| {
                 let answer = slot
                     .lock()
@@ -654,12 +841,18 @@ pub(super) struct HostCache {
     last_tool_failure: Arc<Mutex<Option<HostToolFailure>>>,
     commands: Arc<SingleFlight<CommandKey, String>>,
     environment: Arc<Mutex<BTreeMap<String, Option<String>>>>,
-    paths: Arc<Mutex<BTreeSet<PathBuf>>>,
+    // Filesystem probes distinguish spellings that `Path` equality folds, such as `file/.` and `file`.
+    paths: Arc<Mutex<BTreeSet<OsString>>>,
+    pub(super) receipt_observations: Arc<Mutex<ReceiptHostObservations>>,
     globs: Arc<SingleFlight<GlobKey, Arc<Vec<String>>>>,
     host_file_digests: Arc<SingleFlight<PathBuf, String>>,
+    file_digest_cache: Arc<struo_host_tree::TreeDigestCache>,
     host_tree_digests: Arc<SingleFlight<PathBuf, String>>,
     host_env: Arc<HostEnvLookup>,
     tool_paths: Arc<BTreeMap<String, String>>,
+    /// Transitive sets the session's targets exported, so a dependent
+    /// receives the node its dependency built rather than a copy.
+    pub(super) transitive_sets: super::transitive_set::TransitiveSets,
 }
 
 impl std::fmt::Debug for HostCache {
@@ -678,23 +871,28 @@ impl Clone for HostCache {
             commands: Arc::clone(&self.commands),
             environment: Arc::clone(&self.environment),
             paths: Arc::clone(&self.paths),
+            receipt_observations: Arc::clone(&self.receipt_observations),
             globs: Arc::clone(&self.globs),
             host_file_digests: Arc::clone(&self.host_file_digests),
+            file_digest_cache: Arc::clone(&self.file_digest_cache),
             host_tree_digests: Arc::clone(&self.host_tree_digests),
             host_env: Arc::clone(&self.host_env),
             tool_paths: Arc::clone(&self.tool_paths),
+            transitive_sets: self.transitive_sets.clone(),
         }
     }
 }
 
 impl Default for HostCache {
     fn default() -> Self {
-        Self::with_env_lookup(|name| std::env::var(name).ok())
+        Self::with_env_lookup(|name| Ok(std::env::var_os(name)))
     }
 }
 
 impl HostCache {
-    fn with_env_lookup(host_env: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+    pub(super) fn with_env_lookup(
+        host_env: impl Fn(&str) -> Result<Option<std::ffi::OsString>> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             source_files: Arc::new(super::presentation::SourceFileCache::default()),
             resources: super::resources::analysis_resource_pool(),
@@ -703,11 +901,18 @@ impl HostCache {
             commands: Arc::new(SingleFlight::new()),
             environment: Arc::new(Mutex::new(BTreeMap::new())),
             paths: Arc::new(Mutex::new(BTreeSet::new())),
+            receipt_observations: Arc::default(),
             globs: Arc::new(SingleFlight::new()),
             host_file_digests: Arc::new(SingleFlight::new()),
+            file_digest_cache: Arc::new(struo_host_tree::TreeDigestCache::open(
+                struo_core::Xdg::from_env()
+                    .cache_home
+                    .join("struo/host-file-digests"),
+            )),
             host_tree_digests: Arc::new(SingleFlight::new()),
             host_env: Arc::new(host_env),
             tool_paths: Arc::new(BTreeMap::new()),
+            transitive_sets: super::transitive_set::TransitiveSets::default(),
         }
     }
 
@@ -742,16 +947,27 @@ impl HostCache {
     #[cfg(test)]
     pub(super) fn with_env(vars: BTreeMap<String, String>) -> Self {
         let vars = Arc::new(vars);
-        Self::with_env_lookup(move |name| vars.get(name).cloned())
+        Self::with_env_lookup(move |name| Ok(vars.get(name).map(std::ffi::OsString::from)))
     }
 
-    pub(super) fn env(&self, name: &str) -> Option<String> {
-        let value = (self.host_env)(name);
+    pub(super) fn raw_env(&self, name: &str) -> Result<Option<std::ffi::OsString>> {
+        (self.host_env)(name)
+    }
+
+    pub(super) fn env(&self, name: &str) -> Result<Option<String>> {
+        let value = self
+            .raw_env(name)?
+            .map(|value| {
+                value
+                    .into_string()
+                    .map_err(|_| anyhow!("host environment variable `{name}` is not UTF-8"))
+            })
+            .transpose()?;
         self.environment
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(name.to_string(), value.clone());
-        value
+        Ok(value)
     }
 
     pub(super) fn observed_environment(&self) -> BTreeMap<String, Option<String>> {
@@ -759,6 +975,61 @@ impl HostCache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    pub(super) fn retain_host_observations(&mut self, previous: &Self) {
+        self.environment = Arc::clone(&previous.environment);
+        self.paths = Arc::clone(&previous.paths);
+        self.receipt_observations = Arc::clone(&previous.receipt_observations);
+    }
+
+    pub(super) fn require_full_environment(&self) {
+        self.receipt_observations
+            .lock()
+            .expect("receipt observations lock")
+            .full_environment = true;
+    }
+
+    pub(super) fn mark_receipt_incomplete(&self) {
+        self.receipt_observations
+            .lock()
+            .expect("receipt observations lock")
+            .answers
+            .incomplete = true;
+    }
+
+    pub(super) fn record_receipt_observation(&self, observation: &Observation) {
+        match observation {
+            Observation::Command { .. } => {
+                let mut evidence = self
+                    .receipt_observations
+                    .lock()
+                    .expect("receipt observations lock");
+                evidence.full_environment = true;
+                evidence.opaque_command = true;
+            }
+            Observation::EnvironmentDigest { .. } => {
+                self.require_full_environment();
+            }
+            Observation::Env { name, value } => {
+                self.environment
+                    .lock()
+                    .expect("observed environment lock")
+                    .insert(name.clone(), value.clone());
+            }
+            Observation::Which { name, .. } if self.tool_paths.contains_key(name) => {}
+            Observation::ReadDir { .. }
+            | Observation::Which { .. }
+            | Observation::PathExecutable { .. }
+            | Observation::EnvState { .. } => {
+                self.receipt_observations
+                    .lock()
+                    .expect("receipt observations lock")
+                    .answers
+                    .record(observation.clone());
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn observe_path(&self, path: &Path) {
@@ -770,7 +1041,7 @@ impl HostCache {
         self.paths
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(path);
+            .insert(path.into_os_string());
     }
 
     /// Expand a glob through a per-run memo.
@@ -820,7 +1091,13 @@ impl HostCache {
     {
         self.observe_path(path);
         self.host_file_digests
-            .get_or_compute(path.to_path_buf(), hash)
+            .get_or_compute(path.to_path_buf(), || {
+                Ok(self
+                    .file_digest_cache
+                    .digest("host-file-sha256", path, || {
+                        hash().map_err(std::io::Error::other)
+                    })?)
+            })
     }
 
     pub(super) fn host_tree_digest<F>(&self, path: &Path, hash: F) -> Result<String>
@@ -832,7 +1109,7 @@ impl HostCache {
             .get_or_compute(path.to_path_buf(), hash)
     }
 
-    pub(super) fn observed_paths(&self) -> BTreeSet<PathBuf> {
+    pub(super) fn observed_paths(&self) -> BTreeSet<OsString> {
         self.paths
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -850,7 +1127,7 @@ impl HostCache {
             return Ok(Some(path.clone()));
         }
         let resolved = self.which.get_or_compute(name.to_string(), || {
-            Ok(which_on_path(name).map(|path| path.display().to_string()))
+            Ok(which_on_path(name, None).map(|path| path.display().to_string()))
         })?;
         // Recorded on every call, not only the first: the resolved path is part
         // of what each target observed, and a memoised answer must still leave
@@ -966,8 +1243,14 @@ impl HostCache {
         for (key, value) in env {
             command.env(key, value);
         }
+        let started = std::time::Instant::now();
         let (status, stdout, stderr) = capture_host_command_output(&mut command, max_output_bytes)
-            .with_context(|| format!("running `{program}`"))?;
+            .map_err(|error| anyhow!("running `{program}`: {error:#}"))?;
+        tracing::trace!(
+            elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+            success = status.success(),
+            "analysis host command"
+        );
         if check && !status.success() {
             let rendered_args = command_args
                 .iter()
@@ -1035,13 +1318,12 @@ impl HostCache {
 
     pub(super) fn cacheable_tool_commands(&self) -> Vec<CachedToolCommand> {
         self.commands
-            .answers()
-            .into_iter()
-            .filter(|(key, _)| {
+            .answers(|key| {
                 key.check
                     && key.max_output_bytes == HOST_COMMAND_OUTPUT_LIMIT
                     && self.is_cacheable_tool_command(key)
             })
+            .into_iter()
             .map(|(key, output)| CachedToolCommand {
                 argv: key.argv,
                 env: key.env,
@@ -1077,6 +1359,13 @@ impl HostCache {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ReceiptHostObservations {
+    pub full_environment: bool,
+    pub opaque_command: bool,
+    pub answers: AnalysisObservations,
+}
+
 pub(super) fn capture_host_command_output(
     command: &mut Command,
     max_output_bytes: u64,
@@ -1086,7 +1375,7 @@ pub(super) fn capture_host_command_output(
     command.stdin(Stdio::null());
     command.stdout(Stdio::from(stdout.try_clone()?));
     command.stderr(Stdio::from(stderr.try_clone()?));
-    let status = command.status()?;
+    let status = struo_core::wait_bounded_command(command, std::time::Duration::from_secs(300))?;
     let stdout = read_host_command_output(stdout, max_output_bytes)?;
     let stderr = read_host_command_output(stderr, max_output_bytes)?;
     Ok((status, stdout, stderr))
@@ -1108,7 +1397,11 @@ fn read_host_command_output(mut file: std::fs::File, max_output_bytes: u64) -> R
     let mut bytes = Vec::with_capacity(
         usize::try_from(len).context("host command output exceeds addressable memory")?,
     );
-    file.read_to_end(&mut bytes)?;
+    file.take(max_output_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_output_bytes {
+        return Err(output_limit_error(max_output_bytes));
+    }
     Ok(bytes)
 }
 
@@ -1140,18 +1433,39 @@ pub(super) fn analysis_active() -> bool {
     ACTIVE_STORE.with(|cell| cell.borrow().is_some())
 }
 
-fn which_on_path(name: &str) -> Option<PathBuf> {
+pub(super) fn which_on_path(name: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
     let candidates = which_candidate_names(name);
     for entry in std::env::split_paths(&paths) {
         for candidate_name in &candidates {
             let candidate = entry.join(candidate_name);
-            if candidate.is_file() {
+            let checked = cwd.map_or_else(|| candidate.clone(), |cwd| cwd.join(&candidate));
+            if executable_access(&checked) {
                 return Some(candidate);
             }
         }
     }
     None
+}
+
+pub(super) fn executable_access(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        rustix::fs::accessat(
+            rustix::fs::CWD,
+            path,
+            rustix::fs::Access::EXEC_OK,
+            rustix::fs::AtFlags::EACCESS,
+        )
+        .is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 pub(super) fn which_candidate_names(name: &str) -> Vec<String> {
@@ -1208,6 +1522,32 @@ mod command_io_tests {
         assert!(status.success());
         assert!(stdout.is_empty());
         assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn host_commands_stop_background_writers_before_returning() {
+        let mut command = Command::new("/bin/sh");
+        command.args([
+            "-c",
+            "(while :; do printf x >&2; sleep 0.01; done) & echo $!",
+        ]);
+        let (_, stdout, _) =
+            capture_host_command_output(&mut command, HOST_COMMAND_OUTPUT_LIMIT).unwrap();
+        let pid = String::from_utf8(stdout).unwrap();
+        let pid = pid.trim();
+        for _ in 0..100 {
+            let status = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .unwrap();
+            let status = String::from_utf8_lossy(&status.stdout);
+            if status.trim().is_empty() || status.trim().starts_with('Z') {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Command::new("kill").args(["-9", pid]).status().unwrap();
+        panic!("host command left a background writer alive");
     }
 }
 

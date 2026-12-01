@@ -1,0 +1,30 @@
+{
+  "scratch-release-smoke": {
+    "baseline": {
+      "manifest": "sha256:1abb5a4719b3779c9e72b6915f2d1dbecda233fadbf25312e17dd42b3d7b26b6",
+      "layer": "sha256:efd38397ec3d450cd07e9f444509de592990e1b8dc7bfec7a8316a4c05d64f9e",
+      "source_mtime_ns": 1795949089002587344,
+      "layer_mtime_s": 1795941532
+    },
+    "candidate": {
+      "manifest": "sha256:b13029ee546b9ef861b9a5d225e74933f6a7ff0fae86198099a45b9595e176ef",
+      "layer": "sha256:69a26af1210377b7a86db8e1f7890c663dc4bcae37f235e5cb0d34fd6001216d",
+      "source_mtime_ns": 1795949088542587342,
+      "layer_mtime_s": 1795941236
+    }
+  },
+  "scratch-fixed-paired": {
+    "baseline": {
+      "manifest": "sha256:4eb7a3a8b9a0fad52c62a536069a41e169fdc8279f65f09d74b2de6bf6b66e4a",
+      "layer": "sha256:3754627ec6072e12f473983fafa978f660bf01b5f86ee8b356a8fb20b52e14d2",
+      "source_mtime_ns": 0,
+      "layer_mtime_s": 1795949127
+    },
+    "candidate": {
+      "manifest": "sha256:074bd832259c70e99e884c710162d19f47dc299f5891a9af0978c6ceb5a24e6c",
+      "layer": "sha256:60c683658e89522f18966ef2e79b2bd8c74c2acdaaa76237bd03460a9b17da1a",
+      "source_mtime_ns": 0,
+      "layer_mtime_s": 0
+    }
+  }
+}

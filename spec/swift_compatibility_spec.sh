@@ -22,6 +22,77 @@ SH
     cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/swift-package-workspace-native-project/." "$WORKSPACE/"
   }
 
+  check_versioned_manifest_inputs() {
+    copy_native_package
+    rm "$WORKSPACE/struo.toml"
+    local dependency="$WORKSPACE/Local[fixture]"
+    mkdir -p "$dependency/Sources/Support" "$WORKSPACE/Fixtures"
+    sed -e 's/^    name: "StruoNativeSwiftPackage",/    name: "Versioned",/' \
+      -e '/^    targets: \[/i\
+    dependencies: [.package(path: "Local[fixture]")],
+' "$WORKSPACE/Package.swift" > "$WORKSPACE/Package@swift-6.swift"
+    cat > "$dependency/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "Local", targets: [.target(name: "Support")])
+SWIFT
+    cp "$dependency/Package.swift" "$dependency/Package@swift-6.swift"
+    printf 'public let support = 1\n' > "$dependency/Sources/Support/Support.swift"
+    printf 'not a package manifest\n' > "$WORKSPACE/Fixtures/Package@swift-6.swift"
+    printf 'not a Swift version\n' > "$WORKSPACE/Package@swift-[.swift"
+    struo --format json query affected-tests --changed-path Package@swift-6.swift \
+      > "$SPEC_ROOT/affected.json" || return
+    struo --format json query graph-fingerprint > "$SPEC_ROOT/fingerprint.json" || return
+    jq -e 'map({id, reasons}) == [{id: "SwiftPackage_Versioned_StruoNativeSwiftPackageTests", reasons: ["changed workspace manifest `Package@swift-6.swift` of `swift_package`"]}]' \
+      "$SPEC_ROOT/affected.json" >/dev/null || { cat "$SPEC_ROOT/affected.json"; return 1; }
+    jq -e '[.components[] | select(.category == "source" and (.label | contains("Package@swift-"))) | .label] | sort == ["Local[fixture]/Package@swift-6.swift", "Package@swift-6.swift"]' \
+      "$SPEC_ROOT/fingerprint.json" >/dev/null || return
+    struo --format json query affected-tests --changed-path 'Local[fixture]/Package@swift-6.swift' \
+      > "$SPEC_ROOT/affected-local.json" || return
+    jq -e 'map({id, reasons}) == [{id: "SwiftPackage_Versioned_StruoNativeSwiftPackageTests", reasons: ["changed workspace manifest `Local[fixture]/Package@swift-6.swift` of `swift_package`"]}]' \
+      "$SPEC_ROOT/affected-local.json" >/dev/null
+  }
+
+  check_conditionally_compiled_tests() {
+    mkdir -p "$WORKSPACE/Tests/EmptyTests" "$WORKSPACE/Tests/MixedTests"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "Conditional", targets: [
+    .testTarget(name: "EmptyTests"), .testTarget(name: "MixedTests"),
+])
+SWIFT
+    cat > "$WORKSPACE/Tests/EmptyTests/EmptyTests.swift" <<'SWIFT'
+import XCTest
+#if NOT_ENABLED
+final class EmptyTests: XCTestCase {
+    func testCompiledOut() { XCTFail("unreachable") }
+}
+#endif
+SWIFT
+    cat > "$WORKSPACE/Tests/MixedTests/MixedTests.swift" <<'SWIFT'
+import Testing
+import XCTest
+final class LegacyTests: XCTestCase {
+    func testLegacy() { XCTAssertTrue(true) }
+}
+@Test func modern() { #expect(2 + 3 == 5) }
+#if NOT_ENABLED
+@Test func compiledOutModern() { Issue.record("unreachable") }
+final class CompiledOutLegacyTests: XCTestCase {
+    func testCompiledOutLegacy() { XCTFail("unreachable") }
+}
+#endif
+SWIFT
+    status=0
+    struo --memory-limit 4GiB --cpu-limit 2 test --jobs 1 --quiet > "$SPEC_ROOT/test.out" 2>&1 || status=$?
+    if [ "$status" -ne 0 ]; then cat "$SPEC_ROOT/test.out"; return "$status"; fi
+    jq -e '.summary.total == 0 and .cases == []' \
+      "$WORKSPACE/.struo/out/SwiftPackage_Conditional_EmptyTests/test/test_results.json" >/dev/null || return
+    jq -e '.summary.total == 2 and .summary.passed == 2 and ([.cases[].name] | sort) == ["modern", "testLegacy"]' \
+      "$WORKSPACE/.struo/out/SwiftPackage_Conditional_MixedTests/test/test_results.json" >/dev/null
+  }
+
   test_manifest_build_settings() {
     mkdir -p "$WORKSPACE/Sources/Native/include" "$WORKSPACE/Sources/Probe"
     cat > "$WORKSPACE/Package.swift" <<'SWIFT'
@@ -83,6 +154,30 @@ SWIFT
       return 1
     }
     [ "$("$binary")" = second:23 ]
+  }
+
+  build_default_isolation_package() {
+    mkdir -p "$WORKSPACE/Sources/DefaultIsolation"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.2
+import PackageDescription
+let package = Package(name: "DefaultIsolationRepro", platforms: [.macOS(.v14)], targets: [
+    .target(name: "DefaultIsolation", swiftSettings: [.defaultIsolation(MainActor.self)]),
+])
+SWIFT
+    cat > "$WORKSPACE/Sources/DefaultIsolation/DefaultIsolation.swift" <<'SWIFT'
+public final class MutableBox {
+    public var value: Int
+    public init(value: Int = 0) { self.value = value }
+}
+public enum GlobalState {
+    public static let shared = MutableBox()
+}
+SWIFT
+    struo --memory-limit 2GiB build SwiftPackage_DefaultIsolationRepro_DefaultIsolation --quiet > "$WORKSPACE/build.out" 2> "$WORKSPACE/build.err" || {
+      cat "$WORKSPACE/build.out" "$WORKSPACE/build.err"
+      return 1
+    }
   }
 
   test_dependency_resources() {
@@ -275,13 +370,85 @@ SWIFT
     The path "$WORKSPACE/.struo/out/SwiftPackage_StruoNativeSwiftPackage_StruoNativeSwiftPackageTests/test/test_results.json" should be file
   End
 
+  transitive_testing_frameworks() {
+    mkdir -p "$WORKSPACE/Sources/Support" "$WORKSPACE/Sources/Consumer" "$WORKSPACE/Tests/ConsumerTests"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "FrameworkConsumer", products: [.library(name: "Consumer", targets: ["Consumer"])], targets: [
+    .target(name: "Support"), .target(name: "Consumer", dependencies: ["Support"]),
+    .testTarget(name: "ConsumerTests", dependencies: ["Consumer"]),
+])
+SWIFT
+    cat > "$WORKSPACE/Sources/Support/Support.swift" <<'SWIFT'
+import XCTest
+import Testing
+public func support() -> Int { 42 }
+SWIFT
+    printf 'import Support\npublic func consumerValue() -> Int { support() }\n' > "$WORKSPACE/Sources/Consumer/Consumer.swift"
+    cat > "$WORKSPACE/Tests/ConsumerTests/ConsumerTests.swift" <<'SWIFT'
+import Consumer
+import XCTest
+final class ConsumerTests: XCTestCase {
+    func testValue() { XCTAssertEqual(consumerValue(), 42) }
+}
+SWIFT
+    struo --memory-limit 2GiB build SwiftPackage_FrameworkConsumer_Consumer_MacroHost || return
+    struo --memory-limit 2GiB test SwiftPackage_FrameworkConsumer_ConsumerTests || return
+    jq -e '.runner.type == "xctest" and .summary.passed == 1' \
+      "$WORKSPACE/.struo/out/SwiftPackage_FrameworkConsumer_ConsumerTests/test/test_results.json"
+  }
+
+  It 'compiles a SwiftPM library importing another library that uses testing frameworks'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call transitive_testing_frameworks
+    The status should be success
+    The stdout should include 'true'
+    The stderr should include 'Done'
+  End
+
+  parameterized_testing_report() {
+    mkdir -p "$WORKSPACE/Tests/ReportTests"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "Report", targets: [.testTarget(name: "ReportTests")])
+SWIFT
+    cat > "$WORKSPACE/Tests/ReportTests/ReportTests.swift" <<'SWIFT'
+import Testing
+import XCTest
+final class ClassicTests: XCTestCase {
+    func testClassic() { XCTAssertTrue(true) }
+}
+@Suite struct ReportTests {
+    #if os(Linux)
+        @Test("Inactive branch", arguments: [1, 2, 3]) func same(value: Int) { #expect(value < 0) }
+    #else
+        @Test("Active branch", arguments: [1, 2, 3]) func same(value: Int) { #expect(value > 0) }
+    #endif
+}
+SWIFT
+    struo --memory-limit 2GiB --format json test SwiftPackage_Report_ReportTests > "$SPEC_ROOT/run.json" || return
+    jq -e '.summary.passed == 2 and .summary.total == 2 and
+      any(.cases[]; .id == "SwiftPackage_Report_ReportTests::ReportTests/same" and
+        .runner_metadata.display_name == "Active branch" and .status == "passed")' \
+      "$WORKSPACE/.struo/out/SwiftPackage_Report_ReportTests/test/test_results.json"
+  }
+
+  It 'reports one mixed-bundle result for a conditionally declared Swift test'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call parameterized_testing_report
+    The status should be success
+    The stdout should equal 'true'
+  End
+
   It 'loads dependency resources from a signed macOS test bundle'
     Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
 
     When call test_dependency_resources
     The status should be success
     The output should equal ''
-    The path "$WORKSPACE/.struo/out/SwiftPackage_ResourcePackage_DataTests/DataTests.xctest/Contents/Resources/ResourcePackage_Data.bundle/value.txt" should be file
+    The path "$WORKSPACE/.struo/out/SwiftPackage_ResourcePackage_DataTests/DataTests.xctest/Contents/Resources/ResourcePackage_Data.bundle/Contents/Resources/value.txt" should be file
   End
 
   It 'honors package linking and warning policies and invalidates inherited manifest switches'
@@ -290,6 +457,109 @@ SWIFT
     When call test_manifest_build_settings
     The status should be success
     The output should equal ''
+  End
+
+  It 'compiles a package target with its declared default isolation'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+
+    When call build_default_isolation_package
+    The status should be success
+    The output should equal ''
+    The path "$WORKSPACE/.struo/out/SwiftPackage_DefaultIsolationRepro_DefaultIsolation/DefaultIsolation.swiftmodule" should be exist
+  End
+
+  build_with_command_plugin() {
+    mkdir -p "$WORKSPACE/Sources/Library" "$WORKSPACE/Sources/Generator" \
+      "$WORKSPACE/Plugins/Generate" "$WORKSPACE/Plugins/GenerateSource"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "CommandPluginPackage", products: [
+    .library(name: "Library", targets: ["Library"]),
+    .plugin(name: "Generate", targets: ["Generate"]),
+    .plugin(name: "GenerateSource", targets: ["GenerateSource"]),
+], targets: [
+    .target(name: "Library", plugins: [.plugin(name: "GenerateSource")]),
+    .plugin(name: "Generate", capability: .command(intent: .custom(verb: "generate", description: "Generate"))),
+    .plugin(name: "GenerateSource", capability: .buildTool(), dependencies: ["Generator"]),
+    .executableTarget(name: "Generator"),
+])
+SWIFT
+    printf 'public let value = generatedValue\n' > "$WORKSPACE/Sources/Library/Library.swift"
+    cat > "$WORKSPACE/Plugins/Generate/Generate.swift" <<'SWIFT'
+import PackagePlugin
+@main struct Generate: CommandPlugin {
+    func performCommand(context: PluginContext, arguments: [String]) throws {}
+}
+SWIFT
+    cat > "$WORKSPACE/Plugins/GenerateSource/GenerateSource.swift" <<'SWIFT'
+import Foundation
+import PackagePlugin
+@main struct GenerateSource: BuildToolPlugin {
+    func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
+        let output = context.pluginWorkDirectoryURL.appending(path: "Generated.swift")
+        return [.buildCommand(displayName: "Generate source", executable: try context.tool(named: "Generator").url,
+                              arguments: [output.path], outputFiles: [output])]
+    }
+}
+SWIFT
+    cat > "$WORKSPACE/Sources/Generator/main.swift" <<'SWIFT'
+import Foundation
+try "let generatedValue = 42\n".write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
+SWIFT
+    struo build swift_package --quiet
+  }
+
+  It 'builds a native Swift package with exported command and build-tool plugins'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call build_with_command_plugin
+    The status should be success
+    The stdout should include 'struo: build swift_package (swift_package_workspace)'
+    The path "$WORKSPACE/.struo/out/SwiftPackage_CommandPluginPackage_Library/Library.a" should be file
+  End
+
+  build_implicit_executables() {
+    mkdir -p "$WORKSPACE/Sources/Library" "$WORKSPACE/Sources/Implicit" "$WORKSPACE/Sources/Hidden" \
+      "$WORKSPACE/Sources/Empty" "$WORKSPACE/Sources/ImplicitExecutablesPackageTests" \
+      "$WORKSPACE/Sources/CTool" "$WORKSPACE/Tests/LibraryTests"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "ImplicitExecutables", products: [
+    .library(name: "Hidden", targets: ["Library"]),
+], targets: [
+    .target(name: "Library"),
+    .executableTarget(name: "Implicit"),
+    .executableTarget(name: "Hidden"),
+    .executableTarget(name: "Empty"),
+    .executableTarget(name: "ImplicitExecutablesPackageTests"),
+    .executableTarget(name: "CTool"),
+    .testTarget(name: "LibraryTests", dependencies: ["Library"]),
+])
+SWIFT
+    printf 'public let value = 42\n' > "$WORKSPACE/Sources/Library/Library.swift"
+    printf 'print("implicit product")\n' > "$WORKSPACE/Sources/Implicit/main.swift"
+    printf 'print("shadowed by a named product")\n' > "$WORKSPACE/Sources/Hidden/main.swift"
+    printf 'print("shadowed by the test product")\n' > "$WORKSPACE/Sources/ImplicitExecutablesPackageTests/main.swift"
+    printf 'int main(void) { return 0; }\n' > "$WORKSPACE/Sources/CTool/main.c"
+    printf 'import XCTest\nfinal class LibraryTests: XCTestCase { func testValue() {} }\n' > "$WORKSPACE/Tests/LibraryTests/LibraryTests.swift"
+    # Swift Build does not reserve the synthesized test product name during builds.
+    xcrun swift build --build-system native --package-path "$WORKSPACE" --scratch-path "$SPEC_ROOT/swiftpm" > "$SPEC_ROOT/native.log" 2>&1 || { cat "$SPEC_ROOT/native.log" >&2; return 1; }
+    [ -f "$SPEC_ROOT/swiftpm/debug/Implicit" ] &&
+      [ -f "$SPEC_ROOT/swiftpm/debug/CTool" ] &&
+      [ ! -e "$SPEC_ROOT/swiftpm/debug/Hidden" ] &&
+      [ ! -e "$SPEC_ROOT/swiftpm/debug/ImplicitExecutablesPackageTests" ] || return 1
+    struo build swift_package --quiet
+  }
+
+  It 'builds implicit Swift executable products unless a named product shadows them'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call build_implicit_executables
+    The status should be success
+    The stdout should include 'struo: build swift_package (swift_package_workspace)'
+    The path "$WORKSPACE/.struo/out/SwiftPackage_ImplicitExecutables_Implicit/Implicit.app/Contents/MacOS/Implicit" should be file
+    The path "$WORKSPACE/.struo/out/SwiftPackage_ImplicitExecutables_Hidden/Hidden.app/Contents/MacOS/Hidden" should not be exist
+    The path "$WORKSPACE/.struo/out/SwiftPackage_ImplicitExecutables_ImplicitExecutablesPackageTests/ImplicitExecutablesPackageTests.app/Contents/MacOS/ImplicitExecutablesPackageTests" should not be exist
   End
 
   It 'builds and tests a discovered Swift package without a Struo manifest'
@@ -303,6 +573,22 @@ SWIFT
     The stdout should include 'test batches'
     The path "$WORKSPACE/struo.toml" should not be exist
     The path "$WORKSPACE/.struo/out/SwiftPackage_StruoNativeSwiftPackage_StruoNativeSwiftPackageTests/test/test_results.json" should be file
+  End
+
+  It 'tracks versioned Swift package manifests in fingerprints and test selection'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+
+    When call check_versioned_manifest_inputs
+    The status should be success
+    The output should equal ''
+  End
+
+  It 'omits compiled-out cases from empty and mixed-framework Swift package tests'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+
+    When call check_conditionally_compiled_tests
+    The status should be success
+    The output should equal ''
   End
 
   It 'restores every declared artifact and invalidates only changed Swift actions'

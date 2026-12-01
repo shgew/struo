@@ -1,0 +1,26 @@
+diff --git a/crates/struo-cas/src/store/stream_writer.rs b/crates/struo-cas/src/store/stream_writer.rs
+index 897d6b65..95b6e057 100644
+--- a/crates/struo-cas/src/store/stream_writer.rs
++++ b/crates/struo-cas/src/store/stream_writer.rs
+@@ -85,12 +85,18 @@ impl Writer {
+             use sha2::Digest as _;
+             hasher.update(bytes);
+         }
++        const PROBE_SIZE: u64 = 1024 * 1024;
++        if let Some(encoded) = &mut self.encoded {
++            encoded.write_all(bytes)?;
++            if !self.defer_raw && self.raw_size < PROBE_SIZE && self.size >= PROBE_SIZE {
++                let staged = encoded.get_ref();
++                let compressed = staged.get_ref().metadata()?.len() + staged.buffer().len() as u64;
++                self.consider_captured(compressed);
++            }
++        }
+         if !self.defer_raw {
+             self.raw.write_all(bytes)?;
+             self.raw_size = self.size;
+         }
+-        if let Some(encoded) = &mut self.encoded {
+-            encoded.write_all(bytes)?;
+-        }
+         Ok(())
+     }

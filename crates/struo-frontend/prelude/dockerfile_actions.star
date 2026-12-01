@@ -1,7 +1,6 @@
-def _dockerfile_follow_links(ctx, context, selected, inputs, symlinks):
+def _dockerfile_follow_links(root, selected, inputs, symlinks):
     if not symlinks:
         return selected
-    root = _dockerfile_workspace_path(ctx, context)
     result = {}
     for path in selected:
         result[path] = True
@@ -44,7 +43,7 @@ def _dockerfile_declares_onbuild(docker, base):
     remote = host_command([docker, "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", base], check = False)
     return '"OnBuild":["' in remote.replace(" ", "").replace("\n", "")
 
-def _dockerfile_copy_inputs(ctx, instruction, context, inputs, symlinks = {}):
+def _dockerfile_copy_inputs(instruction, context, inputs, symlinks = {}):
     if instruction["opcode"] not in ["COPY", "ADD", "RUN"]:
         return []
     argument = instruction["argument"]
@@ -64,11 +63,11 @@ def _dockerfile_copy_inputs(ctx, instruction, context, inputs, symlinks = {}):
         return inputs
     selected = []
     for source in sources:
-        matched = _dockerfile_source_matches(ctx, context, source, inputs)
+        matched = _dockerfile_source_matches(context, source, inputs)
         if not matched:
             return inputs
         selected.extend(matched)
-    followed = _dockerfile_follow_links(ctx, context, _unique(selected), inputs, symlinks)
+    followed = _dockerfile_follow_links(context, _unique(selected), inputs, symlinks)
     return inputs if followed == None else followed
 
 def _dockerfile_copy_sources(instruction):
@@ -115,9 +114,8 @@ def _dockerfile_copy_sources(instruction):
         normalized.append("/".join(parts))
     return normalized
 
-def _dockerfile_source_matches(ctx, context, source, inputs):
-    prefix = _dockerfile_workspace_path(ctx, context)
-    prefix = prefix + "/" + source if source not in ["", "."] else prefix
+def _dockerfile_source_matches(context, source, inputs):
+    prefix = context + "/" + source if source not in ["", "."] else context
     prefix = prefix[2:] if prefix.startswith("./") else prefix
     return [path for path in inputs if prefix == "." or path == prefix or path.startswith(prefix + "/")]
 
@@ -127,7 +125,7 @@ def _dockerfile_missing_sources(ctx, instructions, context, inputs):
         if instruction["opcode"] not in ["COPY", "ADD"] or instruction.get("unsupported"):
             continue
         for source in _dockerfile_copy_sources(instruction) or []:
-            if source and not _dockerfile_source_matches(ctx, context, source, inputs):
+            if source and not _dockerfile_source_matches(context, source, inputs):
                 findings.append(_dockerfile_finding(ctx, instruction, "missing_copy_source", "Copy source `" + source + "` is not present in the build context `" + context + "`.", "Check the context. A Dockerfile that copies paths relative to a parent directory needs a target in that directory with dockerfile and context = \".\"; a generated source must exist before the build."))
     return findings
 
@@ -240,8 +238,8 @@ def _dockerfile_layout_ref(image):
     last = tags[0].split("/")[-1]
     return ":" + last.split(":")[1] if ":" in last else ":latest"
 
-def _dockerfile_instruction_impl(ctx, auto = False):
-    dockerfile, context, _, instructions = _dockerfile_load(ctx)
+def _dockerfile_instruction_impl(ctx, dockerfile, context, auto = False):
+    instructions = _dockerfile_load(ctx, dockerfile, context)
     commands = _dockerfile_commands(instructions)
     findings = _dockerfile_findings(ctx, instructions)
     inputs, discovery, symlinks = _dockerfile_inputs(ctx, dockerfile, context)
@@ -263,7 +261,7 @@ def _dockerfile_instruction_impl(ctx, auto = False):
         triggers = entry["base"] in onbuild_contexts or (entry.get("external") and _dockerfile_declares_onbuild(docker, entry["base"]))
         if triggers:
             if auto:
-                return _dockerfile_buildkit_impl(ctx, "line " + str(entry["instruction"]["line"]) + " uses a base image with ONBUILD triggers", True)
+                return _dockerfile_buildkit_impl(ctx, dockerfile, context, "line " + str(entry["instruction"]["line"]) + " uses a base image with ONBUILD triggers", True)
             _dockerfile_fail("dockerfile_onbuild_base", "execution_mode", ctx["label"]["id"] + ": Dockerfile line " + str(entry["instruction"]["line"]) + ": base image " + entry["base"] + " declares ONBUILD triggers, which need the whole build context", "Set execution_mode = \"buildkit\" (or \"auto\") on this target")
     cacheable = _dockerfile_attr(ctx, "cacheable", False)
     platform = _dockerfile_attr(ctx, "platform", "")
@@ -289,9 +287,8 @@ def _dockerfile_instruction_impl(ctx, auto = False):
     snapshot_depths = {}
     actions_by_depth = {}
     ignore = _dockerfile_existing_ignore(ctx, dockerfile, context)
-    ignore_rules = host_file_read(workspace_root() + "/" + _dockerfile_workspace_path(ctx, ignore)) if ignore else ""
+    ignore_rules = host_file_read(workspace_root() + "/" + ignore) if ignore else ""
     selected_target = _dockerfile_attr(ctx, "target", "")
-    context_path = _dockerfile_workspace_path(ctx, context)
     empty_context = ctx["scratch_dir"] + "/empty-context"
     named_refs = {}
     for name, entry in named.items():
@@ -310,7 +307,7 @@ def _dockerfile_instruction_impl(ctx, auto = False):
         "global_args": global_args,
         "ignore_rules": ignore_rules,
         "empty_context": empty_context,
-        "context_path": context_path,
+        "context_path": context,
         "actions_by_depth": actions_by_depth,
         "snapshot_depths": snapshot_depths,
         "snapshots": snapshots,
@@ -390,10 +387,14 @@ def _dockerfile_instruction_impl(ctx, auto = False):
             pending = []
         pending.append(entry)
         if opcode in ["RUN", "COPY", "ADD"]:
-            previous = _dockerfile_declare_group(ctx, shared, pending, previous, stage_platforms[str(stage)], stage_cmd, contexts, _dockerfile_copy_inputs(ctx, instruction, context, inputs, symlinks))
+            previous = _dockerfile_declare_group(ctx, shared, pending, previous, stage_platforms[str(stage)], stage_cmd, contexts, _dockerfile_copy_inputs(instruction, context, inputs, symlinks))
             stages[str(stage)] = previous
             stage_cmd = _dockerfile_group_cmd(pending, stage_cmd)
             pending = []
+    export_labels = []
+    if auto and pending and not selected_target and snapshots and snapshots[-1]["instruction"] in ["COPY", "ADD", "RUN"] and all([entry["opcode"] == "LABEL" for entry in pending]):
+        export_labels = pending
+        pending = []
     if pending:
         previous = _dockerfile_declare_group(ctx, shared, pending, previous, stage_platforms.get(str(stage), ""), stage_cmd, {}, [])
         stages[str(stage)] = previous
@@ -406,7 +407,7 @@ def _dockerfile_instruction_impl(ctx, auto = False):
     if previous == None:
         _dockerfile_fail("dockerfile_target_stage_not_found", "target", "Dockerfile target stage not found: " + selected_target + "; available stages: " + ", ".join(sorted(aliases.keys())), "Set target to one of the available stage names or remove it")
     selected_stage = aliases.get(selected_target.lower(), selected_target) if selected_target else str(stage)
-    provider = _dockerfile_export_snapshot(ctx, docker, identity, environment, previous, snapshots, findings, platform, builder, stage_platforms.get(selected_stage, ""), global_args)
+    provider = _dockerfile_export_snapshot(ctx, shared, previous, findings, stage_platforms.get(selected_stage, ""), export_labels)
     provider["affected_inputs"] = inputs
     provider["input_discovery"] = discovery
     provider["onbuild"] = _dockerfile_has_onbuild(instructions)
@@ -450,13 +451,17 @@ def _dockerfile_declare_step(ctx, shared, entry, number, text, contexts, pull_ba
     snapshot = declare_output("instructions/" + number + "/image")
     metadata = declare_output("instructions/" + number + "/metadata.json")
     write_path(recipe, "\n".join(shared["global_args"]) + "\n" + text + "\n")
-    write_path(rules, shared["ignore_rules"] + "\n**/.struo\n")
+    # Steps without context files build against an empty directory, so the
+    # project's ignore rules cannot affect them and stay out of their keys.
+    write_path(rules, (shared["ignore_rules"] if copy_inputs else "") + "\n**/.struo\n")
     argv = _dockerfile_instruction_argv(ctx, shared["docker"], recipe, metadata, shared["platform"], shared["builder"])
     argv.extend(["--output", "type=oci,tar=false,dest=" + snapshot + (",rewrite-timestamp=true" if _dockerfile_attr(ctx, "reproducible_layers", False) else "")])
     if pull_base and shared["pull"]:
         argv.append("--pull")
     argv.extend(_dockerfile_context_flags(contexts))
-    argv.append(shared["context_path"] if copy_inputs else shared["empty_context"])
+    context_path = shared["context_path"] if copy_inputs else shared["empty_context"]
+    argv.append("./" + context_path if context_path.startswith("-") else context_path)
+    create_context = context_path != "." and not any([path == context_path or path.startswith(context_path + "/") for path in copy_inputs])
     depth = max([shared["snapshot_depths"].get(context["path"], 0) for context in contexts.values()] + [0]) + 1
     if depth not in shared["actions_by_depth"]:
         shared["actions_by_depth"][depth] = []
@@ -466,7 +471,7 @@ def _dockerfile_declare_step(ctx, shared, entry, number, text, contexts, pull_ba
         "inputs": _unique(step_inputs + [recipe, rules]),
         "outputs": [snapshot, metadata],
         "clean_paths": [snapshot, metadata],
-        "create_dirs": [] if copy_inputs else [shared["empty_context"]],
+        "create_dirs": [context_path] if create_context else [],
         "env": shared["environment"],
         "sandbox": "copied-inputs",
         "cacheable": shared["cacheable"],
@@ -510,15 +515,20 @@ def _dockerfile_instruction_argv(ctx, docker, recipe, metadata, platform, builde
         argv.extend(["--cache-from", "type=registry,ref=" + _dockerfile_cache_reference(reference)])
     return argv
 
-def _dockerfile_export_snapshot(ctx, docker, identity, environment, snapshot, snapshots, findings, platform, builder, stage_platform, global_args):
+def _dockerfile_export_snapshot(ctx, shared, snapshot, findings, stage_platform, labels):
     output_format = _dockerfile_attr(ctx, "format", "docker")
     archive = declare_output(ctx["label"]["name"] + (".oci.tar" if output_format == "oci" else ".docker.tar"))
     metadata = declare_output("build-metadata.json")
     recipe = declare_output("export/Dockerfile")
     plan = declare_output("instruction-plan.json")
-    write_path(recipe, "\n".join(global_args) + "\nFROM " + (stage_platform + " " if stage_platform else "") + "struo_previous\n")
-    argv = _dockerfile_instruction_argv(ctx, docker, recipe, metadata, platform, builder)
     exported = declare_output("export/layout")
+    identifier = ctx["label"]["id"] + ":dockerfile-export"
+    text = "FROM " + (stage_platform + " " if stage_platform else "") + "struo_previous"
+    if labels:
+        text = _dockerfile_group_text(stage_platform, labels, None)
+        shared["snapshots"].append({"line": labels[-1]["line"], "lines": [entry["line"] for entry in labels], "instruction": "LABEL", "snapshot": exported, "identifier": identifier})
+    write_path(recipe, "\n".join(shared["global_args"]) + "\n" + text + "\n")
+    argv = _dockerfile_instruction_argv(ctx, shared["docker"], recipe, metadata, shared["platform"], shared["builder"])
     argv.extend(["--output", "type=" + output_format + ",dest=" + archive + ",rewrite-timestamp=true"])
     argv.extend(["--output", "type=oci,tar=false,dest=" + exported + ",rewrite-timestamp=true"])
     tags = _dockerfile_tags(ctx)
@@ -532,19 +542,22 @@ def _dockerfile_export_snapshot(ctx, docker, identity, environment, snapshot, sn
         argv.extend(["--annotation", name + "=" + value])
     argv.extend(_dockerfile_context_flags({"struo_previous": {"path": snapshot, "layout": True}}))
     argv.append(".")
-    write_path(plan, _json_encode({"instructions": snapshots, "diagnostics": findings}))
+    write_path(plan, _json_encode({"instructions": shared["snapshots"], "diagnostics": findings}))
+    display_name = "Export container filesystem · " + ctx["label"]["name"]
+    if labels:
+        display_name += " · LABEL " + ("line " if len(labels) == 1 else "lines ") + ", ".join([str(entry["line"]) for entry in labels])
     run_action(
-        display_name = "Export container filesystem · " + ctx["label"]["name"],
-        source_files = _action_source_files([recipe, snapshot]),
+        display_name = display_name,
+        source_files = _action_source_files([recipe, snapshot] + ([shared["dockerfile"]] if labels else [])),
         argv = argv,
         inputs = [recipe, snapshot],
         outputs = [archive, metadata, exported],
         clean_paths = [archive, metadata, exported],
-        env = environment,
+        env = shared["environment"],
         sandbox = "copied-inputs",
         cacheable = _dockerfile_attr(ctx, "cacheable", False),
         depends_on_prior_actions = False,
-        toolchain_identity = identity,
-        identifier = ctx["label"]["id"] + ":dockerfile-export",
+        toolchain_identity = shared["identity"],
+        identifier = identifier,
     )
-    return {"container_image": True, "dockerfile_image": True, "label_id": ctx["label"]["id"], "target_kind": "dockerfile_image", "archive": archive, "metadata": metadata, "layout": exported, "plan": plan, "execution_mode": "instructions", "diagnostics": findings, "format": output_format, "tag": tags[0] if tags else "", "tags": tags, "platform": _dockerfile_platform(platform), "default_output": archive}
+    return {"container_image": True, "dockerfile_image": True, "label_id": ctx["label"]["id"], "target_kind": "dockerfile_image", "archive": archive, "metadata": metadata, "layout": exported, "plan": plan, "execution_mode": "instructions", "diagnostics": findings, "format": output_format, "tag": tags[0] if tags else "", "tags": tags, "platform": _dockerfile_platform(shared["platform"]), "default_output": archive}

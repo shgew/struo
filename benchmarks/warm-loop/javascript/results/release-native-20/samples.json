@@ -1,0 +1,1970 @@
+[
+  {
+    "phase": "seed",
+    "mode": "before",
+    "runner": "jest",
+    "round": null,
+    "ms": 1653.129955,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%200%22%5D"
+  },
+  {
+    "phase": "seed",
+    "mode": "before",
+    "runner": "vitest",
+    "round": null,
+    "ms": 1474.0115099999998,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%200%22%5D"
+  },
+  {
+    "phase": "seed",
+    "mode": "native",
+    "runner": "jest",
+    "round": null,
+    "ms": 198.8764339999998,
+    "total": 64,
+    "first": "semantic edit 0"
+  },
+  {
+    "phase": "seed",
+    "mode": "native",
+    "runner": "vitest",
+    "round": null,
+    "ms": 283.5368750000007,
+    "total": 64,
+    "first": "semantic edit 0"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 0,
+    "ms": 1499.0125509999998,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%201%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 0,
+    "ms": 1186.113628000001,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%201%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 0,
+    "ms": 211.23403000000144,
+    "total": 64,
+    "first": "semantic edit 1"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 0,
+    "ms": 211.00287600000047,
+    "total": 64,
+    "first": "semantic edit 1"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 0,
+    "ms": 1515.2837249999993,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%201%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 0,
+    "ms": 1155.1417089999995,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%201%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 0,
+    "ms": 306.92257400000017,
+    "total": 64,
+    "first": "semantic edit 1"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 0,
+    "ms": 293.9245749999991,
+    "total": 64,
+    "first": "semantic edit 1"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 1,
+    "ms": 303.62152699999933,
+    "total": 64,
+    "first": "semantic edit 2"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 1,
+    "ms": 290.25947500000075,
+    "total": 64,
+    "first": "semantic edit 2"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 1,
+    "ms": 1484.2475249999989,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%202%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 1,
+    "ms": 1136.4971210000003,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%202%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 1,
+    "ms": 197.1224510000011,
+    "total": 64,
+    "first": "semantic edit 2"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 1,
+    "ms": 193.69043899999815,
+    "total": 64,
+    "first": "semantic edit 2"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 1,
+    "ms": 1442.1853279999996,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%202%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 1,
+    "ms": 1156.6936230000028,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%202%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 2,
+    "ms": 1441.9872160000014,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%203%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 2,
+    "ms": 1163.0841489999984,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%203%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 2,
+    "ms": 199.43442100000175,
+    "total": 64,
+    "first": "semantic edit 3"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 2,
+    "ms": 196.00678700000208,
+    "total": 64,
+    "first": "semantic edit 3"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 2,
+    "ms": 1252.2242699999988,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%203%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 2,
+    "ms": 1044.5781239999997,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%203%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 2,
+    "ms": 234.40566699999908,
+    "total": 64,
+    "first": "semantic edit 3"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 2,
+    "ms": 240.97162300000127,
+    "total": 64,
+    "first": "semantic edit 3"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 3,
+    "ms": 235.53706099999908,
+    "total": 64,
+    "first": "semantic edit 4"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 3,
+    "ms": 237.23080099999788,
+    "total": 64,
+    "first": "semantic edit 4"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 3,
+    "ms": 1193.9165059999978,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%204%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 3,
+    "ms": 951.281289999999,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%204%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 3,
+    "ms": 186.58785600000192,
+    "total": 64,
+    "first": "semantic edit 4"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 3,
+    "ms": 185.74711700000262,
+    "total": 64,
+    "first": "semantic edit 4"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 3,
+    "ms": 1289.0100220000022,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%204%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 3,
+    "ms": 1041.716551999998,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%204%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 4,
+    "ms": 1269.2358630000017,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%205%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 4,
+    "ms": 1086.8567070000026,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%205%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 4,
+    "ms": 200.59014100000059,
+    "total": 64,
+    "first": "semantic edit 5"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 4,
+    "ms": 194.32098199999746,
+    "total": 64,
+    "first": "semantic edit 5"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 4,
+    "ms": 1381.8747040000017,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%205%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 4,
+    "ms": 1093.9044570000042,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%205%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 4,
+    "ms": 273.052334,
+    "total": 64,
+    "first": "semantic edit 5"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 4,
+    "ms": 265.327784000001,
+    "total": 64,
+    "first": "semantic edit 5"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 5,
+    "ms": 264.7183999999979,
+    "total": 64,
+    "first": "semantic edit 6"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 5,
+    "ms": 265.70438000000286,
+    "total": 64,
+    "first": "semantic edit 6"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 5,
+    "ms": 1303.985514,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%206%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 5,
+    "ms": 1027.0320760000031,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%206%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 5,
+    "ms": 191.1136220000044,
+    "total": 64,
+    "first": "semantic edit 6"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 5,
+    "ms": 190.7365140000038,
+    "total": 64,
+    "first": "semantic edit 6"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 5,
+    "ms": 1480.0914730000004,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%206%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 5,
+    "ms": 1077.996475,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%206%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 6,
+    "ms": 1286.2833030000038,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%207%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 6,
+    "ms": 1078.808269000001,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%207%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 6,
+    "ms": 222.775576,
+    "total": 64,
+    "first": "semantic edit 7"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 6,
+    "ms": 248.72432599999593,
+    "total": 64,
+    "first": "semantic edit 7"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 6,
+    "ms": 1539.4518820000012,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%207%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 6,
+    "ms": 1086.5936629999997,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%207%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 6,
+    "ms": 270.4758079999956,
+    "total": 64,
+    "first": "semantic edit 7"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 6,
+    "ms": 270.4328170000008,
+    "total": 64,
+    "first": "semantic edit 7"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 7,
+    "ms": 272.7645430000048,
+    "total": 64,
+    "first": "semantic edit 8"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 7,
+    "ms": 262.27951099999336,
+    "total": 64,
+    "first": "semantic edit 8"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 7,
+    "ms": 1814.9594949999955,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%208%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 7,
+    "ms": 1430.5894800000024,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%208%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 7,
+    "ms": 237.49143000000186,
+    "total": 64,
+    "first": "semantic edit 8"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 7,
+    "ms": 298.54735300000175,
+    "total": 64,
+    "first": "semantic edit 8"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 7,
+    "ms": 1937.5020070000028,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%208%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 7,
+    "ms": 1360.380004999999,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%208%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 8,
+    "ms": 1435.2351810000036,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%209%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 8,
+    "ms": 1183.1745710000032,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%209%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 8,
+    "ms": 199.61177400000452,
+    "total": 64,
+    "first": "semantic edit 9"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 8,
+    "ms": 211.14927099999477,
+    "total": 64,
+    "first": "semantic edit 9"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 8,
+    "ms": 1442.9183729999932,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%209%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 8,
+    "ms": 1126.869617999997,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%209%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 8,
+    "ms": 274.12691100000666,
+    "total": 64,
+    "first": "semantic edit 9"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 8,
+    "ms": 271.8227560000014,
+    "total": 64,
+    "first": "semantic edit 9"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 9,
+    "ms": 262.4017099999983,
+    "total": 64,
+    "first": "semantic edit 10"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 9,
+    "ms": 261.7738920000047,
+    "total": 64,
+    "first": "semantic edit 10"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 9,
+    "ms": 1359.8113269999958,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2010%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 9,
+    "ms": 1090.4083939999982,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2010%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 9,
+    "ms": 195.7710339999976,
+    "total": 64,
+    "first": "semantic edit 10"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 9,
+    "ms": 201.53065600000264,
+    "total": 64,
+    "first": "semantic edit 10"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 9,
+    "ms": 1412.9041109999962,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2010%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 9,
+    "ms": 1129.7137470000016,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2010%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 10,
+    "ms": 1475.2897890000022,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2011%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 10,
+    "ms": 1195.849424,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2011%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 10,
+    "ms": 210.20732399998815,
+    "total": 64,
+    "first": "semantic edit 11"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 10,
+    "ms": 201.72686399999657,
+    "total": 64,
+    "first": "semantic edit 11"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 10,
+    "ms": 1445.5763819999993,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2011%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 10,
+    "ms": 1073.241599999994,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2011%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 10,
+    "ms": 256.05717100000766,
+    "total": 64,
+    "first": "semantic edit 11"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 10,
+    "ms": 251.30110300000524,
+    "total": 64,
+    "first": "semantic edit 11"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 11,
+    "ms": 248.12460100000317,
+    "total": 64,
+    "first": "semantic edit 12"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 11,
+    "ms": 257.5446329999977,
+    "total": 64,
+    "first": "semantic edit 12"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 11,
+    "ms": 1344.2360999999946,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2012%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 11,
+    "ms": 1056.1738809999952,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2012%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 11,
+    "ms": 193.61422600000515,
+    "total": 64,
+    "first": "semantic edit 12"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 11,
+    "ms": 188.0678040000057,
+    "total": 64,
+    "first": "semantic edit 12"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 11,
+    "ms": 1337.4751890000043,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2012%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 11,
+    "ms": 1085.0341059999919,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2012%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 12,
+    "ms": 1326.8544719999918,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2013%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 12,
+    "ms": 1073.2479520000052,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2013%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 12,
+    "ms": 194.97359799999685,
+    "total": 64,
+    "first": "semantic edit 13"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 12,
+    "ms": 192.74337100000412,
+    "total": 64,
+    "first": "semantic edit 13"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 12,
+    "ms": 1329.9782160000032,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2013%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 12,
+    "ms": 1043.1239230000065,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2013%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 12,
+    "ms": 253.67372700000124,
+    "total": 64,
+    "first": "semantic edit 13"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 12,
+    "ms": 256.7049169999955,
+    "total": 64,
+    "first": "semantic edit 13"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 13,
+    "ms": 250.6333200000081,
+    "total": 64,
+    "first": "semantic edit 14"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 13,
+    "ms": 254.21086500000092,
+    "total": 64,
+    "first": "semantic edit 14"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 13,
+    "ms": 1324.0933590000059,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2014%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 13,
+    "ms": 1049.2610739999946,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2014%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 13,
+    "ms": 189.57682699999714,
+    "total": 64,
+    "first": "semantic edit 14"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 13,
+    "ms": 186.16765699999814,
+    "total": 64,
+    "first": "semantic edit 14"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 13,
+    "ms": 1320.1367520000058,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2014%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 13,
+    "ms": 1137.1516390000033,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2014%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 14,
+    "ms": 1395.2814199999993,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2015%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 14,
+    "ms": 1132.870734000011,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2015%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 14,
+    "ms": 199.06502799999726,
+    "total": 64,
+    "first": "semantic edit 15"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 14,
+    "ms": 197.0482309999934,
+    "total": 64,
+    "first": "semantic edit 15"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 14,
+    "ms": 1386.0509840000013,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2015%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 14,
+    "ms": 1087.9873599999992,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2015%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 14,
+    "ms": 264.44415499999013,
+    "total": 64,
+    "first": "semantic edit 15"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 14,
+    "ms": 260.70330199999444,
+    "total": 64,
+    "first": "semantic edit 15"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 15,
+    "ms": 268.1228709999996,
+    "total": 64,
+    "first": "semantic edit 16"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 15,
+    "ms": 262.61287700000685,
+    "total": 64,
+    "first": "semantic edit 16"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 15,
+    "ms": 1375.4074640000035,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2016%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 15,
+    "ms": 1108.4467449999938,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2016%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 15,
+    "ms": 196.78681099999812,
+    "total": 64,
+    "first": "semantic edit 16"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 15,
+    "ms": 191.3761039999954,
+    "total": 64,
+    "first": "semantic edit 16"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 15,
+    "ms": 1384.9541649999883,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2016%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 15,
+    "ms": 1142.5611239999998,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2016%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 16,
+    "ms": 1404.6510689999996,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2017%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 16,
+    "ms": 1140.2973239999992,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2017%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 16,
+    "ms": 191.1680839999899,
+    "total": 64,
+    "first": "semantic edit 17"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 16,
+    "ms": 194.90681199998653,
+    "total": 64,
+    "first": "semantic edit 17"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 16,
+    "ms": 1395.7407229999953,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2017%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 16,
+    "ms": 1094.8958779999957,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2017%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 16,
+    "ms": 265.1632549999922,
+    "total": 64,
+    "first": "semantic edit 17"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 16,
+    "ms": 263.0711270000029,
+    "total": 64,
+    "first": "semantic edit 17"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 17,
+    "ms": 256.1870349999954,
+    "total": 64,
+    "first": "semantic edit 18"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 17,
+    "ms": 267.04349399999774,
+    "total": 64,
+    "first": "semantic edit 18"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 17,
+    "ms": 1374.9541640000098,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2018%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 17,
+    "ms": 1080.385098999992,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2018%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 17,
+    "ms": 193.05442500000936,
+    "total": 64,
+    "first": "semantic edit 18"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 17,
+    "ms": 189.410944999996,
+    "total": 64,
+    "first": "semantic edit 18"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 17,
+    "ms": 1328.5756739999924,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2018%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 17,
+    "ms": 1122.2277640000102,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2018%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 18,
+    "ms": 1405.2094269999943,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2019%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 18,
+    "ms": 1135.1757999999973,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2019%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 18,
+    "ms": 199.61601100000553,
+    "total": 64,
+    "first": "semantic edit 19"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 18,
+    "ms": 194.38940000000002,
+    "total": 64,
+    "first": "semantic edit 19"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 18,
+    "ms": 1369.899464999995,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2019%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 18,
+    "ms": 1138.701928999988,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2019%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 18,
+    "ms": 271.21628699998837,
+    "total": 64,
+    "first": "semantic edit 19"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 18,
+    "ms": 274.0009849999915,
+    "total": 64,
+    "first": "semantic edit 19"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 19,
+    "ms": 275.3930879999971,
+    "total": 64,
+    "first": "semantic edit 20"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "vitest",
+    "round": 19,
+    "ms": 265.66916499999934,
+    "total": 64,
+    "first": "semantic edit 20"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 19,
+    "ms": 1401.7720249999984,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2020%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "vitest",
+    "round": 19,
+    "ms": 1201.7110970000067,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "vitest::%5B%22tests%2Fvitest.test.cjs%22%2C%22semantic%20edit%2020%22%5D"
+  },
+  {
+    "phase": "edit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 19,
+    "ms": 199.7727259999956,
+    "total": 64,
+    "first": "semantic edit 20"
+  },
+  {
+    "phase": "hit",
+    "mode": "native",
+    "runner": "jest",
+    "round": 19,
+    "ms": 197.0973329999979,
+    "total": 64,
+    "first": "semantic edit 20"
+  },
+  {
+    "phase": "edit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 19,
+    "ms": 1398.3848870000074,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2020%22%5D"
+  },
+  {
+    "phase": "hit",
+    "mode": "before",
+    "runner": "jest",
+    "round": 19,
+    "ms": 1161.5199920000014,
+    "summary": {
+      "total": 64,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0,
+      "flaky": 0
+    },
+    "first": "jest::%5B%22tests%2Fjest.test.cjs%22%2C%22semantic%20edit%2020%22%5D"
+  }
+]

@@ -25,11 +25,38 @@ defmodule StruoSiteWeb.DocsLiveTest do
     assert html =~ "data-prose"
   end
 
+  test "searches the documentation from the search menu", %{conn: conn} do
+    {:ok, view, html} = live(conn, ~p"/docs/guide/why")
+
+    assert html =~ ~s(id="docs-search-trigger")
+    assert has_element?(view, ~s(#docs-search-dialog [role="option"]), "Getting Started")
+
+    results =
+      view
+      |> element("#docs-search-form")
+      |> render_change(%{"q" => "getting started"})
+
+    assert results =~ ~s(href="/docs/guide/getting-started")
+
+    assert has_element?(
+             view,
+             ~s(#docs-search-result-0[href="/docs/guide/getting-started"] mark),
+             "Getting"
+           )
+
+    view
+    |> element("#docs-search-form")
+    |> render_change(%{"q" => "zzzqq"})
+
+    refute has_element?(view, ~s(#docs-search-dialog [role="option"]))
+    assert has_element?(view, ~s(#docs-search-dialog [data-part="empty"]), "zzzqq")
+  end
+
   test "renders the native Cargo adoption path", %{conn: conn} do
     {:ok, _view, html} = live(conn, ~p"/docs/guide/graph/rust")
 
-    assert html =~ "Start With an Existing Cargo Project"
-    assert html =~ "Choose How Much Configuration to Own"
+    assert html =~ "Start from an existing Cargo project"
+    assert html =~ "Choose how much configuration to own"
     assert html =~ "struo query targets --kind rust_binary"
   end
 
@@ -41,8 +68,41 @@ defmodule StruoSiteWeb.DocsLiveTest do
   end
 
   test "serves infrastructure provider guides and contracts", %{conn: conn} do
+    providers =
+      StruoSiteWeb.Docs.Sidebar.guide_tree()
+      |> Enum.find(&(&1.label == "Infrastructure Providers"))
+
+    for provider <- providers.items do
+      {:ok, view, _html} = live(conn, provider.slug)
+      assert has_element?(view, "article h1")
+
+      for heading <- [
+            "Capabilities",
+            "Prerequisites",
+            "Configuration",
+            "Usage",
+            "Limits and cleanup"
+          ] do
+        assert has_element?(view, "article h2", heading)
+      end
+
+      for capability <- [
+            "Shared cache",
+            "Remote execution",
+            "Artifact publication",
+            "Project setup",
+            "Authentication"
+          ] do
+        assert has_element?(view, "article table td", capability)
+      end
+
+      assert has_element?(view, "#docs-sidebar a[href='#{provider.slug}'][data-selected]")
+    end
+
     for {path, title} <- [
           {"/docs/guide/infrastructure/providers", "Become an Infrastructure Provider"},
+          {"/docs/guide/infrastructure/boat", "Boat"},
+          {"/docs/guide/infrastructure/runloop", "Runloop Devboxes"},
           {"/docs/reference/infrastructure", "Infrastructure Provider Contracts"},
           {"/docs/reference/infrastructure/cache", "Cache Provider Contract"},
           {"/docs/reference/infrastructure/execution", "Execution Provider Contract"}
@@ -54,7 +114,7 @@ defmodule StruoSiteWeb.DocsLiveTest do
 
   test "documents explicit modules, dependency checks, and deferred planning", %{conn: conn} do
     {:ok, _view, html} = live(conn, ~p"/docs/guide/graph/apple")
-    assert html =~ "Explicit Modules and Dependency Checks"
+    assert html =~ "Explicit modules and dependency checks"
     assert html =~ "dependency_check"
     assert html =~ "not a downloadable hermetic Apple toolchain"
 
@@ -88,10 +148,56 @@ defmodule StruoSiteWeb.DocsLiveTest do
     assert has_element?(view, "a[data-part='next-page'][href='/docs/guide/why']")
   end
 
-  test "renders a not-found message for unknown pages", %{conn: conn} do
-    {:ok, _view, html} = live(conn, ~p"/docs/nope/missing")
+  test "answers unknown pages with a 404 and a not-found message", %{conn: conn} do
+    html = conn |> get(~p"/docs/nope/missing") |> html_response(404)
 
     assert html =~ "Page not found"
+    assert html =~ ~s(<meta name="robots" content="noindex">)
+    refute html =~ ~s(rel="canonical")
+  end
+
+  test "a page's head describes that page and names its canonical address", %{conn: conn} do
+    why = conn |> get(~p"/docs/guide/why") |> html_response(200)
+    start = conn |> get(~p"/docs/guide/getting-started") |> html_response(200)
+
+    description = fn html ->
+      [_, content] = Regex.run(~r/<meta name="description" content="([^"]*)"/, html)
+      content
+    end
+
+    assert String.length(description.(why)) in 40..163
+    assert description.(why) != description.(start)
+    refute description.(why) == "Struo documentation."
+
+    assert why =~
+             ~s(<link rel="canonical" href="#{StruoSiteWeb.Endpoint.url()}/docs/guide/why">)
+
+    refute why =~ ~s(name="robots")
+
+    assert why =~
+             ~s(<link rel="alternate" type="text/markdown" href="#{StruoSiteWeb.Endpoint.url()}/docs-markdown/guide/why">)
+  end
+
+  test "a page's structured data places it in the docs hierarchy", %{conn: conn} do
+    html = conn |> get(~p"/docs/guide/memory/evidence") |> html_response(200)
+
+    [json] =
+      Regex.run(~r{<script type="application/ld\+json">(.*?)</script>}s, html,
+        capture: :all_but_first
+      )
+
+    graph = Jason.decode!(json)["@graph"]
+    site = StruoSiteWeb.Endpoint.url()
+
+    assert %{"headline" => "Query Action Evidence"} =
+             Enum.find(graph, &(&1["@type"] == "TechArticle"))
+
+    assert Enum.find(graph, &(&1["@type"] == "BreadcrumbList"))["itemListElement"]
+           |> Enum.map(&{&1["position"], &1["name"], &1["item"]}) == [
+             {1, "Documentation", site <> "/docs"},
+             {2, "Memory", site <> "/docs/guide/memory"},
+             {3, "Evidence", site <> "/docs/guide/memory/evidence"}
+           ]
   end
 
   test "serves raw markdown", %{conn: conn} do

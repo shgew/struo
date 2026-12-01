@@ -1,0 +1,114 @@
+{
+  "jest-edit": {
+    "before": {
+      "count": 20,
+      "medianMs": 1163.3152269999991,
+      "p95Ms": 1224.1418140000023,
+      "maxMs": 1264.4152940000058
+    },
+    "after": {
+      "count": 20,
+      "medianMs": 941.4979154999965,
+      "p95Ms": 985.8549409999978,
+      "maxMs": 986.7107269999979
+    },
+    "native": {
+      "count": 20,
+      "medianMs": 184.6244050000023,
+      "p95Ms": 188.29411899999832,
+      "maxMs": 189.73485300000175
+    },
+    "paired": {
+      "medianDeltaMs": -225.55723299999227,
+      "losses": 0
+    },
+    "pairedAgainstNative": {
+      "medianDeltaMs": 759.3874544999981,
+      "losses": 20
+    }
+  },
+  "jest-hit": {
+    "before": {
+      "count": 20,
+      "medianMs": 930.0107270000008,
+      "p95Ms": 967.3967920000141,
+      "maxMs": 1006.2101510000066
+    },
+    "after": {
+      "count": 20,
+      "medianMs": 701.9405669999906,
+      "p95Ms": 713.7628899999982,
+      "maxMs": 735.3145059999952
+    },
+    "native": {
+      "count": 20,
+      "medianMs": 183.62961300000097,
+      "p95Ms": 191.30168399999093,
+      "maxMs": 191.6145120000001
+    },
+    "paired": {
+      "medianDeltaMs": -228.79321849999542,
+      "losses": 0
+    },
+    "pairedAgainstNative": {
+      "medianDeltaMs": 518.6522749999858,
+      "losses": 20
+    }
+  },
+  "vitest-edit": {
+    "before": {
+      "count": 20,
+      "medianMs": 1147.113097999987,
+      "p95Ms": 1173.2263970000058,
+      "maxMs": 1231.2460399999982
+    },
+    "after": {
+      "count": 20,
+      "medianMs": 921.7497744999964,
+      "p95Ms": 991.943379999997,
+      "maxMs": 992.4236710000114
+    },
+    "native": {
+      "count": 20,
+      "medianMs": 233.52602650000335,
+      "p95Ms": 237.9607810000016,
+      "maxMs": 249.5106220000016
+    },
+    "paired": {
+      "medianDeltaMs": -227.02334949998476,
+      "losses": 0
+    },
+    "pairedAgainstNative": {
+      "medianDeltaMs": 689.6377780000039,
+      "losses": 20
+    }
+  },
+  "vitest-hit": {
+    "before": {
+      "count": 20,
+      "medianMs": 894.947952999999,
+      "p95Ms": 907.5978590000013,
+      "maxMs": 930.1972420000093
+    },
+    "after": {
+      "count": 20,
+      "medianMs": 668.1056185000052,
+      "p95Ms": 716.2803350000031,
+      "maxMs": 749.4168869999994
+    },
+    "native": {
+      "count": 20,
+      "medianMs": 232.0820659999954,
+      "p95Ms": 236.32016199999998,
+      "maxMs": 244.69104499999958
+    },
+    "paired": {
+      "medianDeltaMs": -225.80841999999848,
+      "losses": 0
+    },
+    "pairedAgainstNative": {
+      "medianDeltaMs": 435.97834749998583,
+      "losses": 20
+    }
+  }
+}

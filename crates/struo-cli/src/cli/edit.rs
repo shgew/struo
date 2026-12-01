@@ -4,6 +4,34 @@ use usage::Subcommands;
 
 #[derive(Subcommands)]
 pub enum EditCmd {
+    /// Explicitly publish a source transaction, or validate it without writing.
+    ///
+    /// Reads a JSON object with an `updates` array, bounded to 512 KiB.
+    /// Each update declares a workspace-relative `destination`, an `expected`
+    /// state (`absent` or `sha256` with a hex `digest`), and a `change`:
+    /// `delete`, or `output` with an output-relative `path` and raw-file
+    /// BLAKE3 `digest`. All paths must stay inside the workspace.
+    /// Apply is recoverable, not an atomic multi-file rename. Stop other writers
+    /// during apply and recovery. After an interrupted apply, recover before
+    /// retrying; a failed apply does not guarantee unchanged sources.
+    Sources {
+        /// Proposal JSON inside the workspace. Reads stdin when omitted.
+        #[usage(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Existing output directory inside the workspace, relative to its root.
+        #[usage(long, value_name = "DIR")]
+        outputs: PathBuf,
+        /// Validate preimages and outputs without journal, lock-file, or source writes.
+        #[usage(long)]
+        check: bool,
+    },
+
+    /// Explicitly recover an interrupted source transaction in the workspace.
+    ///
+    /// Rolls back uncommitted changes or cleans a committed journal. Conflicts
+    /// retain the journal and backups for manual resolution, never force edits.
+    RecoverSources,
+
     /// Atomically edit root trigger declarations without changing activation.
     Triggers {
         /// JSON document containing trigger operations. Reads stdin when omitted.
@@ -50,6 +78,8 @@ pub enum EditCmd {
 impl EditCmd {
     pub fn surface_path(&self) -> Vec<&'static str> {
         match self {
+            Self::Sources { .. } => vec!["sources"],
+            Self::RecoverSources => vec!["recover-sources"],
             Self::Triggers { .. } => vec!["triggers"],
             Self::ActivateTriggers { .. } => vec!["activate-triggers"],
             Self::Apply { .. } => vec!["apply"],

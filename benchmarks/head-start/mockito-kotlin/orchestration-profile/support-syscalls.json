@@ -1,0 +1,22 @@
+{
+  "method": "Calls containing /incremental/support/ in separate filesystem trace; session timestamps bound phases. Traced durations are not benchmark timings. Attempted calls included, resumed lines without paths excluded.",
+  "counts": {
+    "before_command": {
+      "statx": 34044,
+      "getdents64": 2711
+    },
+    "command": {
+      "execve": 1,
+      "statx": 13
+    },
+    "first_revalidation": {
+      "statx": 34044,
+      "getdents64": 2711
+    },
+    "second_revalidation": {
+      "statx": 34044,
+      "getdents64": 2711
+    },
+    "after_revalidation": {}
+  }
+}

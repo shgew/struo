@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/rakyll/hey.git",
+  "revision": "af177063f85bd935c55f1f2ee59c2898d9654f82",
+  "go": "go version go1.27.3 linux/amd64",
+  "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpus": 16,
+  "runs": 20,
+  "tracker": "default",
+  "binaries": {
+    "before": {
+      "path": "/workspace/amp/repo/target/release/struo",
+      "sha256": "3adf5f73861cf545ceacd199ae4ff0cd2f4fc005b32dc5796c19f866a6f696ca"
+    }
+  }
+}

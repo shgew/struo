@@ -111,6 +111,21 @@ def _developer_env(xcode_developer_dir):
         env["DEVELOPER_DIR"] = xcode_developer_dir
     return env
 
+def _apple_reproducible_link_flags():
+    # Matches swift-build's default LD_DETERMINISTIC_MODE. Without it, the
+    # `-O0` the Swift driver forwards for `-Onone` makes ld write a random
+    # LC_UUID, so every debug link produces a different binary.
+    # `-oso_prefix` strips the execution root from the object paths that debug
+    # maps record, as apple_support's `oso_prefix_is_pwd` does.
+    if _apple_execution_os() == "macos":
+        return ["-Xlinker", "-reproducible", "-Xlinker", "-oso_prefix", "-Xlinker", execution_path("") + "/"]
+    return []
+
+def _apple_clang_debug_prefix_flags():
+    # The Clang counterpart of the Swift compile mapping in
+    # `_apple_swift_action`: debug info records execution-root-relative paths.
+    return ["-fdebug-prefix-map=" + execution_path("") + "=.", "-ffile-compilation-dir=."]
+
 def _apple_linker_dir(xcode_developer_dir, env):
     # A Swift toolchain installed next to Xcode rather than inside it ships a
     # compiler but no linker, and the compiler locates `ld` by searching the
@@ -212,6 +227,9 @@ def _filter_swift_sources(paths):
 
 def _filter_objc_sources(paths):
     return _filter_by_extensions(paths, [".m", ".mm"])
+
+def _apple_clang_language(attrs, src, default):
+    return (attrs.get("per_source_language") or {}).get(src) or default
 
 def _filter_c_sources(paths):
     return _filter_by_extensions(paths, [".c"])
@@ -321,6 +339,11 @@ def _resolve_derq(xcode_developer_dir):
         "env": env,
     }
 
+def _apple_actool_paths(paths):
+    # actool forwards work to a long-lived agent that resolves relative paths
+    # against its own launch directory, so spell paths from the execution root.
+    return [execution_path(path) if path and not path.startswith("/") else path for path in paths]
+
 def _resolve_actool(xcode_developer_dir):
     if _apple_execution_os() == "linux":
         return _apple_linux_resource_tool("actool", xcode_developer_dir)
@@ -386,6 +409,15 @@ def _apple_actool_platform(platform, sdk_variant):
     if platform == "visionos":
         return "xros" if device else "xrsimulator"
     return "iphoneos" if device else "iphonesimulator"
+
+def _apple_actool_target_devices(platform, families):
+    if platform == "ios":
+        return [family for family in families if family in ["iphone", "ipad"]]
+    if platform == "tvos":
+        return ["tv"]
+    if platform == "watchos":
+        return ["watch"]
+    return []
 
 def _resolve_apple_thinning_tools(xcode_developer_dir):
     if _apple_execution_os() == "linux":
@@ -774,11 +806,26 @@ def _u16_le(value):
         (value >> 8) & 0xFF,
     ]
 
+def _hmap_utf8(text):
+    result = []
+    for point in text.codepoints():
+        if point < 0x80:
+            result.append(point)
+        elif point < 0x800:
+            result.extend([0xc0 | (point >> 6), 0x80 | (point & 0x3f)])
+        elif point < 0x10000:
+            result.extend([0xe0 | (point >> 12), 0x80 | ((point >> 6) & 0x3f), 0x80 | (point & 0x3f)])
+        else:
+            result.extend([0xf0 | (point >> 18), 0x80 | ((point >> 12) & 0x3f), 0x80 | ((point >> 6) & 0x3f), 0x80 | (point & 0x3f)])
+    return result
+
+def _hmap_key(name):
+    return "".join([ch.lower() if "A" <= ch and ch <= "Z" else ch for ch in name.elems()])
+
 def _hmap_hash(key):
-    lowered = key.lower()
     result = 0
-    for ch in lowered.elems():
-        result = (result + ord(ch) * 13) & 0xFFFFFFFF
+    for byte in _hmap_utf8(_hmap_key(key)):
+        result = (result + byte * 13) & 0xFFFFFFFF
     return result
 
 def _next_power_of_two(value):
@@ -799,11 +846,11 @@ def _serialize_hmap(entries):
         if string in offset_for:
             return offset_for[string]
         offset = len(strings)
-        for ch in string.elems():
-            strings.append(ord(ch))
+        bytes = _hmap_utf8(string)
+        strings.extend(bytes)
         strings.append(0)
-        offset_for[string] = offset
-        return offset
+        offset_for[string] = (offset, len(bytes))
+        return offset_for[string]
 
     entry_count = len(entries)
     raw_capacity = entry_count * 2
@@ -817,11 +864,11 @@ def _serialize_hmap(entries):
     max_value_len = 0
 
     for key, value in entries.items():
-        key_off = intern(key)
-        prefix_off = intern(value)
-        suffix_off = intern("")
-        if len(value) > max_value_len:
-            max_value_len = len(value)
+        key_off, _ = intern(key)
+        prefix_off, value_len = intern(value)
+        suffix_off, _ = intern("")
+        if value_len > max_value_len:
+            max_value_len = value_len
         idx = _hmap_hash(key) & (num_buckets - 1)
         placed = False
         for _ in range(num_buckets):
@@ -855,14 +902,37 @@ def _serialize_hmap(entries):
 def _write_hmap(path, entries):
     write_path(path, _serialize_hmap(entries))
 
-def _apple_header_search_flags(directories, hmaps, swift = False):
+def _apple_project_quote_map(ctx, attrs, swift_only = False):
+    headers = attrs.get("project_quote_headers") or []
+    if not headers or (swift_only and attrs.get("project_quote_headers_clang_only")):
+        return "", []
+    path = declare_output("project-headers/project.hmap")
+    # Resolve relative map values through the map's dedicated directory, not
+    # a source directory that would also expose files not listed in the map.
+    back_to_root = "../" * len(_parent_dir(path).split("/"))
+    entries = {}
+    seen = {}
+    inputs = []
+    for header in headers:
+        header = _apple_external_input(ctx, header)
+        inputs.append(header)
+        name = _basename(header)
+        key = _hmap_key(name)
+        if key not in seen:
+            seen[key] = True
+            entries[name] = back_to_root + header
+    _write_hmap(path, entries)
+    companion_headers = _apple_header_inputs(ctx, _unique([_parent_dir(header) or "." for header in headers]))
+    return path, _unique([path] + inputs + companion_headers)
+
+def _apple_header_search_flags(directories, hmaps, swift = False, quote_map = ""):
     # Clang resolves relative hmap values through subsequent search directories.
     # Defer an existing root entry too, since Clang deduplicates include paths.
     paths = [directory for directory in directories if not hmaps or directory not in [".", "./"]]
     paths.extend(hmaps)
     if hmaps:
         paths.append(".")
-    flags = []
+    flags = ["-iquote", quote_map, "-iquote", _parent_dir(quote_map)] if quote_map else []
     for path in paths:
         flags.extend(["-I", path])
     return [token for flag in flags for token in ["-Xcc", flag]] if swift else flags
@@ -901,7 +971,7 @@ def _apple_framework_compile_files(bundle):
     binary = path + "/" + module_name if path and module_name else ""
     out = []
     for file in bundle.get("files") or []:
-        is_interface = "/Headers/" in file
+        is_interface = file == path + "/Headers" or "/Headers/" in file
         is_module_file = file.endswith(".modulemap") or file.endswith(".swiftmodule") or file.endswith(".swiftinterface") or file.endswith(".swiftdoc")
         if file == binary or is_interface or is_module_file:
             out.append(file)
@@ -916,9 +986,12 @@ def _apple_header_inputs(ctx, header_dirs):
         absolute_header_dir = workspace_root() + "/" + header_dir
         if not host_path_exists(absolute_header_dir):
             continue
+        if header_dir == ".." or header_dir.startswith("../"):
+            inputs.extend(_apple_external_headers(ctx, header_dir, extensions))
+            continue
         if not host_path_is_within(absolute_header_dir, workspace_root()):
-            snapshot = declare_output("external-header-inputs/tree/" + header_dir)
-            materialize_host_tree(absolute_header_dir, snapshot)
+            snapshot = declare_output("external-header-inputs/tree/" + _apple_external_input_name(header_dir))
+            materialize_host_tree(absolute_header_dir, snapshot, display_name = "Snapshot " + _basename(header_dir))
             inputs.append(snapshot)
             continue
         for candidate in walk_workspace_files(header_dir):
@@ -933,10 +1006,36 @@ def _apple_header_inputs(ctx, header_dirs):
             if host_path_is_within(absolute_candidate, workspace_root()):
                 inputs.append(candidate)
             elif host_file_exists(absolute_candidate):
-                snapshot = declare_output("external-header-inputs/file/" + candidate)
-                materialize_host_file(absolute_candidate, snapshot)
+                snapshot = declare_output("external-header-inputs/file/" + _apple_external_input_name(candidate))
+                materialize_host_file(absolute_candidate, snapshot, display_name = "Snapshot " + _basename(candidate))
                 inputs.append(snapshot)
     return _unique(inputs)
+
+def _apple_external_headers(ctx, header_dir, extensions):
+    # Snapshot only the headers under a search directory outside the
+    # workspace. The workspace may sit inside that directory; its own files
+    # are already reachable as workspace inputs.
+    absolute_dir = workspace_root() + "/" + header_dir
+    argv = [host_which("find"), absolute_dir, "-type", "f", "("]
+    for index, extension in enumerate(extensions):
+        argv.extend((["-o"] if index else []) + ["-name", "*." + extension])
+    argv.append(")")
+    root = workspace_root() + "/"
+    out = []
+    for found in host_command(argv).split("\n"):
+        if not found or not found.startswith(absolute_dir + "/") or "/.struo/" in found:
+            continue
+        relative = header_dir + found[len(absolute_dir):]
+        if _apple_normalize_absolute_path(root + relative).startswith(root):
+            continue
+        out.append(_apple_external_input(ctx, relative))
+    return out
+
+def _apple_compile_header_dir(ctx, header_dir):
+    # Compilers read headers outside the workspace from their snapshots.
+    if header_dir == ".." or header_dir.startswith("../"):
+        return ctx["build_dir"] + "/external-inputs/" + _apple_external_input_name(header_dir)
+    return header_dir
 
 def _apple_legacy_framework_bundles(dep, include_transitive):
     direct_path = dep.get("framework_path") or ""
@@ -995,11 +1094,12 @@ def _apple_disable_static_framework_autolinking(argv, framework_bundles):
         if bundle.get("linkage") == "static" and module_name:
             argv.extend(["-Xfrontend", "-disable-autolink-framework", "-Xfrontend", module_name])
 
-def _apple_resource_bundle(path, files, label_id):
+def _apple_resource_bundle(path, files, label_id, signature):
     return {
         "path": path,
         "files": files,
         "label_id": label_id,
+        "signature": signature,
     }
 
 def _apple_collect_resource_bundles(deps, own_bundles = []):
@@ -1057,10 +1157,12 @@ def _apple_collect_alwayslink_archives(deps):
                 archives.append(archive)
     return archives
 
-def _apple_append_archives(argv, archives, alwayslink_archives):
+def _apple_append_archives(argv, archives, alwayslink_archives, linker_only = False):
     for archive in archives:
         if archive in alwayslink_archives:
             argv.extend(["-Xlinker", "-force_load", "-Xlinker", archive])
+        elif linker_only:
+            argv.extend(["-Xlinker", archive])
         else:
             argv.append(archive)
 
@@ -1113,6 +1215,42 @@ def _apple_collect_transitive_linkopts(deps, own_values):
         values.extend(dep.get("transitive_linkopts") or [])
     return _apple_unique_linkopts(values)
 
+def _apple_mixed_framework_linkopts(options, search_dirs, archives, inputs):
+    if not search_dirs or not archives or _apple_execution_os() != "macos":
+        return options
+    # Clang can put forwarded -F options ahead of the driver's search paths.
+    # Only rewrite complete option groups that cannot redirect a name lookup.
+    directory = search_dirs[0]
+    if directory.startswith("/") or directory.startswith("@") or ".." in directory.split("/"):
+        return options
+    out = []
+    end = 0
+    all_load = False
+    for index in range(len(options)):
+        if index < end:
+            continue
+        option = options[index]
+        if option == "-framework" and index + 1 < len(options):
+            end = index + 2
+        elif options[index:index + 3] == ["-Xlinker", "-framework", "-Xlinker"] and index + 3 < len(options):
+            end = index + 4
+        elif option == "-Xlinker" and index + 1 < len(options) and options[index + 1] in ["-all_load", "-dead_strip"]:
+            end = index + 2
+            all_load = all_load or options[index + 1] == "-all_load"
+            out.extend(options[index:end])
+            continue
+        else:
+            return options
+        name = options[end - 1]
+        if not name or name.startswith("-") or name.startswith("@") or "/" in name or "," in name or "." in name:
+            return options
+        binary = directory + "/" + name + ".framework/" + name
+        stub = binary + ".tbd"
+        if binary in archives and stub not in inputs and not host_path_exists(workspace_root() + "/" + stub):
+            continue
+        out.extend(options[index:end])
+    return out if all_load else options
+
 def _validate_apple_native_deps(deps, consumer_label):
     for dep in deps:
         if dep.get("target_kind") != "rust_library":
@@ -1158,6 +1296,13 @@ def _apple_native_deps(ctx):
     materialized = {}
     for dep in ctx["deps"]:
         out.append(_apple_materialize_native_dep(ctx, dep, materialized))
+    for tool in (ctx.get("deps_by_role") or {}).get("build_tools") or []:
+        out.append({
+            "label_id": tool["label_id"],
+            "transitive_plugin_dylibs": tool.get("transitive_plugin_dylibs") or [],
+            "transitive_plugin_executables": tool.get("transitive_plugin_executables") or [],
+            "transitive_plugin_resource_inputs": tool.get("transitive_plugin_resource_inputs") or [],
+        })
     binary_swift_plugins = _apple_binary_swift_plugin_dep(ctx)
     if binary_swift_plugins != None:
         out.append(binary_swift_plugins)
@@ -1318,26 +1463,117 @@ def _json_escape(value):
 def _json_literal(value):
     return "\"" + _json_escape(value) + "\""
 
-_IOS_SIMULATOR_BOOTED_FILTER = "/iPhone/ s/^.* (\\([0-9A-Fa-f-][0-9A-Fa-f-]*\\)) (Booted)[[:space:]]*$/\\1/p; /iPad/ s/^.* (\\([0-9A-Fa-f-][0-9A-Fa-f-]*\\)) (Booted)[[:space:]]*$/\\1/p"
-_IOS_SIMULATOR_SHUTDOWN_FILTER = "/iPhone/ s/^.* (\\([0-9A-Fa-f-][0-9A-Fa-f-]*\\)) (Shutdown)[[:space:]]*$/\\1/p; /iPad/ s/^.* (\\([0-9A-Fa-f-][0-9A-Fa-f-]*\\)) (Shutdown)[[:space:]]*$/\\1/p"
+# Each run uses a simulator Struo owns, named after its device type and
+# runtime, created on first use and reused afterwards, the model rules_apple's
+# simulator creator uses. Without an explicit OS version, the runtime matches
+# the SDK the bundle was built with, falling back to the newest installed
+# runtime of the platform.
+_APPLE_SIMULATORS = {
+    "ios": ("iOS", "iphonesimulator", "iPhone 15"),
+    "tvos": ("tvOS", "appletvsimulator", "Apple TV 4K (3rd generation)"),
+    "watchos": ("watchOS", "watchsimulator", "Apple Watch Series 9 (45mm)"),
+    "visionos": ("visionOS", "xrsimulator", "Apple Vision Pro"),
+    "xros": ("visionOS", "xrsimulator", "Apple Vision Pro"),
+}
 
-def _ios_simulator_selection_script(xcrun):
-    return """simulator_id="${{STRUO_APPLE_SIMULATOR_UDID:-}}"
+# Actions that may create a Struo simulator hold this slot, so parallel test
+# batches and launches cannot each create the same missing simulator.
+_APPLE_SIMULATOR_CREATION_SLOT = "apple-simulator-create"
+
+def _apple_simulator_selection_script(xcrun, platform, device_type = "", os_version = ""):
+    os_name, sdk, default_device_type = _APPLE_SIMULATORS[platform]
+    device_type = device_type or default_device_type
+    if os_version:
+        version_lookup = "version=" + _shell_literal(os_version) + "\n  fallback=''"
+        missing_runtime = "no " + os_name + " " + os_version + " simulator runtime is installed; install it with: xcodebuild -downloadPlatform " + os_name + " -buildVersion " + os_version + ", or list installed runtimes with: xcrun simctl list runtimes"
+    else:
+        version_lookup = "version=$(" + _shell_literal(xcrun) + " --sdk " + sdk + " --show-sdk-version 2>/dev/null || true)\n  fallback=1"
+        missing_runtime = "no " + os_name + " simulator runtime is installed; install one with: xcodebuild -downloadPlatform " + os_name
+    return """simulator_id="${{STRUO_APPLE_SIMULATOR_UDID:-${{simulator_id:-}}}}"
 if [ -z "$simulator_id" ]; then
-  simulator_id=$({xcrun} simctl list devices booted | sed -n {booted_filter} | head -n 1)
-fi
-if [ -z "$simulator_id" ]; then
-  simulator_id=$({xcrun} simctl list devices available | sed -n {shutdown_filter} | head -n 1)
-fi
-if [ -z "$simulator_id" ]; then
-  echo "error: no booted or available iOS simulator found" >&2
-  exit 1
+  {version_lookup}
+  runtime=$({xcrun} simctl list runtimes available | sed -n {runtime_filter} | awk -v version="$version" -v fallback="$fallback" '$1 == version || index($1, version ".") == 1 {{ match_line = $0 }} {{ last = $0 }} END {{ print (match_line != "" ? match_line : (fallback != "" ? last : "")) }}')
+  if [ -z "$runtime" ]; then
+    echo {missing_runtime} >&2
+    exit 1
+  fi
+  simulator_name={simulator_name_prefix}"${{runtime%% *}})"
+  simulator_id=$({xcrun} simctl list devices available | awk -v prefix="    $simulator_name (" 'index($0, prefix) == 1 {{ rest = substr($0, length(prefix) + 1); print substr(rest, 1, index(rest, ")") - 1); exit }}')
+  if [ -z "$simulator_id" ]; then
+    simulator_id=$({xcrun} simctl create "$simulator_name" {device_type_literal} "${{runtime#* }}") || {{
+      echo "error: could not create the $simulator_name simulator; check device_type against: xcrun simctl list devicetypes" >&2
+      exit 1
+    }}
+  fi
 fi
 """.format(
         xcrun = _shell_literal(xcrun),
-        booted_filter = _shell_literal(_IOS_SIMULATOR_BOOTED_FILTER),
-        shutdown_filter = _shell_literal(_IOS_SIMULATOR_SHUTDOWN_FILTER),
+        version_lookup = version_lookup,
+        missing_runtime = _shell_literal("error: " + missing_runtime),
+        simulator_name_prefix = _shell_literal("Struo " + device_type + " (" + os_name + " "),
+        device_type_literal = _shell_literal(device_type),
+        runtime_filter = _shell_literal("s/^" + os_name + " \\([0-9.][0-9.]*\\) (.*) - \\(com\\.apple\\.CoreSimulator\\.SimRuntime\\.[^ ]*\\)[[:space:]]*$/\\1 \\2/p"),
     )
+
+_APPLE_SIMULATOR_FAMILIES = {
+    "ios": "iPhone,iPad",
+    "tvos": "Apple TV",
+    "watchos": "Apple Watch",
+    "visionos": "Apple Vision",
+    "xros": "Apple Vision",
+}
+
+# Ranks the simulators that `simctl list devicetypes` and `simctl list devices
+# available` print: the runtime must be at least `min` (and match `want_os`
+# when set), the device name must start with one of the platform's families
+# (and equal `want_type` when set). Booted beats shut down, an earlier family
+# beats a later one, and a newer device type beats an older one.
+_APPLE_SIMULATOR_RANKING = """
+function version(s,  parts, count) {
+  count = split(s, parts, ".")
+  return parts[1] * 65536 + (count > 1 ? parts[2] : 0) * 256 + (count > 2 ? parts[3] : 0)
+}
+BEGIN { family_count = split(families, family, ",") }
+/^== Devices ==/ { devices = 1; next }
+!devices {
+  if (match($0, / \(com\.apple\.CoreSimulator\.SimDeviceType\.[^)]*\)[[:space:]]*$/)) type_rank[substr($0, 1, RSTART - 1)] = NR
+  next
+}
+/^-- / {
+  runtime_ok = $2 == os && version($3) >= version(min) && (want_os == "" || $3 == want_os || index($3, want_os ".") == 1)
+  next
+}
+runtime_ok && match($0, / \([0-9A-Fa-f-]+\) \((Booted|Shutdown)\)[[:space:]]*$/) {
+  name = substr($0, 5, RSTART - 5)
+  rest = substr($0, RSTART + 2)
+  udid = substr(rest, 1, index(rest, ")") - 1)
+  if (want_type != "" && tolower(name) != tolower(want_type)) next
+  family_rank = 0
+  for (i = 1; i <= family_count; i++) if (!family_rank && index(name, family[i]) == 1) family_rank = family_count - i + 1
+  if (!family_rank) next
+  score = (index(rest, "(Booted)") ? 2 : 1) * 100000000 + family_rank * 1000000 + type_rank[name]
+  if (score > best) { best = score; best_udid = udid }
+}
+END { print best_udid }
+"""
+
+# `struo run` follows rules_apple's `bazel run`: it uses the best compatible
+# simulator that already exists and creates one only when none fits.
+def _apple_simulator_run_selection_script(xcrun, platform, minimum_os, device_type = "", os_version = ""):
+    os_name = _APPLE_SIMULATORS[platform][0]
+    return """simulator_id=""
+if [ -z "${{STRUO_APPLE_SIMULATOR_UDID:-}}" ]; then
+  simulator_id=$({{ {xcrun} simctl list devicetypes; {xcrun} simctl list devices available; }} | awk -v os={os_name} -v min={minimum_os} -v want_os={os_version} -v want_type={device_type} -v families={families} {ranking})
+fi
+""".format(
+        xcrun = _shell_literal(xcrun),
+        os_name = _shell_literal(os_name),
+        minimum_os = _shell_literal(minimum_os),
+        os_version = _shell_literal(os_version),
+        device_type = _shell_literal(device_type),
+        families = _shell_literal(_APPLE_SIMULATOR_FAMILIES[platform]),
+        ranking = _shell_literal(_APPLE_SIMULATOR_RANKING),
+    ) + _apple_simulator_selection_script(xcrun, platform, device_type, os_version)
 
 def _apple_ui_test_install_script(xcrun, bundle_id, app_path):
     return """{xcrun} simctl terminate "$simulator_id" {bundle_id} >/dev/null 2>&1 || true
@@ -1349,157 +1585,10 @@ def _apple_ui_test_install_script(xcrun, bundle_id, app_path):
         app_path = _shell_literal(app_path),
     )
 
-def _shellspec_test_impl(ctx):
-    attrs = ctx["attr"]
-    shellspec = attrs.get("shellspec") or "shellspec"
-    args = attrs.get("args") or []
-    env = attrs.get("env") or {}
-    data = attrs.get("data") or []
-    labels = attrs.get("labels") or []
-    timeout_ms = attrs.get("timeout_ms")
-    srcs = glob(ctx["srcs"])
-    inputs = []
-    for src in srcs:
-        inputs.append(src)
-    for path in data:
-        inputs.append(_package_relative(ctx, path))
-
-    test_dir = ctx["build_dir"] + "/test"
-    results = test_dir + "/test_results.json"
-    log = test_dir + "/shellspec.log"
-    native_results = test_dir + "/native_results.txt"
-    action_env = {"HOME": test_dir + "/home"}
-    for key in env:
-        action_env[key] = env[key]
-    provider = {
-        "label_id": ctx["label"]["id"],
-        "target_kind": "shellspec_test",
-        "affected_inputs": inputs,
-        "test_info": {
-            "schema": "struo.test_info.v1",
-            "target": ctx["label"]["id"],
-            "runner": {
-                "type": "shellspec",
-                "display_name": "ShellSpec",
-                "metadata": {},
-            },
-            "command": {
-                "argv": [shellspec] + args,
-                "env": action_env,
-                "cwd": ".",
-            },
-            "outputs": {
-                "results": results,
-                "logs": [log],
-                "native_results": [native_results],
-                "coverage": [],
-            },
-            "listing": {
-                "supported": True,
-                "strategy": "parse_shellspec_examples",
-            },
-            "filtering": {
-                "case_filtering": "unsupported",
-            },
-            "sharding": {
-                "supported": False,
-            },
-            "retries": {
-                "supported": False,
-                "default_attempts": 1,
-            },
-            "execution": {
-                "cacheable": True,
-                "timeout_ms": timeout_ms,
-                "run_from_workspace_root": True,
-            },
-            "labels": labels,
-            "metadata": {},
-        },
-    }
-    if ctx["capability"] != "test":
-        return provider
-
-    shellspec_exec = shellspec
-    if "/" not in shellspec:
-        shellspec_exec = host_which(shellspec)
-
-    spec_srcs = [src for src in srcs if src.endswith("_spec.sh")]
-    runner_args = [shellspec_exec] + args + spec_srcs
-
-    script = """set -eu
-mkdir -p "$HOME"
-log={log}
-results={results}
-native_results={native_results}
-: > "$native_results"
-set +e
-{command} > "$log" 2>&1
-status=$?
-set -e
-cp "$log" "$native_results"
-STRUO_TARGET={target} STRUO_LOG="$log" STRUO_NATIVE_RESULTS="$native_results" STRUO_STATUS="$status" {awk} {reporter} {specs} < /dev/null > "$results"
-exit "$status"
-""".format(
-        log = _shell_literal(log),
-        results = _shell_literal(results),
-        native_results = _shell_literal(native_results),
-        command = _shell_words(runner_args),
-        specs = _shell_words(spec_srcs),
-        target = _shell_literal(ctx["label"]["id"]),
-        awk = _shell_literal(host_which("awk")),
-        reporter = _shell_literal(_shellspec_test_results_awk()),
-    )
-    prepare_path(test_dir, kind = "directory", identifier = "apple_shellspec_test_dir:" + ctx["label"]["id"])
-    run_action(
-        display_name = "Run ShellSpec tests · " + ctx["label"]["name"],
-        source_files = _action_source_files(inputs),
-        argv = [host_which("sh"), "-c", script],
-        inputs = inputs,
-        outputs = [test_dir, results, log, native_results],
-        env = action_env,
-        toolchain_identity = "struo.shellspec_test.v1\x00" + shellspec,
-        identifier = "shellspec_test:" + ctx["label"]["id"],
-    )
-    return provider
-
-def _shellspec_test_results_awk():
-    return """
-function quoted(value, result, i, char) {
-    result = "\\\""
-    for (i = 1; i <= length(value); i++) {
-        char = substr(value, i, 1)
-        if (char in escaped) result = result escaped[char]
-        else result = result char
-    }
-    return result "\\\""
-}
-BEGIN {
-    slash = sprintf("%c", 92)
-    for (i = 0; i < 32; i++) escaped[sprintf("%c", i)] = slash sprintf("u%04x", i)
-    escaped[slash] = slash slash
-    escaped["\\\""] = slash "\\\""
-    success = ENVIRON["STRUO_STATUS"] == "0"
-    status = success ? "passed" : "unknown"
-    printf "{\\\"schema\\\":\\\"struo.test_results.v1\\\",\\\"target\\\":%s,\\\"runner\\\":{\\\"type\\\":\\\"shellspec\\\",\\\"metadata\\\":{}},\\\"cases\\\":[", quoted(ENVIRON["STRUO_TARGET"])
-}
-index($0, "It '") {
-    name = substr($0, index($0, "It '") + 4)
-    sub(/'.*$/, "", name)
-    suite = FILENAME
-    sub(/^spec\\//, "", suite)
-    sub(/_spec.sh$/, "", suite)
-    if (total++) printf ",\\n"
-    printf "{\\\"id\\\":%s,\\\"name\\\":%s,\\\"suite\\\":%s,\\\"file\\\":%s,\\\"status\\\":%s,\\\"attempts\\\":[{\\\"status\\\":%s}],\\\"runner_metadata\\\":{}}", quoted(FILENAME ":" FNR), quoted(name), quoted(suite), quoted(FILENAME), quoted(status), quoted(status)
-}
-END {
-    printf "],\\\"status\\\":%s,\\\"summary\\\":{\\\"total\\\":%d,\\\"passed\\\":%d,\\\"failed\\\":%d,\\\"skipped\\\":0,\\\"flaky\\\":0},\\\"artifacts\\\":{\\\"logs\\\":[%s],\\\"native_results\\\":[%s]}}\\n", quoted(success ? "passed" : "failed"), total, success ? total : 0, success ? 0 : 1, quoted(ENVIRON["STRUO_LOG"]), quoted(ENVIRON["STRUO_NATIVE_RESULTS"])
-}
-"""
-
 def _apple_test_source_cases_awk():
     return """
 function token(word, suite) {
+    display_state = 0
     if (word == "func") {
         function_name = 1
         type_name = 0
@@ -1507,7 +1596,8 @@ function token(word, suite) {
     } else if (function_name) {
         suite = depth ? suites[depth] : file_suite
         if (!functions[depth] && (test_attribute || word ~ /^test/))
-            printf "%s%c%s%c", suite, 9, word, 10
+            printf "%s%c%s%c%s%c", suite, 9, word, 9, display, 10
+        display = ""
         function_name = 0
         test_attribute = 0
         pending_function = 1
@@ -1518,6 +1608,7 @@ function token(word, suite) {
         type_name = 1
     } else if (attribute && word == "Test") {
         test_attribute = 1
+        display_state = 1
     }
     attribute = 0
 }
@@ -1541,8 +1632,15 @@ BEGIN {
             continue
         }
         if (string) {
-            if (char == slash) i++
-            else if (char == quote) string = 0
+            # A plain `@Test("…")` literal is the name Swift Testing reports;
+            # escapes and interpolation are left unmatched.
+            if (char == slash) { i++; capture = 0 }
+            else if (char == quote) {
+                string = 0
+                if (capture) display = display_buffer
+                capture = 0
+            }
+            else if (capture) display_buffer = display_buffer char
             continue
         }
         if (char ~ /[A-Za-z0-9_]/) {
@@ -1553,7 +1651,15 @@ BEGIN {
         if (pair == "//") break
         if (pair == "/*") { comment = 1; i++; continue }
         if (triple == quote quote quote) { multiline = 1; i += 2; continue }
-        if (char == quote) { string = 1; continue }
+        if (display_state == 1 && char == "(") { display_state = 2; continue }
+        if (char == quote) {
+            string = 1
+            capture = display_state == 2
+            display_buffer = ""
+            display_state = 0
+            continue
+        }
+        if (display_state && char !~ /[ \t]/) display_state = 0
         if (char == "@") attribute = 1
         else if (char == "{") {
             suites[depth + 1] = pending_suite != "" ? pending_suite : suites[depth]
@@ -1594,6 +1700,7 @@ emit_case() {{
   case_name="$1"
   case_suite="$2"
   case_file="$3"
+  case_display="$4"
   if [ {selector_count} -gt 0 ]; then
     selected=false
     selector="$case_suite/$case_name"
@@ -1608,15 +1715,17 @@ emit_case() {{
   case_status=unknown
   total=$((total + 1))
   if [ "$total" -gt 1 ]; then printf ',\n' >> "$cases_file"; fi
-  printf '{{"id":"%s::%s/%s","name":"%s","suite":"%s","file":"%s","status":"%s","attempts":[{{"status":"%s"}}],"runner_metadata":{{"runner":"%s"}}}}' "{target}" "$case_suite" "$case_name" "$case_name" "$case_suite" "$case_file" "$case_status" "$case_status" "{runner_type}" >> "$cases_file"
+  display_metadata=""
+  if [ -n "$case_display" ]; then display_metadata=',"display_name":"'"$case_display"'"'; fi
+  printf '{{"id":"%s::%s/%s","name":"%s","suite":"%s","file":"%s","status":"%s","attempts":[{{"status":"%s"}}],"runner_metadata":{{"runner":"%s"%s}}}}' "{target}" "$case_suite" "$case_name" "$case_name" "$case_suite" "$case_file" "$case_status" "$case_status" "{runner_type}" "$display_metadata" >> "$cases_file"
 }}
 for spec in {specs}; do
   [ -f "$spec" ] || continue
   file_suite=${{spec%.swift}}
   file_suite=${{file_suite##*/}}
   {awk} -v file_suite="$file_suite" '{source_parser}' "$spec" > "$cases_file.discovered" || exit 1
-  while IFS="$(printf '\\t')" read -r suite name; do
-    emit_case "$name" "$suite" "$spec"
+  while IFS="$(printf '\\t')" read -r suite name display; do
+    emit_case "$name" "$suite" "$spec" "$display"
   done < "$cases_file.discovered"
 done
 """.format(
@@ -1652,11 +1761,32 @@ function quoted(value, result, i, char, slash) {
     }
     return result "\\""
 }
-function observe(name, suite, status, duration, key, source_index) {
+function severity(status) {
+    return status == "failed" ? 3 : (status == "passed" ? 2 : (status == "skipped" ? 1 : 0))
+}
+function observe(name, suite, status, duration, framework, native_name, declaration, key, source_index, omit_file) {
     key = suite "/" name
-    if (!observed_key[key]++) observed_count++
+    if (!observed_key[framework, key, native_name]++) observed_count[framework]++
     source_index = source_by_key[key]
     if (source_index) {
+        if (!observed_status[source_index]) observed_name[source_index] = native_name
+        else if (observed_name[source_index] != native_name) ambiguous_name[source_index] = 1
+        if (declaration != "") {
+            omit_file = display_multiple_files[native_name]
+        } else if (framework == "swift_testing") {
+            if (untitled_record[source_index] != "") {
+                declaration = untitled_record[source_index]
+                omit_file = untitled_multiple_files[source_index]
+            } else {
+                ambiguous_name[source_index] = 1
+                omit_file = multiple_files[source_index]
+            }
+        } else omit_file = multiple_files[source_index]
+        if (declaration == "") declaration = source_record[source_index]
+        if (omit_file) sub(/,\\"file\\":\\"[^\\"]*\\"/, "", declaration)
+        if (severity(status) < severity(observed_status[source_index])) return
+        if (status == observed_status[source_index] && (duration + 0 < observed_duration[source_index] + 0 || (duration + 0 == observed_duration[source_index] + 0 && declaration >= observed_record[source_index]))) return
+        observed_record[source_index] = declaration
         observed_status[source_index] = status
         observed_duration[source_index] = duration
         return
@@ -1666,8 +1796,10 @@ function observe(name, suite, status, duration, key, source_index) {
         extra_name[extra_count] = name
         extra_suite[extra_count] = suite
     }
-    extra_status[extra_by_key[key]] = status
-    extra_duration[extra_by_key[key]] = duration
+    if (severity(status) > severity(extra_status[extra_by_key[key]]) || (status == extra_status[extra_by_key[key]] && duration + 0 > extra_duration[extra_by_key[key]] + 0)) {
+        extra_status[extra_by_key[key]] = status
+        extra_duration[extra_by_key[key]] = duration
+    }
 }
 function duration_millis(record, duration) {
     duration = record
@@ -1694,24 +1826,51 @@ FILENAME == source_file {
     name = field(record, "name")
     suite = field(record, "suite")
     if (id == "" || name == "") next
-    source_record[++source_count] = record
-    source_by_key[suite "/" name] = source_count
-    source_name[name] = source_count
-    name_count[name]++
+    source_index = source_by_key[suite "/" name]
+    if (!source_index) {
+        source_index = ++source_count
+        source_record[source_index] = record
+        source_by_key[suite "/" name] = source_index
+        source_name[name] = source_index
+        name_count[name]++
+    }
+    display = field(record, "display_name")
+    file = field(record, "file")
+    if (file != field(source_record[source_index], "file")) multiple_files[source_index] = 1
+    if (display == "") {
+        if (untitled_record[source_index] == "") untitled_record[source_index] = record
+        else if (file != field(untitled_record[source_index], "file")) untitled_multiple_files[source_index] = 1
+    } else if (!(display SUBSEP source_index in display_seen)) {
+        display_seen[display, source_index] = 1
+        display_record[display] = record
+        display_count[display]++
+    } else if (display_count[display] == 1 && file != field(display_record[display], "file")) {
+        display_multiple_files["\\"" display "\\""] = 1
+    }
     next
 }
 {
     line = $0
-    if (runner == "xctest" && (index(line, "Test Suite " sprintf("%c", 39) "All tests" sprintf("%c", 39) " ") || index(line, "Test Suite " sprintf("%c", 39) "Selected tests" sprintf("%c", 39) " ")) && line ~ / (passed|failed) at /) {
+    if ((index(line, "Test Suite " sprintf("%c", 39) "All tests" sprintf("%c", 39) " ") || index(line, "Test Suite " sprintf("%c", 39) "Selected tests" sprintf("%c", 39) " ")) && line ~ / (passed|failed) at /) {
         complete_suite = 1
         next
     }
-    if (complete_suite && $1 == "Executed" && ($3 == "tests," || $3 == "test,")) {
-        complete_count = $2 + 0
+    if (complete_suite) {
+        if ($1 == "Executed" && $2 ~ /^[0-9]+$/ && ($3 == "tests," || $3 == "test,")) {
+            xctest_summary = 1
+            xctest_count = $2 + 0
+        }
         complete_suite = 0
     }
+    swift_summary_start = index(line, " Test run with ")
+    if (swift_summary_start && substr(line, swift_summary_start + 15) ~ /^[0-9]+ tests?( in [0-9]+ suites?)? (passed|failed) after /) {
+        swift_summary = 1
+        swift_count = substr(line, swift_summary_start + 15) + 0
+        next
+    }
     suite_marker = index(line, " Suite ")
-    if (suite_marker) {
+    test_marker = index(line, " Test ")
+    if (suite_marker && (!test_marker || test_marker > suite_marker)) {
         suite = substr(line, suite_marker + 7)
         if (index(line, " started.")) {
             sub(/ started\\.$/, "", suite)
@@ -1719,6 +1878,8 @@ FILENAME == source_file {
         } else if (index(line, " passed after ") || index(line, " failed after ")) {
             sub(/ (passed|failed) after .*$/, "", suite)
             delete active_suite[suite]
+        } else if (suite ~ / skipped([.:]|$)/) {
+            swift_suite_skipped = 1
         }
         next
     }
@@ -1733,18 +1894,34 @@ FILENAME == source_file {
         name = parts[2]
         if (name == "") next
         status = index(line, " passed (") ? "passed" : (index(line, " failed (") ? "failed" : "skipped")
-        observe(name, suite, status, duration_millis(line))
+        observe(name, suite, status, duration_millis(line), "xctest")
         next
     }
-    test_marker = index(line, " Test ")
     if (!test_marker) next
-    status = index(line, " passed after ") ? "passed" : (index(line, " failed after ") ? "failed" : "")
-    if (status == "") next
     name = substr(line, test_marker + 6)
-    sub(/ (passed|failed) after .*$/, "", name)
-    sub(/\\(\\)$/, "", name)
+    quoted_name = name ~ /^"/
+    if (!quoted_name && match(name, /^([^ `]|`[^`]+`)+ skipped([.]$|:)/)) {
+        outcome_start = RLENGTH - length("skipped:")
+    } else {
+        if (!match(name, / (passed|failed) after [0-9.]+ seconds?( with [^"]*)?[.]$/) &&
+            !(quoted_name && match(name, / skipped([.]$|: ".*"$)/))) next
+        outcome_start = RSTART
+    }
+    status = substr(name, outcome_start + 1)
+    sub(/[^a-z].*$/, "", status)
+    if (quoted_name && status == "skipped" && substr(name, outcome_start + 1) ~ /" skipped: "/) next
+    name = substr(name, 1, outcome_start - 1)
+    sub(/ with [0-9]+ test cases?$/, "", name)
+    if (quoted_name && name !~ /^".*"$/) next
+    native_name = name
+    sub(/\\([^()]*\\)$/, "", name)
     if (name ~ /^run with /) next
     if (name == "") next
+    if (name ~ /^".*"$/ && display_count[substr(name, 2, length(name) - 2)] == 1) {
+        declaration = display_record[substr(name, 2, length(name) - 2)]
+        observe(field(declaration, "name"), field(declaration, "suite"), status, duration_millis(line), "swift_testing", native_name, declaration)
+        next
+    }
     source_index = source_name[name]
     suite = "Swift Testing"
     if (source_index && name_count[name] == 1) suite = field(source_record[source_index], "suite")
@@ -1761,15 +1938,18 @@ FILENAME == source_file {
         }
         if (matching_suite != "") suite = matching_suite
     }
-    observe(name, suite, status, duration_millis(line))
+    observe(name, suite, status, duration_millis(line), "swift_testing", native_name)
 }
 END {
+    complete_inventory = xctest_summary && xctest_count == observed_count["xctest"] && (runner != "swift_testing" || swift_summary) && swift_count == observed_count["swift_testing"] && !swift_suite_skipped
     for (i = 1; i <= source_count; i++) {
         record = source_record[i]
         status = observed_status[i]
-        if (status == "" && complete_count > 0 && complete_count == observed_count) continue
+        if (status == "" && complete_inventory) continue
         if (status == "") status = "unknown"
         else {
+            record = observed_record[i]
+            if (ambiguous_name[i]) sub(/,\\"display_name\\":\\"[^\\"]*\\"/, "", record)
             gsub(/\\"status\\":\\"unknown\\"/, "\\"status\\":\\"" status "\\"", record)
             sub(/\\"attempts\\":\\[\\{/, "\\"attempts\\":[{\\"duration_ms\\":" observed_duration[i] ",", record)
         }
@@ -1881,8 +2061,10 @@ def _apple_library_impl(ctx):
     swift_defines = _unique(defines + (attrs.get("swift_defines") or []))
     clang_defines = _unique(defines + (attrs.get("clang_defines") or []))
     enable_testing = attrs.get("enable_testing") or False
-    swift_testing = attrs.get("swift_testing") or False
-    xctest_support = attrs.get("xctest_support") or False
+    deps = _apple_native_deps(ctx)
+    _validate_apple_native_deps(deps, ctx["label"]["id"])
+    swift_testing = attrs.get("swift_testing") or any([dep.get("swift_testing") for dep in deps])
+    xctest_support = attrs.get("xctest_support") or any([dep.get("xctest_support") for dep in deps])
     library_evolution = attrs.get("library_evolution") or False
     emit_dsym = attrs.get("emit_dsym") or False
     alwayslink = attrs.get("alwayslink") or False
@@ -1936,8 +2118,6 @@ def _apple_library_impl(ctx):
         testing_library_dir = _swift_testing_library_dir(swiftc["swiftc_path"], swiftc["sdk_name"])
     archive = declare_output(module_name + ".a")
 
-    deps = _apple_native_deps(ctx)
-    _validate_apple_native_deps(deps, ctx["label"]["id"])
     # Split deps into compile-visible (exported) and link-only.
     # exported_deps entries come straight from `[target.attrs]` and may
     # be `./Sibling`, `../web/Common`, or already root-relative; we
@@ -2016,7 +2196,7 @@ def _apple_library_impl(ctx):
 
     # Own exported headers as workspace-relative paths, plus the
     # dirs we expose to consumers.
-    own_exported_headers = [_package_relative(ctx, h) for h in exported_headers]
+    own_exported_headers = [_apple_external_input(ctx, _package_relative(ctx, h)) for h in exported_headers]
     own_exported_header_dirs = _unique_dirs(own_exported_headers)
     auxiliary_modulemap_headers = []
     for auxiliary_modulemap in auxiliary_modulemaps:
@@ -2035,7 +2215,8 @@ def _apple_library_impl(ctx):
         resolved_header_dir = _package_relative(ctx, header_dir)
         if resolved_header_dir and resolved_header_dir not in own_private_header_dirs:
             own_private_header_dirs.append(resolved_header_dir)
-    own_private_header_files = _unique((attrs.get("private_headers") or []) + _apple_header_inputs(ctx, own_private_header_dirs) + _filter_by_extensions(generated_srcs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"]))
+    own_private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, own_private_header_dirs) + _filter_by_extensions(generated_srcs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"]))
+    own_private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in own_private_header_dirs]
 
     staged_headers = []
     staged_headers_dir = ""
@@ -2054,7 +2235,13 @@ def _apple_library_impl(ctx):
     generated_framework_search_dir = ""
     generated_framework_root = ""
     generated_framework_overlay = ""
-    authored_modulemap_headers = _unique((glob([_parent_dir(authored_modulemap) + "/*.h"]) if authored_modulemap else []) + declared_modulemap_headers)
+    authored_modulemap_headers = declared_modulemap_headers
+    if authored_modulemap and not authored_modulemap.startswith("/"):
+        package = ctx["label"]["package"]
+        prefix = package + "/" if package else ""
+        relative = authored_modulemap[len(prefix):] if authored_modulemap.startswith(prefix) else "../" * len(package.split("/")) + authored_modulemap
+        modulemap_dir = _parent_dir(relative)
+        authored_modulemap_headers = _unique(glob([(modulemap_dir + "/" if modulemap_dir else "") + "*.h"]) + declared_modulemap_headers)
     if authored_modulemap:
         authored_modulemap_path = authored_modulemap if authored_modulemap.startswith("/") else workspace_root() + "/" + authored_modulemap
         authored_modulemap_contents = host_file_read(authored_modulemap_path)
@@ -2143,12 +2330,14 @@ def _apple_library_impl(ctx):
 
     if generated_framework_module:
         generated_framework_overlay = declare_output("framework-headers-overlay.yaml")
+        # Paths relative to the execution root, the working directory of
+        # every compile, keep the overlay the same in every checkout.
         overlay_contents = []
         for header in _unique(own_exported_headers + authored_modulemap_headers):
             overlay_contents.append({
                 "type": "file",
                 "name": _basename(header),
-                "external-contents": workspace_root() + "/" + header,
+                "external-contents": header,
             })
         write_path(
             generated_framework_overlay,
@@ -2157,7 +2346,7 @@ def _apple_library_impl(ctx):
                 "case-sensitive": False,
                 "roots": [{
                     "type": "directory",
-                    "name": workspace_root() + "/" + generated_framework_root + "/Headers",
+                    "name": generated_framework_root + "/Headers",
                     "contents": overlay_contents,
                 }],
             }) + "\n",
@@ -2224,6 +2413,9 @@ def _apple_library_impl(ctx):
             hmap_entries[module_name + "/" + module_name + "-Swift.h"] = generated_swift_header
         _write_hmap(hmap_path, hmap_entries)
 
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
+    swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
+
     exported_deps_records = [deps[i] for i in exported_dep_indices]
     transitive_swiftmodule_dirs = _collect_transitive(
         exported_deps_records,
@@ -2238,7 +2430,7 @@ def _apple_library_impl(ctx):
     transitive_exported_headers = _collect_transitive(
         exported_deps_records,
         "transitive_exported_headers",
-        own_exported_headers,
+        _unique(own_exported_headers + ([] if generated_framework_module else authored_modulemap_headers)),
     )
     own_modulemaps = ([] if generated_framework_module else (([swift_submodulemap] if swift_submodule_replaces_modulemap else ([modulemap_path] + ([swift_submodulemap] if swift_submodulemap else []))) if modulemap_path else ([swift_interop_modulemap] if swift_interop_modulemap else []))) + auxiliary_modulemaps
     transitive_modulemaps = _collect_transitive(
@@ -2252,7 +2444,11 @@ def _apple_library_impl(ctx):
         [hmap_path] if hmap_path and not generated_framework_module else [],
     )
     transitive_archives = _collect_transitive(deps, "transitive_archives", [archive])
-    transitive_sdk_frameworks = _collect_transitive(deps, "transitive_sdk_frameworks", sdk_frameworks)
+    # Xcode links with `-fobjc-link-runtime`, which adds Foundation for
+    # Objective-C objects that carry no autolink entries, such as
+    # Objective-C++ compiled without C++ modules.
+    uses_objc_runtime = [src for src in objc_srcs if _apple_clang_language(attrs, src, "objective-c").startswith("objective-c")] or [src for src in c_srcs + cxx_srcs if _apple_clang_language(attrs, src, "c").startswith("objective-c")]
+    transitive_sdk_frameworks = _collect_transitive(deps, "transitive_sdk_frameworks", _unique(sdk_frameworks + (["Foundation"] if uses_objc_runtime else [])))
     transitive_weak_sdk_frameworks = _collect_transitive(deps, "transitive_weak_sdk_frameworks", weak_sdk_frameworks)
     transitive_sdk_dylibs = _collect_transitive(deps, "transitive_sdk_dylibs", sdk_dylibs)
     transitive_linkopts = _apple_collect_transitive_linkopts(deps, linkopts)
@@ -2317,7 +2513,7 @@ def _apple_library_impl(ctx):
             if library_evolution:
                 swift_base_argv.append("-enable-library-evolution")
             if bridging_header:
-                swift_base_argv.extend(["-import-objc-header", _package_relative(ctx, bridging_header)])
+                swift_base_argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
             if compile_modulemap_path and not bridging_header:
                 swift_base_argv.append("-import-underlying-module")
             if generated_framework_module:
@@ -2346,6 +2542,7 @@ def _apple_library_impl(ctx):
                 compile_header_dirs + own_private_header_dirs,
                 ([hmap_path] if hmap_path and not generated_framework_module else []) + dep_hmaps,
                 swift = True,
+                quote_map = swift_quote_map,
             ))
             # Feed each dep's modulemap to swiftc's underlying Clang so
             # `import` of a clang-module dep resolves without manual
@@ -2370,13 +2567,13 @@ def _apple_library_impl(ctx):
 
             swift_inputs = list(swift_srcs)
             if bridging_header:
-                swift_inputs.append(_package_relative(ctx, bridging_header))
+                swift_inputs.append(_apple_external_input(ctx, _package_relative(ctx, bridging_header)))
             # The bridging header may #include other headers, so feed
             # each exported header through as an action input too.
             for h in own_exported_headers:
                 if h not in swift_inputs:
                     swift_inputs.append(h)
-            for h in own_private_header_files:
+            for h in own_private_header_files + (project_header_inputs if swift_quote_map else []):
                 if h not in swift_inputs:
                     swift_inputs.append(h)
             if compile_modulemap_path:
@@ -2390,9 +2587,9 @@ def _apple_library_impl(ctx):
             for header in authored_modulemap_headers:
                 if header not in swift_inputs:
                     swift_inputs.append(header)
-            for mmap in dep_modulemaps:
-                if mmap not in swift_inputs:
-                    swift_inputs.append(mmap)
+            for module_input in dep_modulemaps + dep_hmaps:
+                if module_input not in swift_inputs:
+                    swift_inputs.append(module_input)
             if hmap_path:
                 swift_inputs.append(hmap_path)
             for header in staged_headers:
@@ -2460,7 +2657,7 @@ def _apple_library_impl(ctx):
             ] if generated_framework_module else []
 
             if authored_modulemap:
-                _apple_swift_action(ctx, attrs, swiftc, ctx["deps"],
+                _apple_swift_action(ctx, attrs, swiftc, deps,
                     resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
                     argv = swift_compile_argv,
                     inputs = swift_compile_inputs,
@@ -2477,7 +2674,7 @@ def _apple_library_impl(ctx):
                     presentation = _apple_action_metadata(triple, platform, sdk_variant, arch),
                 )
             else:
-                _apple_swift_action(ctx, attrs, swiftc, ctx["deps"],
+                _apple_swift_action(ctx, attrs, swiftc, deps,
                     resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
                     argv = swift_compile_argv,
                     inputs = swift_compile_inputs,
@@ -2532,7 +2729,7 @@ def _apple_library_impl(ctx):
                     triple,
                     "-o",
                     obj,
-                ]
+                ] + _apple_clang_debug_prefix_flags()
                 if language == "objective-c" or language == "objective-c++":
                     argv.append("-fobjc-arc")
                 if emit_dsym:
@@ -2546,6 +2743,7 @@ def _apple_library_impl(ctx):
                 argv.extend(_apple_header_search_flags(
                     compile_header_dirs + own_exported_header_dirs + own_private_header_dirs,
                     ([hmap_path] if hmap_path else []) + dep_hmaps,
+                    quote_map = project_quote_map,
                 ))
                 for framework_dir in compile_framework_search_dirs:
                     argv.extend(["-F", framework_dir])
@@ -2559,7 +2757,7 @@ def _apple_library_impl(ctx):
                 for overlay in compile_vfs_overlays:
                     argv.extend(["-ivfsoverlay", overlay])
                 if prefix_header and not is_assembly:
-                    argv.extend(["-include", _package_relative(ctx, prefix_header)])
+                    argv.extend(["-include", _apple_external_input(ctx, _package_relative(ctx, prefix_header))])
                 for define in clang_defines:
                     argv.append("-D" + define)
                 for flag in clang_flags:
@@ -2574,12 +2772,14 @@ def _apple_library_impl(ctx):
                     if language != "c++" and flag.startswith("-std=c++"):
                         continue
                     argv.append(flag)
+                if "-fcoverage-mapping" in argv:
+                    argv.append("-fcoverage-compilation-dir=.")
                 argv.append(src)
                 inputs = [src]
                 for h in own_exported_headers:
                     if h not in inputs:
                         inputs.append(h)
-                for h in own_private_header_files:
+                for h in own_private_header_files + project_header_inputs:
                     if h not in inputs:
                         inputs.append(h)
                 if modulemap_path:
@@ -2593,9 +2793,9 @@ def _apple_library_impl(ctx):
                 for header in authored_modulemap_headers:
                     if header not in inputs:
                         inputs.append(header)
-                for mmap in dep_modulemaps:
-                    if mmap not in inputs:
-                        inputs.append(mmap)
+                for module_input in dep_modulemaps + dep_hmaps:
+                    if module_input not in inputs:
+                        inputs.append(module_input)
                 if hmap_path:
                     inputs.append(hmap_path)
                 for header in staged_headers:
@@ -2603,7 +2803,7 @@ def _apple_library_impl(ctx):
                 if swift_objc_header:
                     inputs.append(swift_objc_header)
                 if prefix_header and not is_assembly:
-                    inputs.append(_package_relative(ctx, prefix_header))
+                    inputs.append(_apple_external_input(ctx, _package_relative(ctx, prefix_header)))
                 for file in compile_framework_files:
                     if file not in inputs:
                         inputs.append(file)
@@ -2640,11 +2840,11 @@ def _apple_library_impl(ctx):
                 arch_clang_objects.append(obj)
 
             for src in objc_srcs:
-                compile_with_clang(src, "objective-c++" if src.endswith(".mm") else "objective-c")
+                compile_with_clang(src, _apple_clang_language(attrs, src, "objective-c++" if src.endswith(".mm") else "objective-c"))
             for src in c_srcs:
-                compile_with_clang(src, "c")
+                compile_with_clang(src, _apple_clang_language(attrs, src, "c"))
             for src in cxx_srcs:
-                compile_with_clang(src, "c++")
+                compile_with_clang(src, _apple_clang_language(attrs, src, "c++"))
             for src in assembly_srcs:
                 compile_with_clang(src, "assembler-with-cpp")
 
@@ -2767,6 +2967,7 @@ def _apple_library_impl(ctx):
             minimum_os,
             xcode_developer_dir,
             module_name,
+            _apple_resource_script_outputs(ctx, attrs) if platform == "watchos" else [],
         ))
     transitive_resource_bundles = _apple_collect_resource_bundles(deps, own_resource_bundles)
 
@@ -2776,6 +2977,8 @@ def _apple_library_impl(ctx):
         "label_id": ctx["label"]["id"],
         "swiftmodule_dir": ctx["build_dir"] if len(swift_srcs) > 0 else "",
         "module_name": module_name,
+        "swift_testing": swift_testing,
+        "xctest_support": xctest_support,
         "archive": archive,
         "objc_header": swift_objc_header,
         "alwayslink": alwayslink,
@@ -2904,9 +3107,17 @@ def _apple_xcframework_platform(platform):
         return "xros"
     return platform
 
+def _apple_xcframework_select_library(data, platform, sdk_variant, arch):
+    wanted_platform = _apple_xcframework_platform(platform)
+    wanted_variant = "simulator" if sdk_variant == "simulator" and wanted_platform != "macos" else ""
+    for library in data.get("AvailableLibraries") or []:
+        if library.get("SupportedPlatform") == wanted_platform and (library.get("SupportedPlatformVariant") or "") == wanted_variant and arch in (library.get("SupportedArchitectures") or []):
+            return library
+    return None
+
 def _apple_xcframework_module_name(modulemaps, fallback):
     for modulemap in modulemaps:
-        for raw_line in host_file_read(workspace_root() + "/" + modulemap).split("\n"):
+        for raw_line in host_file_read(_apple_workspace_absolute(modulemap)).split("\n"):
             parts = raw_line.strip().replace("{", " ").split()
             if len(parts) >= 2 and parts[0] == "module":
                 return parts[1]
@@ -2924,6 +3135,92 @@ def _apple_xcframework_static_library_name(path):
         name = name[3:]
     return name
 
+def _apple_xcframework_archive_modulemaps(files, headers_dir):
+    modulemaps = [path for path in files if path.endswith(".modulemap")]
+    return ([path for path in modulemaps if path.startswith(headers_dir + "/")] if headers_dir else []) or modulemaps
+
+def _apple_prebuilt_library_provider(ctx, deps, library, module_name, files, header_dirs, modulemaps, archives):
+    transitive_framework_bundles = _apple_collect_runtime_framework_bundles(deps)
+    return {
+        "label_id": ctx["label"]["id"],
+        "framework_path": library,
+        "framework_module_name": module_name,
+        "framework_files": files,
+        "transitive_swiftmodule_dirs": _collect_transitive(deps, "transitive_swiftmodule_dirs", []),
+        "transitive_swiftmodule_inputs": _collect_transitive(deps, "transitive_swiftmodule_inputs", [path for path in files if path.endswith(".swiftmodule")]),
+        "transitive_exported_header_dirs": _collect_transitive(deps, "transitive_exported_header_dirs", header_dirs),
+        "transitive_modulemaps": _collect_transitive(deps, "transitive_modulemaps", modulemaps),
+        "transitive_archives": archives,
+        "transitive_framework_search_dirs": _collect_transitive(deps, "transitive_framework_search_dirs", []),
+        "transitive_framework_files": _collect_transitive(deps, "transitive_framework_files", files),
+        "transitive_link_framework_bundles": _apple_collect_link_framework_bundles(deps),
+        "transitive_framework_bundles": transitive_framework_bundles,
+        "transitive_frameworks": _apple_framework_bundle_paths(transitive_framework_bundles),
+        "transitive_sdk_frameworks": [],
+        "transitive_weak_sdk_frameworks": [],
+        "transitive_sdk_dylibs": [],
+        "transitive_linkopts": [],
+    }
+
+# Swift Package Manager matches artifact bundle variants on architecture,
+# vendor, operating system, and environment, ignoring OS versions.
+def _apple_artifact_bundle_triple(triple):
+    parts = triple.split("-")
+    if len(parts) < 3:
+        return triple
+    arch = "arm64" if parts[0] == "aarch64" else parts[0]
+    os = parts[2].rstrip("0123456789.")
+    if os == "macos":
+        os = "macosx"
+    return "-".join([arch, parts[1], os] + parts[3:])
+
+def _apple_artifact_bundle_import_impl(ctx):
+    attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["bundle"])
+    label = ctx["label"]["id"]
+    bundle = attrs.get("bundle") or ""
+    platform = attrs.get("platform") or ""
+    sdk_variant = attrs.get("sdk_variant") or "simulator"
+    if not bundle or not platform:
+        fail(label + ": bundle and platform are required")
+    root = workspace_root() + "/"
+    if not host_file_exists(root + bundle + "/info.json"):
+        # A downloaded archive extracts to a directory that contains the bundle.
+        candidates = [path for path in host_command([host_which("find"), "-L", root + bundle, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-name", "*.artifactbundle"]).split("\n") if path]
+        if len(candidates) != 1:
+            fail(label + ": expected one `.artifactbundle` with info.json in `" + bundle + "`, found " + str(len(candidates)))
+        bundle = candidates[0][len(root):]
+    info = json_decode(host_file_read(root + bundle + "/info.json"))
+    artifacts = info.get("artifacts") or {}
+    names = [name for name in sorted(artifacts.keys()) if (artifacts[name].get("type") or "") == "staticLibrary"]
+    if not names:
+        fail(label + ": artifact bundle `" + bundle + "` has no staticLibrary artifact; only static library artifact bundles can be linked")
+    name = ctx["label"]["name"] if ctx["label"]["name"] in names else names[0]
+    arch = attrs.get("arch") or _apple_default_arch(platform, sdk_variant)
+    wanted = _apple_artifact_bundle_triple(_apple_triple(platform, "", sdk_variant, arch, False))
+    selected = None
+    offered = []
+    for variant in artifacts[name].get("variants") or []:
+        triples = variant.get("supportedTriples") or []
+        offered.extend(triples)
+        if selected == None and wanted in [_apple_artifact_bundle_triple(triple) for triple in triples]:
+            selected = variant
+    if selected == None:
+        fail(label + ": artifact bundle `" + bundle + "` has no variant for " + wanted + "; it supports " + ", ".join(sorted(offered)))
+    library = bundle + "/" + selected["path"]
+    if not host_file_exists(root + library):
+        fail(label + ": artifact bundle `" + bundle + "` is missing `" + selected["path"] + "`")
+    metadata = selected.get("staticLibraryMetadata") or {}
+    header_dirs = [bundle + "/" + path for path in metadata.get("headerPaths") or []]
+    modulemaps = [bundle + "/" + metadata["moduleMapPath"]] if metadata.get("moduleMapPath") else []
+    files = [library]
+    for directory in header_dirs:
+        files.extend([path[len(root):] for path in host_command([host_which("find"), "-L", root + directory, "-type", "f"]).split("\n") if path])
+    if not modulemaps:
+        modulemaps = [path for path in files if _basename(path) == "module.modulemap"]
+    files = _unique(files + modulemaps)
+    module_name = attrs.get("module_name") or _apple_xcframework_module_name(modulemaps, name)
+    return _apple_prebuilt_library_provider(ctx, _apple_native_deps(ctx), library, module_name, files, header_dirs, modulemaps, [library])
+
 def _apple_xcframework_import_impl(ctx):
     attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["bundle"])
     bundle = attrs.get("bundle") or ""
@@ -2931,30 +3228,30 @@ def _apple_xcframework_import_impl(ctx):
     sdk_variant = attrs.get("sdk_variant") or "simulator"
     if not bundle or not platform:
         fail(ctx["label"]["id"] + ": bundle and platform are required")
+    if not bundle.lower().endswith(".xcframework") and not host_file_exists(workspace_root() + "/" + bundle + "/Info.plist"):
+        root = workspace_root() + "/"
+        candidates = [path for path in host_command([host_which("find"), root + bundle, "-mindepth", "1", "-type", "d", "-iname", "*.xcframework", "-prune"]).split("\n") if path and host_file_exists(path + "/Info.plist")]
+        if len(candidates) != 1:
+            fail(ctx["label"]["id"] + ": expected one XCFramework in `" + bundle + "`, found " + str(len(candidates)))
+        bundle = candidates[0][len(root):]
     info = bundle + "/Info.plist"
     absolute_info = workspace_root() + "/" + info
     if not host_file_exists(absolute_info):
         fail(ctx["label"]["id"] + ": XCFramework bundle is missing Info.plist: `" + bundle + "`")
     plutil = host_which("plutil")
     data = json_decode(host_command([plutil, "-convert", "json", "-o", "-", absolute_info]))
-    selected = None
     wanted_platform = _apple_xcframework_platform(platform)
     wanted_variant = "simulator" if sdk_variant == "simulator" and wanted_platform != "macos" else ""
     wanted_arch = attrs.get("arch") or _apple_default_arch(platform, sdk_variant)
-    for library in data.get("AvailableLibraries") or []:
-        if library.get("SupportedPlatform") != wanted_platform:
-            continue
-        if (library.get("SupportedPlatformVariant") or "") != wanted_variant:
-            continue
-        if wanted_arch not in (library.get("SupportedArchitectures") or []):
-            continue
-        selected = library
-        break
+    selected = _apple_xcframework_select_library(data, platform, sdk_variant, wanted_arch)
     if selected == None:
         fail(ctx["label"]["id"] + ": XCFramework `" + bundle + "` has no " + wanted_platform + " " + wanted_variant + " slice for " + wanted_arch)
     library_path = selected.get("LibraryPath") or selected.get("BinaryPath") or ""
     if not library_path:
         fail(ctx["label"]["id"] + ": selected XCFramework slice has no library path")
+    for path in [selected["LibraryIdentifier"], library_path, selected.get("BinaryPath") or "", selected.get("HeadersPath") or ""]:
+        if path.startswith("/") or ".." in path.split("/"):
+            fail(ctx["label"]["id"] + ": XCFramework metadata path escapes `" + bundle + "`: " + path)
     slice_path = bundle + "/" + selected["LibraryIdentifier"]
     library = slice_path + "/" + library_path
     binary_path = selected.get("BinaryPath") or ""
@@ -2979,36 +3276,9 @@ def _apple_xcframework_import_impl(ctx):
     if not is_framework:
         headers_path = selected.get("HeadersPath") or ""
         headers_dir = slice_path + "/" + headers_path if headers_path else ""
-        modulemaps = []
-        for path in files:
-            if path.endswith(".modulemap") and (not headers_dir or path.startswith(headers_dir + "/")):
-                modulemaps.append(path)
-        if not modulemaps:
-            for path in files:
-                if path.endswith(".modulemap"):
-                    modulemaps.append(path)
+        modulemaps = _apple_xcframework_archive_modulemaps(files, headers_dir)
         module_name = attrs.get("module_name") or _apple_xcframework_module_name(modulemaps, _apple_xcframework_static_library_name(library_path))
-        transitive_framework_bundles = _apple_collect_runtime_framework_bundles(deps)
-        return {
-            "label_id": ctx["label"]["id"],
-            "framework_path": library,
-            "framework_module_name": module_name,
-            "framework_files": files,
-            "transitive_swiftmodule_dirs": _collect_transitive(deps, "transitive_swiftmodule_dirs", []),
-            "transitive_swiftmodule_inputs": _collect_transitive(deps, "transitive_swiftmodule_inputs", [path for path in files if path.endswith(".swiftmodule")]),
-            "transitive_exported_header_dirs": _collect_transitive(deps, "transitive_exported_header_dirs", [headers_dir] if headers_dir else []),
-            "transitive_modulemaps": _collect_transitive(deps, "transitive_modulemaps", modulemaps),
-            "transitive_archives": [binary] if linkage == "static" else [],
-            "transitive_framework_search_dirs": _collect_transitive(deps, "transitive_framework_search_dirs", []),
-            "transitive_framework_files": _collect_transitive(deps, "transitive_framework_files", files),
-            "transitive_link_framework_bundles": _apple_collect_link_framework_bundles(deps),
-            "transitive_framework_bundles": transitive_framework_bundles,
-            "transitive_frameworks": _apple_framework_bundle_paths(transitive_framework_bundles),
-            "transitive_sdk_frameworks": [],
-            "transitive_weak_sdk_frameworks": [],
-            "transitive_sdk_dylibs": [],
-            "transitive_linkopts": [],
-        }
+        return _apple_prebuilt_library_provider(ctx, deps, library, module_name, files, [headers_dir] if headers_dir else [], modulemaps, [binary] if linkage == "static" else [])
     module_name = attrs.get("module_name") or _basename(library_path).replace(".framework", "")
     own_bundle = _apple_framework_bundle(library, module_name, files, ctx["label"]["id"])
     own_bundle["linkage"] = linkage
@@ -3116,7 +3386,7 @@ def _swift_macro_impl(ctx):
         "-parse-as-library",
         "-o",
         plugin_executable,
-    ] + compile_argv
+    ] + compile_argv + _apple_reproducible_link_flags()
     for src in swift_srcs:
         swift_argv.append(src)
     # Dep archives appear as positional inputs; swiftc forwards
@@ -3225,7 +3495,68 @@ def _swift_macro_impl(ctx):
 # and application bundles need; richer types (arrays, bools) layer on
 # through small per-key templates.
 
-def _render_plist(entries, bool_entries = {}, array_entries = {}):
+def _apple_plist_value_lines(value, indent):
+    if type(value) == type(True):
+        return [indent + ("<true/>" if value else "<false/>")]
+    if type(value) == type(0):
+        return [indent + "<integer>" + str(value) + "</integer>"]
+    if type(value) == type([]):
+        if not value:
+            return [indent + "<array/>"]
+        lines = [indent + "<array>"]
+        for item in value:
+            lines.extend(_apple_plist_value_lines(item, indent + "\t"))
+        return lines + [indent + "</array>"]
+    if type(value) == type({}):
+        if not value:
+            return [indent + "<dict/>"]
+        lines = [indent + "<dict>"]
+        for key in sorted(value.keys()):
+            lines.append(indent + "\t<key>" + _xml_escape(key) + "</key>")
+            lines.extend(_apple_plist_value_lines(value[key], indent + "\t"))
+        return lines + [indent + "</dict>"]
+    return [indent + "<string>" + _xml_escape(str(value)) + "</string>"]
+
+# rules_apple's `families` values and their `UIDeviceFamily` codes; `mac`
+# adds no code.
+_APPLE_DEVICE_FAMILY_CODES = {"iphone": 1, "ipad": 2, "tv": 3, "watch": 4, "vision": 7, "mac": 0}
+_APPLE_DEFAULT_FAMILY = {"tvos": "tv", "watchos": "watch", "visionos": "vision", "xros": "vision", "macos": "mac", "macosx": "mac"}
+
+def _apple_plist_value_text(key, value, indent):
+    return "\n".join([indent + "<key>" + _xml_escape(key) + "</key>"] + _apple_plist_value_lines(value, indent)) + "\n"
+
+def _apple_plist_merge(contents, entries):
+    # Merges `entries` into a property list the way swift-build merges
+    # generated content: scalars replace, arrays append missing items, and
+    # dictionaries merge one level deep.
+    for key in sorted(entries.keys()):
+        value = entries[key]
+        entry = _apple_plist_entry(contents, key)
+        if entry == None:
+            closing = contents.rfind("</dict>")
+            contents = contents[:closing] + _apple_plist_value_text(key, value, "\t") + contents[closing:]
+            continue
+        start, inner_start, inner_end, end = entry
+        tag = contents[contents.rfind("<", 0, inner_start) + 1:inner_start - 1].split(" ")[0]
+        if inner_start == end:
+            tag = ""
+        inner = contents[inner_start:inner_end]
+        if type(value) == type([]) and tag == "array":
+            existing = "".join(inner.split())
+            additions = ["\n".join(_apple_plist_value_lines(item, "\t\t")) + "\n" for item in value]
+            additions = [item for item in additions if "".join(item.split()) not in existing]
+            contents = contents[:inner_end] + "".join(additions) + contents[inner_end:]
+        elif type(value) == type({}) and tag == "dict":
+            for child_key in sorted(value.keys()):
+                child = _apple_plist_entry(inner, child_key)
+                text = _apple_plist_value_text(child_key, value[child_key], "\t\t")
+                inner = inner + text if child == None else inner[:child[0]] + text + inner[child[3]:]
+            contents = contents[:inner_start] + inner + contents[inner_end:]
+        else:
+            contents = contents[:start] + _apple_plist_value_text(key, value, "\t").lstrip("\t").rstrip("\n") + contents[end:]
+    return contents
+
+def _render_plist(entries, bool_entries = {}, array_entries = {}, typed_entries = {}):
     lines = [
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">",
@@ -3249,6 +3580,9 @@ def _render_plist(entries, bool_entries = {}, array_entries = {}):
             else:
                 lines.append("\t\t<string>" + str(item) + "</string>")
         lines.append("\t</array>")
+    for key in sorted(typed_entries.keys()):
+        lines.append("\t<key>" + _xml_escape(key) + "</key>")
+        lines.extend(_apple_plist_value_lines(typed_entries[key], "\t"))
     lines.append("</dict>")
     lines.append("</plist>")
     lines.append("")
@@ -3270,6 +3604,19 @@ def _apple_plist_entry(contents, key):
     if closing < 0:
         return None
     return (start, tag_end + 1, closing, closing + len("</" + tag + ">"))
+
+def apple_info_plist_merge_plan(ctx):
+    spec = ctx["args"]
+    root = workspace_root() + "/"
+    contents = host_file_read(root + spec["base"])
+    partial = plist_decode(host_file_read(root + spec["partial"]))
+    # Re-encoding is only needed when the catalog contributes keys, so a bundle
+    # without them keeps its Info.plist byte for byte.
+    if partial:
+        merged = plist_decode(contents)
+        merged.update(partial)
+        contents = plist_encode(merged)
+    write_path(spec["output"], contents)
 
 def _apple_version_less(left, right):
     left_parts = [int(part) if part.isdigit() else 0 for part in left.strip().split(".")]
@@ -3310,6 +3657,48 @@ def _apple_plist_with_build_entries(contents, entries, array_entries, replace = 
     body = rendered[rendered.find("<dict>\n") + len("<dict>\n"):rendered.rfind("</dict>")]
     return contents[:closing] + body + contents[closing:]
 
+def _apple_version_file_value(path, key):
+    if not host_file_exists(path):
+        return ""
+    contents = host_file_read(path)
+    entry = _apple_plist_entry(contents, key)
+    return contents[entry[1]:entry[2]].strip() if entry != None else ""
+
+def _apple_xcode_build_plist_entries(sdk_path):
+    # The build environment keys Xcode writes into every product's Info.plist.
+    # Each comes from the version file of the selected SDK, the Xcode that
+    # contains it, or the build machine, and is omitted when that file is
+    # absent, such as for an SDK outside Xcode. A remote worker's files are
+    # not readable from the coordinator, so its builds omit them all.
+    if _apple_execution_toolchain():
+        return {}
+    entries = {}
+    settings_path = sdk_path + "/SDKSettings.json"
+    if host_file_exists(settings_path):
+        settings = json_decode(host_file_read(settings_path))
+        if settings.get("CanonicalName"):
+            entries["DTSDKName"] = settings["CanonicalName"]
+        if settings.get("Version"):
+            entries["DTPlatformVersion"] = settings["Version"]
+    sdk_build = _apple_version_file_value(sdk_path + "/System/Library/CoreServices/SystemVersion.plist", "ProductBuildVersion")
+    if sdk_build:
+        entries["DTSDKBuild"] = sdk_build
+        entries["DTPlatformBuild"] = sdk_build
+    developer = sdk_path.find("/Contents/Developer/")
+    if developer >= 0:
+        version_plist = sdk_path[:developer] + "/Contents/version.plist"
+        xcode_version = _apple_version_file_value(version_plist, "CFBundleShortVersionString")
+        if xcode_version:
+            # Xcode 16.2 is "1620" and 9.4.1 is "0941".
+            parts = (xcode_version.split(".") + ["0", "0"])[:3]
+            entries["DTXcode"] = ("0" + parts[0])[-2:] + parts[1][:1] + parts[2][:1]
+            entries["DTXcodeBuild"] = _apple_version_file_value(version_plist, "ProductBuildVersion")
+            entries["DTCompiler"] = "com.apple.compilers.llvm.clang.1_0"
+    machine_build = _apple_version_file_value("/System/Library/CoreServices/SystemVersion.plist", "ProductBuildVersion")
+    if machine_build:
+        entries["BuildMachineOSBuild"] = machine_build
+    return {key: value for key, value in entries.items() if value}
+
 def _apple_entitlements_with_application_identifier(contents, development_team, bundle_id):
     if not development_team or not bundle_id or "<key>application-identifier</key>" in contents:
         return contents
@@ -3321,7 +3710,7 @@ def _apple_entitlements_with_application_identifier(contents, development_team, 
 
 def _apple_resource_path(ctx, path):
     path = _apple_script_output_path(ctx, path)
-    if not path or path.startswith("/") or path.startswith("."):
+    if not path or path.startswith("/") or (path.startswith(".") and not path.startswith("../")):
         return path
     package = ctx["label"]["package"]
     if package and (path == package or path.startswith(package + "/")):
@@ -3336,7 +3725,7 @@ def _apple_workspace_absolute(path):
     return path if path.startswith("/") else workspace_root() + "/" + path
 
 def _apple_is_directory(path):
-    absolute = path if path.startswith("/") else workspace_root() + "/" + path
+    absolute = _apple_host_path(path)
     if not host_path_exists(absolute):
         return False
     return bool(host_command([host_which("find"), absolute, "-maxdepth", "0", "-type", "d"]).strip())
@@ -3345,18 +3734,18 @@ def _apple_resource_tree_files(path):
     files = [file for file in glob([path + "/**"]) if file != path]
     if files:
         return files
-    absolute = path if path.startswith("/") else workspace_root() + "/" + path
+    absolute = _apple_host_path(path)
     if not _apple_is_directory(path):
         return []
-    return [_apple_workspace_relative(file) for file in host_command([host_which("find"), absolute, "-type", "f"]).split("\n") if file]
+    return [path + file[len(absolute):] for file in host_command([host_which("find"), absolute, "-type", "f"]).split("\n") if file]
 
 def _apple_resource_models(path):
     if path.endswith(".xcdatamodeld") and _apple_is_directory(path):
         return [path]
     if not _apple_is_directory(path):
         return []
-    absolute = path if path.startswith("/") else workspace_root() + "/" + path
-    return [_apple_workspace_relative(model) for model in host_command([host_which("find"), absolute, "-type", "d", "-name", "*.xcdatamodeld"]).split("\n") if model]
+    absolute = _apple_host_path(path)
+    return [path + model[len(absolute):] for model in host_command([host_which("find"), absolute, "-type", "d", "-name", "*.xcdatamodeld"]).split("\n") if model]
 
 def _apple_resource_output_prefix(source, resource_root, preserve_root):
     if _apple_is_directory(resource_root):
@@ -3369,21 +3758,34 @@ def _apple_resource_output_prefix(source, resource_root, preserve_root):
         return parent + "/" + _basename(source)
     return _basename(source)
 
-def _apple_materialize_resources(ctx, raw_resources, destination, platform, minimum_os, xcode_developer_dir, module_name, identifier_prefix, raw_structured_resources = []):
+def _apple_materialize_resources(ctx, raw_resources, destination, platform, minimum_os, xcode_developer_dir, module_name, identifier_prefix, raw_structured_resources = [], merged_trees = {}, watch_storyboards = None):
     resources = []
+    literal = ctx["attr"].get("_literal_resources")
     for raw in raw_resources:
         resolved = _apple_resource_path(ctx, raw)
-        if "*" in resolved or "?" in resolved or "[" in resolved:
+        if not literal and not resolved.startswith("/") and ("*" in resolved or "?" in resolved or "[" in resolved):
             resources.extend(glob([resolved]))
         elif resolved:
             resources.append(resolved)
-    resources = _unique(resources)
+    external = {}
+
+    def snapshot(path):
+        if path not in external:
+            if path.startswith("/") and path.endswith(".bundle"):
+                output = declare_output("external-inputs/absolute/" + content_sha256(path) + "/" + _basename(path))
+                materialize_host_tree(host_path_canonicalize(path), output, display_name = "Snapshot " + _basename(path))
+                external[path] = output
+            else:
+                external[path] = _apple_external_input(ctx, path)
+        return external[path]
+
+    resources = _unique([snapshot(resource) for resource in resources])
     structured_resources = {}
     for raw in raw_structured_resources:
         resolved = _apple_resource_path(ctx, raw)
         if resolved:
-            structured_resources[resolved] = True
-    if not resources:
+            structured_resources[snapshot(resolved)] = True
+    if not resources and not merged_trees:
         return []
 
     resource_trees = {resource: True for resource in resources if resource.endswith(".bundle") or resource.endswith(".help") or resource in structured_resources or (resource.endswith(".nib") and _apple_is_directory(resource))}
@@ -3403,6 +3805,8 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
 
     output_by_path = {}
     outputs = []
+    staged_resources = {}
+    merged_resource_trees = {}
 
     def declare_resource_output(relative, source):
         output = declare_output(destination + "/" + relative)
@@ -3410,6 +3814,17 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
         if previous and previous != source:
             fail(ctx["label"]["id"] + ": resource output collision for `" + relative + "` between `" + previous + "` and `" + source + "`")
         output_by_path[output] = source
+        root, _, leaf = relative.partition("/")
+        if leaf and root in merged_trees:
+            layer = "after" if root in merged_resource_trees else "before"
+            stage = declare_output("FrameworkResources/" + layer + "/" + root)
+            if stage not in staged_resources:
+                staged_resources[stage] = []
+                copy_path([], stage, kind = "tree")
+            staged = stage + "/" + leaf
+            if staged not in staged_resources[stage]:
+                staged_resources[stage].append(staged)
+            return staged
         if output not in outputs:
             outputs.append(output)
         return output
@@ -3424,10 +3839,15 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
     ibtool = None
     xcstringstool = None
     osacompile = None
+    compiled_storyboards = {}
     for resource in resources:
         if resource in resource_trees:
-            output = declare_resource_output(_basename(resource), resource)
-            copy_path(resource, output, kind = "tree", inputs = [resource], identifier = identifier_prefix + "_generated_tree_" + _basename(resource), source_files = _action_source_files([resource]))
+            basename = _basename(resource)
+            output = declare_resource_output(basename, resource)
+            if basename in merged_trees:
+                merged_resource_trees[basename] = resource
+            else:
+                copy_path([resource], output, kind = "tree", identifier = identifier_prefix + "_generated_tree_" + basename, source_files = _action_source_files([resource]))
             continue
         source_files = _apple_resource_tree_files(resource) if _apple_is_directory(resource) else [resource]
         for source in source_files:
@@ -3459,7 +3879,7 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
                 if xcstringstool == None:
                     xcstringstool = _resolve_xcstringstool(xcode_developer_dir)
                 output_dir = ctx["build_dir"] + "/" + destination
-                absolute_source = _apple_workspace_absolute(source)
+                absolute_source = _apple_host_path(source)
                 # Languages and plural forms determine the outputs during analysis.
                 host_file_sha256(absolute_source)
                 generated_paths = host_command([xcstringstool["path"], "compile", "--dry-run", "--output-directory", _apple_workspace_absolute(output_dir), absolute_source], env = xcstringstool["env"]).strip()
@@ -3485,7 +3905,18 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
                 source_suffix = ".storyboard" if source.endswith(".storyboard") else ".xib"
                 output_suffix = ".storyboardc" if source.endswith(".storyboard") else ".nib"
                 relative = relative[:len(relative) - len(source_suffix)] + output_suffix
-                output = declare_resource_output(relative, source)
+                link_watch_storyboard = watch_storyboards != None and source_suffix == ".storyboard"
+                if link_watch_storyboard:
+                    output = ctx["build_dir"] + "/Intermediates/WatchStoryboards/" + relative
+                    previous = compiled_storyboards.get(output)
+                    if previous:
+                        if previous != source:
+                            fail(ctx["label"]["id"] + ": storyboard output collision for `" + relative + "` between `" + previous + "` and `" + source + "`")
+                        continue
+                    compiled_storyboards[output] = source
+                    watch_storyboards.append(output)
+                else:
+                    output = declare_resource_output(relative, source)
                 argv = [
                     ibtool["path"],
                     "--errors",
@@ -3516,9 +3947,11 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
                     inputs = [source],
                     outputs = [output],
                     create_dirs = [_parent_dir(output)],
+                    clean_paths = [output] if link_watch_storyboard else [],
                     env = ibtool["env"],
                     toolchain_identity = ibtool["identity"],
-                    identifier = identifier_prefix + "_interface_" + _basename(source),
+                    intermediate = link_watch_storyboard,
+                    identifier = identifier_prefix + "_interface_" + (relative if link_watch_storyboard else _basename(source)),
                 )
                 continue
             output = declare_resource_output(relative, source)
@@ -3529,6 +3962,15 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
                 identifier = identifier_prefix + "_copy_" + relative.replace("/", "_"),
                 source_files = _action_source_files([source]),
             )
+
+    for basename, generated in merged_trees.items():
+        resource = merged_resource_trees.get(basename)
+        output = declare_resource_output(basename, resource or "framework interface")
+        before = declare_output("FrameworkResources/before/" + basename)
+        after = declare_output("FrameworkResources/after/" + basename)
+        sources = [stage for stage in [before, resource, after] if stage and (stage == resource or stage in staged_resources)]
+        staged = staged_resources.get(before, []) + staged_resources.get(after, [])
+        copy_path(sources + generated, output, kind = "tree", inputs = staged, source_files = _action_source_files([resource]) if resource else [])
 
     if models:
         momc = _resolve_momc(xcode_developer_dir)
@@ -3567,9 +4009,9 @@ def _apple_materialize_resources(ctx, raw_resources, destination, platform, mini
         run_action(
             display_name = "Compile asset catalogs · " + module_name,
             source_files = _action_source_files(catalogs),
-            argv = [actool["actool_path"]] + catalogs + [
+            argv = [actool["actool_path"]] + _apple_actool_paths(catalogs) + [
                 "--compile",
-                output_dir,
+                execution_path(output_dir),
                 "--platform",
                 _apple_actool_platform(platform, sdk_variant),
                 "--minimum-deployment-target",
@@ -3590,20 +4032,107 @@ def _apple_asset_catalog_root(path):
         return path[:index + len(".xcassets")]
     return path if path.endswith(".xcassets") else ""
 
-def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_name, bundle_id, platform, minimum_os, xcode_developer_dir, module_name):
+_WATCH_STORYBOARD_PLISTS = ["Interface.plist", "Interface-glance.plist", "Interface-notification.plist"]
+
+def _apple_watch_path_key(path):
+    return unicode_normalize(path.lower())
+
+def apple_watch_storyboards_link_plan(ctx):
+    args = ctx["args"]
+    bundle = ctx["outputs"][0]
+    resources = {path: _apple_watch_path_key(path) for path in args["files"]}
+    for relative in args["reserved"]:
+        output = bundle + "/" + relative
+        output_key = _apple_watch_path_key(output)
+        absolute = _apple_workspace_absolute(output)
+        for resource, resource_key in resources.items():
+            overlaps = resource_key == output_key or resource_key.startswith(output_key + "/")
+            obscures = output_key.startswith(resource_key + "/") and (not _apple_is_directory(resource) or host_path_exists(absolute) or host_symlink_target(absolute))
+            if overlaps or obscures:
+                fail(ctx["label"]["id"] + ": resource output collision for `" + relative + "` with the WatchKit storyboard linker")
+    ibtool = args["ibtool"]
+    # The linker can omit plists. Publish the sandbox's bundle tree so omitted
+    # outputs cannot survive from an old build.
+    run_action(
+        display_name = "Link WatchKit storyboards · " + args["module"],
+        argv = [ibtool["path"], "--errors", "--warnings", "--notices", "--target-device", "watch",
+                "--minimum-deployment-target", args["minimum_os"], "--output-format", "human-readable-text",
+                "--link", execution_path(bundle)] + [execution_path(storyboard) for storyboard in args["storyboards"]],
+        inputs = ctx["inputs"],
+        outputs = [bundle],
+        sandbox = "copied-inputs",
+        env = ibtool["env"],
+        toolchain_identity = ibtool["identity"],
+        identifier = "apple_resource_bundle_link_storyboards_" + args["module"],
+    )
+
+def _apple_watch_cleanup_protected(stale, protected):
+    folded = _apple_watch_path_key(stale)
+    for file, key in protected.items():
+        if file == stale or file.startswith(stale + "/") or stale.startswith(file + "/"):
+            return True
+        if key == folded or key.startswith(folded + "/") or folded.startswith(key + "/"):
+            stale_parts = stale.split("/")
+            file_parts = file.split("/")
+            depth = min(len(stale_parts), len(file_parts))
+            actual = _apple_workspace_absolute("/".join(stale_parts[:depth]))
+            declared = _apple_workspace_absolute("/".join(file_parts[:depth]))
+            if not (host_path_exists(declared) or host_symlink_target(declared)):
+                continue
+            parent = host_path_canonicalize(_parent_dir(actual))
+            if host_path_canonicalize(_parent_dir(declared)) != parent:
+                continue
+            names = host_read_dir(parent)
+            if _basename(actual) == _basename(declared) or _basename(declared) not in names:
+                return True
+    return False
+
+def apple_watch_storyboards_cleanup_plan(ctx):
+    args = ctx["args"]
+    path = args["bundle"]
+    absolute = _apple_workspace_absolute(path)
+    ancestor = ""
+    for part in path.split("/"):
+        ancestor = part if not ancestor else ancestor + "/" + part
+        if host_symlink_target(_apple_workspace_absolute(ancestor)):
+            return
+    protected = {file: _apple_watch_path_key(file) for file in args["protected"]}
+    directories = [path] + [path + "/" + entry for entry in host_read_dir(absolute) if entry.endswith(".lproj")]
+    for directory in directories:
+        if host_symlink_target(_apple_workspace_absolute(directory)):
+            continue
+        for entry in host_read_dir(_apple_workspace_absolute(directory)):
+            if entry not in _WATCH_STORYBOARD_PLISTS:
+                continue
+            stale = directory + "/" + entry
+            if not _apple_watch_cleanup_protected(stale, protected) and not _apple_is_directory(stale):
+                prepare_path(stale, kind = "unlink", identifier = "apple_resource_bundle_stale_" + stale)
+
+def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_name, bundle_id, platform, minimum_os, xcode_developer_dir, module_name, script_outputs = []):
     name = bundle_name if bundle_name.endswith(".bundle") else bundle_name + ".bundle"
+    macos = platform in ("macos", "macosx")
+    contents = "Contents/" if macos else ""
+    path = ctx["build_dir"] + "/" + name
+    absolute_path = workspace_root() + "/" + path
+    if macos and host_path_exists(absolute_path):
+        has_flat_entries = any([entry != "Contents" for entry in host_read_dir(absolute_path)])
+        has_bundle_plist = host_file_exists(absolute_path + "/Contents/Info.plist")
+        if has_flat_entries or not has_bundle_plist:
+            prepare_path(path, kind = "remove", identifier = "apple_resource_bundle_remove_flat_" + module_name)
+    watch_storyboards = [] if platform == "watchos" else None
     files = _apple_materialize_resources(
         ctx,
         resources,
-        name,
+        name + "/Contents/Resources" if macos else name,
         platform,
         minimum_os,
         xcode_developer_dir,
         module_name,
         "apple_resource_bundle_" + module_name,
         structured_resources,
+        watch_storyboards = watch_storyboards,
     )
-    info = declare_output(name + "/Info.plist")
+    info = declare_output(name + "/" + contents + "Info.plist")
     if info in files:
         fail(ctx["label"]["id"] + ": resource bundle `" + name + "` supplies an Info.plist that conflicts with generated bundle metadata")
     write_path(info, _render_plist({
@@ -3618,7 +4147,46 @@ def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_n
         "CFBundleSupportedPlatforms": [_apple_supported_platform(_apple_sdk_name(platform, ctx["attr"].get("sdk_variant") or "simulator"))],
     }))
     files.append(info)
-    return _apple_resource_bundle(ctx["build_dir"] + "/" + name, files, ctx["label"]["id"])
+    if platform == "watchos":
+        path_key = _apple_watch_path_key(path)
+        path_depth = len(path.split("/"))
+        for output in script_outputs:
+            if output == path or output.startswith(path + "/"):
+                files.append(output)
+            else:
+                output_key = _apple_watch_path_key(output)
+                if output_key == path_key or output_key.startswith(path_key + "/"):
+                    corrected = "/".join([path] + output.split("/")[path_depth:])
+                    fail(ctx["label"]["id"] + ": script output `" + output + "` must use the bundle path spelling `" + corrected + "`")
+        files = _unique(files)
+    if watch_storyboards:
+        bundle = declare_output(name)
+        directories = [_basename(_parent_dir(storyboard)) for storyboard in watch_storyboards]
+        prefixes = _unique([directory + "/" if directory.endswith(".lproj") else "" for directory in directories])
+        for prefix in prefixes:
+            for output in script_outputs:
+                if _apple_watch_path_key(bundle + "/" + prefix).startswith(_apple_watch_path_key(output) + "/"):
+                    fail(ctx["label"]["id"] + ": script output `" + output + "` overlaps WatchKit storyboard linking; declare the individual generated files instead")
+        expand_actions(
+            implementation = "apple_watch_storyboards_link_plan",
+            inputs = files + watch_storyboards,
+            outputs = [bundle],
+            args = {"files": files, "reserved": [prefix + plist for prefix in prefixes for plist in _WATCH_STORYBOARD_PLISTS],
+                    "storyboards": sorted(watch_storyboards), "ibtool": _resolve_ibtool(xcode_developer_dir),
+                    "minimum_os": minimum_os, "module": module_name},
+        )
+        files = [bundle]
+    elif platform == "watchos":
+        expand_actions(
+            implementation = "apple_watch_storyboards_cleanup_plan",
+            inputs = files,
+            outputs = [],
+            args = {"bundle": path, "protected": files + _apple_resource_script_outputs(ctx, ctx["attr"], ["postbuild_actions"])},
+        )
+    return _apple_resource_bundle(path, files, ctx["label"]["id"], contents + "_CodeSignature/CodeResources")
+
+def _apple_resource_script_outputs(ctx, attrs, keys = ["prebuild_actions", "prepackage_actions"]):
+    return ["/".join([part for part in output.split("/") if part and part != "."]) for key in keys for encoded in attrs.get(key) or [] for output in _apple_reconcile_build_action(ctx, json_decode(encoded)).get("outputs") or []]
 
 def _apple_resource_bundle_target_impl(ctx):
     attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["bundle_name"])
@@ -3638,6 +4206,7 @@ def _apple_resource_bundle_target_impl(ctx):
         minimum_os,
         attrs.get("xcode_developer_dir") or "",
         module_name,
+        _apple_resource_script_outputs(ctx, attrs) if platform == "watchos" else [],
     )
     own_bundle["files"] = _unique(own_bundle["files"] + _apple_run_postbuild_actions(ctx, attrs, own_bundle["files"], own_bundle["path"]))
     return {
@@ -3647,6 +4216,43 @@ def _apple_resource_bundle_target_impl(ctx):
 
 def _xml_escape(value):
     return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+
+# Like swift-build's ProcessProductEntitlementsTaskAction for a macOS test
+# run: a sandboxed host needs these to reach testmanagerd and read its test
+# configuration. The test signs its own copy so the built application keeps
+# its entitlements.
+_APPLE_TEST_HOST_ENTITLEMENTS = {
+    "com.apple.security.temporary-exception.files.absolute-path.read-only": ["/"],
+    "com.apple.security.temporary-exception.mach-lookup.global-name": ["com.apple.testmanagerd", "com.apple.dt.testmanagerd.runner", "com.apple.coresymbolicationd"],
+}
+
+def _apple_sandboxed_test_host(ctx, host_application, xcode_developer_dir):
+    contents = host_application.get("signing_entitlements_content") or ""
+    if not contents or (plist_decode(contents) or {}).get("com.apple.security.app-sandbox") != True:
+        return host_application
+    source = host_application["app_path"]
+    copy_dir = "TestHost/" + _basename(source)
+    copy = ctx["build_dir"] + "/" + copy_dir
+    executable = copy + host_application["app_executable"][len(source):]
+    copied = [declare_output(copy_dir + file[len(source):]) for file in host_application.get("app_files") or [] if file.startswith(source + "/")]
+    copy_path(source, copy, kind = "tree", inputs = host_application.get("app_files") or [], identifier = "apple_test_host_copy:" + ctx["label"]["id"], source_files = _action_source_files([source]))
+    entitlements = declare_output("TestHost/entitlements.plist")
+    write_path(entitlements, _apple_plist_merge(contents, _APPLE_TEST_HOST_ENTITLEMENTS), display_name = "Prepare test host entitlements · " + ctx["label"]["name"])
+    # Sign with the identity that signed the application, so a development
+    # signed host keeps the identity its profile and entitlements belong to.
+    codesign = host_application.get("codesign") or _resolve_codesign(xcode_developer_dir)
+    signature = declare_output(copy_dir + "/Contents/_CodeSignature/CodeResources")
+    run_action(
+        display_name = "Sign test host · " + ctx["label"]["name"],
+        source_files = _action_source_files([source]),
+        argv = _apple_codesign_argv(codesign, copy, entitlements),
+        inputs = _unique(copied + [entitlements]),
+        outputs = [executable, signature],
+        env = codesign["env"],
+        toolchain_identity = codesign["identity"],
+        identifier = "apple_test_host_codesign:" + ctx["label"]["id"],
+    )
+    return dict(host_application, app_path = copy, app_executable = executable, app_files = _unique(copied + [executable, signature]))
 
 def _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env = {}, test_arguments = [], skipped_tests = []):
     host_path = workspace_root() + "/" + host_application["app_path"] if host_application else xctest_framework_dir[:-len("/Frameworks")] + "/Xcode/Agents/xctest"
@@ -3661,9 +4267,11 @@ def _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_fra
         "host_settings": "",
         "host_environment": "",
     }
+    test_env = dict(test_env)
     if host_application:
         values["host_settings"] = "<key>IsAppHostedTestBundle</key><true/><key>TestHostBundleIdentifier</key><string>" + _xml_escape(host_application.get("bundle_id") or "") + "</string>"
-        values["host_environment"] = "<key>DYLD_INSERT_LIBRARIES</key><string>" + _xml_escape(xctest_usr_lib_dir + "/libXCTestBundleInject.dylib") + "</string><key>XCInjectBundleInto</key><string>" + _xml_escape(workspace_root() + "/" + host_application["app_executable"]) + "</string>"
+        test_env["DYLD_INSERT_LIBRARIES"] = xctest_usr_lib_dir + "/libXCTestBundleInject.dylib" + ((":" + test_env["DYLD_INSERT_LIBRARIES"]) if test_env.get("DYLD_INSERT_LIBRARIES") else "")
+        values["host_environment"] = "<key>XCInjectBundleInto</key><string>" + _xml_escape(workspace_root() + "/" + host_application["app_executable"]) + "</string>"
     environment_entries = []
     for key in sorted(test_env.keys()):
         environment_entries.append("      <key>" + _xml_escape(key) + "</key><string>" + _xml_escape(test_env[key]) + "</string>")
@@ -3898,7 +4506,7 @@ def _collect_dep_compile_inputs(deps, build_dir):
         for h in dep.get("transitive_hmaps") or []:
             if h and h not in hmaps:
                 hmaps.append(h)
-        for ar in dep.get("transitive_archives") or []:
+        for ar in _transitive_list(dep.get("transitive_archives")):
             if ar and ar not in archives:
                 archives.append(ar)
         for bundle in _apple_dep_framework_bundles(dep, "transitive_link_framework_bundles", False):
@@ -3966,6 +4574,18 @@ def _collect_dep_compile_inputs(deps, build_dir):
         plugin_executables,
     )
 
+def _apple_framework_header_name(attrs, module_name):
+    name = attrs.get("swift_objc_header_name")
+    if name == None:
+        return module_name + "-Swift.h"
+    if name != _basename(name) or name in [".", ".."] or '"' in name or any([ord(ch) < 32 or ord(ch) == 127 for ch in name.elems()]):
+        _diagnostic_fail("invalid_attr", "swift_objc_header_name", "The Swift Objective-C header name must be a file name without paths, quotes or control characters", "Use a file name such as " + module_name + "-Swift.h, or an empty string to omit the header")
+    return name
+
+def _apple_write_swift_framework_modulemap(path, module_name, header_name):
+    entry = "header " + _json_string(header_name) if header_name else "export *"
+    write_path(path, "framework module " + module_name + " {\n    " + entry + "\n}\n")
+
 def _apple_mixed_framework_impl(ctx):
     attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["product_name", "module_name"])
     platform = attrs["platform"]
@@ -3989,7 +4609,6 @@ def _apple_mixed_framework_impl(ctx):
     library_ctx = dict(ctx)
     library_ctx["attr"] = library_attrs
     framework_deps = _apple_native_deps(ctx)
-    library_ctx["deps"] = framework_deps
     library = _apple_library_impl(library_ctx)
     (
         dep_swiftmodule_dirs,
@@ -4030,8 +4649,7 @@ def _apple_mixed_framework_impl(ctx):
         "-o",
         dylib,
     ]
-    if _apple_execution_os() == "macos":
-        link_argv.extend(["-Xlinker", "-reproducible"])
+    link_argv.extend(_apple_reproducible_link_flags())
     link_anchor = declare_output(module_name + "-framework-link-anchor.swift")
     write_path(link_anchor, "")
     framework_bundles = library.get("transitive_link_framework_bundles") or []
@@ -4061,16 +4679,11 @@ def _apple_mixed_framework_impl(ctx):
         _apple_append_weak_framework(link_argv, framework)
     for dylib_name in library.get("transitive_sdk_dylibs") or []:
         link_argv.append("-l" + dylib_name)
-    for option in library.get("transitive_linkopts") or []:
-        link_argv.append(option)
-    archives = library.get("transitive_archives") or []
+    archives = _transitive_list(library.get("transitive_archives"))
     alwayslink_archives = _apple_collect_alwayslink_archives(framework_deps)
     own_archive = library.get("archive") or ""
     if own_archive and own_archive not in alwayslink_archives:
         alwayslink_archives.append(own_archive)
-    _apple_append_archives(link_argv, archives, alwayslink_archives)
-    link_argv.append(link_anchor)
-
     link_inputs = [link_anchor] + list(archives)
     for bundle in framework_bundles:
         for file in bundle.get("files") or []:
@@ -4079,9 +4692,13 @@ def _apple_mixed_framework_impl(ctx):
     for file in dep_framework_files:
         if file not in link_inputs:
             link_inputs.append(file)
-    for path in _apple_link_option_inputs(library.get("transitive_linkopts") or []):
+    linkopts = library.get("transitive_linkopts") or []
+    for path in _apple_link_option_inputs(linkopts):
         if path not in link_inputs:
             link_inputs.append(path)
+    link_argv.extend(_apple_mixed_framework_linkopts(linkopts, framework_search_dirs, archives, link_inputs))
+    _apple_append_archives(link_argv, archives, alwayslink_archives)
+    link_argv.append(link_anchor)
     run_action(
         display_name = "Link framework · " + ctx["label"]["name"],
         resources = {"memory_bytes": 2 * 1024 * 1024 * 1024},
@@ -4095,14 +4712,29 @@ def _apple_mixed_framework_impl(ctx):
         identifier = "apple_framework_link_" + module_name,
     )
 
+    all_srcs = _unique(glob(ctx["srcs"]) + _apple_declared_source_paths(ctx))
+    swift_only_interface = library.get("objc_header") and not (attrs.get("modulemap") or attrs.get("bridging_header") or library.get("exported_headers") or _filter_objc_sources(all_srcs) or _filter_c_sources(all_srcs) or _filter_cxx_sources(all_srcs))
     modulemap_source = library.get("modulemap") or ""
-    if modulemap_source:
+    merged_trees = {}
+    explicit_framework_map = []
+    if swift_only_interface:
+        header_name = _apple_framework_header_name(attrs, module_name)
+        staged_header = ""
+        if header_name:
+            staged_header = declare_output("SwiftInterfaceHeader/" + header_name)
+            copy_path(library["objc_header"], staged_header)
+        merged_trees["Headers"] = [staged_header] if staged_header else []
+        modulemap = declare_output(framework_dir + "/Modules/module.modulemap")
+        _apple_write_swift_framework_modulemap(modulemap, module_name, header_name)
+        framework_files.append(modulemap)
+        if module_name != product_name:
+            explicit_framework_map.append(modulemap)
+    elif modulemap_source:
         modulemap = declare_output(framework_dir + "/Modules/module.modulemap")
         if modulemap_source != modulemap:
             copy_path(modulemap_source, modulemap, inputs = [modulemap_source], identifier = "apple_framework_modulemap_" + module_name, source_files = _action_source_files([modulemap_source]))
         framework_files.append(modulemap)
 
-    all_srcs = _unique(glob(ctx["srcs"]) + _apple_declared_source_paths(ctx))
     if _filter_swift_sources(all_srcs):
         archs = attrs.get("archs") or [_apple_default_arch(platform, sdk_variant)]
         is_universal = len(archs) > 1
@@ -4123,7 +4755,7 @@ def _apple_mixed_framework_impl(ctx):
             framework_swiftmodules.append(swiftmodule)
 
     headers = list(library.get("exported_headers") or [])
-    if library.get("objc_header"):
+    if library.get("objc_header") and not swift_only_interface:
         headers.append(library["objc_header"])
     seen_header_names = {}
     for header in headers:
@@ -4162,10 +4794,11 @@ def _apple_mixed_framework_impl(ctx):
         module_name,
         "apple_framework_resource_" + module_name,
         structured_resources,
+        merged_trees,
     )
     framework_files.extend(resource_files)
 
-    asset_catalogs = [_apple_resource_path(ctx, catalog) for catalog in (attrs.get("asset_catalogs") or [])]
+    asset_catalogs = [_apple_external_input(ctx, _apple_resource_path(ctx, catalog)) for catalog in (attrs.get("asset_catalogs") or [])]
     if asset_catalogs:
         actool = _resolve_actool(xcode_developer_dir)
         asset_car = declare_output(framework_dir + "/Assets.car")
@@ -4173,9 +4806,9 @@ def _apple_mixed_framework_impl(ctx):
         run_action(
             display_name = "Compile asset catalog · " + ctx["label"]["name"],
             source_files = _action_source_files(asset_catalogs),
-            argv = [actool["actool_path"]] + asset_catalogs + [
+            argv = [actool["actool_path"]] + _apple_actool_paths(asset_catalogs) + [
                 "--compile",
-                framework_path,
+                execution_path(framework_path),
                 "--platform",
                 _apple_actool_platform(platform, sdk_variant),
                 "--minimum-deployment-target",
@@ -4183,7 +4816,7 @@ def _apple_mixed_framework_impl(ctx):
                 "--bundle-identifier",
                 bundle_id,
                 "--output-partial-info-plist",
-                asset_partial_plist,
+                execution_path(asset_partial_plist),
             ],
             inputs = asset_catalogs,
             outputs = [asset_car, asset_partial_plist],
@@ -4196,7 +4829,7 @@ def _apple_mixed_framework_impl(ctx):
 
     privacy_manifest = attrs.get("privacy_manifest") or ""
     if privacy_manifest:
-        privacy_source = _package_relative(ctx, privacy_manifest)
+        privacy_source = _apple_external_input(ctx, _package_relative(ctx, privacy_manifest))
         privacy_output = declare_output(framework_dir + "/PrivacyInfo.xcprivacy")
         copy_path(privacy_source, privacy_output, inputs = [privacy_source], identifier = "apple_framework_privacy_" + module_name, source_files = _action_source_files([privacy_source]))
         framework_files.append(privacy_output)
@@ -4230,8 +4863,8 @@ def _apple_mixed_framework_impl(ctx):
         "transitive_swiftmodule_inputs": _collect_transitive([library], "transitive_swiftmodule_inputs", framework_swiftmodules),
         "transitive_exported_header_dirs": _unique(dep_header_dirs + (library.get("transitive_exported_header_dirs") or [])),
         "transitive_exported_headers": library.get("transitive_exported_headers") or [],
-        "transitive_generated_headers": library.get("transitive_generated_headers") or [],
-        "transitive_modulemaps": _unique(dep_modulemaps + (library.get("transitive_modulemaps") or [])),
+        "transitive_generated_headers": [header for header in library.get("transitive_generated_headers") or [] if not swift_only_interface or header != library["objc_header"]],
+        "transitive_modulemaps": _unique(explicit_framework_map + dep_modulemaps + [path for path in library.get("transitive_modulemaps") or [] if not swift_only_interface or path != modulemap_source]),
         "transitive_hmaps": dep_hmaps,
         "transitive_framework_search_dirs": dep_framework_search_dirs,
         "transitive_framework_files": dep_framework_files,
@@ -4271,13 +4904,19 @@ def _apple_framework_impl(ctx):
     sdk_dylibs_attr = attrs.get("sdk_dylibs") or []
     linkopts = attrs.get("linkopts") or []
     swift_flags = attrs.get("swift_flags") or []
+    defines = attrs.get("defines") or []
+    swift_defines = _unique(defines + (attrs.get("swift_defines") or []))
+    clang_defines = _unique(defines + (attrs.get("clang_defines") or []))
     private_header_dirs = []
     for header_dir in (attrs.get("exported_header_dirs") or []) + (attrs.get("private_header_dirs") or []):
         resolved_header_dir = _package_relative(ctx, header_dir)
         absolute_header_dir = resolved_header_dir if resolved_header_dir.startswith("/") else workspace_root() + "/" + resolved_header_dir
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in private_header_dirs:
             private_header_dirs.append(resolved_header_dir)
-    private_header_files = _unique((attrs.get("private_headers") or []) + _apple_header_inputs(ctx, private_header_dirs))
+    private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, private_header_dirs))
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs, swift_only = True)
+    private_header_files = _unique(private_header_files + project_header_inputs)
+    private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in private_header_dirs]
 
     generated_srcs = _apple_run_prebuild_actions(ctx, attrs)
     all_srcs = _unique(glob(ctx["srcs"]) + _apple_declared_source_paths(ctx) + generated_srcs)
@@ -4298,6 +4937,11 @@ def _apple_framework_impl(ctx):
     swift_module_sidecars = _apple_swift_module_sidecars(swiftmodule)
     modulemap = declare_output(framework_dir + "/Modules/module.modulemap")
     info_plist = declare_output(framework_dir + "/Info.plist")
+    header_name = _apple_framework_header_name(attrs, module_name)
+    # Own the whole header directory so a rename or opt-out replaces stale headers, even on a cache hit.
+    headers_dir = declare_output(framework_dir + "/Headers")
+    staged_header = ctx["build_dir"] + "/SwiftInterfaceHeader/" + header_name if header_name else ""
+    compile_outputs = [dylib, swiftmodule, swiftdoc] + swift_module_sidecars
 
     deps = _apple_native_deps(ctx)
     _validate_apple_native_deps(deps, ctx["label"]["id"])
@@ -4320,6 +4964,11 @@ def _apple_framework_impl(ctx):
     dep_swiftmodule_inputs = _apple_collect_swiftmodule_inputs(deps)
     alwayslink_archives = _apple_collect_alwayslink_archives(deps)
     runtime_framework_bundles = _apple_collect_runtime_framework_bundles(deps)
+    for attribute, flags in [("swift_flags", swift_flags), ("linkopts", linkopts + dep_linkopts)]:
+        for flag in flags:
+            response_file = flag.startswith("@") and flag.split("/", 1)[0] not in ["@rpath", "@loader_path", "@executable_path"]
+            if response_file or flag == "-emit-objc-header" or flag.split("=", 1)[0] == "-emit-objc-header-path":
+                _diagnostic_fail("invalid_attr", attribute, "Swift header output flags and response files can override the framework's managed header", "Pass flags directly and use swift_objc_header_name to name or omit the public header")
 
     enable_testing = attrs.get("enable_testing") or False
     swift_testing = attrs.get("swift_testing") or False
@@ -4351,8 +5000,9 @@ def _apple_framework_impl(ctx):
         "-o",
         dylib,
     ]
-    if _apple_execution_os() == "macos":
-        swift_argv.extend(["-Xlinker", "-reproducible"])
+    if staged_header:
+        swift_argv.extend(["-emit-objc-header", "-emit-objc-header-path", staged_header])
+    swift_argv.extend(_apple_reproducible_link_flags())
     if testing_framework_dir:
         # A framework that itself imports XCTest (Quick, Nimble, RxTest, etc.)
         # needs the platform's Developer/Library/Frameworks on the framework
@@ -4374,7 +5024,7 @@ def _apple_framework_impl(ctx):
         swift_argv.append("-enable-testing")
     for d in compile_swiftmodule_dirs:
         swift_argv.extend(["-I", d])
-    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True))
+    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = project_quote_map))
     for mmap in dep_modulemaps:
         swift_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
     for overlay in dep_vfs_overlays:
@@ -4399,13 +5049,18 @@ def _apple_framework_impl(ctx):
     for opt in _apple_unique_linkopts(linkopts + dep_linkopts):
         swift_argv.append(opt)
     _apple_add_swift_plugin_args(swift_argv, plugin_dylibs, plugin_executables)
+    for define in swift_defines:
+        swift_argv.extend(["-D", define])
+    for define in clang_defines:
+        swift_argv.extend(["-Xcc", "-D" + define])
     for flag in _apple_swift_link_flags(swift_flags):
         swift_argv.append(flag)
     for src in swift_srcs:
         swift_argv.append(src)
-    _apple_append_archives(swift_argv, dep_archives, dep_archives)
+    # Keep archive paths out of explicit module scans even when they have no .a suffix.
+    _apple_append_archives(swift_argv, dep_archives, alwayslink_archives, linker_only = True)
 
-    swift_inputs = list(swift_srcs)
+    swift_inputs = _unique(swift_srcs + dep_modulemaps + dep_hmaps)
     for ar in dep_archives:
         if ar not in swift_inputs:
             swift_inputs.append(ar)
@@ -4428,10 +5083,10 @@ def _apple_framework_impl(ctx):
         if path not in swift_inputs:
             swift_inputs.append(path)
 
-    _apple_swift_action(ctx, attrs, swiftc, ctx["deps"],
+    _apple_swift_action(ctx, attrs, swiftc, deps,
         argv = swift_argv,
         inputs = swift_inputs,
-        outputs = [dylib, swiftmodule, swiftdoc] + swift_module_sidecars,
+        outputs = compile_outputs + ([staged_header] if staged_header else []),
         resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
         env = swiftc["env"],
         toolchain_identity = swiftc["identity"],
@@ -4440,11 +5095,9 @@ def _apple_framework_impl(ctx):
         source_files = _action_source_files(swift_inputs),
     )
 
-    # No `module * { export * }` line: that requires an umbrella
-    # header declaration, and the bundled framework relies on the
-    # Swift compiler reading the `.swiftmodule` in this same Modules/
-    # directory rather than on an inferred ObjC submodule.
-    write_path(modulemap, "framework module " + module_name + " {\n    export *\n}\n")
+    copy_path([staged_header] if staged_header else [], headers_dir, kind = "tree")
+
+    _apple_write_swift_framework_modulemap(modulemap, module_name, header_name)
 
     plist_entries = {
         "CFBundleDevelopmentRegion": "en",
@@ -4463,13 +5116,15 @@ def _apple_framework_impl(ctx):
     # the embedding app loads it.
     codesign = _resolve_codesign(xcode_developer_dir)
     cs_stamp = declare_output(framework_dir + "/_CodeSignature/CodeResources")
-    prepackage_outputs = _apple_run_prepackage_actions(ctx, attrs, [dylib, info_plist, modulemap, swiftmodule, swiftdoc] + swift_module_sidecars, ctx["build_dir"] + "/" + framework_dir)
-    script_outputs = _unique(prepackage_outputs + _apple_run_postbuild_actions(ctx, attrs, [dylib, info_plist, modulemap, swiftmodule, swiftdoc] + swift_module_sidecars + prepackage_outputs, ctx["build_dir"] + "/" + framework_dir))
+    framework_contents = [info_plist, modulemap, headers_dir] + compile_outputs
+    prepackage_outputs = _apple_run_prepackage_actions(ctx, attrs, framework_contents, ctx["build_dir"] + "/" + framework_dir)
+    script_outputs = _unique(prepackage_outputs + _apple_run_postbuild_actions(ctx, attrs, framework_contents + prepackage_outputs, ctx["build_dir"] + "/" + framework_dir))
+    signing_inputs = _unique(framework_contents + script_outputs)
     run_action(
         display_name = "Sign framework · " + ctx["label"]["name"],
-        source_files = _action_source_files(_unique([dylib, info_plist, modulemap, swiftmodule] + swift_module_sidecars + script_outputs)),
+        source_files = _action_source_files(signing_inputs),
         argv = _apple_codesign_argv(codesign, ctx["build_dir"] + "/" + framework_dir),
-        inputs = _unique([dylib, info_plist, modulemap, swiftmodule] + swift_module_sidecars + script_outputs),
+        inputs = signing_inputs,
         outputs = [dylib, cs_stamp],
         env = codesign["env"],
         toolchain_identity = codesign["identity"],
@@ -4485,7 +5140,7 @@ def _apple_framework_impl(ctx):
     transitive_plugin_dylibs = _collect_transitive(deps, "transitive_plugin_dylibs", plugin_dylibs)
     transitive_plugin_executables = _collect_transitive(deps, "transitive_plugin_executables", plugin_executables)
 
-    framework_files = _unique([dylib, swiftmodule, swiftdoc] + swift_module_sidecars + [modulemap, info_plist, cs_stamp] + script_outputs)
+    framework_files = _unique(signing_inputs + [cs_stamp])
     own_framework_bundle = _apple_framework_bundle(
         ctx["build_dir"] + "/" + framework_dir,
         module_name,
@@ -4495,6 +5150,10 @@ def _apple_framework_impl(ctx):
     )
     transitive_link_framework_bundles = [own_framework_bundle]
     transitive_framework_bundles = _apple_collect_runtime_framework_bundles(deps, [own_framework_bundle])
+    public_header_deps = []
+    if header_name:
+        public_dep_ids = {_resolve_dep_ref(ref, ctx["label"]["package"]): True for ref in attrs.get("exported_deps") or []}
+        public_header_deps = [dep for dep in deps if dep.get("label_id") in public_dep_ids]
 
     return {
         "label_id": ctx["label"]["id"],
@@ -4504,6 +5163,12 @@ def _apple_framework_impl(ctx):
         "swiftmodule_dir": ctx["build_dir"] + "/" + framework_dir + "/Modules",
         "transitive_swiftmodule_dirs": transitive_swiftmodule_dirs,
         "transitive_swiftmodule_inputs": _collect_transitive(deps, "transitive_swiftmodule_inputs", [swiftmodule]),
+        "transitive_exported_headers": _collect_transitive(public_header_deps, "transitive_exported_headers", []),
+        "transitive_generated_headers": _collect_transitive(public_header_deps, "transitive_generated_headers", []),
+        "transitive_exported_header_dirs": _collect_transitive(public_header_deps, "transitive_exported_header_dirs", []),
+        "transitive_modulemaps": _collect_transitive(public_header_deps, "transitive_modulemaps", [modulemap] if module_name != product_name else []),
+        "transitive_hmaps": _collect_transitive(public_header_deps, "transitive_hmaps", []),
+        "transitive_vfs_overlays": _collect_transitive(public_header_deps, "transitive_vfs_overlays", []),
         "transitive_archives": [],
         "absorbed_static_archives": absorbed_static_archives,
         "transitive_framework_search_dirs": framework_search_dirs,
@@ -4596,7 +5261,7 @@ def _apple_embed_resource_bundles(ctx, deps, bundle_dir, codesign, identifier_pr
         # executable; `apple_application` passes its `.app` bundle path.
         embedded_relative_path = (bundle_dir + "/" + bundle_basename) if bundle_dir else bundle_basename
         embedded_path = ctx["build_dir"] + "/" + embedded_relative_path
-        embedded_stamp = declare_output(embedded_relative_path + "/_CodeSignature/CodeResources")
+        embedded_stamp = declare_output(embedded_relative_path + "/" + (bundle.get("signature") or "_CodeSignature/CodeResources"))
         copy_path(
             bundle_path,
             embedded_path,
@@ -4658,17 +5323,15 @@ def _apple_remove_undeclared_bundle_entries(ctx, bundle_path, declared, identifi
         if not frontier:
             break
 
-def _apple_embed_extensions(ctx, deps, contents_dir):
+def _apple_embed_application_bundles(ctx, deps, destination_dir, kind):
     outputs = []
     destinations = {}
     for dep in deps:
-        if not dep.get("application_extension") or not dep.get("app_path"):
-            continue
         source = dep["app_path"]
-        destination = contents_dir + "/PlugIns/" + _basename(source)
+        destination = destination_dir + "/" + _basename(source)
         if destination in destinations:
             if destinations[destination] != source:
-                fail(ctx["label"]["id"] + ": extension bundle collision for `" + _basename(source) + "`")
+                fail(ctx["label"]["id"] + ": " + kind + " bundle collision for `" + _basename(source) + "`")
             continue
         destinations[destination] = source
         output = declare_output(destination)
@@ -4677,7 +5340,7 @@ def _apple_embed_extensions(ctx, deps, contents_dir):
             output,
             kind = "tree",
             inputs = dep.get("app_files") or [source],
-            identifier = "apple_application_embed_extension_" + _basename(source),
+            identifier = "apple_application_embed_" + kind + "_" + _basename(source),
             source_files = _action_source_files([source]),
         )
         outputs.append(output)
@@ -4689,7 +5352,7 @@ def shell_quote_for_action(path):
     escaped = path.replace("'", "'\"'\"'")
     return "'" + escaped + "'"
 
-def _apple_application_run_script(label_id, platform, sdk_variant, xcrun, app_path, bundle_id, run_dir, run_record, run_log, visible):
+def _apple_application_run_script(label_id, platform, sdk_variant, xcrun, app_path, bundle_id, run_dir, run_record, run_log, visible, minimum_os = "", device_type = "", os_version = ""):
     target_json = _json_literal(label_id)
     platform_json = _json_literal(platform)
     bundle_json = _json_literal(bundle_id)
@@ -4709,7 +5372,7 @@ printf '%s\\n' {record_json} > {record}
         record_suffix = '"}'
         visible_command = """/usr/bin/open -a Simulator --args -CurrentDeviceUDID "$simulator_id" >> {log} 2>&1 || true
 """.format(log = _shell_literal(run_log)) if visible else ""
-        command = _ios_simulator_selection_script(xcrun) + """
+        command = _apple_simulator_run_selection_script(xcrun, platform, minimum_os, device_type, os_version) + """
 {xcrun} simctl boot "$simulator_id" >> {log} 2>&1 || true
 {visible_command}{xcrun} simctl bootstatus "$simulator_id" -b >> {log} 2>&1
 {xcrun} simctl install "$simulator_id" {app} >> {log} 2>&1
@@ -4750,11 +5413,18 @@ def _apple_swift_module_name(name):
     return out or "Module"
 
 def _apple_link_option_inputs(options):
-    return _unique([
-        option
-        for option in options
-        if not option.startswith("/") and (option.endswith(".a") or option.endswith(".dylib") or option.endswith(".o"))
-    ])
+    inputs = []
+    root = workspace_root().rstrip("/") + "/"
+    file_operands = ["-alias_list", "-bundle_loader", "-exported_symbols_list", "-filelist", "-force_load", "-order_file", "-unexported_symbols_list", "-weak_library"]
+    linker_args = [option for option in options if option != "-Xlinker"]
+    for index, option in enumerate(linker_args):
+        if option.startswith(root):
+            option = option[len(root):]
+        if option.startswith("-") or option.startswith("/"):
+            continue
+        if option.endswith(".a") or option.endswith(".dylib") or option.endswith(".o") or (index > 0 and linker_args[index - 1] in file_operands) or (index >= 3 and linker_args[index - 3] == "-sectcreate"):
+            inputs.append(option.split(",")[0] if index > 0 and linker_args[index - 1] == "-filelist" else option)
+    return _unique(inputs)
 
 def _apple_run_prebuild_actions(ctx, attrs):
     if ctx.get("capability") == "run":
@@ -4762,13 +5432,25 @@ def _apple_run_prebuild_actions(ctx, attrs):
     if attrs.get("prebuild_actions") or attrs.get("prepackage_actions") or attrs.get("postbuild_actions"):
         _apple_script_dependency_products(ctx)
     outputs = _apple_run_build_actions(ctx, attrs.get("prebuild_actions") or [], "prebuild_action")
-    return _filter_swift_sources(outputs) + _filter_objc_sources(outputs) + _filter_c_sources(outputs) + _filter_cxx_sources(outputs) + _filter_assembly_sources(outputs)
+    return _filter_swift_sources(outputs) + _filter_objc_sources(outputs) + _filter_c_sources(outputs) + _filter_cxx_sources(outputs) + _filter_assembly_sources(outputs) + _filter_by_extensions(outputs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"])
 
 def _apple_run_postbuild_actions(ctx, attrs, product_inputs, product_root = ""):
     return _apple_run_build_actions(ctx, attrs.get("postbuild_actions") or [], "postbuild_action", product_inputs, product_root)
 
 def _apple_run_prepackage_actions(ctx, attrs, product_inputs, product_root = ""):
     return _apple_run_build_actions(ctx, attrs.get("prepackage_actions") or [], "prepackage_action", product_inputs, product_root)
+
+def _apple_script_host_tool_runtime(ctx, inputs, include_default = False):
+    files = []
+    for tool in (ctx.get("deps_by_role") or {}).get("build_tools") or []:
+        source = tool["executable_path"]
+        source_dir = _parent_dir(source) + "/"
+        paths = inputs + ([ctx["build_dir"] + "/" + _basename(source)] if include_default else [])
+        for path in paths:
+            if path.startswith(ctx["build_dir"] + "/") and _basename(path) == _basename(source):
+                for bundle in tool.get("executable_runtime_bundles") or []:
+                    files.append((bundle, _parent_dir(path) + "/" + bundle[len(source_dir):]))
+    return files
 
 def _apple_script_dependency_products(ctx):
     destinations = {}
@@ -4778,7 +5460,7 @@ def _apple_script_dependency_products(ctx):
             action = _apple_reconcile_build_action(ctx, json_decode(encoded))
             declared_inputs.extend(action.get("inputs") or [])
     deps = ctx.get("deps") or []
-    products = list(deps)
+    products = deps + ((ctx.get("deps_by_role") or {}).get("build_tools") or [])
     products.extend([{"framework_path": bundle["path"], "framework_files": bundle.get("files") or []} for bundle in _apple_collect_runtime_framework_bundles(deps)])
     for dep in products:
         for key, files_key, tree in [("app_path", "app_files", True), ("app_executable", "app_files", False), ("framework_path", "framework_files", True), ("archive", "", False), ("executable_path", "executable_files", False)]:
@@ -4794,6 +5476,13 @@ def _apple_script_dependency_products(ctx):
                     fail(ctx["label"]["id"] + ": script build-products collision at `" + destination + "`")
                 destinations[destination] = source
                 copy_path(source, destination, kind = "tree" if tree else "file", inputs = dep.get(files_key) or [source], identifier = "script_product:" + destination, source_files = _action_source_files([source]))
+    for source, destination in _apple_script_host_tool_runtime(ctx, declared_inputs, include_default = True):
+        if destinations.get(destination) == source:
+            continue
+        if destination in destinations:
+            fail(ctx["label"]["id"] + ": script build-products collision at `" + destination + "`")
+        destinations[destination] = source
+        copy_path(source, destination, kind = "tree", identifier = "script_product:" + destination, source_files = _action_source_files([source]))
 
 def _apple_reconcile_build_action(ctx, action):
     declared_dir = action.get("build_dir")
@@ -4802,9 +5491,10 @@ def _apple_reconcile_build_action(ctx, action):
     mapped = dict(action)
     for key in ["inputs", "outputs"]:
         mapped[key] = [ctx["build_dir"] + path[len(declared_dir):] if path == declared_dir or path.startswith(declared_dir + "/") else path for path in action.get(key) or []]
-    old_root = workspace_root() + "/" + declared_dir
-    new_root = workspace_root() + "/" + ctx["build_dir"]
-    mapped["env"] = {key: _apple_rebase_build_value(value, old_root, new_root) for key, value in (action.get("env") or {}).items()}
+    env = action.get("env") or {}
+    for root in [workspace_root(), execution_path("")]:
+        env = {key: _apple_rebase_build_value(value, root + "/" + declared_dir, root + "/" + ctx["build_dir"]) for key, value in env.items()}
+    mapped["env"] = env
     return mapped
 
 def _apple_script_output_path(ctx, path):
@@ -4834,7 +5524,7 @@ def _apple_run_build_actions(ctx, actions, identifier_prefix, product_inputs = [
         if contents != None:
             for output in action.get("outputs") or []:
                 write_path(output, contents)
-                if output.endswith(".swift") or output.endswith(".m") or output.endswith(".mm") or output.endswith(".c") or output.endswith(".cc") or output.endswith(".cpp"):
+                if output.endswith(".swift") or output.endswith(".m") or output.endswith(".mm") or output.endswith(".c") or output.endswith(".cc") or output.endswith(".cpp") or output.endswith(".h"):
                     generated_sources.append(output)
             continue
         argv = action.get("argv") or []
@@ -4867,6 +5557,7 @@ def _apple_run_build_actions(ctx, actions, identifier_prefix, product_inputs = [
         cacheable = action.get("cacheable") == True
         outputs = action.get("outputs") or []
         inputs = _unique((action.get("inputs") or []) + product_inputs)
+        inputs = _unique(inputs + [destination for _, destination in _apple_script_host_tool_runtime(ctx, inputs)])
         # Untracked scripts may edit a product in place. Publish its new bytes
         # so signing and downstream targets cannot restore the pre-script copy.
         if not cacheable:
@@ -4919,8 +5610,30 @@ def _apple_declared_source_paths(ctx):
             continue
         if _filter_swift_sources([path]) or _filter_objc_sources([path]) or _filter_c_sources([path]) or _filter_cxx_sources([path]) or _filter_assembly_sources([path]):
             matches = glob([path])
-            out.extend(matches if matches else [_apple_script_output_path(ctx, _package_relative(ctx, path))])
+            if matches:
+                out.extend(matches)
+                continue
+            out.append(_apple_external_input(ctx, _apple_script_output_path(ctx, _package_relative(ctx, path))))
     return _unique(out)
+
+def _apple_external_input_name(path):
+    return "/".join(["__parent__" if part == ".." else part for part in path.split("/")])
+
+def _apple_external_input(ctx, path):
+    # Actions only take workspace paths, so snapshot a resource that lives
+    # outside the workspace into the build directory. Analysis reads the
+    # original through `_apple_host_path`.
+    if not path or not path.startswith("../"):
+        return path
+    absolute = workspace_root() + "/" + path
+    if not host_path_exists(absolute):
+        return path
+    snapshot = declare_output("external-inputs/" + _apple_external_input_name(path))
+    if _apple_is_directory(path):
+        materialize_host_tree(absolute, snapshot, display_name = "Snapshot " + _basename(path))
+    else:
+        materialize_host_file(absolute, snapshot, display_name = "Snapshot " + _basename(path))
+    return snapshot
 
 def _apple_swift_emits_single_object(flags):
     whole_module = False
@@ -4935,10 +5648,45 @@ def _apple_swift_emits_single_object(flags):
             thread_count = flag[len("-num-threads="):]
     return whole_module and thread_count == "0"
 
-def _apple_swift_link_flags(flags):
+def _apple_swift_link_has_response_file(flags):
+    for index, flag in enumerate(flags):
+        if not flag.startswith("@"):
+            continue
+        # Swift expands existing response files before consuming even -Xlinker
+        # operands, but leaves unmatched Darwin install-name tokens intact.
+        if (
+            index >= 3 and flags[index - 3] == "-Xlinker" and
+            flags[index - 2] in ["-rpath", "-install_name"] and flags[index - 1] == "-Xlinker" and
+            (flag.startswith("@loader_path/") or flag.startswith("@executable_path/") or flag.startswith("@rpath/")) and
+            not host_file_exists(_apple_normalize_absolute_path(_apple_workspace_absolute(flag[1:])))
+        ):
+            continue
+        return True
+    return False
+
+def _apple_swift_needs_batch_map(flags):
+    batch = False
+    whole_module = False
+    skip_value = False
+    for flag in flags:
+        if skip_value:
+            skip_value = False
+        elif flag in ["-Xcc", "-Xfrontend", "-Xlinker", "-Xllvm", "-Xclang-linker", "-file-compilation-dir", "-I", "-F", "-Fsystem", "-L", "-D", "-l", "-framework", "-weak_framework"]:
+            skip_value = True
+        elif flag.startswith("-output-file-map=") or flag in ["-output-file-map", "-save-temps", "-index-file"]:
+            return False
+        elif flag in ["-enable-batch-mode", "-disable-batch-mode"]:
+            batch = flag == "-enable-batch-mode"
+        elif flag in ["-wmo", "-whole-module-optimization", "-force-single-frontend-invocation", "-Owholemodule"]:
+            whole_module = True
+        elif flag == "-no-whole-module-optimization":
+            whole_module = False
+    return batch and not whole_module
+
+def _apple_swift_link_flags(flags, batch = False):
     # The linking driver already injects these archives. Object autolinks
     # would load them a second time when the target uses -all_load.
-    return [flag for flag in flags if flag != "-enable-batch-mode"] + [
+    return (flags if batch else [flag for flag in flags if flag != "-enable-batch-mode"]) + [
         "-disable-autolinking-runtime-compatibility",
         "-disable-autolinking-runtime-compatibility-concurrency",
         "-disable-autolinking-runtime-compatibility-dynamic-replacements",
@@ -4958,7 +5706,7 @@ def _apple_application_impl(ctx):
     # can contain spaces (a bundle displayed as "Ice Cubes" has module name
     # "Ice_Cubes"), so derive the module name separately.
     module_name = _apple_swift_module_name(attrs.get("module_name") or product_name)
-    families = attrs.get("families") or ["iphone"]
+    families = attrs.get("families") or [_APPLE_DEFAULT_FAMILY.get(platform) or "iphone"]
     sdk_frameworks_attr = attrs.get("sdk_frameworks") or []
     weak_sdk_frameworks = attrs.get("weak_sdk_frameworks") or []
     sdk_dylibs_attr = attrs.get("sdk_dylibs") or []
@@ -4975,6 +5723,9 @@ def _apple_application_impl(ctx):
     entitlements_substitutions = attrs.get("entitlements_substitutions") or {}
     info_plist_template = attrs.get("info_plist") or ""
     info_plist_substitutions = attrs.get("info_plist_substitutions") or {}
+    info_plist_entries = attrs.get("info_plist_entries") or {}
+    build_version = attrs.get("build_version")
+    short_version_string = attrs.get("short_version_string")
     development_team = attrs.get("development_team") or ""
     private_header_dirs = []
     for header_dir in (attrs.get("exported_header_dirs") or []) + (attrs.get("private_header_dirs") or []):
@@ -4982,7 +5733,10 @@ def _apple_application_impl(ctx):
         absolute_header_dir = resolved_header_dir if resolved_header_dir.startswith("/") else workspace_root() + "/" + resolved_header_dir
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in private_header_dirs:
             private_header_dirs.append(resolved_header_dir)
-    private_header_files = _unique((attrs.get("private_headers") or []) + _apple_header_inputs(ctx, private_header_dirs))
+    private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, private_header_dirs))
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
+    swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
+    private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in private_header_dirs]
     application_extension = attrs.get("application_extension") or False
     enable_testing = attrs.get("enable_testing") or False
     if enable_testing:
@@ -5009,8 +5763,8 @@ def _apple_application_impl(ctx):
         fail("apple_application " + ctx["label"]["id"] + " has no Swift sources (.swift)")
     private_header_files = _unique(private_header_files + _filter_by_extensions(generated_srcs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"]))
     emits_swift_module = enable_testing or len(objc_srcs) > 0
-    swiftmodule = declare_output(product_name + ".swiftmodule") if emits_swift_module else ""
-    swiftdoc = declare_output(product_name + ".swiftdoc") if emits_swift_module else ""
+    swiftmodule = declare_output(module_name + ".swiftmodule") if emits_swift_module else ""
+    swiftdoc = declare_output(module_name + ".swiftdoc") if emits_swift_module else ""
     swift_module_sidecars = _apple_swift_module_sidecars(swiftmodule) if emits_swift_module else []
     swift_objc_header = declare_output(module_name + "-Swift.h") if len(objc_srcs) > 0 else ""
 
@@ -5019,9 +5773,11 @@ def _apple_application_impl(ctx):
     # into the `Assets.car` the app loads at runtime. `actool` only emits the
     # Swift symbols when a compile pass runs, and only emits `Assets.car` when
     # the symbol pass is absent, so the two run as separate actions.
-    asset_catalogs = [_apple_resource_path(ctx, catalog) for catalog in (attrs.get("asset_catalogs") or [])]
+    asset_catalogs = [_apple_external_input(ctx, _apple_resource_path(ctx, catalog)) for catalog in (attrs.get("asset_catalogs") or [])]
     app_icon = attrs.get("app_icon") or ""
+    accent_color = attrs.get("accent_color") or ""
     asset_car = ""
+    car_partial_plist = ""
     if asset_catalogs:
         actool = _resolve_actool(xcode_developer_dir)
         actool_platform = _apple_actool_platform(platform, sdk_variant)
@@ -5029,11 +5785,11 @@ def _apple_application_impl(ctx):
             asset_symbols = declare_output("GeneratedAssetSymbols.swift")
             # `actool` only writes the Swift symbols when a compile pass runs, so a
             # throwaway compile directory is supplied; it is not a declared output.
-            symbol_argv = [actool["actool_path"]] + asset_catalogs + [
+            symbol_argv = [actool["actool_path"]] + _apple_actool_paths(asset_catalogs) + [
                 "--compile",
-                ctx["build_dir"] + "/AssetSymbolsCompile",
+                execution_path(ctx["build_dir"] + "/AssetSymbolsCompile"),
                 "--generate-swift-asset-symbols",
-                asset_symbols,
+                execution_path(asset_symbols),
                 "--platform",
                 actool_platform,
                 "--minimum-deployment-target",
@@ -5057,18 +5813,25 @@ def _apple_application_impl(ctx):
 
         asset_car = declare_output(resources_dir + "/Assets.car")
         car_partial_plist = declare_output("assets-partial.plist")
-        car_argv = [actool["actool_path"]] + asset_catalogs + [
+        car_argv = [actool["actool_path"]] + _apple_actool_paths(asset_catalogs) + [
             "--compile",
-            ctx["build_dir"] + "/" + resources_dir,
+            execution_path(ctx["build_dir"] + "/" + resources_dir),
             "--platform",
             actool_platform,
             "--minimum-deployment-target",
             minimum_os,
             "--output-partial-info-plist",
-            car_partial_plist,
+            execution_path(car_partial_plist),
         ]
+        for device in _apple_actool_target_devices(platform, families):
+            car_argv.extend(["--target-device", device])
         if app_icon:
-            car_argv.extend(["--app-icon", app_icon])
+            # Loose icon PNGs vary by platform and device and cannot be declared
+            # ahead of time; the system reads the icon from `Assets.car`
+            # through `CFBundleIconName`, so keep the bundle to declared files.
+            car_argv.extend(["--app-icon", app_icon, "--standalone-icon-behavior", "none"])
+        if accent_color:
+            car_argv.extend(["--accent-color", accent_color])
         run_action(
             display_name = "Compile asset catalog · " + ctx["label"]["name"],
             source_files = _action_source_files(asset_catalogs),
@@ -5097,10 +5860,11 @@ def _apple_application_impl(ctx):
         prepare_path(run_dir, kind = "directory", identifier = "apple_application_run_dir:" + ctx["label"]["id"])
         run_action(
             display_name = "Launch application · " + ctx["label"]["name"],
-            argv = [host_which("sh"), "-c", _apple_application_run_script(ctx["label"]["id"], platform, sdk_variant, runner_xcrun, app_path, bundle_id, run_dir, run_record, run_log, run_visible)],
+            argv = [host_which("sh"), "-c", _apple_application_run_script(ctx["label"]["id"], platform, sdk_variant, runner_xcrun, app_path, bundle_id, run_dir, run_record, run_log, run_visible, minimum_os, attrs.get("device_type") or "", attrs.get("os_version") or "")],
             outputs = [run_dir, run_record, run_log],
             env = swiftc["env"],
             cacheable = False,
+            resources = {"slots": {_APPLE_SIMULATOR_CREATION_SLOT: 1}} if runner_xcrun else {},
             toolchain_identity = "struo.apple.application.run.v1\x00" + swiftc["identity"],
             identifier = "apple_application_run_" + product_name,
         )
@@ -5122,10 +5886,10 @@ def _apple_application_impl(ctx):
 
     processed_entitlements = ""
     der_entitlements = ""
+    entitlements_content = ""
     embeds_simulator_entitlements = entitlements and sdk_variant == "simulator" and platform != "macos" and platform != "macosx"
     if entitlements or signing:
         entitlements_source = _package_relative(ctx, entitlements)
-        entitlements_content = ""
         if entitlements:
             entitlements_path = entitlements_source if entitlements_source.startswith("/") else workspace_root() + "/" + entitlements_source
             entitlements_content = host_file_read(entitlements_path)
@@ -5153,6 +5917,12 @@ def _apple_application_impl(ctx):
 
     deps = _apple_native_deps(ctx)
     _validate_apple_native_deps(deps, ctx["label"]["id"])
+    watch_apps = []
+    if platform == "ios" and not application_extension:
+        watch_ids = [_resolve_dep_ref(ref, ctx["label"]["package"]) for ref in attrs.get("watch_applications") or []]
+        watch_deps = [dep for dep in deps if dep.get("target_kind") == "apple_application" and dep.get("platform") == "watchos" and not dep.get("application_extension")]
+        watch_apps = [dep for dep in watch_deps if dep.get("label_id") in watch_ids and dep.get("app_path")]
+        deps = [dep for dep in deps if dep not in watch_deps]
     (
         compile_swiftmodule_dirs,
         compile_header_dirs,
@@ -5189,6 +5959,7 @@ def _apple_application_impl(ctx):
         "@executable_path/../Frameworks" if is_macos else "@executable_path/Frameworks",
         "-o",
         executable,
+    ] + _apple_reproducible_link_flags() + [
         # Actions run with a cleared environment, so give the Clang importer an
         # explicit, writable module cache under the build directory. Without it,
         # importing a source-built module map (an Objective-C Swift package
@@ -5229,10 +6000,10 @@ def _apple_application_impl(ctx):
             "_NSExtensionMain",
         ])
     if bridging_header:
-        swift_argv.extend(["-import-objc-header", _package_relative(ctx, bridging_header)])
+        swift_argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
     for d in compile_swiftmodule_dirs:
         swift_argv.extend(["-I", d])
-    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True))
+    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
     for mmap in dep_modulemaps:
         swift_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
     for overlay in dep_vfs_overlays:
@@ -5254,15 +6025,20 @@ def _apple_application_impl(ctx):
     for dy in dep_sdk_dylibs:
         if dy not in sdk_dylibs_attr:
             swift_argv.extend(["-l" + dy])
-    for opt in _apple_unique_linkopts(linkopts + dep_linkopts):
-        swift_argv.append(opt)
+    swift_argv.extend(_apple_unique_linkopts(linkopts + dep_linkopts))
     _apple_add_swift_plugin_args(swift_argv, plugin_dylibs, plugin_executables)
     for define in swift_defines:
         swift_argv.extend(["-D", define])
     for define in clang_defines:
         swift_argv.extend(["-Xcc", "-D" + define])
-    for flag in _apple_swift_link_flags(swift_flags):
-        swift_argv.append(flag)
+    swift_link_args = swift_argv[1:] + swift_flags
+    batch = (
+        _apple_execution_os() == "macos" and
+        bool(swift_srcs) and
+        _apple_swift_needs_batch_map(swift_link_args) and
+        not _apple_swift_link_has_response_file(swift_link_args)
+    )
+    swift_argv.extend(_apple_swift_link_flags(swift_flags, batch = batch))
     for src in swift_srcs:
         swift_argv.append(src)
     _apple_append_archives(swift_argv, dep_archives, alwayslink_archives)
@@ -5271,10 +6047,24 @@ def _apple_application_impl(ctx):
         swift_argv.append(profile_runtime)
 
     swift_inputs = list(swift_srcs)
+    swift_object_dir = ""
+    if batch:
+        # The driver can disagree with itself about temporary object paths
+        # when batching and linking in one invocation. Let Swift choose the
+        # output type (objects or LTO bitcode), and track the directory as a unit.
+        swift_object_dir = declare_output("Objects/Swift")
+        swift_object_map = {src: {
+            "object": swift_object_dir + "/" + str(index) + ".o",
+            "llvm-bc": swift_object_dir + "/" + str(index) + ".bc",
+        } for index, src in enumerate(swift_srcs)}
+        output_file_map = declare_output("Objects/output-file-map.json")
+        write_path(output_file_map, _json_encode(swift_object_map))
+        swift_argv.extend(["-output-file-map", output_file_map])
+        swift_inputs.append(output_file_map)
     if embeds_simulator_entitlements:
         swift_inputs.extend([processed_entitlements, der_entitlements])
     if bridging_header:
-        bridging_header_path = _package_relative(ctx, bridging_header)
+        bridging_header_path = _apple_external_input(ctx, _package_relative(ctx, bridging_header))
         if bridging_header_path not in swift_inputs:
             swift_inputs.append(bridging_header_path)
     for mmap in dep_modulemaps:
@@ -5283,7 +6073,7 @@ def _apple_application_impl(ctx):
     for hmap in dep_hmaps:
         if hmap not in swift_inputs:
             swift_inputs.append(hmap)
-    for header in private_header_files:
+    for header in private_header_files + (project_header_inputs if swift_quote_map else []):
         if header not in swift_inputs:
             swift_inputs.append(header)
     for ar in dep_archives:
@@ -5338,10 +6128,10 @@ def _apple_application_impl(ctx):
         if application_extension:
             module_argv.append("-application-extension")
         if bridging_header:
-            module_argv.extend(["-import-objc-header", _package_relative(ctx, bridging_header)])
+            module_argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
         for d in compile_swiftmodule_dirs:
             module_argv.extend(["-I", d])
-        module_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True))
+        module_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
         for mmap in dep_modulemaps:
             module_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
         for overlay in dep_vfs_overlays:
@@ -5366,8 +6156,8 @@ def _apple_application_impl(ctx):
         write_path(module_file_map, _json_encode({src: {"swiftmodule": ctx["build_dir"] + "/ModuleIntermediates/" + str(index) + ".swiftmodule"} for index, src in enumerate(swift_srcs)}))
         module_argv.extend(["-output-file-map", module_file_map])
         module_inputs = list(swift_srcs) + [module_file_map]
-        if bridging_header and _package_relative(ctx, bridging_header) not in module_inputs:
-            module_inputs.append(_package_relative(ctx, bridging_header))
+        if bridging_header and _apple_external_input(ctx, _package_relative(ctx, bridging_header)) not in module_inputs:
+            module_inputs.append(_apple_external_input(ctx, _package_relative(ctx, bridging_header)))
         for mmap in dep_modulemaps:
             if mmap not in module_inputs:
                 module_inputs.append(mmap)
@@ -5377,7 +6167,7 @@ def _apple_application_impl(ctx):
         for swiftmodule_input in _apple_swiftmodule_inputs_for_arch(compile_swiftmodule_inputs, arch):
             if swiftmodule_input not in module_inputs:
                 module_inputs.append(swiftmodule_input)
-        for header in private_header_files:
+        for header in private_header_files + (project_header_inputs if swift_quote_map else []):
             if header not in module_inputs:
                 module_inputs.append(header)
         for overlay in dep_vfs_overlays:
@@ -5389,7 +6179,7 @@ def _apple_application_impl(ctx):
         for plugin_input in _apple_swift_plugin_inputs(plugin_dylibs, plugin_executables):
             if plugin_input not in module_inputs:
                 module_inputs.append(plugin_input)
-        _apple_swift_action(ctx, attrs, swiftc, ctx["deps"],
+        _apple_swift_action(ctx, attrs, swiftc, deps,
             argv = module_argv,
             inputs = module_inputs,
             outputs = [swiftmodule, swiftdoc] + swift_module_sidecars + ([swift_objc_header] if swift_objc_header else []),
@@ -5426,12 +6216,12 @@ def _apple_application_impl(ctx):
                 triple,
                 "-o",
                 obj,
-            ]
+            ] + _apple_clang_debug_prefix_flags()
             if not is_assembly:
                 argv.extend(["-fmodules", "-fmodule-name=" + module_name])
             if language == "objective-c" or language == "objective-c++":
                 argv.append("-fobjc-arc")
-            argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps))
+            argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, quote_map = project_quote_map))
             if swift_objc_header:
                 argv.extend(["-I", ctx["build_dir"]])
             if not is_assembly:
@@ -5440,7 +6230,7 @@ def _apple_application_impl(ctx):
             for overlay in dep_vfs_overlays:
                 argv.extend(["-ivfsoverlay", overlay])
             if prefix_header and not is_assembly:
-                argv.extend(["-include", _package_relative(ctx, prefix_header)])
+                argv.extend(["-include", _apple_external_input(ctx, _package_relative(ctx, prefix_header))])
             for framework_dir in framework_search_dirs:
                 argv.extend(["-F", framework_dir])
             for define in clang_defines:
@@ -5457,16 +6247,18 @@ def _apple_application_impl(ctx):
                 if language != "c++" and language != "objective-c++" and flag.startswith("-std=c++"):
                     continue
                 argv.append(flag)
+            if "-fcoverage-mapping" in argv:
+                argv.append("-fcoverage-compilation-dir=.")
             argv.append(src)
 
             inputs = [src]
             if bridging_header:
-                inputs.append(_package_relative(ctx, bridging_header))
+                inputs.append(_apple_external_input(ctx, _package_relative(ctx, bridging_header)))
             if swift_objc_header:
                 inputs.append(swift_objc_header)
             if prefix_header and not is_assembly:
-                inputs.append(_package_relative(ctx, prefix_header))
-            for header in private_header_files:
+                inputs.append(_apple_external_input(ctx, _package_relative(ctx, prefix_header)))
+            for header in private_header_files + project_header_inputs:
                 if header not in inputs:
                     inputs.append(header)
             for mmap in dep_modulemaps:
@@ -5496,11 +6288,11 @@ def _apple_application_impl(ctx):
             clang_objects.append(obj)
 
         for src in objc_srcs:
-            compile_application_source(src, "objective-c++" if src.endswith(".mm") else "objective-c")
+            compile_application_source(src, _apple_clang_language(attrs, src, "objective-c++" if src.endswith(".mm") else "objective-c"))
         for src in c_srcs:
-            compile_application_source(src, "c")
+            compile_application_source(src, _apple_clang_language(attrs, src, "c"))
         for src in cxx_srcs:
-            compile_application_source(src, "c++")
+            compile_application_source(src, _apple_clang_language(attrs, src, "c++"))
         for src in assembly_srcs:
             compile_application_source(src, "assembler-with-cpp")
 
@@ -5509,10 +6301,12 @@ def _apple_application_impl(ctx):
         if obj not in swift_inputs:
             swift_inputs.append(obj)
 
-    _apple_swift_action(ctx, attrs, swiftc, ctx["deps"],
+    _apple_swift_action(ctx, attrs, swiftc, deps,
         argv = swift_argv,
         inputs = swift_inputs,
-        outputs = [executable],
+        outputs = [executable] + ([swift_object_dir] if swift_object_dir else []),
+        clean_paths = [swift_object_dir] if swift_object_dir else [],
+        create_dirs = [swift_object_dir] if swift_object_dir else [],
         depends_on_prior_actions = False,
         resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
         env = swiftc["env"],
@@ -5522,44 +6316,82 @@ def _apple_application_impl(ctx):
         source_files = _action_source_files(swift_inputs),
     )
 
-    device_family_codes = []
-    for family in families:
-        if family == "iphone":
-            device_family_codes.append({"integer": 1})
-        elif family == "ipad":
-            device_family_codes.append({"integer": 2})
-    build_entries = {
+    device_family_codes = [{"integer": _APPLE_DEVICE_FAMILY_CODES[family]} for family in families if _APPLE_DEVICE_FAMILY_CODES.get(family)]
+    xcode_entries = _apple_xcode_build_plist_entries(swiftc["sdk_path"])
+    build_entries = dict(xcode_entries)
+    build_entries.update({
         "LSMinimumSystemVersion" if is_macos else "MinimumOSVersion": minimum_os,
         "DTPlatformName": swiftc["sdk_name"],
-    }
+    })
     build_arrays = {"CFBundleSupportedPlatforms": [_apple_supported_platform(swiftc["sdk_name"])]}
-    if not is_macos:
+    if device_family_codes:
         build_arrays["UIDeviceFamily"] = device_family_codes
+    typed_entries = {key: json_decode(value) for key, value in info_plist_entries.items()}
     if info_plist_template:
         info_plist_source = _package_relative(ctx, info_plist_template)
         info_plist_path = info_plist_source if info_plist_source.startswith("/") else workspace_root() + "/" + info_plist_source
         info_plist_contents = host_file_read(info_plist_path)
         for key, value in info_plist_substitutions.items():
             info_plist_contents = info_plist_contents.replace("$(" + key + ")", value).replace("${" + key + "}", value)
-        # Only iPhone and iPad device family codes are modelled.
-        template_arrays = build_arrays if platform == "ios" else {"CFBundleSupportedPlatforms": build_arrays["CFBundleSupportedPlatforms"]}
-        write_path(info_plist, _apple_plist_with_build_entries(info_plist_contents, build_entries, template_arrays, ["UIDeviceFamily"]))
-    else:
-        plist_entries = {
-            "CFBundleDevelopmentRegion": "en",
+        template_entries = {
             "CFBundleExecutable": product_name,
             "CFBundleIdentifier": bundle_id,
             "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleName": product_name,
             "CFBundlePackageType": "XPC!" if application_extension else "APPL",
-            "CFBundleShortVersionString": "1.0",
-            "CFBundleVersion": "1",
+        }
+        template_entries.update(build_entries)
+        info_plist_contents = _apple_plist_with_build_entries(info_plist_contents, template_entries, build_arrays, ["UIDeviceFamily"] + list(xcode_entries.keys()))
+        for key, value in [("CFBundleVersion", build_version), ("CFBundleShortVersionString", short_version_string)]:
+            if value and key not in typed_entries:
+                typed_entries[key] = value
+    else:
+        plist_entries = {
+            key: value
+            for key, value in {
+                "CFBundleDevelopmentRegion": "en",
+                "CFBundleExecutable": product_name,
+                "CFBundleIdentifier": bundle_id,
+                "CFBundleInfoDictionaryVersion": "6.0",
+                "CFBundleName": product_name,
+                "CFBundlePackageType": "XPC!" if application_extension else "APPL",
+                "CFBundleShortVersionString": "1.0" if short_version_string == None else short_version_string,
+                "CFBundleVersion": "1" if build_version == None else build_version,
+            }.items()
+            if value and key not in typed_entries
         }
         plist_entries.update(build_entries)
-        bool_entries = {} if is_macos else {"LSRequiresIPhoneOS": True}
-        write_path(info_plist, _render_plist(plist_entries, bool_entries, build_arrays))
+        info_plist_contents = _render_plist(plist_entries, {}, build_arrays)
+    # Like rules_apple's watchos_application, single-target watchOS apps are
+    # marked `WKApplication` unless the plist already declares its watch app kind.
+    if platform == "watchos" and not application_extension and not any([
+        key in typed_entries or _apple_plist_entry(info_plist_contents, key) != None
+        for key in ["WKApplication", "WKWatchKitApp"]
+    ]):
+        typed_entries["WKApplication"] = True
+    info_plist_contents = _apple_plist_merge(info_plist_contents, typed_entries)
+    if asset_car:
+        # `actool` declares the app icon and other catalog-owned keys in its
+        # partial Info.plist, which only exists once the catalog compiles, so
+        # the bundle's Info.plist is merged after it, as Xcode does.
+        info_plist_base = declare_output("Info.base.plist")
+        write_path(info_plist_base, info_plist_contents)
+        expand_actions(
+            implementation = "apple_info_plist_merge_plan",
+            inputs = [info_plist_base, car_partial_plist],
+            outputs = [info_plist],
+            args = {"base": info_plist_base, "partial": car_partial_plist, "output": info_plist},
+        )
+    else:
+        write_path(info_plist, info_plist_contents)
+    bundle_metadata = [info_plist]
+    if not application_extension:
+        # Xcode writes the package type and creator code of an application.
+        pkg_info = declare_output(contents_dir + "/PkgInfo")
+        write_path(pkg_info, "APPL????")
+        bundle_metadata.append(pkg_info)
 
-    prepackage_outputs = _apple_run_prepackage_actions(ctx, attrs, [executable, info_plist], app_path)
+    prepackage_outputs = _apple_run_prepackage_actions(ctx, attrs, [executable] + bundle_metadata, app_path)
     resource_files = _apple_materialize_resources(
         ctx,
         resources,
@@ -5593,27 +6425,27 @@ def _apple_application_impl(ctx):
         for dep in deps:
             if dep.get("application_extension") and dep.get("signing") != "development":
                 fail(ctx["label"]["id"] + ": application extension `" + (dep.get("label_id") or "") + "` is ad hoc signed and would not install with a development signed host; set signing = \"development\" with its own provisioning_profile on the extension")
-    embedded_extensions = _apple_embed_extensions(ctx, deps, contents_dir)
+    embedded_apps = _apple_embed_application_bundles(ctx, [dep for dep in deps if dep.get("application_extension") and dep.get("app_path")], contents_dir + "/PlugIns", "extension")
+    embedded_apps.extend(_apple_embed_application_bundles(ctx, watch_apps, contents_dir + "/Watch", "watch"))
     embedded_profile = [_apple_embed_provisioning_profile(ctx, signing, contents_dir, platform)] if signing else []
 
     # Sign the .app bundle itself. Must run after embedded frameworks,
-    # extensions and the provisioning profile land so the bundle's resource
+    # app bundles and the provisioning profile land so the bundle's resource
     # envelope seals them.
     app_cs_stamp = declare_output(contents_dir + "/_CodeSignature/CodeResources")
-    cs_inputs = [executable, info_plist] + embedded_profile
+    cs_inputs = [executable] + bundle_metadata + embedded_profile
     if asset_car:
         cs_inputs.append(asset_car)
     cs_inputs.extend(resource_files)
     for stamp in embedded_frameworks["stamps"]:
         cs_inputs.append(stamp)
-    for stamp in embedded_resource_bundles["stamps"]:
-        cs_inputs.append(stamp)
-    cs_inputs.extend(embedded_extensions)
+    cs_inputs.extend(embedded_resource_bundles["paths"])
+    cs_inputs.extend(embedded_apps)
     script_outputs = _apple_run_postbuild_actions(ctx, attrs, _unique(cs_inputs + embedded_frameworks["files"] + embedded_resource_bundles["files"]), app_path)
     cs_inputs = _unique(cs_inputs + script_outputs)
     resource_files = _unique(resource_files + script_outputs)
     signing_entitlements = processed_entitlements if processed_entitlements and not embeds_simulator_entitlements else ""
-    bundle_files = [executable, info_plist, app_cs_stamp] + embedded_profile + resource_files + embedded_frameworks["files"] + embedded_resource_bundles["files"] + embedded_extensions + ([asset_car] if asset_car else [])
+    bundle_files = [executable, app_cs_stamp] + bundle_metadata + embedded_profile + resource_files + embedded_frameworks["files"] + embedded_resource_bundles["files"] + embedded_apps + ([asset_car] if asset_car else [])
     # Build scripts may leave undeclared files in the bundle on purpose.
     if not attrs.get("prepackage_actions") and not attrs.get("postbuild_actions"):
         _apple_remove_undeclared_bundle_entries(ctx, app_path, bundle_files + [ctx["build_dir"] + "/" + contents_dir + "/_CodeSignature"], "apple_application_stale_" + product_name)
@@ -5657,6 +6489,8 @@ def _apple_application_impl(ctx):
         "app_path": app_path,
         "module_name": module_name,
         "app_executable": executable,
+        "signing_entitlements_content": entitlements_content if signing_entitlements else "",
+        "codesign": codesign,
         "application_extension": application_extension,
         "signing": signing["mode"] if signing else "ad_hoc",
         "host_link_archives": dep_archives,
@@ -5932,6 +6766,12 @@ def _apple_test_bundle_impl(ctx):
     swift_flags = attrs.get("swift_flags") or []
     clang_flags = attrs.get("clang_flags") or []
     per_source_clang_flags = attrs.get("per_source_clang_flags") or {}
+    coverage = attrs.get("coverage_per_test") or False
+    if coverage:
+        swift_flags = swift_flags + ["-profile-generate", "-profile-coverage-mapping"]
+        clang_flags = clang_flags + ["-fprofile-instr-generate", "-fcoverage-mapping"]
+    if ctx["capability"] == "test-discovery" and not coverage:
+        fail("Apple test discovery requires coverage_per_test")
     defines = attrs.get("defines") or []
     swift_defines = _unique(defines + (attrs.get("swift_defines") or []))
     clang_defines = _unique(defines + (attrs.get("clang_defines") or []))
@@ -5947,10 +6787,13 @@ def _apple_test_bundle_impl(ctx):
         absolute_header_dir = resolved_header_dir if resolved_header_dir.startswith("/") else workspace_root() + "/" + resolved_header_dir
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in private_header_dirs:
             private_header_dirs.append(resolved_header_dir)
-    private_header_files = _unique((attrs.get("private_headers") or []) + _apple_header_inputs(ctx, private_header_dirs))
+    private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, private_header_dirs))
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
+    swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
+    private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in private_header_dirs]
     swift_testing = attrs.get("swift_testing") or False
     ui_testing = attrs.get("ui_testing") or False
-    test_env = attrs.get("test_env") or {}
+    test_env = dict(attrs.get("test_env") or {})
     test_arguments = attrs.get("test_arguments") or []
     skipped_tests = attrs.get("skipped_tests") or []
     labels = attrs.get("labels") or []
@@ -5968,6 +6811,7 @@ def _apple_test_bundle_impl(ctx):
     assembly_srcs = _filter_assembly_sources(all_srcs)
     if len(swift_srcs) == 0 and len(objc_srcs) == 0 and len(c_srcs) == 0 and len(cxx_srcs) == 0 and len(assembly_srcs) == 0:
         fail("apple_test_bundle " + ctx["label"]["id"] + " has no compilable sources")
+    private_header_files = _unique(private_header_files + _filter_by_extensions(generated_srcs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"]))
     declared_swift_srcs = list(swift_srcs)
     if swift_testing:
         entry_point_source = declare_output("StruoTestEntryPoint.swift")
@@ -5989,6 +6833,15 @@ def _apple_test_bundle_impl(ctx):
     triple = _apple_triple(platform, target_sdk_version, sdk_variant, arch, False)
     for key in swiftc["env"]:
         action_env[key] = swiftc["env"][key]
+    coverage_hook = ""
+    if coverage:
+        coverage_hook = ctx["build_dir"] + "/coverage/process_hook.dylib"
+        coverage_dir = workspace_root() + "/" + test_dir + "/coverage"
+        inserted = ((test_env.get("DYLD_INSERT_LIBRARIES") + ":") if test_env.get("DYLD_INSERT_LIBRARIES") else "") + workspace_root() + "/" + coverage_hook
+        test_env.update({"LLVM_PROFILE_FILE":coverage_dir + "/%p.profraw", "DYLD_INSERT_LIBRARIES":inserted,
+            "STRUO_COVERAGE_LOADED":coverage_dir + "/loaded", "STRUO_COVERAGE_CHILD":coverage_dir + "/children"})
+        if ctx["capability"] == "test":
+            _apple_coverage_hook_action(ctx, _resolve_clang(platform, sdk_variant, xcode_developer_dir), _resolve_codesign(xcode_developer_dir), triple)
 
     # XCTest lives in the platform's developer-frameworks tree, not the
     # SDK's default search path. With a developer dir we resolve it
@@ -6001,7 +6854,6 @@ def _apple_test_bundle_impl(ctx):
     xctest_framework_dir = platform_path + "/Developer/Library/Frameworks"
     xctest_usr_lib_dir = platform_path + "/Developer/usr/lib"
     testing_macros_plugin = _swift_testing_macros_plugin(swiftc["swiftc_path"])
-    testing_library_dir = _swift_testing_library_dir(swiftc["swiftc_path"], swiftc["sdk_name"]) if swift_testing else ""
 
     runner_name = product_name + "-Runner"
     runner_bundle_dir = runner_name + ".app"
@@ -6039,11 +6891,18 @@ def _apple_test_bundle_impl(ctx):
 
     deps = _apple_native_deps(ctx)
     _validate_apple_native_deps(deps, ctx["label"]["id"])
+    needs_swift_testing = swift_testing or any([dep.get("swift_testing") for dep in deps])
+    testing_library_dir = _swift_testing_library_dir(swiftc["swiftc_path"], swiftc["sdk_name"]) if needs_swift_testing else ""
+    host_ref = attrs.get("_xcode_test_host") or ""
+    host_id = _package_relative(ctx, host_ref[2:]) if host_ref else ""
     host_applications = [
         dep
         for dep in deps
         if dep.get("target_kind") == "apple_application" and not dep.get("application_extension") and dep.get("app_executable")
+        and (not host_id or dep.get("label_id") == host_id)
     ]
+    if host_id and not host_applications:
+        fail(ctx["label"]["id"] + ": Xcode test host `" + host_id + "` is not an application with an executable")
     if len(host_applications) > 1:
         fail(ctx["label"]["id"] + ": test bundle has more than one host application executable")
     host_application = host_applications[0] if host_applications else {}
@@ -6093,6 +6952,8 @@ def _apple_test_bundle_impl(ctx):
     if ui_testing and (platform == "macos" or platform == "macosx" or sdk_variant != "simulator"):
         fail(ctx["label"]["id"] + ": user-interface test execution currently supports simulator targets")
     runner_application_path = ctx["build_dir"] + "/" + runner_bundle_dir if ui_testing else ""
+    if ctx["capability"] == "test" and host_application and not ui_testing and platform in ["macos", "macosx"]:
+        host_application = _apple_sandboxed_test_host(ctx, host_application, xcode_developer_dir)
     native_macos_xctest = platform in ["macos", "macosx"] and (not swift_testing or _apple_sources_import_xctest(swift_srcs + objc_srcs))
     if ctx["capability"] == "test" and (host_application or native_macos_xctest) and (platform in ["macos", "macosx"] or sdk_variant == "simulator"):
         runner_xcodebuild = host_which("xcodebuild")
@@ -6117,14 +6978,19 @@ def _apple_test_bundle_impl(ctx):
         "affected_inputs": affected_inputs,
         "test_info": _apple_test_info(ctx, runner_type, command_argv, action_env, labels, results, log, native_results),
     }
+    coverage_tools = None
+    if coverage:
+        coverage_tools = _apple_coverage_configuration(ctx, provider, swiftc, _file_globs(attrs.get("coverage_sources") or []), affected_inputs)
 
     link_tool = swiftc
     if swift_srcs:
         swift_argv = list(swiftc["argv"]) + ["-emit-library", "-module-name", module_name, "-target", triple, "-parse-as-library"]
     else:
         link_tool = _resolve_clang(platform, sdk_variant, xcode_developer_dir)
-        linker = link_tool["clangxx_path"] if cxx_srcs or [src for src in objc_srcs if src.endswith(".mm")] else link_tool["clang_path"]
+        linker = link_tool["clangxx_path"] if [src for src in objc_srcs + c_srcs + cxx_srcs if _apple_clang_language(attrs, src, "c++" if src in cxx_srcs or src.endswith(".mm") else "c").endswith("++")] else link_tool["clang_path"]
         swift_argv = [linker, "-isysroot", link_tool["sdk_path"], "-target", triple, "-fobjc-link-runtime"]
+        if coverage:
+            swift_argv.append("-fprofile-instr-generate")
     swift_argv.extend([
         "-Xlinker",
         "-bundle",
@@ -6151,11 +7017,12 @@ def _apple_test_bundle_impl(ctx):
         "-lXCTestSwiftSupport",
         "-o",
         test_binary,
-    ])
-    if swift_testing:
+    ] + _apple_reproducible_link_flags())
+    if needs_swift_testing:
         if testing_library_dir:
             swift_argv.extend(["-I", testing_library_dir])
         swift_argv.extend(_apple_swift_testing_link_flags(testing_library_dir))
+    if swift_testing:
         swift_argv.extend(["-load-plugin-library", testing_macros_plugin])
     if host_executable:
         swift_argv.extend([
@@ -6165,11 +7032,11 @@ def _apple_test_bundle_impl(ctx):
             host_executable,
         ])
     if bridging_header and len(swift_srcs) > 0:
-        swift_argv.extend(["-import-objc-header", _package_relative(ctx, bridging_header)])
+        swift_argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
     for d in compile_swiftmodule_dirs:
         swift_argv.extend(["-I", d])
     if swift_srcs:
-        swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True))
+        swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
         for mmap in dep_modulemaps:
             swift_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
         for overlay in dep_vfs_overlays:
@@ -6202,16 +7069,19 @@ def _apple_test_bundle_impl(ctx):
             swift_argv.extend(["-Xcc", "-D" + define])
         for flag in _apple_swift_link_flags(swift_flags):
             swift_argv.append(flag)
+    # Tests find fixtures and snapshots next to `#filePath`, which Xcode makes
+    # absolute. The execution root is substituted at launch, so the action key
+    # does not name the checkout.
     for src in swift_srcs:
-        swift_argv.append(_apple_workspace_absolute(src))
+        swift_argv.append(src if src.startswith("/") else execution_path(src))
     _apple_append_archives(swift_argv, dep_archives, alwayslink_archives)
 
     swift_inputs = list(swift_srcs)
     if host_executable:
         swift_inputs.append(host_executable)
     if bridging_header and len(swift_srcs) > 0:
-        swift_inputs.append(_package_relative(ctx, bridging_header))
-    for header in private_header_files:
+        swift_inputs.append(_apple_external_input(ctx, _package_relative(ctx, bridging_header)))
+    for header in private_header_files + (project_header_inputs if swift_quote_map else []):
         if header not in swift_inputs:
             swift_inputs.append(header)
     for mmap in dep_modulemaps:
@@ -6264,14 +7134,14 @@ def _apple_test_bundle_impl(ctx):
                 xctest_usr_lib_dir,
                 "-o",
                 obj,
-            ]
+            ] + _apple_clang_debug_prefix_flags()
             if not is_assembly:
                 argv.extend(["-fmodules", "-fmodule-name=" + module_name])
             if language == "objective-c" or language == "objective-c++":
                 argv.append("-fobjc-arc")
             if prefix_header:
-                argv.extend(["-include", _package_relative(ctx, prefix_header)])
-            argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps))
+                argv.extend(["-include", _apple_external_input(ctx, _package_relative(ctx, prefix_header))])
+            argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, quote_map = project_quote_map))
             if not is_assembly:
                 for mmap in dep_modulemaps:
                     argv.append("-fmodule-map-file=" + mmap)
@@ -6293,14 +7163,16 @@ def _apple_test_bundle_impl(ctx):
                 if language != "c++" and language != "objective-c++" and flag.startswith("-std=c++"):
                     continue
                 argv.append(flag)
+            if "-fcoverage-mapping" in argv:
+                argv.append("-fcoverage-compilation-dir=.")
             argv.append(src)
 
             inputs = [src]
             if bridging_header:
-                inputs.append(_package_relative(ctx, bridging_header))
+                inputs.append(_apple_external_input(ctx, _package_relative(ctx, bridging_header)))
             if prefix_header:
-                inputs.append(_package_relative(ctx, prefix_header))
-            for header in private_header_files:
+                inputs.append(_apple_external_input(ctx, _package_relative(ctx, prefix_header)))
+            for header in private_header_files + project_header_inputs:
                 if header not in inputs:
                     inputs.append(header)
             for mmap in dep_modulemaps:
@@ -6329,11 +7201,11 @@ def _apple_test_bundle_impl(ctx):
             clang_objects.append(obj)
 
         for src in objc_srcs:
-            compile_test_source(src, "objective-c++" if src.endswith(".mm") else "objective-c")
+            compile_test_source(src, _apple_clang_language(attrs, src, "objective-c++" if src.endswith(".mm") else "objective-c"))
         for src in c_srcs:
-            compile_test_source(src, "c")
+            compile_test_source(src, _apple_clang_language(attrs, src, "c"))
         for src in cxx_srcs:
-            compile_test_source(src, "c++")
+            compile_test_source(src, _apple_clang_language(attrs, src, "c++"))
         for src in assembly_srcs:
             compile_test_source(src, "assembler-with-cpp")
 
@@ -6343,7 +7215,7 @@ def _apple_test_bundle_impl(ctx):
             swift_inputs.append(obj)
 
     if swift_srcs:
-        _apple_swift_action(ctx, attrs, swiftc, ctx["deps"],
+        _apple_swift_action(ctx, attrs, swiftc, deps,
             argv = swift_argv,
             inputs = swift_inputs,
             outputs = [test_binary],
@@ -6403,7 +7275,7 @@ def _apple_test_bundle_impl(ctx):
     )
     resource_files = _unique(resource_files + prepackage_outputs)
 
-    asset_catalogs = [_apple_resource_path(ctx, catalog) for catalog in (attrs.get("asset_catalogs") or [])]
+    asset_catalogs = [_apple_external_input(ctx, _apple_resource_path(ctx, catalog)) for catalog in (attrs.get("asset_catalogs") or [])]
     asset_files = []
     if asset_catalogs:
         actool = _resolve_actool(xcode_developer_dir)
@@ -6412,9 +7284,9 @@ def _apple_test_bundle_impl(ctx):
         run_action(
             display_name = "Compile test assets · " + ctx["label"]["name"],
             source_files = _action_source_files(asset_catalogs),
-            argv = [actool["actool_path"]] + asset_catalogs + [
+            argv = [actool["actool_path"]] + _apple_actool_paths(asset_catalogs) + [
                 "--compile",
-                ctx["build_dir"] + "/" + resource_destination,
+                execution_path(ctx["build_dir"] + "/" + resource_destination),
                 "--platform",
                 _apple_actool_platform(platform, sdk_variant),
                 "--minimum-deployment-target",
@@ -6422,7 +7294,7 @@ def _apple_test_bundle_impl(ctx):
                 "--bundle-identifier",
                 bundle_id,
                 "--output-partial-info-plist",
-                asset_partial_plist,
+                execution_path(asset_partial_plist),
             ],
             inputs = asset_catalogs,
             outputs = [asset_car, asset_partial_plist],
@@ -6457,7 +7329,7 @@ def _apple_test_bundle_impl(ctx):
     test_codesign_inputs.extend(resource_files)
     test_codesign_inputs.extend(asset_files)
     test_codesign_inputs.extend(embedded_frameworks["stamps"])
-    test_codesign_inputs.extend(embedded_resource_bundles["stamps"])
+    test_codesign_inputs.extend(embedded_resource_bundles["paths"])
     script_outputs = _apple_run_postbuild_actions(ctx, attrs, _unique(test_codesign_inputs + embedded_frameworks["files"] + embedded_resource_bundles["files"]), test_bundle_path)
     test_codesign_inputs = _unique(test_codesign_inputs + script_outputs)
     resource_files = _unique(resource_files + script_outputs)
@@ -6505,11 +7377,15 @@ def _apple_test_bundle_impl(ctx):
             [xctest_framework_dir + "/XCTest.framework", "XCTest.framework"],
             [xctest_framework_dir + "/XCUIAutomation.framework", "XCUIAutomation.framework"],
             [xctest_framework_dir + "/Testing.framework", "Testing.framework"],
-            [private_framework_dir + "/XCUnit.framework", "XCUnit.framework"],
             [private_framework_dir + "/XCTAutomationSupport.framework", "XCTAutomationSupport.framework"],
             [private_framework_dir + "/XCTestCore.framework", "XCTestCore.framework"],
             [private_framework_dir + "/XCTestSupport.framework", "XCTestSupport.framework"],
         ]
+        xcunit = private_framework_dir + "/XCUnit.framework"
+        if host_path_exists(xcunit):
+            runner_frameworks.append([xcunit, "XCUnit.framework"])
+        else:
+            prepare_path(runner_application_path + "/Frameworks/XCUnit.framework", kind = "remove")
         for source, name in runner_frameworks:
             destination = declare_output(runner_bundle_dir + "/Frameworks/" + name)
             materialize_host_tree(source, destination)
@@ -6524,7 +7400,7 @@ def _apple_test_bundle_impl(ctx):
         runner_codesign_inputs.extend(resource_files)
         runner_codesign_inputs.extend(asset_files)
         runner_codesign_inputs.extend(embedded_frameworks["stamps"])
-        runner_codesign_inputs.extend(embedded_resource_bundles["stamps"])
+        runner_codesign_inputs.extend(embedded_resource_bundles["paths"])
         run_action(
             display_name = "Sign UI test runner · " + ctx["label"]["name"],
             source_files = _action_source_files(runner_codesign_inputs),
@@ -6537,9 +7413,17 @@ def _apple_test_bundle_impl(ctx):
         )
         runner_files.append(runner_cs_stamp)
 
+    if coverage and ctx["capability"] in ["test", "test-discovery"]:
+        inventory = provider["test_inventory"]
+        run_action(argv = [coverage_tools["python"], "-c", "import json,pathlib,sys;pathlib.Path(sys.argv[1]).resolve(strict=True);pathlib.Path(sys.argv[2]).write_text(json.dumps({'schema':'struo.test_inventory.v1','target':sys.argv[3],'units':[sys.argv[3]+'::invocation']}))", test_binary, inventory, ctx["label"]["id"]],
+            inputs = [test_binary], outputs = [inventory], create_dirs = [test_dir], cacheable = False, identifier = ctx["label"]["id"] + ":coverage-discovery")
     if ctx["capability"] == "test":
         cases_file = test_dir + "/cases.jsonl"
         case_filters = (ctx.get("test") or {}).get("filters") or []
+        if coverage and case_filters:
+            if case_filters != [ctx["label"]["id"] + "::invocation"]:
+                fail("coverage_per_test accepts only the complete Apple invocation unit")
+            case_filters = []
         selector_prefix = ctx["label"]["id"] + "::"
         selectors = []
         for case_filter in case_filters:
@@ -6569,6 +7453,7 @@ def _apple_test_bundle_impl(ctx):
             action_env["STRUO_TEST_TARGET"] = ctx["label"]["id"]
             action_env["STRUO_TEST_LOG"] = log
             action_env["STRUO_TEST_NATIVE_RESULTS"] = native_results
+        runner_slots = {}
         if platform == "macos" or platform == "macosx":
             if xctestrun_file:
                 runner_argv = [runner_xcodebuild, "test-without-building", "-xctestrun", xctestrun_file, "-destination", "platform=macOS,arch=" + arch, "-parallel-testing-enabled", "NO"]
@@ -6604,8 +7489,23 @@ DYLD_LIBRARY_PATH={usr_lib}${{DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}} DYLD_FALL
                 command = _shell_words(runner_argv),
             )
         elif sdk_variant == "simulator":
-            simulator_setup = _ios_simulator_selection_script(runner_xcrun) + """
-{xcrun} simctl boot "$simulator_id" >/dev/null 2>&1 || true
+            # Finding or creating the simulator holds the creation slot only
+            # for that step, so batches still run their tests in parallel.
+            simulator_dir = ctx["build_dir"] + "/simulator/" + ((ctx.get("test") or {}).get("batch_id") or "default")
+            simulator_id_file = simulator_dir + "/simulator_id"
+            run_action(
+                display_name = "Select simulator · " + ctx["label"]["name"],
+                argv = [host_which("sh"), "-c", "set -eu\n" + _apple_simulator_selection_script(runner_xcrun, platform, attrs.get("device_type") or "", attrs.get("os_version") or "") + "printf '%s' \"$simulator_id\" > " + _shell_literal(simulator_id_file) + "\n"],
+                outputs = [simulator_id_file],
+                create_dirs = [simulator_dir],
+                env = {"STRUO_APPLE_SIMULATOR_UDID": requested_simulator} if requested_simulator else {},
+                cacheable = False,
+                resources = {"slots": {_APPLE_SIMULATOR_CREATION_SLOT: 1}},
+                identifier = "apple_simulator_select:" + ctx["label"]["id"],
+            )
+            runner_files.append(simulator_id_file)
+            simulator_setup = """simulator_id=$(cat {simulator_id_file})
+{xcrun} simctl boot "$simulator_id" >/dev/null 2>&1 || true""".format(simulator_id_file = _shell_literal(simulator_id_file), xcrun = _shell_literal(runner_xcrun)) + """
 {xcrun} simctl bootstatus "$simulator_id" -b
 """.format(xcrun = _shell_literal(runner_xcrun))
             if host_application:
@@ -6615,6 +7515,9 @@ DYLD_LIBRARY_PATH={usr_lib}${{DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}} DYLD_FALL
                 for selector in selectors:
                     hosted_argv.append("-only-testing:" + module_name + "/" + selector)
                 install_application = _apple_ui_test_install_script(runner_xcrun, host_application.get("bundle_id") or "", host_application["app_path"]) if ui_testing else ""
+                # Every batch picks the same booted simulator, and a second
+                # launch of the same host kills the first before it connects.
+                runner_slots["apple-simulator-host:" + (host_application.get("bundle_id") or host_application["app_path"])] = 1
                 runner_command = simulator_setup + install_application + """
 {command} -destination "id=$simulator_id"
 """.format(command = _shell_words(hosted_argv))
@@ -6639,6 +7542,12 @@ SIMCTL_CHILD_DYLD_LIBRARY_PATH={usr_lib} SIMCTL_CHILD_DYLD_FALLBACK_FRAMEWORK_PA
             )
         else:
             fail(ctx["label"]["id"] + ": apple_test_bundle execution supports macos and simulator targets; device runners need xctestrun support")
+        if coverage:
+            coverage_keys = ["LLVM_PROFILE_FILE", "DYLD_INSERT_LIBRARIES", "STRUO_COVERAGE_LOADED", "STRUO_COVERAGE_CHILD"]
+            if sdk_variant == "simulator" and platform not in ["macos", "macosx"] and not host_application:
+                runner_command = "\n".join(["export SIMCTL_CHILD_" + key + "=" + _shell_literal(test_env[key]) for key in coverage_keys]) + "\n" + runner_command
+            elif not xctestrun_file:
+                runner_command = "\n".join(["export " + key + "=" + _shell_literal(test_env[key]) for key in coverage_keys]) + "\n" + runner_command
         script = """set -eu
 mkdir -p "$HOME"
 log={log}
@@ -6657,6 +7566,7 @@ status_file={status_file}
 ) 2>&1 | tee "$log" >/dev/null
 status=$(cat "$status_file")
 cp "$log" "$native_results"
+if [ "$status" -ne 0 ]; then cat "$log" >&2; fi
 {report_script}
 exit "$status"
 """.format(
@@ -6676,6 +7586,8 @@ exit "$status"
             ),
         )
         test_inputs = [test_binary, info_plist, test_cs_stamp]
+        if coverage:
+            test_inputs.append(coverage_hook)
         test_inputs.extend(test_tool_files)
         test_inputs.extend(resource_files)
         test_inputs.extend(asset_files)
@@ -6697,15 +7609,20 @@ exit "$status"
             argv = [host_which("sh"), "-c", script],
             inputs = test_inputs,
             outputs = [test_dir],
+            clean_paths = [test_dir + "/coverage"] if coverage else [],
+            create_dirs = [test_dir + "/coverage"] if coverage else [],
             env = action_env,
             # Test runners are always re-run: their outcome depends on
             # simulator state, network availability, and other runtime
             # signals that no input digest can capture, so a cache hit
             # would surface a stale pass or an unreproducible failure.
             cacheable = False,
+            resources = {"slots": runner_slots},
             toolchain_identity = "struo.apple." + runner_type + ".runner.v2\x00" + swiftc["identity"],
             identifier = "apple_" + runner_type + ":" + ctx["label"]["id"],
         )
+        if coverage:
+            _apple_coverage_finish(ctx, coverage_tools, test_binary, results, native_results, coverage_hook)
 
     return provider
 
@@ -6747,17 +7664,26 @@ def _swiftpm_normalized_pin(raw):
         "checksum": state.get("checksum") or raw.get("checksum") or "",
     }
 
-def _swiftpm_resolved_pins(document):
+def _swiftpm_resolved_raw_pins(document):
     version = document.get("version")
     if version == 1:
-        raw_pins = (document.get("object") or {}).get("pins") or []
+        return (document.get("object") or {}).get("pins") or []
     elif version == 2 or version == 3:
-        raw_pins = document.get("pins") or []
-    else:
-        fail("unsupported Package.resolved schema version `" + str(version) + "`; expected 1, 2, or 3")
+        return document.get("pins") or []
+    fail("unsupported Package.resolved schema version `" + str(version) + "`; expected 1, 2, or 3")
+
+def _swiftpm_resolved_pins(document, mirrors = {}):
     pins = []
     seen = {}
-    for raw in raw_pins:
+    for raw in _swiftpm_resolved_raw_pins(document):
+        if document["version"] == 1:
+            original = raw.get("repositoryURL") or ""
+            location = mirrors.get(original) or original
+            identity = _basename(location)
+            if identity.endswith(".git"):
+                identity = identity[:-4]
+            identity = identity.lower()
+            raw = dict(raw, identity = identity, location = location, kind = "localSourceControl" if location.startswith("/") else "remoteSourceControl")
         pin = _swiftpm_normalized_pin(raw)
         identity = pin["identity"]
         if identity in seen:
@@ -6803,6 +7729,162 @@ def _swiftpm_graph_nodes(root):
     for dependency in root.get("dependencies") or []:
         _swiftpm_visit_graph_node(dependency, nodes, visiting, 1)
     return nodes
+
+def _swiftpm_parse_version(text):
+    metadata = text.split("+")
+    identifiers = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-."
+    if len(metadata) > 2 or (len(metadata) == 2 and any([character not in identifiers for character in metadata[1].elems()])):
+        return None
+    text = metadata[0]
+    separator = text.find("-")
+    core = text[:separator] if separator >= 0 else text
+    parts = core.split(".")
+    if len(parts) != 3 or not all([part and all([character in "0123456789" for character in part.elems()]) for part in parts]):
+        return None
+    if separator >= 0 and any([character not in identifiers for character in text[separator + 1:].elems()]):
+        return None
+    return {"core": [int(part) for part in parts], "pre": text[separator + 1:].split(".") if separator >= 0 else []}
+
+def _swiftpm_version_less(left, right):
+    if left["core"] != right["core"]:
+        return left["core"] < right["core"]
+    if not left["pre"] or not right["pre"]:
+        return len(left["pre"]) > len(right["pre"])
+    for a, b in zip(left["pre"], right["pre"]):
+        if a == b:
+            continue
+        if a.isdigit() and b.isdigit():
+            return int(a) < int(b)
+        if a.isdigit() or b.isdigit():
+            return a.isdigit()
+        return a < b
+    return len(left["pre"]) < len(right["pre"])
+
+# The requirement a root manifest declares for a remote dependency, from
+# `swift package dump-package`, as `{"range": [lower, upper]}`, `{"exact": v}`,
+# `{"branch": name}`, or `{"revision": sha}`.
+def _swiftpm_manifest_requirement(entry):
+    requirement = entry.get("requirement") or {}
+    normalized = {"location": _swiftpm_manifest_location(entry)}
+    for key in ["range", "exact", "branch", "revision"]:
+        values = requirement.get(key) or []
+        if not values:
+            continue
+        if key == "range":
+            normalized["range"] = [values[0].get("lowerBound") or "", values[0].get("upperBound") or ""]
+        else:
+            normalized[key] = values[0]
+        break
+    return normalized
+
+def _swiftpm_manifest_location(entry):
+    location = entry.get("location") or {}
+    for value in (location.get("remote") or []) + (location.get("local") or []):
+        return value.get("urlString") or "" if type(value) == "dict" else value
+    return ""
+
+# Foundation leaves a whole component unchanged if its escapes or UTF-8 are
+# invalid, rather than partially decoding it.
+def _swiftpm_percent_decoded_component(component):
+    result = ""
+    skip = 0
+    remaining = 0
+    codepoint = 0
+    minimum = 0
+    for index in range(len(component)):
+        if index < skip:
+            continue
+        character = component[index]
+        if character != "%":
+            if remaining:
+                return component
+            result += character
+            continue
+        digits = component[index + 1:index + 3].lower()
+        if len(digits) != 2 or not all([digit in "0123456789abcdef" for digit in digits.elems()]):
+            return component
+        byte = int(digits, 16)
+        skip = index + 3
+        if remaining:
+            if byte < 128 or byte >= 192:
+                return component
+            codepoint = codepoint * 64 + byte - 128
+            remaining -= 1
+            if not remaining:
+                if codepoint < minimum or codepoint > 1114111 or (codepoint >= 55296 and codepoint <= 57343):
+                    return component
+                result += chr(codepoint)
+        elif byte < 128:
+            result += chr(byte)
+        elif byte >= 194 and byte <= 244:
+            remaining = 1 if byte < 224 else (2 if byte < 240 else 3)
+            minimum = 128 if remaining == 1 else (2048 if remaining == 2 else 65536)
+            codepoint = byte - (192 if remaining == 1 else (224 if remaining == 2 else 240))
+        else:
+            return component
+    return component if remaining else result
+
+# Match SwiftPM's source-location comparison, retaining the scheme and
+# expanding user-relative SSH paths before discarding credentials.
+def _swiftpm_canonical_location(location):
+    if location.startswith("file:///"):
+        return "local|" + location[len("file://"):]
+    if location.startswith("/"):
+        return "local|" + location
+    location = location.lower().split("?")[0].split("#")[0]
+    separator = location.find("://")
+    scheme = ""
+    if separator >= 0:
+        scheme = location[:separator]
+        location = location[separator + 3:]
+    elif ":" in location and "/" not in location.split(":")[0] and len(location.split(":")[0]) > 1:
+        scheme = "ssh"
+        location = location.replace(":", "/", 1)
+    if scheme == "file":
+        scheme = ""
+    elif scheme:
+        host_end = location.find("/") if "/" in location else len(location)
+        host = location[:host_end]
+        if "@" in host:
+            user = host[:host.rfind("@")].split(":")[0]
+            location = location.replace("/~/", "/~" + user + "/", 1)
+        host = host[host.rfind("@") + 1:]
+        location = host.split(":")[0] + location[host_end:]
+    absolute = location.startswith("/")
+    location = "/".join([_swiftpm_percent_decoded_component(part) for part in location.split("/") if part])
+    if absolute:
+        location = "/" + location
+    location = location[:-len(".git")] if location.endswith(".git") else location
+    return scheme + "|" + location
+
+# Whether Swift Package Manager accepts a pin for a requirement without
+# resolving again. A pre-release only falls in a range whose bounds name a
+# pre-release, and never just below a release upper bound.
+def _swiftpm_pin_satisfies(pin, requirement):
+    if requirement.get("location") and pin.get("location") and _swiftpm_canonical_location(pin["location"]) != _swiftpm_canonical_location(requirement["location"]):
+        return False
+    if "branch" in requirement:
+        return pin.get("branch") == requirement["branch"]
+    if "revision" in requirement:
+        return (pin.get("revision") == requirement["revision"] or pin.get("requested_revision") == requirement["revision"]) and not pin.get("version")
+    version = _swiftpm_parse_version(pin.get("version") or "")
+    if version == None:
+        return "exact" not in requirement and "range" not in requirement
+    if "exact" in requirement:
+        exact = _swiftpm_parse_version(requirement["exact"])
+        return exact != None and exact == version
+    if "range" in requirement:
+        lower = _swiftpm_parse_version(requirement["range"][0])
+        upper = _swiftpm_parse_version(requirement["range"][1])
+        if lower == None or upper == None:
+            return False
+        if version["pre"]:
+            if not lower["pre"] and not upper["pre"]:
+                return False
+            if not upper["pre"] and upper["core"] == version["core"]:
+                return False
+        return not _swiftpm_version_less(version, lower) and _swiftpm_version_less(version, upper)
+    return True
 
 def _swiftpm_pin_requires_network(pin):
     kind = (pin.get("kind") or "").lower()
@@ -6993,9 +8075,6 @@ def _swiftpm_package_path(ctx, value):
         return package + "/" + value
     return value
 
-def _swiftpm_build_triple_dir(platform, sdk_variant, arch):
-    return _apple_triple(platform, "", sdk_variant, arch, False)
-
 def _swiftpm_absolute_package_path(ctx, value):
     path = _swiftpm_package_path(ctx, value)
     if path.startswith("/"):
@@ -7014,8 +8093,8 @@ def _swiftpm_swift_executable(requested_swift, xcode_developer_dir, swiftc_path)
 
 def _swift_package_dependencies_resolver(ctx):
     attrs = ctx["attrs"]
-    if attrs.get("_lazy_resolution") or False:
-        return {"targets": []}
+    if attrs.get("_lazy_resolution") or not attrs.get("graph_file"):
+        _diagnostic_fail("swift_package_native_solver_removed", "kind", "swift_package_dependencies no longer delegates dependency resolution or builds to SwiftPM", "Use kind = \"swift_package_workspace\" to resolve and compile Package.swift through Struo; remove legacy graph_file, vendor_path and build_flags settings")
     files = ctx["files"]
     resolved_file = _swiftpm_package_file(attrs, attrs.get("resolved_file") or "Package.resolved")
     resolved_content = files.get(resolved_file)
@@ -7027,53 +8106,23 @@ def _swift_package_dependencies_resolver(ctx):
     if manifest_content == None:
         fail(ctx["label"]["id"] + ": Swift package manifest `" + manifest_file + "` is missing; include it in resolver_inputs, or srcs when resolver_inputs is omitted")
 
-    graph_file_value = attrs.get("graph_file") or ""
-    graph_file = _swiftpm_package_file(attrs, graph_file_value) if graph_file_value else ""
-    if graph_file:
-        graph_content = files.get(graph_file)
-        if graph_content == None:
-            fail(ctx["label"]["id"] + ": graph snapshot `" + graph_file + "` is missing; include it in resolver_inputs, or srcs when resolver_inputs is omitted")
-        graph_snapshot = json_decode(graph_content)
-        if graph_snapshot.get("struo_manifest") == None:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` has no manifest binding")
-        if graph_snapshot["struo_manifest"] != manifest_content:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` is stale relative to `" + manifest_file + "`")
-        if graph_snapshot.get("struo_resolved") == None:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` has no resolved-file binding")
-        if graph_snapshot["struo_resolved"] != resolved_content:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` is stale relative to `" + resolved_file + "`")
-        expected_inputs = _resolver_snapshot_inputs(files, [graph_file])
-        if graph_snapshot.get("struo_inputs") != expected_inputs:
-            fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` input binding does not match resolver_inputs")
-    else:
-        xcode_developer_dir = attrs.get("xcode_developer_dir") or ""
-        platform = attrs.get("platform") or "macos"
-        sdk_variant = attrs.get("sdk_variant") or "simulator"
-        swiftc = _resolve_swiftc(platform, sdk_variant, xcode_developer_dir)
-        swift = _swiftpm_swift_executable(attrs.get("swift") or "swift", xcode_developer_dir, swiftc["swiftc_path"])
-        package_path = _swiftpm_absolute_package_path(ctx, attrs.get("package_path") or ".")
-        argv = [
-            swift,
-            "package",
-            "--package-path", package_path,
-            "--force-resolved-versions",
-        ]
-        vendor_path = attrs.get("vendor_path") or ""
-        allow_network = attrs.get("allow_network") or False
-        remote_identities = []
-        for pin in pins:
-            if _swiftpm_pin_requires_network(pin):
-                remote_identities.append(pin["identity"])
-        if remote_identities and not vendor_path and not allow_network:
-            fail(ctx["label"]["id"] + ": live graph inspection for remote Swift packages requires explicit network permission; check in graph_file or set allow_network = true")
-        if vendor_path:
-            fail(ctx["label"]["id"] + ": vendor_path requires a checked-in graph_file so graph loading never mutates the vendored Swift Package Manager scratch tree")
-        resolver_scratch = workspace_root() + "/.struo/tmp/swiftpm-resolver/" + _swiftpm_sanitize(ctx["label"]["id"])
-        argv.extend(["--scratch-path", resolver_scratch])
-        argv.extend(["show-dependencies", "--format", "json"])
-        graph_content = host_command(argv, env = _developer_env(xcode_developer_dir))
-    graph = graph_snapshot if graph_file else json_decode(graph_content)
-    return _swiftpm_graph_target_specs(pins, graph)
+    graph_file = _swiftpm_package_file(attrs, attrs["graph_file"])
+    graph_content = files.get(graph_file)
+    if graph_content == None:
+        fail(ctx["label"]["id"] + ": graph snapshot `" + graph_file + "` is missing; include it in resolver_inputs, or srcs when resolver_inputs is omitted")
+    graph_snapshot = json_decode(graph_content)
+    if graph_snapshot.get("struo_manifest") == None:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` has no manifest binding")
+    if graph_snapshot["struo_manifest"] != manifest_content:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` is stale relative to `" + manifest_file + "`")
+    if graph_snapshot.get("struo_resolved") == None:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` has no resolved-file binding")
+    if graph_snapshot["struo_resolved"] != resolved_content:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` is stale relative to `" + resolved_file + "`")
+    expected_inputs = _resolver_snapshot_inputs(files, [graph_file])
+    if graph_snapshot.get("struo_inputs") != expected_inputs:
+        fail(ctx["label"]["id"] + ": Swift package graph snapshot `" + graph_file + "` input binding does not match resolver_inputs")
+    return _swiftpm_graph_target_specs(pins, graph_snapshot)
 
 def _swift_package_pin_impl(ctx):
     attrs = ctx["attr"]
@@ -7097,121 +8146,7 @@ def _swift_package_pin_impl(ctx):
     }
 
 def _swift_package_dependencies_impl(ctx):
-    if _apple_execution_os() == "linux":
-        fail(ctx["label"]["id"] + ": Swift package delegation is not supported by the Linux Apple toolchain; declare native apple_library dependencies instead")
-    attrs = ctx["attr"]
-    platform = attrs.get("platform") or "macos"
-    minimum_os = attrs.get("minimum_os") or "13.0"
-    sdk_variant = attrs.get("sdk_variant") or "simulator"
-    arch = attrs.get("arch") or host_arch()
-    configuration = attrs.get("configuration") or "release"
-    xcode_developer_dir = attrs.get("xcode_developer_dir") or ""
-    products = attrs.get("products") or []
-    if len(products) == 0:
-        fail(ctx["label"]["id"] + ": products must list at least one static Swift package product")
-
-    swiftc = _resolve_swiftc(platform, sdk_variant, xcode_developer_dir)
-    swift = _swiftpm_swift_executable(attrs.get("swift") or "swift", xcode_developer_dir, swiftc["swiftc_path"])
-    version = host_command([swift, "--version"], env = swiftc["env"]).strip()
-    action_env = dict(swiftc["env"])
-    action_path = _parent_dir(swiftc["swiftc_path"]) + ":" + _parent_dir(swift) + ":" + swiftc["env"]["PATH"]
-    action_env["PATH"] = action_path
-    triple = _apple_triple(platform, minimum_os, sdk_variant, arch, False)
-    build_triple_dir = _swiftpm_build_triple_dir(platform, sdk_variant, arch)
-    package_path = _swiftpm_package_path(ctx, attrs.get("package_path") or ".")
-    all_srcs = glob(ctx["srcs"])
-    scratch = declare_output("swiftpm")
-    bin_dir = scratch + "/" + build_triple_dir + "/" + configuration
-    archives = []
-    for product in products:
-        archives.append(bin_dir + "/lib" + product + ".a")
-    module_dir = bin_dir + "/Modules"
-    vendor_path_attr = attrs.get("vendor_path") or ""
-    allow_network = attrs.get("allow_network") or False
-    remote_identities = attrs.get("_remote_identities") or []
-    locked_pins = attrs.get("_locked_pins") or []
-    if remote_identities and not vendor_path_attr and not allow_network:
-        fail(ctx["label"]["id"] + ": locked remote Swift packages require vendor_path for a network-independent build or allow_network = true for explicit network access")
-    build_inputs = list(all_srcs)
-    clean_paths = [bin_dir]
-    if vendor_path_attr:
-        vendor_path = _swiftpm_package_path(ctx, vendor_path_attr)
-        copy_path(
-            vendor_path,
-            scratch,
-            kind = "tree",
-            inputs = all_srcs,
-            toolchain_identity = "struo.swiftpm.vendor.v1",
-            identifier = "swiftpm_vendor_seed:" + ctx["label"]["id"],
-            source_files = _action_source_files(all_srcs),
-        )
-        build_inputs.append(scratch)
-        # A tree copy replaces its destination, so removed vendor checkouts cannot persist.
-
-    argv = [
-        swift,
-        "build",
-        # Swift Package Manager's manifest compile runs under macOS
-        # Seatbelt by default, but recent GitHub Actions runners refuse
-        # nested sandboxes and reject the outer `sandbox_apply` with
-        # `Operation not permitted`. Struo already runs actions under
-        # its own policy, so opt out of SPM's inner sandbox to keep the
-        # manifest compile working on those runners.
-        "--disable-sandbox",
-        "--package-path", package_path,
-        "--scratch-path", scratch,
-        # The declared archive and module paths follow the native build
-        # system's layout; Swift 6.4 defaults to Swift Build, which uses
-        # `out/Products/<Configuration>` instead.
-        "--build-system", "native",
-        "--configuration", configuration,
-        "--triple", triple,
-        "--sdk", swiftc["sdk_path"],
-        "--force-resolved-versions",
-        "--manifest-cache", "local",
-    ]
-    if vendor_path_attr or not allow_network:
-        argv.append("--disable-dependency-cache")
-    build_flags = attrs.get("build_flags") or []
-    argv.extend(build_flags)
-    run_action(
-        display_name = "Build Swift package dependencies · " + ctx["label"]["name"],
-        resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
-        source_files = _action_source_files(build_inputs),
-        argv = argv,
-        inputs = build_inputs,
-        outputs = archives + [module_dir],
-        clean_paths = clean_paths,
-        env = action_env,
-        toolchain_identity = "struo.swiftpm.build.v2\x00" + version + "\x00" + swiftc["identity"] + "\x00" + triple + "\x00" + action_path + "\x00allow_network\x00" + str(allow_network) + "\x00remote\x00" + "\x00".join(remote_identities) + "\x00pins\x00" + "\x00".join(locked_pins),
-        identifier = "swiftpm_build:" + ctx["label"]["id"],
-    )
-
-    return {
-        "label_id": ctx["label"]["id"],
-        "swift_package_dependencies": True,
-        "resolved_identities": attrs.get("resolved_identities") or [],
-        "swiftmodule_dir": module_dir,
-        "archive": archives[0],
-        "alwayslink": attrs.get("alwayslink") or False,
-        "exported_headers": [],
-        "exported_header_dirs": [],
-        "modulemap": "",
-        "hmap": "",
-        "transitive_swiftmodule_dirs": [module_dir],
-        "transitive_swiftmodule_inputs": [module_dir],
-        "transitive_exported_headers": [],
-        "transitive_exported_header_dirs": [],
-        "transitive_modulemaps": [],
-        "transitive_hmaps": [],
-        "transitive_archives": archives,
-        "transitive_alwayslink_archives": archives if attrs.get("alwayslink") else [],
-        "transitive_sdk_frameworks": attrs.get("sdk_frameworks") or [],
-        "transitive_weak_sdk_frameworks": attrs.get("weak_sdk_frameworks") or [],
-        "transitive_sdk_dylibs": attrs.get("sdk_dylibs") or [],
-        "transitive_linkopts": attrs.get("linkopts") or [],
-        "transitive_defines": [],
-    }
+    _diagnostic_fail("swift_package_native_solver_removed", "kind", "swift_package_dependencies no longer delegates dependency resolution or builds to SwiftPM", "Use kind = \"swift_package_workspace\" to resolve and compile Package.swift through Struo; remove legacy graph_file, vendor_path and build_flags settings")
 
 swift_macro = target_kind(
     docs = "Compiles a macOS Swift compiler-plugin executable that consumers load at compile time.",
@@ -7242,39 +8177,38 @@ swift_macro = target_kind(
 )
 
 swift_package_dependencies = target_kind(
-    docs = "Imports Package.resolved and a locked Swift package graph as synthetic package pins, then builds selected static products through Swift Package Manager for Apple consumers.",
+    docs = "Legacy read-only importer for checked-in locked graph snapshots. Native graph discovery and delegated builds are removed. Use swift_package_workspace to resolve and compile Package.swift through Struo; existing builds fail with an explicit migration diagnostic.",
     attrs = [
         attr("package_path", "string", default = ".", docs = "Package-relative directory containing Package.swift and Package.resolved.", configurable = False),
         attr("resolved_file", "string", default = "Package.resolved", docs = "Resolver source containing the Swift package lock graph, relative to package_path.", configurable = False),
         attr("resolver_inputs", "list<string>", default = "[]", docs = "Package-relative text globs supplied to the resolver. Defaults to srcs when empty or omitted; use this to exclude vendored source and binary files from graph loading.", configurable = False),
-        attr("graph_file", "string", docs = "Optional checked-in [JavaScript Object Notation (JSON)](https://www.json.org/json-en.html) output relative to package_path from `swift package show-dependencies --format json`, with exact struo_manifest, struo_resolved, and struo_inputs bindings. When omitted, analysis runs that locked command.", configurable = False),
-        attr("vendor_path", "string", docs = "Optional package-relative Swift Package Manager scratch tree containing checkouts, repositories, and workspace state. The build copies it before use.", configurable = False),
-        attr("allow_network", "bool", default = "false", docs = "Allow invoking Swift Package Manager for remote packages when vendor_path is absent. Prefer a complete vendor_path; Struo does not independently sandbox Swift Package Manager network access.", configurable = False),
-        attr("products", "list<string>", default = "[]", docs = "Root and transitive static library product names exposed as Apple linker inputs.", configurable = False),
-        attr("platform", "string", default = "macos", docs = "Apple platform used to build the package products.", configurable = False),
-        attr("minimum_os", "string", default = "13.0", docs = "Minimum Apple operating system version used in the build triple.", configurable = False),
-        attr("sdk_variant", "string", default = "simulator", docs = "Simulator or device software development kit selection. Ignored for macOS.", configurable = False),
-        attr("arch", "string", docs = "Single target architecture. Defaults to the execution host architecture.", configurable = False),
-        attr("configuration", "string", default = "release", docs = "Swift Package Manager build configuration, either debug or release.", configurable = False),
-        attr("swift", "string", default = "swift", docs = "Swift Package Manager executable or workspace-relative executable path. The default selects the executable paired with the resolved Swift compiler.", configurable = False),
-        attr("xcode_developer_dir", "string", docs = "Pin a specific Xcode developer directory for Swift and the Apple software development kit.", configurable = False),
-        attr("build_flags", "list<string>", default = "[]", docs = "Additional arguments appended to the locked Swift package build.", configurable = False),
-        attr("alwayslink", "bool", default = "false", docs = "Force-load every selected static product in downstream Apple links."),
-        attr("sdk_frameworks", "list<string>", default = "[]", docs = "Apple software development kit frameworks required by the selected products."),
-        attr("weak_sdk_frameworks", "list<string>", default = "[]", docs = "Weakly linked Apple software development kit frameworks required by the selected products."),
-        attr("sdk_dylibs", "list<string>", default = "[]", docs = "Apple software development kit dynamic libraries required by the selected products."),
-        attr("linkopts", "list<string>", default = "[]", docs = "Additional linker flags propagated with the package products."),
+        attr("graph_file", "string", docs = "Checked-in legacy JSON graph snapshot relative to package_path, with exact struo_manifest, struo_resolved and struo_inputs bindings. Required for read-only inspection; never invokes SwiftPM. Builds remain unsupported.", configurable = False),
+        attr("vendor_path", "string", docs = "Legacy compatibility field. Native vendor-tree builds are no longer supported.", configurable = False),
+        attr("allow_network", "bool", default = "false", docs = "Legacy compatibility field. Does not enable native resolution or delegated builds.", configurable = False),
+        attr("products", "list<string>", default = "[]", docs = "Legacy compatibility field. No Apple linker products are emitted.", configurable = False),
+        attr("platform", "string", default = "macos", docs = "Legacy compatibility field. No package build is executed.", configurable = False),
+        attr("minimum_os", "string", default = "13.0", docs = "Legacy compatibility field. No build triple is selected.", configurable = False),
+        attr("sdk_variant", "string", default = "simulator", docs = "Legacy compatibility field. No SDK is selected.", configurable = False),
+        attr("arch", "string", docs = "Legacy compatibility field. No architecture is selected.", configurable = False),
+        attr("configuration", "string", default = "release", docs = "Legacy compatibility field. No package build is executed.", configurable = False),
+        attr("swift", "string", default = "swift", docs = "Legacy compatibility field. No Swift executable is invoked.", configurable = False),
+        attr("xcode_developer_dir", "string", docs = "Legacy compatibility field. No Xcode toolchain is selected.", configurable = False),
+        attr("build_flags", "list<string>", default = "[]", docs = "Legacy compatibility field. No native build command is executed.", configurable = False),
+        attr("alwayslink", "bool", default = "false", docs = "Legacy compatibility field. No linker provider is emitted."),
+        attr("sdk_frameworks", "list<string>", default = "[]", docs = "Legacy compatibility field. No linker provider is emitted."),
+        attr("weak_sdk_frameworks", "list<string>", default = "[]", docs = "Legacy compatibility field. No linker provider is emitted."),
+        attr("sdk_dylibs", "list<string>", default = "[]", docs = "Legacy compatibility field. No linker provider is emitted."),
+        attr("linkopts", "list<string>", default = "[]", docs = "Legacy compatibility field. No linker provider is emitted."),
         attr("resolved_identities", "list<string>", default = "[]", docs = "Synthetic package identities populated by the resolver.", configurable = False),
-        attr("_remote_identities", "list<string>", default = "[]", docs = "Remote package identities populated by the resolver for execution policy.", configurable = False),
-        attr("_locked_pins", "list<string>", default = "[]", docs = "Resolver-owned immutable package state included in native build action identities.", configurable = False),
-        attr("_lazy_resolution", "bool", default = "false", docs = "Resolver-owned marker that defers remote package inspection until the build action.", configurable = False),
+        attr("_remote_identities", "list<string>", default = "[]", docs = "Remote package identities imported for read-only inspection.", configurable = False),
+        attr("_locked_pins", "list<string>", default = "[]", docs = "Immutable package state imported for read-only inspection.", configurable = False),
+        attr("_lazy_resolution", "bool", default = "false", docs = "Legacy lazy-native-resolution marker. True fails with an explicit migration diagnostic.", configurable = False),
     ],
     deps = [
         dep("deps", ["swift_package_pin"], "Locked direct package dependencies emitted by the resolver."),
     ],
     providers = ["swift_package_dependencies", "apple_linkable", "apple_module"],
     capabilities = [capability("build", ["default", "binary", "swiftmodule"])],
-    tools = [tool("swift", ["swift", "swiftc"])],
     resolver = _swift_package_dependencies_resolver,
     impl = _swift_package_dependencies_impl,
     source_references = [
@@ -7288,20 +8222,20 @@ swift_package_dependencies = target_kind(
             "swift-package-manager",
             "ShowDependencies",
             "https://github.com/swiftlang/swift-package-manager/blob/main/Sources/Commands/PackageCommands/ShowDependencies.swift",
-            "Defines the dependency graph command and JavaScript Object Notation output imported by the resolver.",
+            "Defines the legacy snapshot format accepted for read-only inspection. Struo does not invoke the command.",
         ),
     ],
     examples = [
         example(
             "swift-package-dependencies-minimal",
-            name = "Swift package dependencies",
-            use_when = "Use this when an Apple target consumes locked Swift package products.",
+            name = "Legacy Swift package snapshot",
+            use_when = "Use this when inspecting a checked-in legacy Swift package graph without building it.",
         ),
     ],
 )
 
 swift_package_pin = target_kind(
-    docs = "Synthetic locked Swift package identity emitted from Package.resolved. Users depend on swift_package_dependencies instead of declaring pins directly.",
+    docs = "Synthetic identity used for read-only inspection of legacy locked Swift package snapshots. New builds use swift_package_workspace instead of declaring pins directly.",
     attrs = [
         attr("identity", "string", required = True, docs = "Canonical lowercase Swift package identity.", configurable = False),
         attr("package_name", "string", docs = "Package display name from the resolved graph.", configurable = False),
@@ -7348,6 +8282,7 @@ apple_resource_bundle = target_kind(
         attr("bundle_name", "string", docs = "Bundle name. The `.bundle` suffix is added when omitted", configurable = False),
         attr("bundle_id", "string", docs = "Bundle identifier written to generated metadata", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Files and directory roots processed into the bundle"),
+        attr("_literal_resources", "bool", docs = "Resolver-owned marker that resource entries are literal paths, not globs", configurable = False),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the bundle"),
         attr("xcode_developer_dir", "string", docs = "Pin a specific Xcode by overriding `DEVELOPER_DIR`. Folded into the action cache key"),
     ],
@@ -7389,6 +8324,8 @@ apple_library = target_kind(
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories made available to dependent targets"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Header search directories used only while compiling this target"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling this target"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Files and directory roots placed in this library's propagated resource bundle"),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the propagated bundle"),
         attr("resource_bundle_name", "string", docs = "Name of the propagated resource bundle. The `.bundle` suffix is added when omitted", configurable = False),
@@ -7404,6 +8341,7 @@ apple_library = target_kind(
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags"),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "[JavaScript Object Notation (JSON)](https://www.json.org/json-en.html)-encoded Clang flag lists keyed by source path", configurable = False),
+        attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language (`c`, `objective-c`, `c++` or `objective-c++`) keyed by source path, overriding the language its extension implies", configurable = False),
         attr("defines", "list<string>", default = "[]", docs = "`-D` conditions shared by Swift and Clang for compatibility"),
         attr("swift_defines", "list<string>", default = "[]", docs = "Swift conditional compilation conditions"),
         attr("clang_defines", "list<string>", default = "[]", docs = "C-family preprocessor definitions"),
@@ -7428,6 +8366,7 @@ apple_library = target_kind(
     ],
     deps = [
         dep("deps", ["apple_linkable", "apple_resource", "apple_swift_plugin", "native_linkable", "apple_generated_files"], "Libraries, frameworks, resources, native linkables, Swift compiler plugins, or generated package files consumed by this library"),
+        dep("build_tools", ["apple_executable"], "Host executables used at build time, not linked into the product"),
     ],
     providers = ["apple_linkable", "apple_module"],
     capabilities = [
@@ -7473,13 +8412,13 @@ apple_xcframework_import = target_kind(
     docs = "Selects a platform and architecture slice from a prebuilt XCFramework and exposes its framework or static library to Apple targets.",
     impl = _apple_xcframework_import_impl,
     attrs = [
-        attr("bundle", "string", required = True, docs = "Workspace-relative `.xcframework` bundle"),
+        attr("bundle", "string", required = True, docs = "Workspace-relative `.xcframework` bundle or extracted archive containing one XCFramework"),
         attr("platform", "string", required = True, docs = "Apple platform whose slice is imported", configurable = False),
         attr("sdk_variant", "string", default = "\"simulator\"", docs = "`simulator` or `device` slice selection", configurable = False),
         attr("arch", "string", docs = "Target architecture. Defaults to the execution host architecture.", configurable = False),
         attr("module_name", "string", docs = "Framework or Clang module name. Defaults to the selected framework bundle name or static library module map", configurable = False),
     ],
-    deps = [dep("deps", ["artifact"], "Optional checksum-pinned archive artifact that materializes the XCFramework before this target is analysed.", max_count = 1)],
+    deps = [dep("deps", ["artifact"], "Optional archive artifact that materializes the XCFramework before this target is analysed.", max_count = 1)],
     providers = ["apple_linkable", "apple_framework", "apple_bundle"],
     capabilities = [capability("build", ["default", "framework"])],
     examples = [
@@ -7487,6 +8426,29 @@ apple_xcframework_import = target_kind(
             "apple-xcframework-import-minimal",
             name = "Minimal XCFramework import",
             use_when = "You want to link a prebuilt XCFramework for a selected Apple platform and architecture.",
+        ),
+    ],
+)
+
+apple_artifact_bundle_import = target_kind(
+    docs = "Selects the variant of a Swift Package Manager static library artifact bundle that matches the destination triple and exposes its library, headers, and module map to Apple targets.",
+    impl = _apple_artifact_bundle_import_impl,
+    attrs = [
+        attr("bundle", "string", required = True, docs = "Workspace-relative `.artifactbundle` directory with `info.json`, or a directory that contains exactly one such bundle, such as an extracted archive"),
+        attr("platform", "string", required = True, docs = "Apple platform whose variant is imported", configurable = False),
+        attr("sdk_variant", "string", default = "\"simulator\"", docs = "`simulator` or `device` variant selection. Ignored on macOS", configurable = False),
+        attr("arch", "string", docs = "Target architecture. Defaults to the execution host architecture.", configurable = False),
+        attr("module_name", "string", docs = "Clang module name. Defaults to the module declared by the variant's module map", configurable = False),
+    ],
+    deps = [dep("deps", ["artifact"], "Optional checksum-pinned archive artifact that materializes the artifact bundle before this target is analysed.", max_count = 1)],
+    providers = ["apple_linkable", "apple_framework", "apple_bundle"],
+    capabilities = [capability("build", ["default", "framework"])],
+    examples = [
+        example(
+            "apple-artifact-bundle-import-minimal",
+            name = "Minimal artifact bundle import",
+            use_when = "You want to link a prebuilt Swift Package Manager static library artifact bundle for a selected Apple platform and architecture.",
+            platforms = ["macos"],
         ),
     ],
 )
@@ -7505,12 +8467,16 @@ apple_framework = target_kind(
         attr("bundle_id", "string", docs = "Framework bundle identifier"),
         attr("product_name", "string", docs = "Framework product name. Defaults to the target name", configurable = False),
         attr("module_name", "string", docs = "Swift module name. Defaults to `product_name`"),
+        attr("swift_objc_header_name", "string", docs = "Public Objective-C interface header for a Swift-only framework. Defaults to `<module_name>-Swift.h`. An empty string omits the header."),
         attr("headers", "list<string>", default = "[]", docs = "Headers packaged with the framework"),
         attr("exported_headers", "list<string>", default = "[]", docs = "Headers exported to downstream consumers"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories made available to dependent targets"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Header search directories used only while compiling this target"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling this target"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Resource glob patterns bundled into the framework"),
+        attr("_literal_resources", "bool", docs = "Resolver-owned marker that resource entries are literal paths, not globs", configurable = False),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the framework"),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalog paths compiled into the framework bundle"),
         attr("privacy_manifest", "string", docs = "Privacy manifest placed in the framework bundle"),
@@ -7525,6 +8491,7 @@ apple_framework = target_kind(
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags"),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "[JavaScript Object Notation (JSON)](https://www.json.org/json-en.html)-encoded Clang flag lists keyed by source path", configurable = False),
+        attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language (`c`, `objective-c`, `c++` or `objective-c++`) keyed by source path, overriding the language its extension implies", configurable = False),
         attr("defines", "list<string>", default = "[]", docs = "Conditional compilation definitions shared by Swift and Clang for compatibility"),
         attr("swift_defines", "list<string>", default = "[]", docs = "Swift conditional compilation conditions"),
         attr("clang_defines", "list<string>", default = "[]", docs = "C-family preprocessor definitions"),
@@ -7547,6 +8514,7 @@ apple_framework = target_kind(
     ],
     deps = [
         dep("deps", ["apple_linkable", "apple_resource", "apple_swift_plugin", "native_linkable"], "Libraries, resources, native linkables, or Swift compiler plugins linked or embedded by the framework"),
+        dep("build_tools", ["apple_executable"], "Host executables used at build time, not linked into the product"),
     ],
     providers = ["apple_linkable", "apple_framework", "apple_bundle"],
     capabilities = [
@@ -7571,15 +8539,20 @@ def _apple_executable_impl(ctx):
     # Framework dependencies are copied into `Frameworks/` next to the
     # executable and reached via an `@executable_path/Frameworks` rpath;
     # dependency resource bundles land directly next to the executable
-    # so `Bundle.module` in a linked library resolves at runtime. Only
-    # Swift-source tools are lowered today; targets with C-family
-    # sources fail at resolution with a pointer at the follow-up.
+    # so `Bundle.module` in a linked library resolves at runtime.
     attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["product_name"])
     platform = attrs["platform"]
     minimum_os = attrs.get("minimum_os") or "13.0"
     target_sdk_version = attrs.get("target_sdk_version") or minimum_os
     sdk_variant = attrs.get("sdk_variant") or "simulator"
     xcode_developer_dir = attrs.get("xcode_developer_dir") or ""
+    host_build = attrs.get("_xcode_host_build") or False
+    macro_modules = attrs.get("_xcode_macro_modules") or []
+    if host_build and _apple_execution_os() != "macos":
+        fail(ctx["label"]["id"] + ": Xcode host-build tools require macOS execution")
+    incompatible_deps = attrs.get("_xcode_incompatible_host_deps") or []
+    if incompatible_deps:
+        fail(ctx["label"]["id"] + ": Xcode host-build tools require macOS link dependencies; configure a macOS variant for " + ", ".join(incompatible_deps))
     product_name = attrs.get("product_name") or ctx["label"]["name"]
     module_name = _apple_swift_module_name(attrs.get("module_name") or product_name)
     sdk_frameworks_attr = attrs.get("sdk_frameworks") or []
@@ -7603,20 +8576,24 @@ def _apple_executable_impl(ctx):
         absolute_header_dir = resolved_header_dir if resolved_header_dir.startswith("/") else workspace_root() + "/" + resolved_header_dir
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in own_header_dirs:
             own_header_dirs.append(resolved_header_dir)
-    own_header_files = _unique((attrs.get("private_headers") or []) + _apple_header_inputs(ctx, own_header_dirs))
+    own_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, own_header_dirs))
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
+    swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
+    own_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in own_header_dirs]
 
     generated_srcs = _apple_run_prebuild_actions(ctx, attrs)
     all_srcs = _unique(glob(ctx["srcs"]) + _apple_declared_source_paths(ctx) + generated_srcs)
     swift_srcs = _filter_swift_sources(all_srcs)
-    if len(swift_srcs) == 0:
-        fail("apple_executable " + ctx["label"]["id"] + " has no Swift sources (.swift). Mixed-language tool targets are not lowered yet; keep the target Swift-only or file a follow-up.")
-    non_swift_srcs = _filter_objc_sources(all_srcs) + _filter_c_sources(all_srcs) + _filter_cxx_sources(all_srcs) + _filter_assembly_sources(all_srcs)
-    if len(non_swift_srcs) > 0:
-        fail("apple_executable " + ctx["label"]["id"] + " has non-Swift sources; the current draft supports Swift-only tool targets. Move Objective-C/C/C++ sources into an apple_library dependency, or file a follow-up to extend apple_executable.")
+    c_srcs = _filter_c_sources(all_srcs)
+    if not swift_srcs and not c_srcs:
+        fail(ctx["label"]["id"] + ": apple_executable requires Swift or C sources")
+    if (swift_srcs and c_srcs) or _filter_objc_sources(all_srcs) or _filter_cxx_sources(all_srcs) or _filter_assembly_sources(all_srcs) or [src for src in c_srcs if _apple_clang_language(attrs, src, "c") != "c"]:
+        fail(ctx["label"]["id"] + ": apple_executable supports Swift-only or C-only tools; move mixed-language code into an apple_library dependency")
 
     arch = _apple_default_arch(platform, sdk_variant)
-    swiftc = _resolve_swiftc(platform, sdk_variant, xcode_developer_dir)
+    compiler = _resolve_swiftc(platform, sdk_variant, xcode_developer_dir) if swift_srcs else _resolve_clang(platform, sdk_variant, xcode_developer_dir)
     triple = _apple_triple(platform, target_sdk_version, sdk_variant, arch, False)
+    presentation = _apple_action_metadata(triple, platform, sdk_variant, arch, "build-tool" if host_build else "product")
     executable = declare_output(product_name)
     compile_module_cache = ctx["build_dir"] + "/ModuleCache/Compile"
 
@@ -7639,9 +8616,9 @@ def _apple_executable_impl(ctx):
             display_name = "Run executable · " + ctx["label"]["name"],
             argv = [host_which("sh"), "-c", script],
             outputs = [run_dir, run_record, run_log],
-            env = swiftc["env"],
+            env = compiler["env"],
             cacheable = False,
-            toolchain_identity = "struo.apple.executable.run.v1\x00" + swiftc["identity"],
+            toolchain_identity = "struo.apple.executable.run.v1\x00" + compiler["identity"],
             identifier = "apple_executable_run_" + product_name,
         )
         return {
@@ -7681,9 +8658,11 @@ def _apple_executable_impl(ctx):
             has_main_source = True
             break
 
-    swift_argv = list(swiftc["argv"]) + [
-        "-module-name",
-        module_name,
+    if swift_srcs:
+        argv = list(compiler["argv"]) + ["-module-name", module_name]
+    else:
+        argv = [compiler["clang_path"], "-isysroot", compiler["sdk_path"]]
+    argv.extend([
         "-target",
         triple,
         # Frameworks the executable depends on are copied into a
@@ -7696,59 +8675,74 @@ def _apple_executable_impl(ctx):
         "@executable_path/Frameworks",
         "-o",
         executable,
-        "-module-cache-path",
-        compile_module_cache,
-    ]
-    if not has_main_source:
+    ])
+    if swift_srcs:
+        argv.extend(["-module-cache-path", compile_module_cache])
+    argv.extend(_apple_reproducible_link_flags())
+    if swift_srcs and not has_main_source:
         # A tool without `main.swift` uses `@main` or an entry-point
         # attribute, which requires library parsing so the compiler does
         # not expect top-level statements.
-        swift_argv.append("-parse-as-library")
-    if bridging_header:
-        swift_argv.extend(["-import-objc-header", _package_relative(ctx, bridging_header)])
-    for d in compile_swiftmodule_dirs:
-        swift_argv.extend(["-I", d])
-    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + own_header_dirs, dep_hmaps, swift = True))
-    for mmap in dep_modulemaps:
-        swift_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
-    for overlay in dep_vfs_overlays:
-        swift_argv.extend(["-Xcc", "-ivfsoverlay", "-Xcc", overlay])
+        argv.append("-parse-as-library")
+    if swift_srcs:
+        if bridging_header:
+            argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
+        for d in compile_swiftmodule_dirs:
+            argv.extend(["-I", d])
+        argv.extend(_apple_header_search_flags(compile_header_dirs + own_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
+        for mmap in dep_modulemaps:
+            argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
+        for overlay in dep_vfs_overlays:
+            argv.extend(["-Xcc", "-ivfsoverlay", "-Xcc", overlay])
     for d in framework_search_dirs:
-        swift_argv.extend(["-F", d])
-    _apple_disable_static_framework_autolinking(swift_argv, _apple_collect_link_framework_bundles(deps))
+        argv.extend(["-F", d])
+    if swift_srcs:
+        _apple_disable_static_framework_autolinking(argv, _apple_collect_link_framework_bundles(deps))
     for fw in framework_module_names:
-        swift_argv.extend(["-framework", fw])
+        argv.extend(["-framework", fw])
     for fw in sdk_frameworks_attr:
-        swift_argv.extend(["-framework", fw])
+        argv.extend(["-framework", fw])
     for fw in dep_sdk_frameworks:
         if fw not in sdk_frameworks_attr:
-            swift_argv.extend(["-framework", fw])
+            argv.extend(["-framework", fw])
     for fw in weak_sdk_frameworks:
-        _apple_append_weak_framework(swift_argv, fw)
+        _apple_append_weak_framework(argv, fw)
     for dy in sdk_dylibs_attr:
-        swift_argv.extend(["-l" + dy])
+        argv.extend(["-l" + dy])
     for dy in dep_sdk_dylibs:
         if dy not in sdk_dylibs_attr:
-            swift_argv.extend(["-l" + dy])
-    for opt in _apple_unique_linkopts(linkopts + dep_linkopts):
-        swift_argv.append(opt)
-    _apple_add_swift_plugin_args(swift_argv, plugin_dylibs, plugin_executables)
-    for define in swift_defines:
-        swift_argv.extend(["-D", define])
-    for define in clang_defines:
-        swift_argv.extend(["-Xcc", "-D" + define])
-    for flag in _apple_swift_link_flags(swift_flags):
-        swift_argv.append(flag)
-    for src in swift_srcs:
-        swift_argv.append(src)
-    _apple_append_archives(swift_argv, dep_archives, alwayslink_archives)
+            argv.extend(["-l" + dy])
+    executable_linkopts = _apple_unique_linkopts(linkopts + dep_linkopts)
+    if c_srcs:
+        root = workspace_root().rstrip("/") + "/"
+        c_linkopts = []
+        for opt in executable_linkopts:
+            parts = opt[4:].split(",") if opt.startswith("-Wl,") else [opt]
+            for part in parts:
+                if part == "-filelist":
+                    fail(ctx["label"]["id"] + ": C executable links require explicit object inputs instead of -filelist")
+                normalized = part[len(root):] if part.startswith(root) else part
+                if opt.startswith("-Wl,"):
+                    c_linkopts.append("-Xlinker")
+                c_linkopts.append(normalized)
+        executable_linkopts = _apple_mixed_framework_linkopts(c_linkopts, framework_search_dirs, dep_archives, dep_framework_files)
+    for opt in executable_linkopts:
+        argv.append("-fprofile-instr-generate" if c_srcs and opt == "-profile-generate" else opt)
+    if swift_srcs:
+        _apple_add_swift_plugin_args(argv, plugin_dylibs, plugin_executables)
+        for define in swift_defines:
+            argv.extend(["-D", define])
+        for define in clang_defines:
+            argv.extend(["-Xcc", "-D" + define])
+        argv.extend(_apple_swift_link_flags(swift_flags) + swift_srcs)
+    _apple_append_archives(argv, dep_archives, alwayslink_archives)
     profile_runtime = _apple_clang_profile_runtime(platform, sdk_variant, xcode_developer_dir)
     if profile_runtime:
-        swift_argv.append(profile_runtime)
+        argv.append(profile_runtime)
 
     swift_inputs = list(swift_srcs)
     if bridging_header:
-        bridging_header_path = _package_relative(ctx, bridging_header)
+        bridging_header_path = _apple_external_input(ctx, _package_relative(ctx, bridging_header))
         if bridging_header_path not in swift_inputs:
             swift_inputs.append(bridging_header_path)
     for mmap in dep_modulemaps:
@@ -7757,7 +8751,7 @@ def _apple_executable_impl(ctx):
     for hmap in dep_hmaps:
         if hmap not in swift_inputs:
             swift_inputs.append(hmap)
-    for header in own_header_files:
+    for header in own_header_files + (project_header_inputs if swift_quote_map else []):
         if header not in swift_inputs:
             swift_inputs.append(header)
     for ar in dep_archives:
@@ -7779,17 +8773,61 @@ def _apple_executable_impl(ctx):
         if path not in swift_inputs:
             swift_inputs.append(path)
 
-    _apple_swift_action(ctx, attrs, swiftc, ctx["deps"],
-        argv = swift_argv,
-        inputs = swift_inputs,
-        outputs = [executable],
-        resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
-        env = swiftc["env"],
-        toolchain_identity = swiftc["identity"],
-        identifier = "apple_executable_compile_" + product_name,
-        display_name = "Compile Swift executable · " + product_name,
-        source_files = _action_source_files(swift_inputs),
-    )
+    if swift_srcs:
+        _apple_swift_action(ctx, attrs, compiler, deps,
+            argv = argv,
+            inputs = swift_inputs,
+            outputs = [executable],
+            resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
+            env = compiler["env"],
+            toolchain_identity = compiler["identity"],
+            identifier = "apple_executable_compile_" + product_name,
+            display_name = "Compile Swift executable · " + product_name,
+            presentation = presentation,
+            source_files = _action_source_files(swift_inputs),
+        )
+    else:
+        compile_args = [compiler["clang_path"], "-x", "c", "-c", "-isysroot", compiler["sdk_path"], "-target", triple] + _apple_clang_debug_prefix_flags()
+        generated_headers = _filter_by_extensions(generated_srcs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"])
+        compile_args.extend(_apple_header_search_flags(_unique(compile_header_dirs + own_header_dirs + [_parent_dir(path) for path in generated_headers]), dep_hmaps, quote_map = project_quote_map))
+        compile_args.extend(["-D" + define for define in clang_defines])
+        compile_args.extend([flag for flag in (attrs.get("clang_flags") or []) if not flag.startswith("-std=c++")])
+        for d in framework_search_dirs:
+            compile_args.extend(["-F", d])
+        for overlay in dep_vfs_overlays:
+            compile_args.extend(["-ivfsoverlay", overlay])
+        prefix_header = _apple_external_input(ctx, _package_relative(ctx, attrs["prefix_header"])) if attrs.get("prefix_header") else ""
+        if prefix_header:
+            compile_args.extend(["-include", prefix_header])
+        compile_inputs = _unique(own_header_files + project_header_inputs + generated_headers + dep_hmaps + dep_framework_files + dep_vfs_overlays + ([prefix_header] if prefix_header else []))
+        objects = []
+        for index, src in enumerate(c_srcs):
+            obj = declare_output("Objects/" + str(index) + ".o")
+            source_flags = attrs.get("per_source_clang_flags") or {}
+            relative = src[len(ctx["label"]["package"]) + 1:] if ctx["label"]["package"] and src.startswith(ctx["label"]["package"] + "/") else src
+            flags = json_decode(source_flags.get(relative) or source_flags.get(src) or "[]")
+            run_action(
+                argv = compile_args + flags + [src, "-o", obj],
+                inputs = [src] + compile_inputs,
+                outputs = [obj],
+                env = compiler["env"],
+                toolchain_identity = compiler["identity"],
+                display_name = "Compile " + src,
+                presentation = presentation,
+                source_files = _action_source_files([src]),
+                depends_on_prior_actions = False,
+            )
+            objects.append(obj)
+        run_action(
+            argv = argv + objects,
+            inputs = _unique(objects + dep_archives + dep_framework_files + _apple_link_option_inputs(executable_linkopts)),
+            outputs = [executable],
+            env = compiler["env"],
+            toolchain_identity = compiler["identity"],
+            display_name = "Link C executable · " + product_name,
+            presentation = presentation,
+            depends_on_prior_actions = False,
+        )
 
     prepackage_outputs = _apple_run_prepackage_actions(ctx, attrs, [executable])
 
@@ -7835,9 +8873,13 @@ def _apple_executable_impl(ctx):
     return {
         "label_id": ctx["label"]["id"],
         "target_kind": "apple_executable",
+        "transitive_plugin_dylibs": plugin_dylibs,
+        "transitive_plugin_executables": _unique(plugin_executables + ([executable + "#" + ",".join(macro_modules)] if macro_modules else [])),
+        "transitive_plugin_resource_inputs": _collect_transitive(deps, "transitive_plugin_resource_inputs", embedded_frameworks["files"] + embedded_resource_bundles["files"] if macro_modules else []),
         "executable_path": executable,
         "module_name": module_name,
         "executable_files": _unique([executable] + embedded_frameworks["files"] + embedded_resource_bundles["files"] + script_outputs),
+        "executable_runtime_bundles": embedded_frameworks["paths"] + embedded_resource_bundles["paths"],
         "host_link_archives": dep_archives,
         "platform": platform,
         "sdk_variant": sdk_variant,
@@ -7855,12 +8897,15 @@ def _apple_executable_impl(ctx):
     }
 
 apple_executable = target_kind(
-    docs = "Builds an Apple command-line tool: a single Mach-O executable with no `.app` bundle wrapping, ad-hoc codesigned in place. Lowered from `com.apple.product-type.tool` targets in an Xcode project. Framework dependencies are copied into a `Frameworks/` directory next to the executable and reached at runtime through an `@executable_path/Frameworks` rpath; dependency resource bundles are staged next to the binary so `Bundle.module` in a linked library resolves at launch. Mixed-language tool targets (Objective-C, C, or C++ sources on the tool itself) are declined at resolution today; move that code into an `apple_library` dependency, or file a follow-up.",
+    docs = "Builds a Swift-only or C-only Apple command-line tool: a Mach-O executable without an `.app` wrapper, ad-hoc codesigned in place. Xcode command-line tools and host-build tools lower into this kind. Frameworks and resource bundles are staged next to the binary.",
     impl = _apple_executable_impl,
     attrs = [
         attr("prepackage_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after linking and before resource packaging.", configurable = False),
         attr("postbuild_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after product assembly and before final signing. Undeclared side effects require cache bypass.", configurable = False),
         attr("platform", "string", required = True, docs = "Apple platform for the executable", configurable = False),
+        attr("_xcode_host_build", "bool", default = "false", docs = "Resolver-owned marker for Xcode host-build executables.", configurable = False),
+        attr("_xcode_incompatible_host_deps", "list<string>", default = "[]", docs = "Resolver-owned Xcode host-build dependencies that do not target macOS.", configurable = False),
+        attr("_xcode_macro_modules", "list<string>", default = "[]", docs = "Resolver-owned names of Swift macro modules implemented by this host executable.", configurable = False),
         attr("minimum_os", "string", docs = "Minimum supported OS version"),
         attr("target_sdk_version", "string", docs = "Build-time SDK version baked into the triple. Defaults to `minimum_os`"),
         attr("sdk_variant", "string", default = "\"simulator\"", docs = "`simulator` or `device` SDK selection. Ignored on macOS", configurable = False),
@@ -7876,21 +8921,25 @@ apple_executable = target_kind(
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),
         attr("_declared_deps", "list<string>", docs = "Resolver-owned dependency declarations before import inference.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
-        attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags (ignored today; kept for schema parity with apple_application)"),
-        attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by source path (unused in the Swift-only draft)"),
+        attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags for C sources"),
+        attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by source path"),
+        attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language overrides keyed by source path; C-only tools accept `c`"),
         attr("defines", "list<string>", default = "[]", docs = "Conditional compilation definitions shared by Swift and Clang for compatibility"),
         attr("swift_defines", "list<string>", default = "[]", docs = "Swift conditional compilation conditions"),
         attr("clang_defines", "list<string>", default = "[]", docs = "C-family preprocessor definitions"),
         attr("bridging_header", "string", docs = "ObjC bridging header imported into every Swift source"),
-        attr("prefix_header", "string", docs = "Prefix header included before every C-family source (unused in the Swift-only draft)"),
+        attr("prefix_header", "string", docs = "Prefix header included before every C source"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories exported by the executable target"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Private header search directories used while compiling the executable"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling the executable"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("enable_testing", "bool", default = "false", docs = "Compile Swift with testability enabled"),
         attr("prebuild_actions", "list<string>", default = "[]", docs = "Ordered serialized build preparation actions that run before compilation.", configurable = False),
     ],
     deps = [
-        dep("deps", ["apple_linkable", "apple_framework", "apple_swift_plugin", "native_linkable"], "Libraries, frameworks, native linkables, and Swift compiler plugins linked into the executable"),
+        dep("deps", ["apple_linkable", "apple_framework", "apple_swift_plugin", "native_linkable"], "Libraries, frameworks, native linkables, and Swift compiler plugins consumed by the executable"),
+        dep("build_tools", ["apple_executable"], "Host executables used at build time, not linked into the product"),
     ],
     providers = ["apple_executable"],
     capabilities = [
@@ -7918,14 +8967,20 @@ apple_application = target_kind(
         attr("target_sdk_version", "string", docs = "Build-time SDK version baked into the triple. Defaults to `minimum_os`"),
         attr("sdk_variant", "string", default = "\"simulator\"", docs = "`simulator` or `device` SDK selection. Ignored on macOS", configurable = False),
         attr("xcode_developer_dir", "string", docs = "Pin Xcode's Developer directory on macOS or an xtool Darwin SDK's Developer directory on Linux. Linux defaults to the registered darwin Swift SDK; the selection contributes to action cache identity."),
-        attr("families", "list<string>", default = "[]", docs = "Supported device families, such as iphone or ipad"),
+        attr("families", "list<string>", default = "[]", docs = "Supported device families written to `UIDeviceFamily`: iphone, ipad, tv, watch, vision, or mac. Defaults to the platform's family, with iphone for iOS"),
+        attr("device_type", "string", docs = "Simulator device type `struo run` uses, as listed by `xcrun simctl list devicetypes`, such as `iPad Air 11-inch (M2)`. Defaults to the best existing simulator for the platform"),
+        attr("os_version", "string", docs = "Simulator runtime version `struo run` uses, as listed by `xcrun simctl list runtimes`, such as `18.2`. Defaults to any runtime at least `minimum_os`"),
         attr("product_name", "string", docs = "Application product name. Defaults to the target name", configurable = False),
         attr("module_name", "string", docs = "Swift module name. Defaults to the product name", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Resource and asset catalog glob patterns"),
+        attr("_literal_resources", "bool", docs = "Resolver-owned marker that resource entries are literal paths, not globs", configurable = False),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the application bundle"),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalog paths compiled into the application bundle"),
         attr("info_plist", "string", docs = "Info.plist template path"),
         attr("info_plist_substitutions", "map<string,string>", default = "{}", docs = "Values substituted into the generated Info.plist"),
+        attr("info_plist_entries", "map<string,string>", default = "{}", docs = "Info.plist keys, each a JSON value: a string, boolean, number, array, or object. They are merged into the generated or `info_plist` property list: a scalar replaces the existing value, an array appends missing items, and an object merges one level deep"),
+        attr("build_version", "string", docs = "`CFBundleVersion`. Replaces the `info_plist` value when set. A generated Info.plist uses `1` when unset and omits the key when empty"),
+        attr("short_version_string", "string", docs = "`CFBundleShortVersionString`. Replaces the `info_plist` value when set. A generated Info.plist uses `1.0` when unset and omits the key when empty"),
         attr("entitlements", "string", docs = "Entitlements plist path"),
         attr("development_team", "string", docs = "Apple development team identifier used to derive simulator application identity; with `signing = \"development\"` it must match the provisioning profile team", configurable = False),
         attr("provisioning_profile", "string", docs = "Development provisioning profile path (`.mobileprovision`, or `.provisionprofile` on macOS) for `signing = \"development\"`. It is embedded in the bundle, its team and application identifier must match `bundle_id`, and every requested entitlement must be granted by it"),
@@ -7943,24 +8998,30 @@ apple_application = target_kind(
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags applied to C, C++, Objective-C, and Objective-C++ sources"),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by source path"),
+        attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language (`c`, `objective-c`, `c++` or `objective-c++`) keyed by source path, overriding the language its extension implies"),
         attr("defines", "list<string>", default = "[]", docs = "Conditional compilation definitions shared by Swift and Clang for compatibility"),
         attr("swift_defines", "list<string>", default = "[]", docs = "Swift conditional compilation conditions"),
         attr("clang_defines", "list<string>", default = "[]", docs = "C-family preprocessor definitions"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories exported by the application target"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Private header search directories used while compiling the application"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling the application"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("bridging_header", "string", docs = "ObjC bridging header imported into every Swift source (`-import-objc-header`), letting them see ObjC symbols and any frameworks the header imports"),
         attr("prefix_header", "string", docs = "Prefix header included before every C-family source"),
         attr("entitlements_substitutions", "map<string,string>", default = "{}", docs = "Build-setting values substituted into `$(NAME)` or `${NAME}` placeholders before signing", configurable = False),
         attr("prebuild_actions", "list<string>", default = "[]", docs = "Ordered serialized build preparation actions that run before compilation.", configurable = False),
         attr("application_extension", "bool", default = "false", docs = "Build a .appex bundle entered through NSExtensionMain and compiled against the app-extension-safe API surface; application dependencies embed it in PlugIns"),
+        attr("watch_applications", "list<string>", default = "[]", docs = "References to direct watchOS application dependencies to copy into this iOS application's Watch directory before signing", configurable = False),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalogs (`.xcassets`) compiled into the bundle's `Assets.car` and used to generate type-safe `ImageResource`/`ColorResource` accessors"),
         attr("app_icon", "string", docs = "Asset catalog app-icon set name (`ASSETCATALOG_COMPILER_APPICON_NAME`) compiled into the app icon"),
+        attr("accent_color", "string", docs = "Asset catalog color set name (`ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`) used as the app's global accent color"),
         attr("asset_symbols", "bool", default = "true", docs = "Generate Swift asset symbols from `asset_catalogs` (`ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS`)"),
         attr("enable_testing", "bool", default = "false", docs = "Compile Swift with testability enabled so hosted test bundles can `@testable import` the application module"),
     ],
     deps = [
         dep("deps", ["apple_linkable", "apple_framework", "apple_resource", "apple_application", "apple_swift_plugin", "native_linkable", "apple_generated_files"], "Libraries, frameworks, resources, application extensions, native linkables, Swift compiler plugins, and generated package files embedded in the app"),
+        dep("build_tools", ["apple_executable"], "Host executables used at build time, not linked into the product"),
     ],
     providers = ["apple_application", "apple_bundle", "struo_artifact_info"],
     capabilities = [
@@ -8047,6 +9108,8 @@ apple_test_bundle = target_kind(
     docs = "Builds Apple test targets and can run Swift Testing tests through the generic Struo test capability.",
     impl = _apple_test_bundle_impl,
     attrs = [
+        attr("coverage_per_test", "bool", default = "false", docs = "Measure the complete bundle invocation as one atomic LLVM coverage unit.", configurable = False),
+        attr("coverage_sources", "list<string>", default = "[]", docs = "Instrumented product source globs, separate from test registration sources.", configurable = False),
         attr("prepackage_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after linking and before resource packaging.", configurable = False),
         attr("postbuild_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after product assembly and before final signing. Undeclared side effects require cache bypass.", configurable = False),
         attr("platform", "string", required = True, docs = "Apple platform for the tests", configurable = False),
@@ -8057,13 +9120,17 @@ apple_test_bundle = target_kind(
         attr("product_name", "string", docs = "Test bundle product name. Defaults to the target name", configurable = False),
         attr("bundle_id", "string", docs = "Test bundle identifier. Defaults to `dev.struo.tests.<product_name>`", configurable = False),
         attr("test_host", "target", docs = "Application target hosting the test bundle"),
+        attr("_xcode_test_host", "string", docs = "Resolver-owned reference to the application designated by Xcode as the test host.", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Resource glob patterns bundled into the test bundle"),
+        attr("_literal_resources", "bool", docs = "Resolver-owned marker that resource entries are literal paths, not globs", configurable = False),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the test bundle"),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalog paths compiled into the test bundle"),
         attr("info_plist", "string", docs = "Info.plist template path"),
         attr("info_plist_substitutions", "map<string,string>", default = "{}", docs = "Build-setting values substituted into `$(NAME)` or `${NAME}` placeholders in the Info.plist template", configurable = False),
         attr("entitlements", "string", docs = "Entitlements plist path"),
         attr("destination", "string", docs = "Simulator, device, or local destination selector"),
+        attr("device_type", "string", docs = "Simulator device type to run on, as listed by `xcrun simctl list devicetypes`, such as `iPad Air 11-inch (M2)`. Defaults to iPhone 15, Apple Watch Series 9 (45mm), Apple TV 4K (3rd generation), or Apple Vision Pro for the platform"),
+        attr("os_version", "string", docs = "Simulator runtime version to run on, as listed by `xcrun simctl list runtimes`, such as `18.2`. Defaults to the runtime matching the SDK the target was built with"),
         attr("test_plan", "string", docs = "XCTest plan path"),
         attr("test_env", "map<string,string>", default = "{}", docs = "Environment variables passed to the test runner"),
         attr("test_arguments", "list<string>", default = "[]", docs = "Arguments passed to the test process", configurable = False),
@@ -8079,12 +9146,15 @@ apple_test_bundle = target_kind(
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags applied to C, C++, Objective-C, and Objective-C++ test sources"),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by test source path"),
+        attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language (`c`, `objective-c`, `c++` or `objective-c++`) keyed by source path, overriding the language its extension implies"),
         attr("defines", "list<string>", default = "[]", docs = "Conditional compilation definitions shared by Swift and Clang for compatibility"),
         attr("swift_defines", "list<string>", default = "[]", docs = "Swift conditional compilation conditions"),
         attr("clang_defines", "list<string>", default = "[]", docs = "C-family preprocessor definitions"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories exported by the test target"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Private header search directories used while compiling tests"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling tests"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("bridging_header", "string", docs = "Objective-C bridging header imported into Swift test sources"),
         attr("prefix_header", "string", docs = "Prefix header included before every C-family test source"),
         attr("prebuild_actions", "list<string>", default = "[]", docs = "Ordered serialized build preparation actions that run before compilation.", configurable = False),
@@ -8094,12 +9164,14 @@ apple_test_bundle = target_kind(
     ],
     deps = [
         dep("deps", ["apple_linkable", "apple_application", "apple_swift_plugin", "native_linkable", "apple_generated_files"], "Code under test, optional host application, native linkables, Swift compiler plugins, and generated package files"),
+        dep("build_tools", ["apple_executable"], "Host executables used at build time, not linked into the product"),
         dep("test_tools", ["apple_application", "apple_executable"], "Runtime command-line tools staged beside the test bundle, without linking or selecting a test host"),
     ],
     providers = ["apple_test_bundle", "apple_bundle", "struo_test_info"],
     capabilities = [
         capability("build", ["default", "bundle", "dsyms"]),
         capability("test", ["default", "test_results", "coverage"]),
+        capability("test-discovery", ["test_inventory"]),
     ],
     examples = [
         example(
@@ -8110,38 +9182,12 @@ apple_test_bundle = target_kind(
     ],
 )
 
-shellspec_test = target_kind(
-    docs = "Runs ShellSpec files through the generic Struo test capability and emits normalized struo.test_results.v1 results.",
-    attrs = [
-        attr("shellspec", "string", default = "shellspec", docs = "ShellSpec executable to invoke"),
-        attr("args", "list<string>", default = "[]", docs = "Additional arguments passed to ShellSpec"),
-        attr("env", "map<string,string>", default = "{}", docs = "Environment variables passed to the ShellSpec process"),
-        attr("data", "list<string>", default = "[]", docs = "Additional runtime files needed by the specs, such as spec helpers"),
-        attr("labels", "list<string>", default = "[]", docs = "Agent-readable labels used for filtering or policy"),
-        attr("timeout_ms", "int", docs = "Optional test timeout in milliseconds"),
-    ],
-    deps = [
-        dep("deps", ["script_action", "apple_linkable", "apple_application", "struo_test_info"], "Targets whose outputs or source changes should affect this ShellSpec test target"),
-    ],
-    providers = ["struo_test_info"],
-    capabilities = [
-        capability("test", ["default", "test_results", "logs"]),
-    ],
-    examples = [
-        example(
-            "shellspec-test-minimal",
-            name = "Minimal ShellSpec test",
-            use_when = "Use when modeling shell-based e2e tests that should run through Struo's generic test capability.",
-        ),
-    ],
-    impl = _shellspec_test_impl,
-)
 
 swift_package_build_tools = target_kind(
     docs = "Plans Swift package build-tool plugins with the selected Swift toolchain, runs their declared commands, and provides generated sources, headers, and resources to native Apple targets.",
     impl = _apple_build_tools_impl,
     attrs = [
-        attr("package_path", "string", required = True, docs = "Absolute path of the package declaring the target.", configurable = False),
+        attr("package_path", "string", required = True, docs = "Workspace-relative path of the package declaring the target. Absolute paths are accepted for compatibility.", configurable = False),
         attr("target_name", "string", required = True, docs = "Native package target whose build-tool plugins run.", configurable = False),
         attr("build_role", "string", default = "destination", docs = "Plugin output role, tools for host consumers or destination for application consumers.", configurable = False, allowed_values = ["tools", "destination"]),
         attr("dependencies", "map<string,string>", default = "{}", docs = "Resolver-owned JSON dependency records keyed by package identity, containing path, authoritative pin, and manifest locations for isolated planning.", configurable = False),
@@ -8159,5 +9205,5 @@ swift_package_build_tools = target_kind(
     source_references = [
         source_reference("swift-build", "CustomTaskProducer", "https://github.com/swiftlang/swift-build/blob/main/Sources/SWBTaskConstruction/TaskProducers/OtherTaskProducers/CustomTaskProducer.swift", "Models build-tool commands with explicit inputs, outputs, environment, and working directory."),
     ],
-    examples = [example("swift-package-build-tools", name = "Swift package source generator", use_when = "A package target uses a build-tool plugin to generate Swift sources.", platforms = ["macos"])],
+    examples = [example("swift-package-build-tools", name = "Swift package source generator", use_when = "A package target uses a build-tool plugin to generate Swift sources.", platforms = ["macos"], entrypoint = "swift_package_workspace")],
 )

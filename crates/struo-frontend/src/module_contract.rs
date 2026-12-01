@@ -189,7 +189,8 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
         registration: "[modules]\npaths = [\"modules/*.star\"]\n",
         declaration_source,
         schema_invariants: vec![
-            "Supported attribute types are string, bool, int, float, list<string>, map<string,string>, target, and select values for configurable attributes.",
+            "Supported attribute types are string, bool, int, float, list<string>, map<string,string>, target, package_relative_path, and select values for configurable attributes.",
+            "Use package_relative_path for literal slash-separated paths inside the package. Absolute paths and dot segments are rejected before analysis.",
             "Set allowed_values on string or target attributes when validation must reject values outside a fixed set before analysis.",
             "Set disallowed_values on string or target attributes when validation must reject a small reserved set before analysis. Surrounding whitespace is ignored when comparing values.",
             "Set implemented = False only for discoverable compatibility attributes that validation must reject until the target kind gives them behavior.",
@@ -203,12 +204,36 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
         ],
         native_project_contract: vec![
             entry(
-                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [])",
+                "native_project(target_kind, markers, name = None, target_name = None, docs = \"\", inputs = [], exclude = [], input_exclude = [], manifests = [], on_match = \"descend\", max_depth = 16, requires_tools = [], owns_descendants = False, workspace_markers = [], marker_exclude = [], enclosing_on_demand = False, claimed_by = [], owned_descendant_dirs = [], export_roots = [], primary_json_pointer = \"\", package_claimed_by = [])",
                 "Declare how Struo recognizes native project roots and maps each match to one ordinary seed target.",
             ),
             entry(
+                "owned_descendant_dirs",
+                "Package-relative directories owned by a native project match. Other native project roots in those directories do not produce independent seeds. Files remain available as inputs. Defaults to an empty list.",
+            ),
+            entry(
                 "markers",
-                "Normalized package-relative files that must all exist before the native project matches.",
+                "Normalized package-relative files that must all exist before the native project matches. A path segment may hold one `*`, such as `*.native` or `project.*`, matching at least one character.",
+            ),
+            entry(
+                "marker_exclude",
+                "File name patterns, in the same one-`*` grammar, that the first marker never matches, such as `*.bak` copies beside `project.*` files.",
+            ),
+            entry(
+                "primary_json_pointer",
+                "Optional RFC 6901 pointer starting with `/`. The single-segment primary marker must be a regular JSON file at most 1 MiB and contain a non-null value at that pointer.",
+            ),
+            entry(
+                "claimed_by",
+                "Target kinds that already describe the project. A target of one of these kinds whose sources or resolver inputs cover the first marker suppresses the discovered seed. Same-package native seeds can make this claim regardless of discovery order.",
+            ),
+            entry(
+                "package_claimed_by",
+                "Authored target kinds that own the project in their exact package, regardless of marker coverage. These targets suppress only that package's discovered seed, never parent, child, or sibling packages. Defaults to an empty list.",
+            ),
+            entry(
+                "target_name",
+                "Seed target name. With a single-segment wildcard first marker and on_match = \"descend\", one `*` in the name stands for the text the wildcard matched, and each matching file seeds its own target, so `*_app` names the seed for `project.web` `web_app`.",
             ),
             entry(
                 "target_kind",
@@ -229,6 +254,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "manifests",
                 "Package-relative globs for files that describe the project's structure rather than its implementation, such as package manifests and lockfiles. Defaults to the markers. struo query graph-repro copies these files and writes every other project file empty, so a graph loading problem reproduces without source code.",
+            ),
+            entry(
+                "export_roots",
+                "Literal package-relative directories additionally included in graph-repro, even when an ancestor is excluded by input_exclude. Defaults to an empty list. The same manifests classify copied files, other files become empty placeholders, nested input_exclude directories remain pruned, and symbolic links are not followed. Does not change native discovery or resolver inputs.",
             ),
             entry(
                 "explicit target precedence",
@@ -253,8 +282,12 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Compact resolver return form containing synthetic targets.",
             ),
             entry(
-                "{targets, roots, attrs}",
+                "{targets, fallback_targets, roots, attrs}",
                 "Detailed resolver return form with owner dependency roots and typed owner metadata. Resolver attributes cannot replace values declared by the owner target.",
+            ),
+            entry(
+                "fallback_targets",
+                "Optional leaf target records without dependency edges or resolver kinds. They are not implicit owner roots and fill otherwise unused IDs after ordinary resolution, in resolution order and within the workspace target limit.",
             ),
         ],
         context_fields: vec![
@@ -309,8 +342,8 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Selected execution binding dictionary or None outside analysis or without a binding. Contains provider and optional executor, environment, account, project, and generic properties. Properties are target-kind-owned JSON data and participate in analysis and action identity. Available during deferred action expansion; host_os() and host_arch() still describe the coordinator.",
             ),
             entry(
-                "glob(patterns, exclude = [])",
-                "Expand package source patterns into sorted workspace paths, omitting matches selected by package-relative exclude patterns.",
+                "glob(patterns, exclude = [], *, ignore_files = [], ignore_symlinks = False)",
+                "Expand package source patterns into sorted workspace paths, omitting matches selected by package-relative exclude patterns and, with ignore_files such as [\".gitignore\"], matches those files exclude by Git's rules.",
             ),
             entry(
                 "walk_files(root, excluded_paths = [], excluded_names = [], include_empty_directories = False)",
@@ -322,7 +355,11 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             ),
             entry("host_arch()", "Read the normalized host architecture."),
             entry("host_os()", "Read the normalized host operating system."),
-            entry("host_env(name)", "Read one host environment variable."),
+            entry("host_env(name, preserve_absence = False)", "Read one UTF-8 host environment variable. Preserve absence as None when requested; otherwise unset returns an empty string. Non-UTF-8 values fail."),
+            entry(
+                "host_env_snapshot(name, include_value = False)",
+                "Capture one named raw environment state as an absent marker or SHA-256 digest, with optional UTF-8 value from the same read. Retain only name and state for replay and source-publication guards; this does not certify native configuration discovery or arbitrary executable inputs.",
+            ),
             entry(
                 "host_environment_sha256()",
                 "Record a digest of the complete inherited host environment without storing its names or values. Use before discovery commands whose results depend on arbitrary environment variables; any environment change invalidates reuse.",
@@ -333,6 +370,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             ),
             entry("workspace_root()", "Read the absolute workspace root."),
             entry("host_which(name)", "Resolve a required executable."),
+            entry(
+                "execution_tool(path, resolve, suffix = \"\")",
+                "Bind an analysis executable to a prepared worker. The direct resolver argv returns an absolute path, optionally joined with suffix. Prepared execution verifies SHA-256 against the analysis executable; local and unprepared actions keep path. Use in argv and env, not generated file contents.",
+            ),
             entry(
                 "host_which_optional(name)",
                 "Resolve an optional executable.",
@@ -357,6 +398,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "host_path_exists(path)",
                 "Test whether a host file or directory exists.",
+            ),
+            entry(
+                "host_path_canonicalize(path)",
+                "Resolve an existing absolute host path through symbolic links using filesystem path semantics. Return UTF-8 canonical spelling and record it for replay validation.",
             ),
             entry(
                 "host_path_is_within(path, root)",
@@ -411,6 +456,22 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Decode structured TOML data for a resolver.",
             ),
             entry(
+                "percent_decode(text)",
+                "Decode percent escapes as UTF-8, preserving literal plus signs and malformed escapes; invalid decoded UTF-8 fails.",
+            ),
+            entry(
+                "unicode_normalize(text, form = \"NFC\")",
+                "Normalize text with NFC, NFD, NFKC, or NFKD; unknown forms fail.",
+            ),
+            entry(
+                "content_digest(text, algorithm)",
+                "Hash the exact UTF-8 bytes as lowercase hex using sha1, sha256, sha384, sha512, or blake3; unknown algorithms fail.",
+            ),
+            entry(
+                "yaml_decode(source)",
+                "Decode JSON-compatible YAML data for a resolver without including source text in errors.",
+            ),
+            entry(
                 "plist_decode(source)",
                 "Decode an XML property list for a resolver.",
             ),
@@ -435,6 +496,14 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "action_history_key(namespace, components)",
                 "Return a producer-owned cross-run history descriptor for run_action(history = ...), never an execution/cache identity. Namespaces are ASCII tokens of 1–64 bytes with a derivation version. Hash 1–8 canonical JSON string components with SHA-256; at most 2048 component bytes and no controls. Include stable logical owner, native step and structural output variant, never run IDs, indices, cache digests, private paths, credentials or content revisions. Invalid keys become absent. Deferred children do not inherit keys; cached outcomes retain them. Legacy actions remain ungrouped. Bump the namespace when changing derivation.",
+            ),
+            entry(
+                "local_execution_state_enabled()",
+                "Return whether the caller enabled managed workspace-local execution state. Default false. Gate stateful declarations on this capability; unsupported executors fail rather than silently running statelessly.",
+            ),
+            entry(
+                "local_execution_state(namespace, key, compatibility, estimated_growth_bytes, *, compatibility_inputs = [])",
+                "Return a dict with path, compatibility, estimated_growth_bytes and optional compatibility_inputs for run_action(local_state = ...). Use a versioned ASCII namespace (1–128 letters, digits, dots, hyphens or underscores) and JSON-serializable structural key. The family path hashes namespace, key and active build directory, not compatibility. Compatibility hashes compiler configuration, command shape, explicit environment and dependency identities/paths, not source or dependency artifact contents. Each encoded identity is bounded to 64 KiB. Optional compatibility_inputs names declared action inputs whose exact execution-time digests join compatibility, for generated configuration records, not sources or normal dependency artifacts; at most 1024 paths and 64 KiB of path text. Growth must be a positive integer. One action owns a family; state must not overlap inputs, outputs, response files, redirected streams or cleanup/setup paths. Mutable state is local-only, not an output or shared CAS artifact. Stateful results and dependent targets stay workspace-local; pure prerequisites remain shareable. Deferred children declare their own descriptors.",
             ),
             entry(
                 "action presentation",
@@ -477,8 +546,20 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Declare a deterministic workspace tree digest action that automatically hashes its root.",
             ),
             entry(
+                "merge_test_coverage(target, inventory, results, output, *, partial = False)",
+                "Merge freshly measured single-unit normalized results against a current inventory, preserving instrumented zero-hit files and attributing positive hits only to their exact units. The bounded merge is uncached and preserves failed execution verdicts.",
+            ),
+            entry(
                 "write_archive(entries, output, sha256_output = None, format = \"tar\", inputs = [], identifier = None, cacheable = True, uncompressed_sha256_output = None, *, display_name = None, source_files = [], presentation = None)",
                 "Declare a deterministic archive from explicit file, directory, tree, and symlink entries with fixed metadata. Format tar.gz compresses with a fixed gzip header; sha256_output then digests the compressed bytes and uncompressed_sha256_output the tar.",
+            ),
+            entry(
+                "download(*, urls, destination, integrity, extract = None, strip_components = 0, authorization_env = None, identifier = None, display_name = None, source_files = [], presentation = None)",
+                "Fetch content pinned by integrity from the first of an ordered list of http(s) or file:// mirrors, keeping it as a file or expanding a zip, tar, or tar.gz archive into a directory output. The cache key is the pin, extraction, and destination, never the URLs or credentials.",
+            ),
+            entry(
+                "extract_archive(*, source, destination, format, strip_components = 0, identifier = None, display_name = None, source_files = [], presentation = None)",
+                "Extract a regular workspace file as zip, tar, or tar.gz into a cacheable directory output. The source is automatically hashed and may be generated by an earlier action. Source symlinks and overlapping destinations are rejected. Extraction shares the bounded archive and staging policy with download.",
             ),
             entry(
                 "download_and_extract(url, sha256, destination, authorization_env = None, identifier = None, cacheable = True, *, display_name = None, source_files = [], presentation = None)",
@@ -489,7 +570,7 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Build a structured argument list, optionally backed by an argument file.",
             ),
             entry(
-                "run_action(argv, inputs = [], outputs = [], clean_paths = [], create_dirs = [], cwd = None, env = {}, toolchain_identity = None, identifier = None, cacheable = True, inherit_parent_env = False, depends_on_prior_actions = True, stdout = None, stderr = None, sandbox = None, network = None, success_exit_codes = [0], *, display_name = None, source_files = [], presentation = None, history = None, resources = None)",
+                "run_action(argv, inputs = [], outputs = [], clean_paths = [], create_dirs = [], cwd = None, env = {}, toolchain_identity = None, identifier = None, cacheable = True, inherit_parent_env = False, depends_on_prior_actions = True, stdout = None, stderr = None, sandbox = None, network = None, success_exit_codes = [0], *, display_name = None, source_files = [], presentation = None, history = None, resources = None, local_state = None)",
                 "Declare a direct executable invocation with explicit inputs, outputs, setup, caching, sandbox policy, and exit codes that indicate valid outputs. Optional resources is a dictionary containing only cpu_slots (positive integer, default 1), memory_bytes (nonnegative integer, default 0 for the pool's undeclared estimate, normally 250 MiB), and slots (string-to-nonnegative-integer dictionary; zero removes a slot). Estimates are clamped to available pool capacity, not guaranteed minimums. Unknown keys and invalid values fail analysis. `inherit_parent_env` is available only to uncached local run actions. Explicit `env` values take precedence. Use `struo query validate-actions` to investigate filesystem contract drift without changing the sandbox policy.",
             ),
         ],
@@ -783,7 +864,7 @@ mod tests {
         assert!(contract
             .resolver_contract
             .iter()
-            .any(|entry| entry.signature == "{targets, roots, attrs}"));
+            .any(|entry| entry.signature == "{targets, fallback_targets, roots, attrs}"));
         assert!(contract
             .native_project_contract
             .iter()

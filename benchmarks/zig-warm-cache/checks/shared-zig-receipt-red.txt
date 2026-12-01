@@ -1,0 +1,32 @@
+Randomized with seed 97557
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+C and Zig graph target kinds
+  reuses the tracked Zig group receipt and repairs a missing child (FAILED - 1)
+
+Examples:
+  1) C and Zig graph target kinds reuses the tracked Zig group receipt and repairs a missing child
+     When call build_zig_tracked_group
+
+     1.1) The line 1 of stdout should eq receipt reused
+
+            expected: "receipt reused"
+                 got: "repaired: 40"
+
+          # spec/zig_graph_spec.sh:1069
+
+     1.2) The line 2 of stdout should eq repaired: 40
+
+            expected: "repaired: 40"
+                 got: <unset>
+
+          # spec/zig_graph_spec.sh:1070
+
+Finished in 2.86 seconds (user 7.68 seconds, sys 0.70 seconds)
+1 example, 1 failure
+
+
+Failure examples / Errors: (Listed here affect your suite's status)
+
+shellspec spec/zig_graph_spec.sh:1065 # 1) C and Zig graph target kinds reuses the tracked Zig group receipt and repairs a missing child FAILED
+

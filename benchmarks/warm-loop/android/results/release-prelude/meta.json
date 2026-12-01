@@ -1,0 +1,34 @@
+{
+  "fixture_revision": "1ebb59e1a8509fe82a8d579e8994cb0722eec5d3",
+  "fixture_archive_sha256": "ba1d9c704e4c6955b3e86137be3c2f92f072bf709e624d1a6a9435175b19de70",
+  "binaries": {
+    "before": {
+      "revision": "3944091b345d977f61d31f628f0a245d58c8977b",
+      "sha256": "e302ccec2e963fa3a8caf576f559faa7dce6ed4e02116c28944a5f324c5db851",
+      "version": "struo 0.0.0"
+    },
+    "after": {
+      "revision": "5452b869e25d2c044d6decf466908031d3797c8e",
+      "sha256": "48e346d7e7bb65a859f4d9fe6d82cdb3368ba5d09f741280df85224f97e51a01",
+      "version": "struo 0.0.0"
+    }
+  },
+  "pairs": 20,
+  "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpus": 16,
+  "timer": "monotonic_ns with pidfd completion",
+  "memory": "MemTotal:        8154716 kB",
+  "java": "openjdk version \"17.0.21.1\" 2026-11-17\nOpenJDK Runtime Environment Temurin-17.0.21.1+2 (build 17.0.21.1+2)\nOpenJDK 64-Bit Server VM Temurin-17.0.21.1+2 (build 17.0.21.1+2, mixed mode, sharing)",
+  "kotlin": "info: kotlinc-jvm 2.4.21 (JRE 17.0.21.1+2)",
+  "aapt2": "Android Asset Packaging Tool (aapt) 2.19-11948202",
+  "d8": "D8 8.6.2-dev (build abaab469b5ebd4dd2bb91ba0ed6f45277faae4ca from go/r8bot (luci-r8-custom-ci-archive-0-77gl))",
+  "android_jar_sha256": "4566663c3876e022b4fa4ced8c8697c4ab1688267f090114fd92d027b32e619b",
+  "d8_jar_sha256": "305622ad00535684534eb8f742cbf5e628a9abc09d8ea4d39d1babb95bf0cee5",
+  "tracker": "default",
+  "signing": "none",
+  "gradle": {
+    "version": "------------------------------------------------------------\nGradle 8.14.3\n------------------------------------------------------------\n\nBuild time:    2025-07-04 13:15:44 UTC\nRevision:      e5ee1df3d88b8ca3a8074787a94f373e3090e1db\n\nKotlin:        2.0.21\nGroovy:        3.0.24\nAnt:           Apache Ant(TM) version 1.10.15 compiled on August 25 2024\nLauncher JVM:  17.0.21.1 (Eclipse Adoptium 17.0.21.1+2)\nDaemon JVM:    /home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2 (no JDK specified, using current Java home)\nOS:            Linux 6.1.155+ amd64",
+    "settings_sha256": "8e17f975b342e28be60fc55dde1960b314a14782900aab6851af91f91ab90b63",
+    "build_sha256": "4c0b96d2fdcf9d32d7fabf1f4cd7d864008c68e546ed49623237a57c95f90d6b"
+  }
+}

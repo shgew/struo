@@ -6,7 +6,11 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 
-use super::expansion::{pattern_matches, walk_package_entries};
+use super::expansion::{
+    expand_globs_rejecting_symlinks, observe_glob_symlink_selection, pattern_matches,
+    walk_package_entries,
+};
+use super::ignore_files::{retain_unignored, split_ignore_files};
 use super::{
     cached_host_tree_digest, expand_globs_with_excludes, file_sha256_hex, host_arch_str,
     host_os_str, inherited_environment_sha256, read_bounded_host_file, sha256_hex,
@@ -65,22 +69,34 @@ pub(super) fn observed_which(name: &str, caller: &str) -> Result<Option<String>>
     Ok(resolved)
 }
 
-pub(super) fn read_host_dir_names(path: &str) -> Vec<String> {
-    let mut names = match std::fs::read_dir(path) {
-        Ok(entries) => entries
-            .filter_map(std::result::Result::ok)
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect::<Vec<_>>(),
-        Err(_) => Vec::new(),
+pub(super) fn read_host_dir_names(path: &str) -> (Vec<String>, bool) {
+    use std::io::ErrorKind;
+    let mut names = Vec::new();
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return (
+                names,
+                matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+            )
+        }
     };
+    let mut complete = true;
+    for entry in entries {
+        match entry {
+            Ok(entry) => names.push(entry.file_name().to_string_lossy().into_owned()),
+            Err(_) => complete = false,
+        }
+    }
     names.sort();
-    names
+    (names, complete)
 }
 
 /// Expand a set of patterns through the shared memo and record the answer.
 ///
 /// `kind` selects the expansion rule and keeps two kinds of answer from being
 /// mistaken for one another, both in the memo and in the record.
+#[cfg(test)]
 pub(super) fn observed_paths(
     kind: &'static str,
     patterns: &[String],
@@ -89,8 +105,7 @@ pub(super) fn observed_paths(
     observed_paths_anchored(kind, None, patterns, excludes)
 }
 
-/// As [`observed_paths`], for an expansion anchored somewhere other than the
-/// package of the target that ran it.
+/// Expand and record paths, optionally anchored outside the caller's package.
 ///
 /// A walk over the whole workspace gives the same answer to every target, so it
 /// is keyed and recorded at the root. Anchoring it under the calling package
@@ -114,6 +129,16 @@ pub(super) fn observed_paths_anchored(
         )?;
         Ok((package.to_string(), resolved))
     })?;
+    if kind == "glob_reject_symlinks" {
+        let workspace = with_store(|store| store.expect("active analysis").workspace_root.clone());
+        observe_glob_symlink_selection(
+            &workspace,
+            &package,
+            patterns,
+            excludes,
+            resolved.as_ref(),
+        )?;
+    }
     observe(Observation::Paths {
         expansion: kind.to_string(),
         package,
@@ -135,8 +160,19 @@ pub(super) fn expand_observed_paths(
     patterns: &[String],
     excludes: &[String],
 ) -> Result<Vec<String>> {
-    match kind {
-        "glob" => expand_globs_with_excludes(workspace_root, package, patterns, excludes),
+    let started = std::time::Instant::now();
+    let mut paths = match kind {
+        "glob_reject_symlinks" => {
+            expand_globs_rejecting_symlinks(workspace_root, package, patterns, excludes)
+        }
+        "glob" | "glob_regular_files" => {
+            expand_globs_with_excludes(workspace_root, package, patterns, excludes)
+        }
+        "glob_ignoring" | "glob_regular_files_ignoring" => {
+            let (names, globs) = split_ignore_files(patterns);
+            let matches = expand_globs_with_excludes(workspace_root, package, &globs, excludes)?;
+            Ok(retain_unignored(workspace_root, matches, &names))
+        }
         "walk_files" | "walk_workspace_files" | "walk_symlinks" => {
             let root = patterns
                 .first()
@@ -162,27 +198,21 @@ pub(super) fn expand_observed_paths(
             )
         }
         other => Err(anyhow!("unknown path expansion `{other}`")),
+    }?;
+    if matches!(kind, "glob_regular_files" | "glob_regular_files_ignoring") {
+        paths.retain(|path| {
+            std::fs::symlink_metadata(workspace_root.join(path))
+                .is_ok_and(|metadata| metadata.is_file())
+        });
     }
-}
-
-/// Whether every answer in `observations` is still the answer the host gives.
-///
-/// This is the whole of the replay decision. Anything it cannot check, it
-/// reports as changed, so a record that mentions a channel this function does
-/// not understand can never be reused.
-pub(in crate::analysis) fn observations_hold(
-    workspace_root: &Path,
-    host_cache: &HostCache,
-    observations: &AnalysisObservations,
-    policy: CommandPolicy,
-    unchanged: &UnchangedWorkspace,
-) -> bool {
-    if !observations.is_complete() {
-        return false;
-    }
-    observations.entries().iter().all(|observation| {
-        observation_holds(workspace_root, host_cache, observation, policy, unchanged)
-    })
+    tracing::trace!(
+        kind,
+        patterns = patterns.len(),
+        matches = paths.len(),
+        elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+        "analysis path expansion"
+    );
+    Ok(paths)
 }
 
 /// What a caller already knows about which workspace paths cannot have moved.
@@ -226,7 +256,10 @@ impl UnchangedWorkspace {
 /// quiet direction means a file added under a walked directory looks
 /// irrelevant, and whatever read that walk is reused when it should not be.
 pub(super) fn expansion_selects_subtrees(expansion: &str) -> bool {
-    matches!(expansion, "walk_files" | "walk_workspace_files")
+    matches!(
+        expansion,
+        "walk_files" | "walk_workspace_files" | "walk_symlinks"
+    )
 }
 
 /// Whether re-running one recorded expansion could produce a different answer,
@@ -242,6 +275,23 @@ pub fn expansion_could_differ(
 ) -> bool {
     if changed.is_empty() {
         return false;
+    }
+    let (ignore_files, globs) = split_ignore_files(patterns);
+    let patterns = globs.as_slice();
+    let climbs = patterns.iter().any(|pattern| pattern.contains(".."));
+    // An edit to an ignore file changes the answer for paths it never names:
+    // one in the package or above it covers every match.
+    if changed.iter().any(|path| {
+        let (directory, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+        ignore_files.iter().any(|ignore_file| ignore_file == name)
+            && (climbs
+                || package.is_empty()
+                || directory.is_empty()
+                || directory == package
+                || package.starts_with(&format!("{directory}/"))
+                || directory.starts_with(&format!("{package}/")))
+    }) {
+        return true;
     }
     // A pattern that climbs out of its package is expanded against the whole
     // workspace, so there is no prefix that bounds what it can select.
@@ -268,35 +318,64 @@ pub fn expansion_could_differ(
         match &compiled {
             Some(patterns) => patterns.iter().any(|p| pattern_matches(p, relative)),
             None => patterns.iter().any(|root| {
-                let root = root.strip_prefix("./").unwrap_or(root);
-                relative == root || relative.starts_with(&format!("{root}/"))
+                let root = root.trim_start_matches("./").trim_end_matches('/');
+                root.is_empty()
+                    || root == "."
+                    || relative == root
+                    || relative.starts_with(&format!("{root}/"))
             }),
         }
     })
 }
 
-/// Name the first recorded answer that no longer matches, or `None` when they
-/// all still do. Only for reporting: the decision is `observations_hold`.
-pub(in crate::analysis) fn first_stale_observation(
-    workspace_root: &Path,
-    host_cache: &HostCache,
-    observations: &AnalysisObservations,
-    policy: CommandPolicy,
-    unchanged: &UnchangedWorkspace,
-) -> Option<String> {
-    if !observations.is_complete() {
-        return Some("analysis read something the ledger cannot describe".to_string());
-    }
-    observations
-        .entries()
-        .iter()
-        .find(|observation| {
-            !observation_holds(workspace_root, host_cache, observation, policy, unchanged)
-        })
-        .map(|observation| format!("{observation:?}"))
+/// Why a stored analysis cannot be replayed.
+#[derive(Debug)]
+pub enum StaleObservation<'a> {
+    Incomplete,
+    Changed(&'a Observation),
 }
 
-/// Replay a recorded answer about one host file's size or link destination.
+impl std::fmt::Display for StaleObservation<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Incomplete => {
+                formatter.write_str("analysis read something the ledger cannot describe")
+            }
+            Self::Changed(observation) => write!(formatter, "{observation:?}"),
+        }
+    }
+}
+
+pub(in crate::analysis) fn validate_observations<'a>(
+    workspace_root: &Path,
+    host_cache: &HostCache,
+    observations: &'a AnalysisObservations,
+    policy: CommandPolicy,
+    unchanged: &UnchangedWorkspace,
+) -> std::result::Result<(), StaleObservation<'a>> {
+    if !observations.is_complete() {
+        return Err(StaleObservation::Incomplete);
+    }
+    if let Some(observation) = observations.entries().iter().find(|observation| {
+        !observation_holds(workspace_root, host_cache, observation, policy, unchanged)
+    }) {
+        return Err(StaleObservation::Changed(observation));
+    }
+    for observation in observations.entries() {
+        host_cache.record_receipt_observation(observation);
+    }
+    Ok(())
+}
+
+pub(super) fn host_is_file(path: &str, no_follow: bool) -> bool {
+    if no_follow {
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+    } else {
+        Path::new(path).is_file()
+    }
+}
+
+/// Replay a recorded answer about one host path.
 pub(super) fn file_attribute_holds(observation: &Observation) -> bool {
     match observation {
         Observation::SymlinkTarget { path, target } => match std::fs::read_link(path) {
@@ -305,7 +384,11 @@ pub(super) fn file_attribute_holds(observation: &Observation) -> bool {
         },
         Observation::FileSize { path, bytes } => std::fs::metadata(path)
             .is_ok_and(|metadata| i64::try_from(metadata.len()).ok().as_ref() == Some(bytes)),
-        Observation::FileExists { path, exists } => Path::new(path).is_file() == *exists,
+        Observation::FileExists {
+            path,
+            exists,
+            no_follow,
+        } => host_is_file(path, *no_follow) == *exists,
         Observation::PathExists { path, exists } => Path::new(path).exists() == *exists,
         _ => false,
     }
@@ -357,6 +440,82 @@ pub(super) fn command_observation_holds(
     }
 }
 
+pub(in crate::analysis) fn observe_recorded_paths(
+    host_cache: &HostCache,
+    observation: &Observation,
+) {
+    match observation {
+        Observation::FileDigest { path, .. }
+        | Observation::FileMode { path, .. }
+        | Observation::ExecutableAccess { path, .. }
+        | Observation::FileSize { path, .. }
+        | Observation::SymlinkTarget { path, .. }
+        | Observation::TreeDigest { path, .. }
+        | Observation::FileExists { path, .. }
+        | Observation::PathExists { path, .. }
+        | Observation::FileText { path, .. }
+        | Observation::FileContains { path, .. }
+        | Observation::PathMode { path, .. }
+        | Observation::Which {
+            resolved: Some(path),
+            ..
+        } => host_cache.observe_path(Path::new(path)),
+        Observation::PathWithin { path, root, .. } => {
+            host_cache.observe_path(Path::new(path));
+            host_cache.observe_path(Path::new(root));
+        }
+        Observation::CanonicalPath { path, resolved } => {
+            host_cache.observe_path(Path::new(path));
+            host_cache.observe_path(Path::new(resolved));
+        }
+        Observation::PathExecutable {
+            cwd,
+            resolved: Some(path),
+            ..
+        } => host_cache.observe_path(&Path::new(cwd).join(path)),
+        _ => {}
+    }
+}
+
+pub fn receipt_observation_holds(observation: &Observation) -> bool {
+    use crate::analysis::store::which_on_path;
+    match observation {
+        Observation::ReadDir { path, names } => {
+            let (actual, complete) = read_host_dir_names(path);
+            complete && &actual == names
+        }
+        Observation::Which { name, resolved } => {
+            which_on_path(name, None).map(|path| path.display().to_string()) == *resolved
+        }
+        Observation::PathExecutable {
+            name,
+            cwd,
+            resolved,
+        } => {
+            let cwd = Path::new(cwd);
+            let actual = which_on_path(name, Some(cwd));
+            cfg!(unix)
+                && cwd.is_dir()
+                && match actual {
+                    Some(path) => path
+                        .to_str()
+                        .is_some_and(|actual| Some(actual) == resolved.as_deref()),
+                    None => resolved.is_none(),
+                }
+        }
+        Observation::EnvState { name, state } => {
+            std::env::var_os(name)
+                .as_ref()
+                .map_or(struo_core::SourceState::Absent, |value| {
+                    struo_core::SourceState::of_bytes(value.as_encoded_bytes())
+                })
+                == *state
+        }
+        _ => false,
+    }
+}
+
+#[allow(clippy::too_many_lines)]
 pub(super) fn observation_holds(
     workspace_root: &Path,
     host_cache: &HostCache,
@@ -364,13 +523,28 @@ pub(super) fn observation_holds(
     policy: CommandPolicy,
     unchanged: &UnchangedWorkspace,
 ) -> bool {
+    observe_recorded_paths(host_cache, observation);
     match observation {
         Observation::Platform { arch, os } => arch == host_arch_str() && os == host_os_str(),
-        Observation::Env { name, value } => &host_cache.env(name) == value,
+        Observation::Env { name, value } => {
+            host_cache.env(name).is_ok_and(|actual| &actual == value)
+        }
+        Observation::EnvState { name, state } => host_cache.raw_env(name).is_ok_and(|raw| {
+            raw.as_ref()
+                .map_or(struo_core::SourceState::Absent, |value| {
+                    struo_core::SourceState::of_bytes(value.as_encoded_bytes())
+                })
+                == *state
+        }),
         Observation::EnvironmentDigest { sha256 } => &inherited_environment_sha256() == sha256,
         Observation::Which { name, resolved } => {
             host_cache.which(name).ok().as_ref() == Some(resolved)
         }
+        Observation::PathExecutable {
+            name,
+            cwd,
+            resolved,
+        } => path_executable_holds(host_cache, name, cwd, resolved.as_deref()),
         Observation::Command { .. } => command_observation_holds(host_cache, observation, policy),
         Observation::SymlinkTarget { .. }
         | Observation::FileSize { .. }
@@ -381,12 +555,17 @@ pub(super) fn observation_holds(
             .is_ok_and(|actual| &actual == sha256),
         Observation::FileMode { path, mode } => std::fs::metadata(path)
             .is_ok_and(|metadata| struo_host_tree::host_file_mode(&metadata) == *mode),
+        Observation::ExecutableAccess { path, allowed } => {
+            cfg!(unix) && crate::analysis::store::executable_access(Path::new(path)) == *allowed
+        }
         Observation::TreeDigest { path, sha256 } => {
             let source = Path::new(path);
             source.is_dir()
                 && cached_host_tree_digest(host_cache, workspace_root, source)
                     .is_ok_and(|actual| &actual == sha256)
         }
+        Observation::CanonicalPath { path, resolved } => std::fs::canonicalize(path)
+            .is_ok_and(|actual| actual.to_str() == Some(resolved.as_str())),
         Observation::PathWithin { path, root, within } => {
             let resolved = |value: &str| std::fs::canonicalize(Path::new(value)).ok();
             match (resolved(path), resolved(root)) {
@@ -403,22 +582,20 @@ pub(super) fn observation_holds(
             path,
             needle,
             found,
+        } => file_contains(path, needle) == *found,
+        Observation::PathMode {
+            path,
+            mode,
+            directory,
         } => {
-            let actual = if needle.is_empty() {
-                true
-            } else {
-                read_bounded_host_file(path).is_ok_and(|content| {
-                    content
-                        .windows(needle.len())
-                        .any(|window| window == needle.as_bytes())
+            cfg!(unix)
+                && std::fs::metadata(path).is_ok_and(|metadata| {
+                    (metadata.is_file() || metadata.is_dir())
+                        && metadata.is_dir() == *directory
+                        && struo_host_tree::host_file_mode(&metadata) == *mode
                 })
-            };
-            actual == *found
         }
-        Observation::ReadDir { path, names } => {
-            host_cache.observe_path(Path::new(path));
-            &read_host_dir_names(path) == names
-        }
+        Observation::ReadDir { .. } => receipt_observation_holds(observation),
         Observation::Paths {
             expansion,
             package,
@@ -451,6 +628,34 @@ pub(super) fn observation_holds(
     }
 }
 
+fn file_contains(path: &str, needle: &str) -> bool {
+    needle.is_empty()
+        || read_bounded_host_file(path).is_ok_and(|content| {
+            content
+                .windows(needle.len())
+                .any(|window| window == needle.as_bytes())
+        })
+}
+
+fn path_executable_holds(
+    host_cache: &HostCache,
+    name: &str,
+    cwd: &str,
+    resolved: Option<&str>,
+) -> bool {
+    if !cfg!(unix) {
+        return false;
+    }
+    let actual = crate::analysis::store::which_on_path(name, Some(Path::new(cwd)));
+    if actual.as_ref().is_some_and(|path| path.to_str().is_none()) {
+        return false;
+    }
+    if let Some(path) = &actual {
+        host_cache.observe_path(&Path::new(cwd).join(path));
+    }
+    Path::new(cwd).is_dir() && actual.as_deref().and_then(Path::to_str) == resolved
+}
+
 /// Map a recorded expansion name back to the `'static` key the memo uses.
 ///
 /// An unrecognised name resolves to a key no expansion answers to, so the
@@ -458,6 +663,10 @@ pub(super) fn observation_holds(
 pub(super) fn path_expansion_kind(kind: &str) -> &'static str {
     match kind {
         "glob" => "glob",
+        "glob_reject_symlinks" => "glob_reject_symlinks",
+        "glob_ignoring" => "glob_ignoring",
+        "glob_regular_files" => "glob_regular_files",
+        "glob_regular_files_ignoring" => "glob_regular_files_ignoring",
         "walk_files" => "walk_files",
         "walk_workspace_files" => "walk_workspace_files",
         "walk_symlinks" => "walk_symlinks",
@@ -484,6 +693,28 @@ mod tests {
         values.iter().map(|value| (*value).to_string()).collect()
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn no_follow_file_observation_invalidates_after_replacement_with_link() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("options");
+        let actual = root.path().join("actual");
+        std::fs::write(&file, "options").unwrap();
+        std::fs::write(&actual, "options").unwrap();
+        let observe = |no_follow| super::Observation::FileExists {
+            path: file.to_str().unwrap().to_owned(),
+            exists: true,
+            no_follow,
+        };
+        let no_follow = observe(true);
+        assert!(super::file_attribute_holds(&no_follow));
+
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&actual, &file).unwrap();
+        assert!(!super::file_attribute_holds(&no_follow));
+        assert!(super::file_attribute_holds(&observe(false)));
+    }
+
     /// The case this exists for. A graph derived from a package manifest gives
     /// every target the workspace root as its package, so a package-level test
     /// would call every expansion in the workspace suspect for one edit.
@@ -493,6 +724,39 @@ mod tests {
 
         assert!(!changed.expansion_could_differ("glob", "", &patterns(&["crates/ignore/*.rs"])));
         assert!(changed.expansion_could_differ("glob", "", &patterns(&["crates/core/*.rs"])));
+    }
+
+    #[test]
+    fn an_ignore_file_edit_in_or_above_the_package_is_a_difference() {
+        let ignoring = patterns(&["ignore-file:.gitignore", "src/**/*.ts"]);
+
+        assert!(since(&["apps/web/.gitignore"]).expansion_could_differ(
+            "glob_ignoring",
+            "apps/web",
+            &ignoring
+        ));
+        assert!(since(&[".gitignore"]).expansion_could_differ(
+            "glob_ignoring",
+            "apps/web",
+            &ignoring
+        ));
+        assert!(
+            since(&["apps/web/src/gen/.gitignore"]).expansion_could_differ(
+                "glob_ignoring",
+                "apps/web",
+                &ignoring
+            )
+        );
+        assert!(!since(&["apps/api/.gitignore"]).expansion_could_differ(
+            "glob_ignoring",
+            "apps/web",
+            &ignoring
+        ));
+        assert!(!since(&["apps/web/.gitignore"]).expansion_could_differ(
+            "glob",
+            "apps/web",
+            &patterns(&["src/**/*.ts"])
+        ));
     }
 
     #[test]
@@ -516,8 +780,13 @@ mod tests {
     fn a_walk_covers_everything_beneath_its_root() {
         let changed = since(&["assets/images/logo.png"]);
 
-        assert!(changed.expansion_could_differ("walk_files", "", &patterns(&["assets"])));
-        assert!(!changed.expansion_could_differ("walk_files", "", &patterns(&["docs"])));
+        for expansion in ["walk_files", "walk_symlinks"] {
+            assert!(changed.expansion_could_differ(expansion, "", &patterns(&["assets"])));
+            assert!(!changed.expansion_could_differ(expansion, "", &patterns(&["docs"])));
+            assert!(changed.expansion_could_differ(expansion, "", &patterns(&["."])));
+            assert!(changed.expansion_could_differ(expansion, "assets", &patterns(&["."])));
+            assert!(!changed.expansion_could_differ(expansion, "docs", &patterns(&["."])));
+        }
     }
 
     /// Every kind of walk owns its subtree, not just the package-relative one.

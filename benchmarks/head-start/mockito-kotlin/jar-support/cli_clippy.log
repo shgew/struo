@@ -1,0 +1,211 @@
+    Checking tokio v1.53.2
+    Checking aws-lc-sys v0.46.0
+    Checking ring v0.17.14
+    Checking aws-lc-rs v1.18.2
+    Checking rustls-webpki v0.103.16
+    Checking rustls v0.23.40
+    Checking tokio-util v0.7.19
+   Compiling cfg-if v1.0.4
+   Compiling fnv v1.0.7
+    Checking h2 v0.4.14
+    Checking hyper v1.9.0
+   Compiling itoa v1.0.18
+    Checking hyper-util v0.1.20
+    Checking tower v0.5.3
+    Checking tokio-rustls v0.26.4
+   Compiling strsim v0.11.1
+   Compiling memchr v2.8.0
+   Compiling bitflags v2.11.1
+   Compiling darling_core v0.20.11
+    Checking aws-smithy-async v1.3.1
+   Compiling equivalent v1.0.2
+   Compiling hashbrown v0.17.0
+   Compiling indexmap v2.14.0
+    Checking aws-smithy-runtime-api v1.22.0
+   Compiling darling_macro v0.20.11
+    Checking tokio-stream v0.1.19
+    Checking rustix v1.1.4
+   Compiling darling v0.20.11
+    Checking hyper-rustls v0.27.9
+   Compiling unicode-segmentation v1.13.2
+   Compiling unicase v2.9.0
+   Compiling rustls-pki-types v1.14.1
+   Compiling regex-syntax v0.8.10
+    Checking zstd-sys v2.1.3+zstd.1.5.7
+   Compiling getrandom v0.2.17
+   Compiling untrusted v0.9.0
+   Compiling itertools v0.14.0
+    Checking libsqlite3-sys v0.30.1 (/workspace/amp/repo/third_party/libsqlite3-sys)
+    Checking aws-smithy-schema v1.2.0
+   Compiling anyhow v1.0.104
+   Compiling adler2 v2.0.1
+   Compiling openssl-probe v0.2.1
+   Compiling rustls-native-certs v0.8.3
+   Compiling miniz_oxide v0.9.1
+    Checking sqlx-core v0.8.6
+   Compiling prost-derive v0.14.4
+    Checking zstd-safe v7.4.1
+   Compiling crc32fast v1.5.0
+   Compiling http v1.4.0
+   Compiling aho-corasick v1.1.4
+    Checking rustls-platform-verifier v0.6.2
+   Compiling base64 v0.22.1
+   Compiling option-ext v0.2.0
+   Compiling dirs-sys v0.5.0
+   Compiling ureq-proto v0.6.0
+    Checking sqlx-sqlite v0.8.6
+   Compiling regex-automata v0.4.14
+   Compiling flate2 v1.1.11
+   Compiling sea-query-derive v0.4.3
+    Checking zstd v0.13.5
+   Compiling webpki-roots v1.0.10
+   Compiling convert_case v0.10.0
+   Compiling percent-encoding v2.3.2
+   Compiling utf8-zero v0.8.1
+   Compiling ureq v3.3.0
+    Checking sea-query v0.32.7
+   Compiling derive_more-impl v2.1.1
+   Compiling regex v1.12.3
+    Checking sqlx v0.8.6
+   Compiling dirs v6.0.0
+   Compiling mime_guess v2.0.5
+   Compiling reflink-copy v0.1.29
+    Checking aws-credential-types v1.3.1
+    Checking aws-smithy-http v0.64.3
+    Checking tower-http v0.6.11
+   Compiling zmij v1.0.21
+   Compiling scopeguard v1.2.0
+   Compiling microsandbox-utils v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+   Compiling serde_json v1.0.151
+    Checking sea-query-binder v0.7.0
+    Checking derive_more v2.1.1
+    Checking aws-smithy-http-client v1.5.3
+    Checking aws-smithy-observability v0.3.1
+    Checking blake3 v1.8.2
+    Checking imago v0.2.3
+    Checking aws-smithy-runtime v1.16.4
+    Checking aws-sigv4 v1.6.6
+    Checking aws-types v1.7.0
+    Checking bzip2-sys v0.1.13+1.0.8
+   Compiling derive_builder_core v0.20.2
+    Checking sea-orm v1.1.20
+    Checking msb_krun_devices v0.1.13
+    Checking reqwest v0.13.5
+    Checking aws-runtime v1.10.4
+   Compiling derive_builder_macro v0.20.2
+    Checking bzip2 v0.5.2
+    Checking aws-smithy-json v0.65.1
+    Checking tempfile v3.27.0
+    Checking compression-codecs v0.4.38
+    Checking aws-smithy-xml v0.64.1
+    Checking axum v0.8.9
+    Checking msb_krun_vmm v0.1.13
+    Checking derive_builder v0.20.2
+   Compiling microsandbox-filesystem v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+   Compiling xattr v1.6.1
+    Checking hyper-timeout v0.5.2
+   Compiling filetime v0.2.29
+   Compiling foldhash v0.1.5
+    Checking aws-smithy-query v0.64.0
+   Compiling hashbrown v0.15.5
+    Checking oci-spec v0.9.0
+   Compiling tar v0.4.46
+    Checking tonic v0.14.6
+    Checking sea-schema v0.16.2
+    Checking msb_krun v0.1.13
+    Checking async-compression v0.4.42
+   Compiling pulldown-cmark v0.13.4
+   Compiling getrandom v0.4.2
+   Compiling prost v0.14.4
+   Compiling fastrand v2.4.1
+   Compiling petgraph v0.8.3
+    Checking astral-tokio-tar v0.6.2
+   Compiling logos-codegen v0.15.1
+    Checking microsandbox-protocol v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+    Checking oci-client v0.16.1
+    Checking tonic-prost v0.14.6
+   Compiling prost-types v0.14.3
+   Compiling pulldown-cmark-to-cmark v22.0.1
+   Compiling schemafy_core v0.5.2
+    Checking sea-orm-migration v1.1.20
+   Compiling microsandbox v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+    Checking zstd-safe v8.3.0
+    Checking aws-sdk-sts v1.128.0
+    Checking aws-sdk-sso v1.122.0
+    Checking aws-sdk-ssooidc v1.124.0
+    Checking microsandbox-db v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+   Compiling Inflector v0.11.4
+    Checking reqwest v0.12.28
+   Compiling convert_case v0.6.0
+    Checking fd-lock v4.0.4
+    Checking pagable v0.4.1
+    Checking tungstenite v0.28.0
+    Checking object_store v0.14.2
+   Compiling prost-build v0.14.3
+    Checking schlussel v0.17.1 (https://github.com/tuist/schlussel.git?rev=80a7bc1fc0b68bdc2cd2379b16240ddbfbe0267b#80a7bc1f)
+    Checking microsandbox-image v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+    Checking microsandbox-runtime v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+   Compiling derive_more-impl v1.0.0
+   Compiling schemafy_lib v0.5.2
+    Checking aws-config v1.13.3
+    Checking zstd v0.14.4
+    Checking microsandbox-migration v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+    Checking crossterm v0.29.0
+    Checking bazel-remote-apis v0.29.0
+   Compiling logos-derive v0.15.1
+    Checking struo-cache-core v0.0.0 (/workspace/amp/repo/crates/struo-cache-core)
+    Checking rusqlite v0.32.1
+    Checking struo-cas v0.0.0 (/workspace/amp/repo/crates/struo-cas)
+    Checking starlark_map v0.14.2
+   Compiling tonic-prost-build v0.14.6
+    Checking logos v0.15.1
+   Compiling schemafy v0.5.2
+    Checking derive_more v1.0.0
+    Checking tokio-tungstenite v0.28.0
+   Compiling dupe v0.9.1
+   Compiling tree-sitter v0.27.2
+   Compiling serde_spanned v1.1.1
+    Checking rustyline v14.0.0
+    Checking struo-core v0.0.0 (/workspace/amp/repo/crates/struo-core)
+   Compiling toml v1.1.6+spec-1.1.0
+   Compiling starlark_derive v0.14.2
+    Checking starlark_syntax v0.14.2
+    Checking debugserver-types v0.5.0
+   Compiling struo-events-client v0.0.0 (/workspace/amp/repo/crates/struo-events-client)
+    Checking starlark v0.14.2
+   Compiling struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+   Compiling usage-derive v6.12.1
+    Checking usage-rs v6.12.1
+   Compiling struo-cli v0.0.0 (/workspace/amp/repo/crates/struo-cli)
+    Checking tree-sitter-cypher v0.2.6
+error: this function has too many lines (106/100)
+  --> crates/struo-cli/src/commands/graph/analysis/actions/pending_outputs.rs:83:1
+   |
+83 | / async fn restore_with<'a, F, W>(
+84 | |     workspace: &Path,
+85 | |     pending: PendingResults<'a>,
+86 | |     available: &BTreeMap<String, AvailableInput>,
+...  |
+92 | |     F: Fn(Cow<'a, ActionResult>) -> W,
+93 | |     W: std::future::Future<Output = Result<Cow<'a, ActionResult>>>,
+   | |___________________________________________________________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#too_many_lines
+   = note: `-D clippy::too-many-lines` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::too_many_lines)]`
+
+error: this function has too many lines (102/100)
+  --> crates/struo-cli/src/commands/graph/build_receipt.rs:82:1
+   |
+82 | / pub(super) async fn load(
+83 | |     cache: &CacheProvider,
+84 | |     workspace: &Path,
+85 | |     target: &str,
+...  |
+89 | |     receipt: Option<BuildReceipt>,
+90 | | ) -> Option<CapabilityRunRecord> {
+   | |________________________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#too_many_lines
+
+error: could not compile `struo-cli` (bin "struo") due to 2 previous errors

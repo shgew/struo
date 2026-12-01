@@ -43,7 +43,19 @@ fn local_aliases_use_native_runtime_and_environment_resolution() {
     let mut binding = RemoteExecution::provider("native-alias");
     binding.executor = Some("local".to_string());
     assert!(!uses_provider_environment(Some(&binding)).unwrap());
-    for name in ["e2b", "daytona", "microsandbox"] {
+    for name in [
+        "e2b",
+        "daytona",
+        "boat",
+        "together",
+        "sprites",
+        "microsandbox",
+        "cloudflare",
+        "opensandbox",
+        "vercel",
+        "blaxel",
+        "runloop",
+    ] {
         assert!(uses_provider_environment(Some(&RemoteExecution::provider(name))).unwrap());
     }
 }
@@ -121,26 +133,130 @@ async fn autodetects_annotated_scripts_without_script_flag() {
 
 #[tokio::test]
 async fn remote_script_resolves_named_executor_and_dependency_outputs() {
+    for (config, executor, environment) in [
+        (
+            "kind = \"microsandbox\"\nimage = \"node:22.18.0-alpine\"",
+            "microsandbox",
+            Some("node:22.18.0-alpine"),
+        ),
+        ("kind = \"sprites\"", "sprites", None),
+        (
+            "kind = \"boat\"\nsnapshot = \"node-tests-v1\"",
+            "boat",
+            Some("node-tests-v1"),
+        ),
+        (
+            "kind = \"langsmith\"\nsnapshot = \"node-tests:v1\"",
+            "langsmith",
+            Some("node-tests:v1"),
+        ),
+        (
+            "kind = \"vercel\"\nruntime = \"node24\"",
+            "vercel",
+            Some("node24"),
+        ),
+        (
+            "kind = \"runloop\"\nblueprint = \"bpt_node_tests\"",
+            "runloop",
+            Some("bpt_node_tests"),
+        ),
+        (
+            "kind = \"blaxel\"\nimage = \"blaxel/base-image:version\"",
+            "blaxel",
+            Some("blaxel/base-image:version"),
+        ),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        let script = tmp.path().join("scripts").join("test.sh");
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(
+            tmp.path().join("struo.toml"),
+            format!("[infrastructures.remote_tests]\n{config}\n"),
+        )
+        .unwrap();
+        fs::write(
+            &script,
+            "#!/bin/sh\n# struo remote \"remote_tests\"\n# struo input \"../tests\"\ntrue\n",
+        )
+        .unwrap();
+        fs::create_dir(tmp.path().join("tests")).unwrap();
+
+        let invocation = script_invocation(
+            tmp.path(),
+            BTreeMap::new(),
+            None,
+            None,
+            None,
+            SandboxMode::Off,
+            Some(&xdg),
+            &["/bin/sh".to_string(), "scripts/test.sh".to_string()],
+        )
+        .await
+        .unwrap();
+        let action = action_from_script_invocation(
+            &invocation,
+            None,
+            &[DependencyFingerprint {
+                script_path: "scripts/install.sh".to_string(),
+                digest: Digest::of_bytes(b"dependencies"),
+                outputs: vec![WorkspacePath::try_from("node_modules").unwrap()],
+            }],
+        )
+        .await
+        .unwrap();
+
+        let Action::RunCommand {
+            argv,
+            env,
+            inputs,
+            remote,
+            ..
+        } = action
+        else {
+            panic!("script action should produce a command action");
+        };
+        assert_eq!(argv, vec!["/bin/sh".to_string(), "test.sh".to_string()]);
+        assert!(env.is_empty());
+        assert!(inputs.iter().any(|input| input.as_str() == "node_modules"));
+        assert_eq!(
+            remote,
+            Some(Box::new(RemoteExecution {
+                provider: "remote_tests".to_string(),
+                executor: Some(executor.to_string()),
+                environment: environment.map(str::to_string),
+                account: None,
+                project: None,
+                properties: BTreeMap::new(),
+            }))
+        );
+    }
+}
+
+#[tokio::test]
+async fn northflank_annotation_preserves_configured_project_and_team() {
     let tmp = TempDir::new().unwrap();
     let xdg = xdg_under(tmp.path());
-    let script = tmp.path().join("scripts").join("test.sh");
-    fs::create_dir_all(script.parent().unwrap()).unwrap();
     fs::write(
         tmp.path().join("struo.toml"),
         r#"
 [infrastructures.remote_tests]
-kind = "microsandbox"
-image = "node:22.18.0-alpine"
+kind = "northflank"
+image = "node:22"
+deployment_plan = "nf-compute-200"
+
+[infrastructure.execution]
+provider = "remote_tests"
+account = "team"
+project = "tests"
 "#,
     )
     .unwrap();
     fs::write(
-        &script,
-        "#!/bin/sh\n# struo remote \"remote_tests\"\n# struo input \"../tests\"\ntrue\n",
+        tmp.path().join("test.sh"),
+        "#!/bin/sh\n# struo remote \"remote_tests\"\ntrue\n",
     )
     .unwrap();
-    fs::create_dir(tmp.path().join("tests")).unwrap();
-
     let invocation = script_invocation(
         tmp.path(),
         BTreeMap::new(),
@@ -149,45 +265,22 @@ image = "node:22.18.0-alpine"
         None,
         SandboxMode::Off,
         Some(&xdg),
-        &["/bin/sh".to_string(), "scripts/test.sh".to_string()],
+        &["/bin/sh".to_string(), "test.sh".to_string()],
     )
     .await
     .unwrap();
-    let action = action_from_script_invocation(
-        &invocation,
-        None,
-        &[DependencyFingerprint {
-            script_path: "scripts/install.sh".to_string(),
-            digest: Digest::of_bytes(b"dependencies"),
-            outputs: vec![WorkspacePath::try_from("node_modules").unwrap()],
-        }],
-    )
-    .await
-    .unwrap();
-
-    let Action::RunCommand {
-        argv,
-        env,
-        inputs,
-        remote,
-        ..
-    } = action
-    else {
-        panic!("script action should produce a command action");
-    };
-    assert_eq!(argv, vec!["/bin/sh".to_string(), "test.sh".to_string()]);
-    assert!(env.is_empty());
-    assert!(inputs.iter().any(|input| input.as_str() == "node_modules"));
+    let action = action_from_script_invocation(&invocation, None, &[])
+        .await
+        .unwrap();
+    let remote = action_remote(&action).unwrap();
+    assert_eq!(remote.provider, "remote_tests");
+    assert_eq!(remote.account.as_deref(), Some("team"));
+    assert_eq!(remote.project.as_deref(), Some("tests"));
+    assert_eq!(remote.environment.as_deref(), Some("node:22"));
+    assert_eq!(remote.properties["deployment_plan"], "nf-compute-200");
     assert_eq!(
-        remote,
-        Some(Box::new(RemoteExecution {
-            provider: "remote_tests".to_string(),
-            executor: Some("microsandbox".to_string()),
-            environment: Some("node:22.18.0-alpine".to_string()),
-            account: None,
-            project: None,
-            properties: BTreeMap::new(),
-        }))
+        Executor::from_binding(remote).unwrap(),
+        Executor::Northflank
     );
 }
 
@@ -274,7 +367,8 @@ fn rejects_globs_that_match_too_many_files() {
     fs::write(tmp.path().join("scripts/src/two.txt"), "2\n").unwrap();
 
     let script_dir = WorkspacePath::try_from("scripts").unwrap();
-    let err = expand_script_globs_with_limit(tmp.path(), &script_dir, "src/*.txt", 1).unwrap_err();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let err = expand_script_globs_with_limit(&workspace, &script_dir, "src/*.txt", 1).unwrap_err();
 
     assert!(err.to_string().contains("matched more than 1 files"));
 }

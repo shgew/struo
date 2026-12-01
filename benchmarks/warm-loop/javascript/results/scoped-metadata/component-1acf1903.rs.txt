@@ -1,0 +1,23 @@
+use std::{collections::BTreeSet, time::Instant};
+
+use struo_frontend::analysis::{AnalysisEngine, AnalysisOptions};
+
+#[test]
+fn profile_prelude_construction() {
+    let root = tempfile::tempdir().unwrap();
+    let kinds = BTreeSet::from(["jest_test".into(), "vitest_test".into()]);
+    let mode = std::env::var("JS_PRELUDE_PROFILE").unwrap();
+    for sequence in 0..4 {
+        let start = Instant::now();
+        let engine = if mode == "full" {
+            AnalysisEngine::for_workspace(root.path())
+        } else {
+            AnalysisEngine::for_target_kinds(root.path(), AnalysisOptions::default(), &kinds)
+        }
+        .unwrap();
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        assert!(engine.target_kind_has_impl("jest_test"));
+        assert!(engine.target_kind_has_impl("vitest_test"));
+        println!("{mode} {sequence} {ms:.3} {}", engine.module_source().len());
+    }
+}

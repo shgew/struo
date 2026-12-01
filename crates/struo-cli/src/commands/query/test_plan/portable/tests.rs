@@ -12,6 +12,8 @@ fn fixture() -> (tempfile::TempDir, Vec<GraphTarget>, PortableTestPlan) {
     std::fs::write(workspace.path().join("struo.toml"), "").unwrap();
     std::fs::write(workspace.path().join("input"), "discovery input").unwrap();
     let graph = vec![GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package: String::new(),
             name: "tests".into(),
@@ -86,6 +88,12 @@ fn fixture() -> (tempfile::TempDir, Vec<GraphTarget>, PortableTestPlan) {
 fn portable_document_rejects_invalid_identity_scopes_and_fixture_splitting() {
     let (workspace, graph, portable) = fixture();
     assert_eq!(portable.plan.batches.len(), 2);
+    let legacy = serde_json::to_value(&portable).unwrap();
+    assert!(legacy.get("excluded_bindings").is_none());
+    serde_json::from_value::<PortableTestPlan>(legacy)
+        .unwrap()
+        .validate(workspace.path(), &graph)
+        .unwrap();
     for filters in [
         vec![vec!["a"], vec!["a", "b", "c"]],
         vec![vec!["a"], vec!["b"], vec!["c"]],
@@ -152,6 +160,51 @@ fn portable_binding_rejects_changed_inputs_configuration_and_module_implementati
         .unwrap_err()
         .to_string()
         .contains("stale"));
+}
+
+#[test]
+fn coverage_plans_bind_excluded_targets_even_when_no_batches_remain() {
+    for retain_other in [false, true] {
+        let (workspace, mut graph, portable) = fixture();
+        let mut other = graph[0].clone();
+        other.label.id = "retained".into();
+        other.label.name = "retained".into();
+        other.srcs = vec!["other".into()];
+        graph.push(other);
+        std::fs::write(workspace.path().join("other"), "unrelated input").unwrap();
+        let mut selection = portable.plan.selection;
+        selection.policy.safety = "approximate".into();
+        selection.policy.evidence = "declared_graph_and_opt_in_coverage".into();
+        selection.changed_paths = vec!["struo.toml".into()];
+        selection.tests.clear();
+        let batches = if retain_other {
+            selection.tests.push(SelectedTest {
+                id: "retained".into(),
+                kind: "custom_test".into(),
+                reasons: vec![],
+            });
+            vec![TestBatch::new("retained", vec![]).unwrap()]
+        } else {
+            vec![]
+        };
+        let plan = PortableTestPlan::export(
+            workspace.path(),
+            &graph,
+            TestPlan::new(selection, batches).unwrap(),
+        )
+        .unwrap();
+        plan.validate(workspace.path(), &graph).unwrap();
+        let mut incomplete = plan.clone();
+        incomplete.excluded_bindings.clear();
+        incomplete.id = incomplete.identity().unwrap();
+        assert!(incomplete.validate(workspace.path(), &graph).is_err());
+        std::fs::write(workspace.path().join("input"), "excluded input changed").unwrap();
+        assert!(plan
+            .validate(workspace.path(), &graph)
+            .unwrap_err()
+            .to_string()
+            .contains("stale"));
+    }
 }
 
 #[test]
@@ -350,4 +403,83 @@ fn portable_binding_tracks_symlink_sources_with_multiple_patterns() {
     portable.validate(workspace.path(), &graph).unwrap();
     std::fs::remove_file(source).unwrap();
     assert!(portable.validate(workspace.path(), &graph).is_err());
+}
+
+#[test]
+fn portable_binding_revalidates_metadata_inputs_of_transitive_dependencies() {
+    let (workspace, mut graph, portable) = fixture();
+    graph[0].kind = "shellspec_test".into();
+    graph[0].deps = vec!["direct".into()];
+    let mut direct = graph[0].clone();
+    direct.label.id = "direct".into();
+    direct.label.name = "direct".into();
+    direct.kind = "cargo_graph_definitions".into();
+    direct.deps = vec!["transitive".into()];
+    let mut transitive = graph[0].clone();
+    transitive.label.id = "transitive".into();
+    transitive.label.name = "transitive".into();
+    transitive.deps.clear();
+    transitive.srcs.clear();
+    transitive.attrs.insert(
+        "data".into(),
+        struo_frontend::AttrValue::List(vec![struo_frontend::AttrValue::String("data".into())]),
+    );
+    graph.extend([direct, transitive]);
+    let data = workspace.path().join("data");
+    std::fs::write(&data, "original").unwrap();
+    let plan = TestPlan::new(
+        portable.plan.selection,
+        vec![TestBatch::new("tests", vec![]).unwrap()],
+    )
+    .unwrap();
+    let portable = PortableTestPlan::export(workspace.path(), &graph, plan).unwrap();
+    portable.validate(workspace.path(), &graph).unwrap();
+    std::fs::write(&data, "changed").unwrap();
+    assert!(portable
+        .validate(workspace.path(), &graph)
+        .unwrap_err()
+        .to_string()
+        .contains("portable test plan is stale"));
+}
+
+#[cfg(unix)]
+#[test]
+fn portable_binding_looks_up_named_sources_without_walking_their_package() {
+    use std::os::unix::fs::PermissionsExt;
+    let (workspace, graph, _) = fixture();
+    let fingerprint = || discovery_fingerprint(workspace.path(), &graph, "tests");
+    let before = fingerprint().unwrap();
+    // A walk of the package would fail on a directory it cannot read.
+    let locked = workspace.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let after = fingerprint();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(after.unwrap(), before);
+
+    std::fs::write(workspace.path().join("input"), "changed input").unwrap();
+    assert_ne!(fingerprint().unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn portable_binding_tracks_links_that_leave_the_workspace() {
+    let (workspace, mut graph, _) = fixture();
+    graph[0].srcs = vec!["**/*".into()];
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("cases"), "first").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("cases"), workspace.path().join("cases"))
+        .unwrap();
+    std::os::unix::fs::symlink(outside.path().join("later"), workspace.path().join("later"))
+        .unwrap();
+    let fingerprint = || discovery_fingerprint(workspace.path(), &graph, "tests").unwrap();
+    let before = fingerprint();
+
+    std::fs::write(outside.path().join("cases"), "second").unwrap();
+    assert_ne!(fingerprint(), before);
+    std::fs::write(outside.path().join("cases"), "first").unwrap();
+    assert_eq!(fingerprint(), before);
+
+    std::fs::write(outside.path().join("later"), "created").unwrap();
+    assert_ne!(fingerprint(), before);
 }

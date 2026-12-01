@@ -112,7 +112,7 @@ impl RetainedMatches {
             return Err(discovery_memory_error(root, self.limit_bytes));
         }
 
-        let seed_target = crate::target_ref::target_id(package, &schema.target_name);
+        let seed_target = crate::target_ref::target_id(package, &schema.seed_target_name(&markers));
         let matched = NativeProjectMatch {
             native_project: schema.name.clone(),
             package: package.to_string(),
@@ -191,13 +191,11 @@ fn projected_owned_match_bytes(
     package: &str,
     markers: &[String],
 ) -> usize {
+    let name_bytes = schema.seed_target_name(markers).len();
     let seed_target_bytes = if package.is_empty() {
-        schema.target_name.len()
+        name_bytes
     } else {
-        package
-            .len()
-            .saturating_add(1)
-            .saturating_add(schema.target_name.len())
+        package.len().saturating_add(1).saturating_add(name_bytes)
     };
     markers
         .iter()
@@ -256,16 +254,25 @@ mod tests {
             name: "native".to_string(),
             docs: String::new(),
             markers: vec!["native.project".to_string()],
+            marker_exclude: Vec::new(),
+            primary_json_pointer: String::new(),
             target_name: "native".to_string(),
             target_kind: "native_workspace".to_string(),
             inputs: Vec::new(),
             exclude: Vec::new(),
             input_exclude: Vec::new(),
+            export_roots: Vec::new(),
+            export_workspace: false,
+            export_manifest_filter: None,
             on_match: "stop".to_string(),
             max_depth: 16,
             requires_tools: Vec::new(),
             owns_descendants: false,
+            owned_descendant_dirs: Vec::new(),
             workspace_markers: Vec::new(),
+            enclosing_on_demand: false,
+            claimed_by: Vec::new(),
+            package_claimed_by: Vec::new(),
             manifests: Vec::new(),
         }
     }

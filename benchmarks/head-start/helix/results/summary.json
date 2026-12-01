@@ -1,0 +1,549 @@
+{
+  "profiles": [
+    {
+      "name": "loopback",
+      "rtt_ms": 0,
+      "mbit": 0
+    },
+    {
+      "name": "rtt-10ms",
+      "rtt_ms": 10,
+      "mbit": 0
+    },
+    {
+      "name": "rtt-50ms",
+      "rtt_ms": 50,
+      "mbit": 0
+    },
+    {
+      "name": "rtt-150ms",
+      "rtt_ms": 150,
+      "mbit": 0
+    },
+    {
+      "name": "same-region",
+      "rtt_ms": 2,
+      "mbit": 5000
+    },
+    {
+      "name": "office",
+      "rtt_ms": 20,
+      "mbit": 1000
+    },
+    {
+      "name": "home",
+      "rtt_ms": 40,
+      "mbit": 200
+    }
+  ],
+  "scenarios": {
+    "fresh": {
+      "native": {
+        "median_seconds": 17.99,
+        "seconds": [
+          17.84,
+          20.55,
+          17.99
+        ]
+      },
+      "struo-home": {
+        "median_seconds": 9.49,
+        "seconds": [
+          9.67,
+          9.38,
+          9.49
+        ],
+        "cache_requests": 1226,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 40.71,
+          "p95": 41.6,
+          "p99": 42.56
+        },
+        "downloaded_mib": 19.6,
+        "uploaded_mib": 0,
+        "compiled_targets": 0
+      },
+      "struo-loopback": {
+        "median_seconds": 1.28,
+        "seconds": [
+          1.73,
+          1.28,
+          1.28
+        ],
+        "cache_requests": 1224,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 0.26,
+          "p95": 0.92,
+          "p99": 8.6
+        },
+        "downloaded_mib": 19.6,
+        "uploaded_mib": 0,
+        "compiled_targets": 0
+      },
+      "struo-office": {
+        "median_seconds": 5.09,
+        "seconds": [
+          5.04,
+          5.34,
+          5.09
+        ],
+        "cache_requests": 1226,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 20.75,
+          "p95": 21.53,
+          "p99": 33.43
+        },
+        "downloaded_mib": 19.6,
+        "uploaded_mib": 0,
+        "compiled_targets": 0
+      },
+      "struo-rtt-10ms": {
+        "median_seconds": 3.11,
+        "seconds": [
+          3.08,
+          3.16,
+          3.11
+        ],
+        "cache_requests": 1226,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 10.57,
+          "p95": 11.31,
+          "p99": 12.29
+        },
+        "downloaded_mib": 19.6,
+        "uploaded_mib": 0,
+        "compiled_targets": 0
+      },
+      "struo-rtt-150ms": {
+        "median_seconds": 29.97,
+        "seconds": [
+          29.69,
+          29.97,
+          30.06
+        ],
+        "cache_requests": 1226,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 150.96,
+          "p95": 151.72,
+          "p99": 152.34
+        },
+        "downloaded_mib": 19.6,
+        "uploaded_mib": 0,
+        "compiled_targets": 0
+      },
+      "struo-rtt-50ms": {
+        "median_seconds": 10.75,
+        "seconds": [
+          10.75,
+          11.04,
+          10.72
+        ],
+        "cache_requests": 1226,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 50.65,
+          "p95": 51.47,
+          "p99": 52.06
+        },
+        "downloaded_mib": 19.6,
+        "uploaded_mib": 0,
+        "compiled_targets": 0
+      },
+      "struo-same-region": {
+        "median_seconds": 1.73,
+        "seconds": [
+          2.1,
+          1.73,
+          1.58
+        ],
+        "cache_requests": 1225,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 2.67,
+          "p95": 4.22,
+          "p99": 15.83
+        },
+        "downloaded_mib": 19.6,
+        "uploaded_mib": 0,
+        "compiled_targets": 0
+      }
+    },
+    "edit-helix-term": {
+      "native": {
+        "median_seconds": 18.9,
+        "seconds": [
+          18.9,
+          20.51,
+          18.75
+        ]
+      },
+      "struo-home": {
+        "median_seconds": 26.89,
+        "seconds": [
+          28.3,
+          26.89,
+          26.57
+        ],
+        "cache_requests": 1586,
+        "connections": 11,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 40.88,
+          "p95": 106.29,
+          "p99": 358.07
+        },
+        "downloaded_mib": 106.3,
+        "uploaded_mib": 111.6,
+        "compiled_targets": 2
+      },
+      "struo-loopback": {
+        "median_seconds": 8.51,
+        "seconds": [
+          8.51,
+          8.51,
+          8.29
+        ],
+        "cache_requests": 1584,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 0.36,
+          "p95": 26.72,
+          "p99": 61.29
+        },
+        "downloaded_mib": 106.3,
+        "uploaded_mib": 111.6,
+        "compiled_targets": 2
+      },
+      "struo-office": {
+        "median_seconds": 15.09,
+        "seconds": [
+          15.88,
+          15.09,
+          14.98
+        ],
+        "cache_requests": 1586,
+        "connections": 11,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 20.7,
+          "p95": 41.93,
+          "p99": 73.89
+        },
+        "downloaded_mib": 106.3,
+        "uploaded_mib": 111.6,
+        "compiled_targets": 2
+      },
+      "struo-rtt-10ms": {
+        "median_seconds": 11.38,
+        "seconds": [
+          11.78,
+          11.22,
+          11.38
+        ],
+        "cache_requests": 1586,
+        "connections": 11,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 10.68,
+          "p95": 31.75,
+          "p99": 65.62
+        },
+        "downloaded_mib": 106.3,
+        "uploaded_mib": 111.6,
+        "compiled_targets": 2
+      },
+      "struo-rtt-150ms": {
+        "median_seconds": 53.32,
+        "seconds": [
+          53.74,
+          53.32,
+          53.12
+        ],
+        "cache_requests": 1586,
+        "connections": 14,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 151.03,
+          "p95": 157.7,
+          "p99": 220.61
+        },
+        "downloaded_mib": 106.3,
+        "uploaded_mib": 111.6,
+        "compiled_targets": 2
+      },
+      "struo-rtt-50ms": {
+        "median_seconds": 23.02,
+        "seconds": [
+          23.02,
+          23.22,
+          22.85
+        ],
+        "cache_requests": 1586,
+        "connections": 11,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 51.04,
+          "p95": 61.65,
+          "p99": 100.18
+        },
+        "downloaded_mib": 106.3,
+        "uploaded_mib": 111.6,
+        "compiled_targets": 2
+      },
+      "struo-same-region": {
+        "median_seconds": 9.2,
+        "seconds": [
+          9.2,
+          8.58,
+          9.88
+        ],
+        "cache_requests": 1586,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 2.68,
+          "p95": 30.43,
+          "p99": 72.84
+        },
+        "downloaded_mib": 106.3,
+        "uploaded_mib": 111.6,
+        "compiled_targets": 2
+      }
+    },
+    "edit-helix-core": {
+      "native": {
+        "median_seconds": 18.22,
+        "seconds": [
+          21.23,
+          18.22,
+          17.79
+        ]
+      },
+      "struo-home": {
+        "median_seconds": 28.38,
+        "seconds": [
+          29.98,
+          28.38,
+          27.93
+        ],
+        "cache_requests": 1628,
+        "connections": 10,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 40.87,
+          "p95": 94.99,
+          "p99": 383.95
+        },
+        "downloaded_mib": 92.2,
+        "uploaded_mib": 170.3,
+        "compiled_targets": 8
+      },
+      "struo-loopback": {
+        "median_seconds": 10.59,
+        "seconds": [
+          12.1,
+          10.56,
+          10.59
+        ],
+        "cache_requests": 1625,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 0.34,
+          "p95": 24.15,
+          "p99": 55.07
+        },
+        "downloaded_mib": 92.2,
+        "uploaded_mib": 170.3,
+        "compiled_targets": 8
+      },
+      "struo-office": {
+        "median_seconds": 16.63,
+        "seconds": [
+          18.28,
+          16.63,
+          15.95
+        ],
+        "cache_requests": 1628,
+        "connections": 10,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 20.78,
+          "p95": 41.5,
+          "p99": 95.7
+        },
+        "downloaded_mib": 92.2,
+        "uploaded_mib": 170.3,
+        "compiled_targets": 8
+      },
+      "struo-rtt-10ms": {
+        "median_seconds": 13.14,
+        "seconds": [
+          13.4,
+          13.14,
+          13.06
+        ],
+        "cache_requests": 1628,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 10.72,
+          "p95": 30.65,
+          "p99": 57.88
+        },
+        "downloaded_mib": 92.2,
+        "uploaded_mib": 170.3,
+        "compiled_targets": 8
+      },
+      "struo-rtt-150ms": {
+        "median_seconds": 47.81,
+        "seconds": [
+          49.78,
+          47.81,
+          47.59
+        ],
+        "cache_requests": 1628,
+        "connections": 10,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 151.02,
+          "p95": 158.69,
+          "p99": 190.47
+        },
+        "downloaded_mib": 92.2,
+        "uploaded_mib": 170.3,
+        "compiled_targets": 8
+      },
+      "struo-rtt-50ms": {
+        "median_seconds": 22.67,
+        "seconds": [
+          23.47,
+          22.67,
+          22.41
+        ],
+        "cache_requests": 1628,
+        "connections": 10,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 50.88,
+          "p95": 60.47,
+          "p99": 98.17
+        },
+        "downloaded_mib": 92.2,
+        "uploaded_mib": 170.3,
+        "compiled_targets": 8
+      },
+      "struo-same-region": {
+        "median_seconds": 10.88,
+        "seconds": [
+          12.88,
+          10.88,
+          10.83
+        ],
+        "cache_requests": 1628,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 2.72,
+          "p95": 22.52,
+          "p99": 52.62
+        },
+        "downloaded_mib": 92.2,
+        "uploaded_mib": 170.3,
+        "compiled_targets": 8
+      }
+    },
+    "cold": {
+      "struo-loopback": {
+        "median_seconds": 17.73,
+        "seconds": [
+          21.23,
+          17.73,
+          17.62
+        ],
+        "cache_requests": 0,
+        "connections": 0,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "downloaded_mib": 0,
+        "uploaded_mib": 0,
+        "compiled_targets": 232
+      }
+    },
+    "incremental-edit-helix-term": {
+      "native": {
+        "median_seconds": 1.57,
+        "seconds": [
+          1.56,
+          1.57,
+          1.91
+        ]
+      },
+      "struo-loopback": {
+        "median_seconds": 7.19,
+        "seconds": [
+          7.74,
+          6.36,
+          7.19
+        ],
+        "cache_requests": 366,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 0.34,
+          "p95": 24.96,
+          "p99": 60.6
+        },
+        "downloaded_mib": 0,
+        "uploaded_mib": 111.6,
+        "compiled_targets": 2
+      }
+    },
+    "incremental-edit-helix-core": {
+      "native": {
+        "median_seconds": 2.85,
+        "seconds": [
+          2.38,
+          2.85,
+          3.01
+        ]
+      },
+      "struo-loopback": {
+        "median_seconds": 10.18,
+        "seconds": [
+          9.12,
+          10.18,
+          10.95
+        ],
+        "cache_requests": 473,
+        "connections": 8,
+        "failed_requests": 0,
+        "request_ms": {
+          "p50": 0.32,
+          "p95": 1.68,
+          "p99": 21.03
+        },
+        "downloaded_mib": 0,
+        "uploaded_mib": 170.3,
+        "compiled_targets": 8
+      }
+    }
+  }
+}

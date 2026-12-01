@@ -13,6 +13,11 @@ The runner uses the Rust test harness list output to populate
 `struo.test_results.v1`, stores the native test output, and returns the test
 binary exit status to Struo.
 
+Set `use_libtest_harness = false` for a custom harness such as `libtest-mimic`.
+Struo compiles the crate's own `main` with `cfg(test)` instead of generating a
+libtest harness. The custom harness must support libtest-compatible `--list`,
+case filters, `--exact`, `--skip`, and result output for discovery and reporting.
+
 ## Test results
 
 Each case reports its status. A failed case carries the output the test
@@ -32,6 +37,24 @@ The test process, and any compiler or Cargo invocation it spawns, inherits
 `report_time = false` for tests whose behavior depends on that variable, such
 as tests that build crates whose build scripts probe for nightly features.
 
+## Coverage-assisted Selection
+
+Set `coverage_per_test = true` and declare product source globs in
+`coverage_sources`. Struo discovers current cases with libtest, then measures
+one exact case per process with LLVM source coverage. The collector preserves
+zero-hit sources and rejects missing profiles, subprocess execution and
+failed or skipped observations. Coverage runs bypass execution caching.
+
+The initial collector requires Linux, Python 3, strace and the compiler's
+`llvm-tools` component. You can override the matching `llvm-cov` and
+`llvm-profdata` executables. Instrument dependency crates with `coverage = true`.
+Struo includes the entire test crate in compatibility inputs because Rust can
+declare tests beside product code. Use a separate integration test crate to
+allow coverage exclusion for changes to a product dependency. Changes inside
+the test crate retain the target. The collector accepts only ignored-test,
+capture and thread-count arguments; other libtest modes require disabling
+isolated coverage.
+
 ## Attributes
 
 | Attribute | Type | Required | Default | Description |
@@ -46,6 +69,11 @@ as tests that build crates whose build scripts probe for nightly features.
 | `rustc_env` | map&lt;string, string&gt; | no | `{}` | Rust compiler environment variables |
 | `rustc_env_files` | list&lt;string&gt; | no | `[]` | Files with `NAME=value` entries merged into the rustc environment before `env` and `rustc_env` |
 | `rustc_flags` | list&lt;string&gt; | no | `[]` | Additional `rustc` flags appended after Struo-managed flags |
+| `coverage` | bool | no | `false` | Compile with LLVM source coverage and retain unused instrumented functions |
+| `coverage_per_test` | bool | no | `false` | Measure each exact libtest case for approximate coverage selection |
+| `coverage_sources` | list&lt;string&gt; | no | `[]` | Product source globs required in the instrumented binary |
+| `llvm_cov` | string | no | compiler component | Matching `llvm-cov` executable |
+| `llvm_profdata` | string | no | compiler component | Matching `llvm-profdata` executable |
 | `cap_lints` | string | no | empty | Optional rustc lint cap passed as `--cap-lints` |
 | `linker` | string | no | inferred | Optional linker path passed as `-C linker=...` |
 | `linker_flags` | list&lt;string&gt; | no | `[]` | Additional linker flags lowered to `-C link-arg=...` |
@@ -55,6 +83,9 @@ as tests that build crates whose build scripts probe for nightly features.
 | `linker_script` | string | no | empty | Package-relative linker script passed to the linker and included in the compile action inputs |
 | `data` | list&lt;string&gt; | no | `[]` | Runtime data file globs available to the test runner and propagated from Rust dependencies |
 | `compile_data` | list&lt;string&gt; | no | `[]` | Bazel-compatible compile-time data file globs included in the rustc action inputs |
+| `srcs_exclude` | list&lt;string&gt; | no | `[]` | Package-relative globs removed from `srcs`, `compile_data`, and build-script inputs; changed paths that match one do not select this target's tests, and select no tests when no other target claims them |
+| `build_script_data` | list&lt;string&gt; | no | `[]` | Package-relative globs of files outside `srcs` that the build script reads; a change reruns it and selects this target's tests |
+| `build_script_jobs` | int | no | `4` | `NUM_JOBS` passed to a build script that depends on `cc`, `cmake`, or `autotools`, reserved as CPU slots for its run; other build scripts get one |
 | `crate_aliases` | map&lt;string, string&gt; | no | `{}` | Map dependency label, package name, or crate name to the local extern crate name |
 | `aliases` | map&lt;string, string&gt; | no | `{}` | Bazel-compatible alias map from dependency label or crate name to local extern crate name |
 | `named_deps` | map&lt;string, string&gt; | no | `{}` | Buck-compatible alias map from local extern crate name to dependency label or crate name |
@@ -67,7 +98,7 @@ as tests that build crates whose build scripts probe for nightly features.
 | `test_cwd` | string | no | workspace root | Package-relative working directory for the test process |
 | `env_inherit` | list&lt;string&gt; | no | `[]` | Host environment variable names inherited by the test runner before `test_env` overrides |
 | `crate` | target | no | empty | Reserved Bazel-compatible reference to an already-built crate under test |
-| `use_libtest_harness` | bool | no | `true` | Whether to use the Rust libtest harness. Only `true` is supported |
+| `use_libtest_harness` | bool | no | `true` | Use the Rust libtest harness, or compile a libtest-compatible custom `main` with `cfg(test)` when `false` |
 | `report_time` | bool | no | `true` | Whether to record per-test durations through the test harness timing report. See [Test results](#test-results) |
 | `labels` | list&lt;string&gt; | no | `[]` | Labels exposed through `struo_test_info` for test discovery |
 | `timeout_ms` | int | no |  | Optional test timeout in milliseconds |

@@ -1,0 +1,81 @@
+Randomized with seed 9830
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+C and Zig graph target kinds
+  keeps Zig source parsing fresh with only a global cache override (FAILED - 1)
+
+C and Zig graph target kinds
+  keeps per-target Zig scratch separate from published outputs (FAILED - 2)
+
+Examples:
+  1) C and Zig graph target kinds keeps Zig source parsing fresh with only a global cache override
+     When call build_zig_preserved_mtime global-override
+
+     1.1) The line 2 of stdout should equal edited: 42
+
+            expected: "edited: 42"
+                 got: "edited: 41"
+
+          # spec/zig_graph_spec.sh:1009
+
+     1.2) The line 3 of stdout should equal restored: 42
+
+            expected: "restored: 42"
+                 got: "restored: 41"
+
+          # spec/zig_graph_spec.sh:1010
+
+  2) C and Zig graph target kinds keeps per-target Zig scratch separate from published outputs
+     When call build_zig_cache_layout
+
+     2.1) The status should be success
+
+            expected: success (zero)
+                 got: failure (non-zero) [status: 1]
+
+          # spec/zig_graph_spec.sh:789
+
+     2.2) The line 1 of stdout should eq .struo/out/first/zig-cache/global
+
+            expected: ".struo/out/first/zig-cache/global"
+                 got: <unset>
+
+          # spec/zig_graph_spec.sh:790
+
+     2.3) The line 2 of stdout should eq .struo/tmp/zig-local-cache/<target-digest>/compile
+
+            expected: ".struo/tmp/zig-local-cache/<target-digest>/compile"
+                 got: <unset>
+
+          # spec/zig_graph_spec.sh:791
+
+     2.4) The line 4 of stdout should eq .struo/tmp/zig-local-cache/<target-digest>/compile
+
+            expected: ".struo/tmp/zig-local-cache/<target-digest>/compile"
+                 got: <unset>
+
+          # spec/zig_graph_spec.sh:792
+
+     2.5) The line 5 of stdout should eq .struo/out/configured/zig-cache/global
+
+            expected: ".struo/out/configured/zig-cache/global"
+                 got: <unset>
+
+          # spec/zig_graph_spec.sh:793
+
+     2.6) The line 6 of stdout should eq .struo/tmp/zig-local-cache/<target-digest>/compile
+
+            expected: ".struo/tmp/zig-local-cache/<target-digest>/compile"
+                 got: <unset>
+
+          # spec/zig_graph_spec.sh:794
+
+Finished in 3.68 seconds (user 3.72 seconds, sys 0.64 seconds)
+2 examples, 2 failures
+
+
+Failure examples / Errors: (Listed here affect your suite's status)
+
+shellspec spec/zig_graph_spec.sh:1004 # 1) C and Zig graph target kinds keeps Zig source parsing fresh with only a global cache override FAILED
+shellspec spec/zig_graph_spec.sh:787 # 2) C and Zig graph target kinds keeps per-target Zig scratch separate from published outputs FAILED
+

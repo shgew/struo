@@ -762,9 +762,10 @@ fn graph_fingerprint_returns_a_stable_digest_with_categorized_components() {
     let tmp = TempDir::new().unwrap();
     std::fs::write(
         tmp.path().join("struo.toml"),
-        "[workspace]\ninclude = [\"struo.toml\", \"pkg/struo.toml\"]\n",
+        "[workspace]\ninclude = [\"struo.toml\", \"pkg/struo.toml\"]\n[modules]\npaths = [\"defs.star\"]\n",
     )
     .unwrap();
+    std::fs::write(tmp.path().join("defs.star"), "library = target_kind()\n").unwrap();
     std::fs::create_dir_all(tmp.path().join("pkg")).unwrap();
     std::fs::write(
         tmp.path().join("pkg/struo.toml"),
@@ -783,11 +784,16 @@ fn graph_fingerprint_returns_a_stable_digest_with_categorized_components() {
             }),
         ));
         assert!(response.error.is_none(), "{response:?}");
-        response.result.unwrap()["structuredContent"]["result"].clone()
+        let result = response.result.unwrap();
+        assert_ne!(result["isError"], true, "{result}");
+        result["structuredContent"]["result"].clone()
     };
 
     let with_sources = digest_for(true);
-    assert_eq!(with_sources["schema"], "struo.graph_fingerprint.v1");
+    assert_eq!(
+        with_sources["schema"], "struo.graph_fingerprint.v1",
+        "{with_sources}"
+    );
     assert_eq!(with_sources["target_count"], 1);
     assert_eq!(with_sources["source_count"], 1);
     let digest = with_sources["digest"].as_str().unwrap().to_string();

@@ -8,7 +8,11 @@ use std::io::Write as _;
 use struo_cas::{ActionResult, CacheProvider};
 
 mod download;
+use download::extract_local_zip;
+mod extract;
+mod fetch_response;
 mod fs;
+pub(crate) mod git;
 mod sandbox;
 
 #[cfg(all(test, unix))]
@@ -16,7 +20,6 @@ mod admission_tests;
 #[cfg(test)]
 mod tests;
 
-use download::download_and_extract;
 use fs::{
     copy_directory_contents_blocking, copy_file_blocking, copy_symlink_blocking,
     copy_tree_contents_blocking, create_symlink_blocking, remove_path_blocking, tree_digest_bytes,
@@ -27,6 +30,21 @@ use crate::{
     archive, local, outputs, remote, Action, CopyPathMode, Error, ExecutionPermit, Executor,
     OutputSymlinkMode, PreparePathMode, Result, SandboxMode, WorkspacePath,
 };
+
+/// Validate paths for the local ZIP action before publishing or restoring its output.
+pub fn validate_local_zip_paths(
+    workspace_root: &Path,
+    source: &WorkspacePath,
+    destination: &WorkspacePath,
+) -> Result<()> {
+    download::check_local_zip_paths(workspace_root, source, destination).map_err(|source| {
+        Error::FileAction {
+            action: "extract_zip",
+            path: destination.as_str().to_string(),
+            source,
+        }
+    })
+}
 
 pub(crate) async fn run(
     action: &Action,
@@ -84,8 +102,28 @@ pub(crate) async fn run_admitted(
         observer,
         lease,
         remote::CommandFilesystemSetup::default(),
+        OutputCapture::Store,
     )
     .await
+}
+
+/// Whether a command's declared outputs are stored in the cache after it runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OutputCapture<'a> {
+    /// Store each output as a blob and list its digest in the result.
+    Store,
+    /// Leave outputs in the workspace and list none; the caller records them.
+    Leave,
+    /// Capture raw digests inside a fresh local input sandbox before publication.
+    PrivateArtifacts {
+        limits: &'a BTreeMap<WorkspacePath, u32>,
+        receipts: &'a std::sync::OnceLock<BTreeMap<WorkspacePath, struo_cas::Digest>>,
+    },
+    /// Capture explicit private file arguments without relocating the workspace.
+    WorkspacePrivateArtifacts {
+        limits: &'a BTreeMap<WorkspacePath, u32>,
+        receipts: &'a std::sync::OnceLock<BTreeMap<WorkspacePath, struo_cas::Digest>>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -98,6 +136,7 @@ pub(crate) async fn run_admitted_with_setup(
     observer: Option<&dyn ActionOutputObserver>,
     lease: Option<ExecutionPermit>,
     setup: remote::CommandFilesystemSetup<'_>,
+    capture: OutputCapture<'_>,
 ) -> Result<ActionResult> {
     let work = Box::pin(run_scoped(
         action,
@@ -108,6 +147,7 @@ pub(crate) async fn run_admitted_with_setup(
         observer,
         lease.clone(),
         setup,
+        capture,
     ));
     match lease {
         Some(lease) => crate::with_execution_permit(lease, work).await,
@@ -125,6 +165,7 @@ async fn run_scoped(
     observer: Option<&dyn ActionOutputObserver>,
     lease: Option<ExecutionPermit>,
     setup: remote::CommandFilesystemSetup<'_>,
+    capture: OutputCapture<'_>,
 ) -> Result<ActionResult> {
     if let Action::RunCommand {
         outputs,
@@ -141,11 +182,12 @@ async fn run_scoped(
             observer,
             lease.clone(),
             setup,
+            capture,
         ))
         .await?;
         action.normalize_result(&mut result)?;
         let completed = result.exit_code == 0;
-        if completed && !validate_contract && !outputs_captured {
+        if completed && !validate_contract && !outputs_captured && capture == OutputCapture::Store {
             result.outputs = outputs::capture_admitted(
                 outputs,
                 workspace_root,
@@ -228,7 +270,15 @@ async fn execute_portable_action(
                             reason: "file copy requires exactly one source".to_string(),
                         });
                     }
-                    copy_file(&sources[0], destination, workspace_root, lease).await?;
+                    copy_file(&sources[0], destination, workspace_root, lease, false).await?;
+                }
+                CopyPathMode::ExecutableFile => {
+                    if sources.len() != 1 {
+                        return Err(Error::InvalidCopyPath {
+                            reason: "executable file copy requires exactly one source".to_string(),
+                        });
+                    }
+                    copy_file(&sources[0], destination, workspace_root, lease, true).await?;
                 }
                 CopyPathMode::Tree => {
                     copy_tree(sources, destination, workspace_root, lease).await?;
@@ -238,7 +288,7 @@ async fn execute_portable_action(
                         crate::action::copy_files_destinations(sources, destination, strip_prefix)
                             .map_err(|reason| Error::InvalidCopyPath { reason })?;
                     for (source, target) in sources.iter().zip(&destinations) {
-                        copy_file(source, target, workspace_root, lease).await?;
+                        copy_file(source, target, workspace_root, lease, false).await?;
                     }
                     return capture_file_action_outputs(
                         &destinations,
@@ -306,8 +356,8 @@ async fn execute_portable_action(
             .await
         }
         Action::PreparePath { path, mode, .. } => match mode {
-            PreparePathMode::Remove => {
-                remove_path(path, workspace_root, lease).await?;
+            PreparePathMode::Remove | PreparePathMode::Unlink => {
+                prepare_path(path, *mode, workspace_root, lease).await?;
                 Ok(empty_file_action_result())
             }
             PreparePathMode::Directory => {
@@ -330,6 +380,53 @@ async fn execute_portable_action(
             write_tree_digest(root, output, include_suffixes, workspace_root, lease).await?;
             capture_file_action_outputs(std::slice::from_ref(output), workspace_root, cache, lease)
                 .await
+        }
+        Action::MergeTestCoverage {
+            target,
+            inventory,
+            results,
+            output,
+            partial,
+            ..
+        } => {
+            let root = workspace_root.to_owned();
+            let target = target.clone();
+            let inventory = inventory.clone();
+            let results = results.clone();
+            let destination = output.clone();
+            let partial = *partial;
+            let passed = spawn_admitted(lease, move || {
+                crate::test_results::merge_files(
+                    &root,
+                    &target,
+                    &inventory,
+                    &results,
+                    &destination,
+                    partial,
+                )
+            })
+            .await
+            .map_err(|error| Error::FileAction {
+                action: "merge_test_coverage",
+                path: output.to_string(),
+                source: std::io::Error::other(error),
+            })?
+            .map_err(|error| Error::FileAction {
+                action: "merge_test_coverage",
+                path: output.to_string(),
+                source: std::io::Error::other(error.to_string()),
+            })?;
+            let mut result = capture_file_action_outputs(
+                std::slice::from_ref(output),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await?;
+            if !passed {
+                result.exit_code = 1;
+            }
+            Ok(result)
         }
         Action::WriteArchive {
             entries,
@@ -358,14 +455,14 @@ async fn execute_portable_action(
             }
             capture_file_action_outputs(&outputs, workspace_root, cache, lease).await
         }
-        Action::DownloadAndExtract {
+        Action::DownloadFile {
             url,
             sha256,
             destination,
             authorization_env,
             ..
         } => {
-            download_and_extract(
+            download::download_file(
                 url,
                 sha256,
                 destination,
@@ -374,6 +471,119 @@ async fn execute_portable_action(
                 lease,
             )
             .await?;
+            capture_file_action_outputs(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await
+        }
+        Action::ExtractArchive {
+            source,
+            destination,
+            format,
+            strip_components,
+            ..
+        } => {
+            extract::extract_archive(
+                source,
+                destination,
+                *format,
+                *strip_components,
+                workspace_root,
+                lease,
+            )
+            .await?;
+            capture_file_action_outputs(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await
+        }
+        Action::GitAcquire {
+            url,
+            revision,
+            destination,
+            submodules,
+            ..
+        } => {
+            action.validate_execution_policy()?;
+            let sources = git::acquire(
+                url,
+                revision,
+                destination,
+                submodules,
+                workspace_root,
+                lease,
+            )
+            .await?;
+            let mut result = empty_file_action_result();
+            let prefix = if submodules == "recursive" {
+                git::snapshot::header(&sources)?
+            } else {
+                Vec::new()
+            };
+            result.outputs = outputs::capture_prefixed_directories_admitted(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+                &prefix,
+            )
+            .await?;
+            Ok(result)
+        }
+        Action::FetchResponse { destination, .. } => {
+            fetch_response::fetch_response(action, workspace_root, lease).await?;
+            let mut result = empty_file_action_result();
+            result.outputs = outputs::capture_atomic_directories_admitted(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await?;
+            Ok(result)
+        }
+        Action::Download {
+            urls,
+            integrity,
+            extract,
+            strip_components,
+            destination,
+            authorization_env,
+            ..
+        } => {
+            download::download(
+                download::DownloadRequest {
+                    urls,
+                    integrity,
+                    extract: *extract,
+                    strip_components: *strip_components,
+                    destination,
+                    authorization_env: authorization_env.as_deref(),
+                },
+                workspace_root,
+                lease,
+            )
+            .await?;
+            capture_file_action_outputs(
+                std::slice::from_ref(destination),
+                workspace_root,
+                cache,
+                lease,
+            )
+            .await
+        }
+        Action::ExtractZip {
+            source,
+            destination,
+            ..
+        } => {
+            extract_local_zip(source, destination, workspace_root, lease).await?;
             capture_file_action_outputs(
                 std::slice::from_ref(destination),
                 workspace_root,
@@ -396,6 +606,7 @@ async fn execute_command(
     observer: Option<&dyn ActionOutputObserver>,
     lease: Option<ExecutionPermit>,
     setup: remote::CommandFilesystemSetup<'_>,
+    capture: OutputCapture<'_>,
 ) -> Result<(ActionResult, bool)> {
     let Action::RunCommand {
         argv,
@@ -418,6 +629,30 @@ async fn execute_command(
         unreachable!("execute_command only accepts command actions")
     };
 
+    let workspace_artifacts =
+        if let OutputCapture::WorkspacePrivateArtifacts { limits, receipts } = capture {
+            local::validate_workspace_artifacts(action, setup, limits)?;
+            if validate_contract || receipts.get().is_some() {
+                return Err(Executor::Local.unsupported(
+                    "workspace private artifact capture with auditing or reused receipts",
+                ));
+            }
+            Some((limits, receipts))
+        } else {
+            action.validate_execution_policy()?;
+            None
+        };
+    if *sandbox == SandboxMode::ReadOnlyWorkspace
+        && (!setup.clean_paths.is_empty()
+            || !setup.create_dirs.is_empty()
+            || !setup.post_setup_inputs.is_empty()
+            || validate_contract
+            || capture != OutputCapture::Store)
+    {
+        return Err(Executor::Local.unsupported(
+            "read-only-workspace with filesystem setup, staging, or access auditing",
+        ));
+    }
     let invocation = local::Invocation {
         argv,
         env,
@@ -428,10 +663,51 @@ async fn execute_command(
             stderr: stderr_path.as_deref(),
         },
         network: *network,
+        read_only_workspace: *sandbox == SandboxMode::ReadOnlyWorkspace,
+        workspace_artifacts,
+        outputs,
+        success_exit_codes,
+        lease: lease.as_ref(),
+        trace: None,
     };
 
     let executor = Executor::resolve(action)?;
-    if executor == Executor::Local {
+    if let OutputCapture::PrivateArtifacts { limits, receipts } = capture {
+        if executor != Executor::Local
+            || !matches!(sandbox, SandboxMode::Inputs | SandboxMode::CopiedInputs)
+            || validate_contract
+            || stdout_path.is_some()
+            || stderr_path.is_some()
+            || receipts.get().is_some()
+            || limits.is_empty()
+            || limits.iter().any(|(path, limit)| {
+                *limit == 0
+                    || *limit > 8 * 1024 * 1024
+                    || path.as_str().is_empty()
+                    || !outputs.contains(path)
+            })
+        {
+            return Err(executor.unsupported("private artifact capture for this command"));
+        }
+    }
+    if let OutputCapture::PrivateArtifacts { limits, .. }
+    | OutputCapture::WorkspacePrivateArtifacts { limits, .. } = capture
+    {
+        let required =
+            8 * 1024 * 1024 + 4 * limits.values().map(|&limit| u64::from(limit)).sum::<u64>();
+        if lease
+            .as_ref()
+            .is_none_or(|lease| lease.host_request().memory_bytes < required)
+        {
+            return Err(Error::PrivateArtifactMemory { required });
+        }
+    }
+    if executor == Executor::Local && *sandbox == SandboxMode::Off {
+        if workspace_artifacts.is_some() {
+            for path in stdout_path.iter().chain(stderr_path.iter()) {
+                local::validate_redirect(path, workspace_root)?;
+            }
+        }
         for (paths, mode) in [
             (setup.clean_paths, PreparePathMode::Remove),
             (setup.create_dirs, PreparePathMode::Directory),
@@ -440,6 +716,9 @@ async fn execute_command(
                 prepare_path(path, mode, workspace_root, lease.as_ref()).await?;
             }
         }
+    }
+    if executor != Executor::Local && capture == OutputCapture::Leave {
+        return Err(executor.unsupported("leaving outputs uncaptured"));
     }
     if executor != Executor::Local && validate_contract {
         return Err(executor.unsupported("filesystem contract auditing"));
@@ -452,6 +731,17 @@ async fn execute_command(
             Executor::Microsandbox
             | Executor::E2b
             | Executor::Daytona
+            | Executor::Boat
+            | Executor::LangSmith
+            | Executor::Together
+            | Executor::Northflank
+            | Executor::Cloudflare
+            | Executor::Sprites
+            | Executor::Tensorlake
+            | Executor::OpenSandbox
+            | Executor::Vercel
+            | Executor::Runloop
+            | Executor::Blaxel
             | Executor::Docker
             | Executor::Tuist,
             _,
@@ -461,7 +751,7 @@ async fn execute_command(
                 executor,
                 remote.as_deref().expect("remote executor has a binding"),
                 remote::PreparedCommand {
-                    lease,
+                    lease: lease.clone(),
                     argv,
                     env,
                     cwd: cwd.as_ref(),
@@ -489,7 +779,9 @@ async fn execute_command(
                     output_symlink_mode: *output_symlink_mode,
                     copy_inputs: *sandbox == SandboxMode::CopiedInputs,
                     validate_contract,
+                    capture,
                     lease: lease.as_ref(),
+                    setup,
                 },
                 workspace_root,
                 cache,
@@ -499,7 +791,7 @@ async fn execute_command(
             .await
             .map(|result| (result, true));
         }
-        (Executor::Local, _, SandboxMode::Off) => match observer {
+        (Executor::Local, _, SandboxMode::Off | SandboxMode::ReadOnlyWorkspace) => match observer {
             Some(observer) => {
                 local::execute_command_observed(
                     invocation,
@@ -516,7 +808,12 @@ async fn execute_command(
             None => local::execute_command(invocation, workspace_root, cache).await,
         },
     }?;
-    Ok((result, executor == Executor::Tuist))
+    Ok((
+        result,
+        executor == Executor::Tuist
+            || *sandbox == SandboxMode::ReadOnlyWorkspace
+            || workspace_artifacts.is_some(),
+    ))
 }
 
 fn copy_sandbox_output_blocking(source: &Path, destination: &Path) -> std::io::Result<()> {
@@ -569,6 +866,14 @@ pub(crate) async fn prepare_path(
     match mode {
         PreparePathMode::Remove => remove_path(path, workspace_root, lease).await,
         PreparePathMode::Directory => ensure_dir(path, workspace_root, lease).await,
+        PreparePathMode::Unlink => {
+            let root = workspace_root.to_owned();
+            let relative = PathBuf::from(path.as_str());
+            file_step(lease, "unlink_path", path.as_str(), move || {
+                fs::unlink_without_following(&root, &relative)
+            })
+            .await
+        }
     }
 }
 
@@ -598,6 +903,7 @@ async fn copy_file(
     destination: &WorkspacePath,
     workspace_root: &Path,
     lease: Option<&ExecutionPermit>,
+    executable: bool,
 ) -> Result<()> {
     let absolute_source = source.resolve(workspace_root);
     let absolute_destination = destination.resolve(workspace_root);
@@ -609,10 +915,24 @@ async fn copy_file(
         }
         remove_path_blocking(&absolute_destination)?;
         if metadata.is_dir() {
+            if executable {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "an executable file copy needs a file source",
+                ));
+            }
             std::fs::create_dir_all(&absolute_destination)?;
             copy_directory_contents_blocking(&absolute_source, &absolute_destination)
         } else {
-            std::fs::copy(&absolute_source, &absolute_destination).map(|_| ())
+            std::fs::copy(&absolute_source, &absolute_destination)?;
+            #[cfg(unix)]
+            if executable {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mut permissions = std::fs::metadata(&absolute_destination)?.permissions();
+                permissions.set_mode(permissions.mode() | 0o111);
+                std::fs::set_permissions(&absolute_destination, permissions)?;
+            }
+            Ok(())
         }
     })
     .await
@@ -848,12 +1168,32 @@ pub(crate) fn canonicalize_existing_prefix(path: &Path) -> PathBuf {
     }
 }
 
+fn validate_tree_copy_destination(
+    destination: &WorkspacePath,
+    workspace_root: &Path,
+) -> Result<()> {
+    if destination.as_str().is_empty() {
+        return Err(Error::InvalidCopyPath {
+            reason: "tree copy cannot replace the workspace root".to_string(),
+        });
+    }
+    let parent = Path::new(destination.as_str())
+        .parent()
+        .unwrap_or_else(|| Path::new(""));
+    outputs::validate_directory_ancestors(workspace_root, parent).map_err(|error| {
+        Error::InvalidCopyPath {
+            reason: format!("invalid tree copy destination `{destination}`: {error}"),
+        }
+    })
+}
+
 async fn copy_tree(
     sources: &[WorkspacePath],
     destination: &WorkspacePath,
     workspace_root: &Path,
     lease: Option<&ExecutionPermit>,
 ) -> Result<()> {
+    validate_tree_copy_destination(destination, workspace_root)?;
     let source_paths = sources
         .iter()
         .map(|source| source.resolve(workspace_root))

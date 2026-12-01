@@ -22,6 +22,90 @@ fn task(id: &str, directory: &str, command: &str, dependencies: &[&str]) -> serd
     })
 }
 
+// `turbo query` lists every package script as a task, but `turbo run` accepts
+// only tasks turbo.json configures and fails on any other. The stub answers
+// both the way turbo 2 does for a package with an unconfigured `test` script.
+#[cfg(unix)]
+#[test]
+fn package_scripts_turbo_json_does_not_configure_are_not_targets() {
+    let workspace = TempDir::new().unwrap();
+    let root = workspace.path();
+    fs::create_dir_all(root.join("node_modules/turbo/bin")).unwrap();
+    fs::create_dir_all(root.join("app")).unwrap();
+    fs::write(root.join("package.json"), "{\"name\": \"root\"}").unwrap();
+    fs::write(root.join("app/package.json"), "{\"name\": \"app\"}").unwrap();
+    fs::write(root.join("turbo.json"), "{\"tasks\": {\"build\": {}}}").unwrap();
+    let dry = json!({"turboVersion": "2.10.5", "globalCacheInputs": {}, "tasks": [task("app#build", "app", "node build.js", &[])]});
+    fs::write(
+        root.join("node_modules/turbo/bin/turbo"),
+        format!(
+            r"const args = process.argv.slice(2);
+if (args[0] === 'query') {{
+  console.log(JSON.stringify({{data: {{packages: {{items: [{{name: 'app', path: 'app',
+    tasks: {{items: [{{name: 'build'}}, {{name: 'test'}}]}}, allDependencies: {{items: []}}}}]}}}}}}));
+}} else {{
+  const unknown = args.slice(1).find(arg => !arg.startsWith('-') && arg !== 'build');
+  if (unknown) {{
+    process.stderr.write('  x Missing tasks in project\n  `->   x Could not find task `' + unknown + '` in project\n');
+    process.exit(1);
+  }}
+  console.log(JSON.stringify({dry}));
+}}
+"
+        ),
+    )
+    .unwrap();
+
+    let targets = struo_frontend::load_graph_workspace(root).unwrap();
+    let mut names = targets
+        .iter()
+        .map(|target| target.label.id.as_str())
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    assert_eq!(names, ["app__build", "turbo"]);
+}
+
+#[test]
+fn coverage_opt_in_reaches_only_generated_test_targets() {
+    let workspace = TempDir::new().unwrap();
+    fs::create_dir(workspace.path().join("app")).unwrap();
+    fs::write(workspace.path().join("app/product.js"), "export default 42").unwrap();
+    let graph = json!({"packages": [], "dry": {"tasks": [
+        task("app#build", "app", "compile", &[]),
+        task("app#test", "app", "vitest run", &[])
+    ]}});
+    for enabled in [false, true] {
+        write_seed(&workspace, &graph);
+        let manifest = workspace.path().join("struo.toml");
+        let original = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            format!(
+                "{original}coverage_per_test = {enabled}\ncoverage_sources = ['app/product.js']\n"
+            ),
+        )
+        .unwrap();
+        let targets = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        let test = targets.iter().find(|t| t.label.id == "app__test").unwrap();
+        assert_eq!(
+            test.attrs
+                .get("coverage_per_test")
+                .map(|v| serde_json::to_value(v).unwrap()),
+            enabled.then_some(json!(true))
+        );
+        if enabled {
+            assert_eq!(
+                serde_json::to_value(&test.attrs["coverage_sources"]).unwrap(),
+                json!(["app/product.js"])
+            );
+        }
+        let build = targets.iter().find(|t| t.label.id == "app__build").unwrap();
+        assert!(!build.attrs.contains_key("coverage_per_test"));
+        let diagnostics = struo_frontend::validate_workspace(workspace.path()).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+}
+
 #[test]
 fn resolver_bridges_scriptless_tasks_and_maps_package_paths() {
     let workspace = TempDir::new().unwrap();
@@ -38,7 +122,15 @@ fn resolver_bridges_scriptless_tasks_and_maps_package_paths() {
     web_build["resolvedTaskDefinition"]["outputs"] = json!([
         ".next/**",
         "!.next/cache/**",
-        "$TURBO_ROOT$/reports/web.json"
+        "../../reports/web.json",
+        "../../../outside/**"
+    ]);
+    web_build["resolvedTaskDefinition"]["inputs"] = json!([
+        "!README.md",
+        "../../.env",
+        "gen/",
+        "src/**/*.{ts,tsx}",
+        ".env.{local,test}"
     ]);
     web_build["environmentVariables"] = json!({
         "specified": {"env": ["API_URL", "NEXT_PUBLIC_*"], "passThroughEnv": ["AWS_TOKEN"]},
@@ -46,6 +138,8 @@ fn resolver_bridges_scriptless_tasks_and_maps_package_paths() {
     });
     let mut deploy = task("web#deploy", "apps/web", "vercel deploy", &["web#build"]);
     deploy["resolvedTaskDefinition"]["cache"] = json!(false);
+    let mut format = task("//#format", "", "prettier --check .", &[]);
+    format["resolvedTaskDefinition"]["inputs"] = json!(["."]);
     let mut dev = task("web#dev", "apps/web", "next dev", &[]);
     dev["resolvedTaskDefinition"]["persistent"] = json!(true);
     let graph = json!({
@@ -69,7 +163,7 @@ fn resolver_bridges_scriptless_tasks_and_maps_package_paths() {
                 task("config#build", "packages/config", "<NONEXISTENT>", &["config#generate"]),
                 task("config#generate", "packages/config", "node generate.js", &[]),
                 task("ui#build", "packages/ui", "tsc", &["config#build"]),
-                task("//#format", "", "prettier --check .", &[]),
+                format,
             ],
         },
     });
@@ -106,6 +200,22 @@ fn resolver_bridges_scriptless_tasks_and_maps_package_paths() {
             "reports/web.json"
         ])
     );
+    assert_eq!(
+        attr("web__build", "task_inputs"),
+        json!([
+            ".env",
+            ".env/**/*",
+            "apps/web/gen",
+            "apps/web/gen/**/*",
+            "apps/web/src/**/*.ts",
+            "apps/web/src/**/*.tsx",
+            "apps/web/.env.local",
+            "apps/web/.env.local/**/*",
+            "apps/web/.env.test",
+            "apps/web/.env.test/**/*"
+        ])
+    );
+    assert_eq!(attr("root__format", "task_inputs"), json!(["**/*"]));
     assert_eq!(
         attr("web__build", "source_dirs"),
         json!(["apps/web", "packages/ui", "packages/config"])
@@ -156,7 +266,7 @@ fn tasks_run_from_declared_inputs_alone_and_snapshot_matching_outputs() {
     fs::write(root.join("README.md"), "not an input").unwrap();
     fs::write(
         root.join("packages/lib/build.js"),
-        "const fs = require('node:fs');\nfs.mkdirSync('dist/maps', { recursive: true });\nfs.writeFileSync('dist/value.txt', fs.readFileSync('src/value.txt'));\nfs.writeFileSync('dist/maps/value.map', 'map');\nfs.writeFileSync('build.log', 'log');\n",
+        "const fs = require('node:fs');\nfs.mkdirSync('dist/maps', { recursive: true });\nfs.writeFileSync('dist/value.txt', fs.readFileSync('src/value.txt'));\nfs.writeFileSync('dist/info.json', '{}');\nfs.writeFileSync('dist/maps/value.txt', 'map');\nfs.writeFileSync('build.log', 'log');\n",
     )
     .unwrap();
     fs::write(
@@ -165,9 +275,10 @@ fn tasks_run_from_declared_inputs_alone_and_snapshot_matching_outputs() {
     )
     .unwrap();
     let mut lib = task("lib#build", "packages/lib", "node build.js", &[]);
-    lib["resolvedTaskDefinition"]["outputs"] = json!(["dist/**", "!dist/maps/**"]);
+    lib["resolvedTaskDefinition"]["outputs"] =
+        json!(["dist/**/*.txt", "dist/**/*.json", "!dist/maps/**"]);
     let mut app = task("app#build", "apps/app", "node build.js", &["lib#build"]);
-    app["resolvedTaskDefinition"]["outputs"] = json!(["out/**"]);
+    app["resolvedTaskDefinition"]["outputs"] = json!(["out/**", "out/**/*", "out/*.txt"]);
     write_seed(
         &workspace,
         &json!({
@@ -243,7 +354,10 @@ fn tasks_run_from_declared_inputs_alone_and_snapshot_matching_outputs() {
     .unwrap();
     assert_eq!(
         manifest,
-        json!([{"path": "packages/lib/dist/value.txt", "kind": "file"}])
+        json!([
+            {"path": "packages/lib/dist/info.json", "kind": "file"},
+            {"path": "packages/lib/dist/value.txt", "kind": "file"}
+        ])
     );
 
     // The coordinator receives only the declared snapshot back from the worker.

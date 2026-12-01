@@ -83,8 +83,39 @@ impl ExecutorResources {
         self.remote_concurrency
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn local_worker_lease(
+        &self,
+        host: &ResourcePermit,
+    ) -> std::io::Result<ExecutionPermit> {
+        if !host.belongs_to(&self.host) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "worker request belongs to a different resource pool",
+            ));
+        }
+        Ok(ExecutionPermit {
+            leases: Arc::new(Leases {
+                host: host.clone(),
+                _remote: None,
+            }),
+            io_limits: self.io_limits.for_memory(host.request().memory_bytes),
+            staging: self.staging.clone(),
+            owners: Vec::new(),
+            executor: Some(Executor::Local),
+        })
+    }
+
     pub async fn acquire(&self, executor: Executor, request: &ResourceRequest) -> ExecutionPermit {
         let (remote, host) = match executor.resource_domain() {
+            // A request for no CPU, such as a filesystem-only action,
+            // reserves memory and named slots without a CPU slot.
+            ResourceDomain::Host if request.cpu_slots == 0 => (
+                None,
+                self.host
+                    .acquire_client(request.memory_bytes, request.slots.clone())
+                    .await,
+            ),
             ResourceDomain::Host => (None, self.host.acquire(request.clone()).await),
             ResourceDomain::Remote => {
                 // Remote first: a queued remote request must not pin host memory.
@@ -121,14 +152,15 @@ impl ExecutorResources {
 
     /// Cache lookup and output restoration only need the host, not a worker.
     pub async fn acquire_materialization(&self) -> ExecutionPermit {
+        let host = self
+            .host
+            .acquire_client(MATERIALIZATION_MEMORY_BYTES, BTreeMap::default())
+            .await;
         ExecutionPermit {
             staging: self.staging.clone(),
-            io_limits: self.io_limits.for_memory(MATERIALIZATION_MEMORY_BYTES),
+            io_limits: self.io_limits.for_memory(host.request().memory_bytes),
             leases: Arc::new(Leases {
-                host: self
-                    .host
-                    .acquire_client(MATERIALIZATION_MEMORY_BYTES, BTreeMap::default())
-                    .await,
+                host,
                 _remote: None,
             }),
             owners: Vec::new(),
@@ -231,6 +263,45 @@ mod tests {
             .is_err());
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn worker_lease_preserves_active_limit_and_shared_staging_pool() {
+        let configured = resources(1, 65536).with_remote_io_limits(RemoteIoLimits {
+            max_staging_bytes: 65536,
+            ..RemoteIoLimits::default()
+        });
+        let (resident, active) = configured
+            .host()
+            .acquire_worker(49152, ResourceRequest::new(1, 16384))
+            .await
+            .unwrap();
+        assert!(resources(1, 65536).local_worker_lease(&active).is_err());
+        let worker = configured.local_worker_lease(&active).unwrap();
+        assert_eq!(worker.io_limits().max_metadata_bytes, 4096);
+        assert_eq!(worker.io_limits().max_response_bytes, 1024);
+        let staging = configured.staging.acquire(65536).await.unwrap();
+        let mut acquire = Box::pin(worker.acquire_staging(65536));
+        assert!(futures::poll!(&mut acquire).is_pending());
+        drop(staging);
+        assert!(matches!(
+            futures::poll!(&mut acquire),
+            std::task::Poll::Ready(Ok(_))
+        ));
+        drop(active);
+        assert!(configured.host().try_reserve_memory(1).is_none());
+        drop(acquire);
+        drop(worker);
+        assert!(matches!(
+            futures::poll!(Box::pin(
+                configured
+                    .host()
+                    .acquire_required(ResourceRequest::new(1, 16384))
+            )),
+            std::task::Poll::Ready(Ok(_))
+        ));
+        drop(resident);
+    }
+
     #[test]
     fn replacing_host_preserves_explicit_remote_and_client_settings() {
         let resources = resources(1, 100)
@@ -257,6 +328,18 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(1), resources.acquire_materialization())
                 .await
                 .unwrap();
+    }
+
+    #[tokio::test]
+    async fn restore_io_limits_follow_the_granted_memory() {
+        for budget in [16 * 1024, MATERIALIZATION_MEMORY_BYTES * 2] {
+            let resources = resources(1, budget);
+            let permit = resources.acquire_materialization().await;
+            let granted = budget.min(MATERIALIZATION_MEMORY_BYTES);
+            assert_eq!(permit.host_request().memory_bytes, granted);
+            assert_eq!(permit.io_limits().max_response_bytes, granted / 16);
+            assert_eq!(permit.io_limits().max_metadata_bytes, granted / 4);
+        }
     }
 
     #[test]
@@ -313,6 +396,35 @@ mod tests {
         .await
         .unwrap();
         drop(remote);
+    }
+
+    #[tokio::test]
+    async fn filesystem_actions_start_beside_busy_cpus_within_memory() {
+        const MIB: u64 = 1024 * 1024;
+        let resources = resources(1, 32 * MIB);
+        let command = resources
+            .acquire(Executor::Local, &ResourceRequest::new(1, MIB))
+            .await;
+        let write = crate::Action::WriteFile {
+            path: crate::WorkspacePath::try_from("out.txt").unwrap(),
+            bytes: b"x".to_vec().into(),
+            input_digest: None,
+        };
+        let file = tokio::time::timeout(
+            Duration::from_secs(1),
+            resources.acquire(Executor::Local, write.resource_request()),
+        )
+        .await
+        .expect("a filesystem action must not wait for a CPU slot");
+        assert_eq!(file.host_request().cpu_slots, 0);
+        blocked(resources.acquire(Executor::Local, &ResourceRequest::new(1, MIB))).await;
+        let rest_of_memory = ResourceRequest {
+            cpu_slots: 0,
+            memory_bytes: 16 * MIB,
+            slots: BTreeMap::new(),
+        };
+        blocked(resources.acquire(Executor::Local, &rest_of_memory)).await;
+        drop((command, file));
     }
 
     #[tokio::test]

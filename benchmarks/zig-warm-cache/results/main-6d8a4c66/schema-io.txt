@@ -1,0 +1,13 @@
+Diagnostic only; separate seeded Linux fixture, release 6d8a4c66.
+strace -f -ttt -T -e trace=openat,read,write,execve
+Selected lines, abbreviated to remove temporary paths and unrelated payloads.
+
+16935 1795973736.359792 read(10, "", 205) = 0 <0.000003>  [group.star]
+16935 1795973736.369884 openat(AT_FDCWD, "…/.cache/struo/schemas/8f0b0a70e6cdfa7994d0731a67e1c1fab24b142a4c66d34cec1fae258ecaba46", O_RDONLY|O_CLOEXEC) = 10 <0.000011>
+16935 1795973736.369946 read(10, "{\"built_in_target_kinds\":[{\"kind\""..., 716211) = 716211 <0.000197>
+16935 1795973736.370150 read(10, "", 1) = 0 <0.000003>
+16935 1795973736.372338 write(9, …, 386) = 386 <0.000004>  [reused cached prelude schemas]
+16935 1795973736.373885 openat(AT_FDCWD, "…/work/group.star", O_RDONLY|O_CLOEXEC) = 10 <0.000005>
+
+No open of /proc/self/exe in the trace. The 10.092 ms pre-open gap and
+2.454 ms open-to-log interval are not isolated function timings.

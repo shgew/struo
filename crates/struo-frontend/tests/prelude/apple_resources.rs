@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn swift_package_coverage_instruments_only_reachable_product_sources() {
+    let workspace = TempDir::new().unwrap();
+    for file in [
+        "Product/value.swift",
+        "Native/value.c",
+        "Macro/plugin.swift",
+        "Other/value.swift",
+    ] {
+        let path = workspace.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+    let source = format!(
+        r#"{}
+def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None, target_prefix = "", resolved_traits = None, module_aliases = {{}}, host_module_aliases = None):
+    return {{"products": {{}}, "modules": {{}}, "specs": [
+        {{"name":"Product", "kind":"apple_library", "srcs":["Product/**/*"], "deps":["Native", "Macro"], "attrs":{{"swift_flags":["-DKEEP"]}}}},
+        {{"name":"Native", "kind":"apple_library", "srcs":["Native/**/*"], "deps":[], "attrs":{{}}}},
+        {{"name":"Macro", "kind":"swift_macro", "srcs":["Macro/**/*"], "deps":[], "attrs":{{}}}},
+        {{"name":"Other", "kind":"apple_library", "srcs":["Other/**/*"], "deps":[], "attrs":{{}}}},
+        {{"name":"Tests", "kind":"apple_test_bundle", "deps":["./Product"], "attrs":{{}}}},
+    ]}}
+def configurations():
+    results = []
+    pin = {{"identity": "coverage", "root": True, "package_name": "Coverage", "path": workspace_root(), "manifest": {{"name": "Coverage", "targets": [], "products": []}}}}
+    selection = {{"status": "resolved", "pins": [pin], "traits": {{"coverage": []}}, "sources": {{_swiftpm_source_key(pin): {{"path": "", "local": True}}}}}}
+    for enabled in [False, True]:
+        graph = swift_package_workspace_lower({{"args":{{"attrs":{{"coverage_per_test":enabled}}, "selection": selection, "root_identity": "coverage", "catalog": "catalog"}}, "label":{{"package":"", "name":"root", "id":"root"}}}})
+        results.append([target["attrs"] for target in graph["targets"] if target["kind"] != "swift_package_catalog"])
+    return results
+result = repr(configurations())
+"#,
+        all_prelude_source()
+    );
+    let (_, result) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(
+        result.unwrap(),
+        r#"[[{"swift_flags": ["-DKEEP"]}, {}, {}, {}, {}], [{"swift_flags": ["-DKEEP", "-profile-generate", "-profile-coverage-mapping"], "clang_flags": ["-fprofile-instr-generate", "-fcoverage-mapping"]}, {"swift_flags": ["-profile-generate", "-profile-coverage-mapping"], "clang_flags": ["-fprofile-instr-generate", "-fcoverage-mapping"]}, {}, {}, {"coverage_per_test": True, "coverage_sources": ["Product/value.swift", "Native/value.c"]}]]"#
+    );
+}
+
+#[test]
 fn implicit_catalog_discovery_supports_a_package_root_target() {
     let workspace = TempDir::new().unwrap();
     std::fs::create_dir(workspace.path().join("Assets.xcassets")).unwrap();
@@ -32,16 +76,10 @@ fn native_package_root_generates_bundle_accessors_for_implicit_catalogs() {
     std::fs::write(sources.join("Lib.swift"), "import Foundation").unwrap();
     let source = format!(
         r#"{}
-def _resolve_swiftc(platform, variant, developer):
-    return {{"swiftc_path": "/swiftc", "env": {{}}}}
-def _swiftpm_absolute_package_path(ctx, path):
-    return workspace_root()
-def host_command(argv, env = None):
-    return '{{"name":"Resources","targets":[{{"name":"Lib","type":"regular"}}]}}'
-def _swift_package_metadata(argv, absolute, env = {{}}, check = True):
-    return host_command(argv, env = env)
-graph = _swift_package_workspace_resolver({{
-    "attrs": {{}}, "files": {{"Package.swift": "manifest"}},
+pin = {{"identity": "resources", "root": True, "package_name": "Resources", "path": workspace_root(), "manifest": {{"name": "Resources", "products": [], "targets": [{{"name": "Lib", "type": "regular"}}]}}}}
+selection = {{"status": "resolved", "pins": [pin], "traits": {{"resources": []}}, "sources": {{_swiftpm_source_key(pin): {{"path": "", "local": True}}}}}}
+graph = swift_package_workspace_lower({{
+    "args": {{"attrs": {{}}, "selection": selection, "root_identity": "resources", "catalog": "SwiftPackage"}},
     "label": {{"package": "", "name": "root", "id": "root"}},
 }})
 lib = [target for target in graph["targets"] if target["name"] == "SwiftPackage_Resources_Lib"][0]
@@ -157,6 +195,40 @@ result = repr([
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"[[], ["Images.xcassets", "Panel.nib", "View.xib", "Main.storyboard", "Model.xcdatamodeld", "Mapping.xcmappingmodel", "Oldish/Kept.xib"], ["Images.xcassets", "Panel.nib", "View.xib", "Main.storyboard", "Localizable.xcstrings", "Model.xcdatamodeld", "Mapping.xcmappingmodel", "Oldish/Kept.xib"], ["."], ["./Images.xcassets/", "Panel.nib", "View.xib", "Main.storyboard", "Localizable.xcstrings", "Model.xcdatamodeld", "Mapping.xcmappingmodel", "Oldish/Kept.xib"], []]"#
+    );
+}
+
+#[test]
+fn fetched_package_resource_discovery_treats_lproj_files_as_localized_resources() {
+    let workspace = TempDir::new().unwrap();
+    let package = workspace.path().join(".struo/xcode-packages/Lib");
+    for file in [
+        "Sources/Lib/Localization/en.lproj/Localizable.strings",
+        "Sources/Lib/Localization/de.lproj/Localizable.stringsdict",
+        "Sources/Lib/en.lproj/Code.swift",
+        "Sources/Lib/en.lproj/Nested/Deep.strings",
+        "Sources/Lib/Images.xcassets/fr.lproj/Contents.json",
+        "Sources/Lib/Lib.swift",
+    ] {
+        let path = package.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+    let source = format!(
+        r#"{}
+info = {{"toolsVersion": {{"_version": "5.9"}}, "targets": [{{"type": "regular", "name": "Lib"}}]}}
+result = _xcode_swift_package_with_implicit_resources(".struo/xcode-packages/Lib", "{}", info)
+result = repr(sorted([resource["path"] for resource in result["targets"][0]["resources"]]))
+"#,
+        xcode_prelude_source(),
+        package.display()
+    );
+    let (_, result) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(
+        result.unwrap(),
+        r#"["Images.xcassets", "Localization/de.lproj/Localizable.stringsdict", "Localization/en.lproj/Localizable.strings"]"#
     );
 }
 

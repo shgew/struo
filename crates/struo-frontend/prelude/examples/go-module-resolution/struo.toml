@@ -1,0 +1,32 @@
+[[target]]
+name = "resolve"
+kind = "go_module_resolution"
+srcs = ["go.mod"]
+
+[[target]]
+name = "metadata"
+kind = "go_module_metadata"
+srcs = ["go.mod"]
+
+[target.attrs]
+module_path = "example.com/struo-go-resolution"
+local = "."
+
+[[target]]
+name = "packages"
+kind = "go_package_probe"
+srcs = ["go.mod", "hello.go"]
+
+[target.attrs]
+pattern = "./..."
+tests = false
+state = '''{"package":"","work":"","vendor":"","vendor_manifest":"","sum_files":[],"metadata":{},"inventory":["go.mod","hello.go"]}'''
+
+[[target]]
+name = "dependencies"
+kind = "go_package_dependencies"
+srcs = ["go.mod"]
+
+[target.attrs]
+local_sources = []
+state = '''{"package":"","work":"","vendor":"","vendor_manifest":"","sum_files":[],"metadata":{},"graph_files":["go.mod"],"inventory":["go.mod","hello.go"]}'''

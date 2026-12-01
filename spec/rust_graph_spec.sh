@@ -221,4 +221,118 @@ RS
     The line 1 of stdout should equal 'original payload'
     The line 2 of stdout should equal 'updated payload'
   End
+
+  cargo_manifest_selection() {
+    mkdir -p "$WORKSPACE/member/src" "$WORKSPACE/.cargo"
+    cat > "$WORKSPACE/Cargo.toml" <<'TOML'
+[package]
+name = "root"
+version.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[workspace]
+members = ["member"]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+TOML
+    printf '[package]\nname = "member"\nversion.workspace = true\n' > "$WORKSPACE/member/Cargo.toml"
+    printf '#[test]\nfn unit() {}\n' > "$WORKSPACE/member/src/lib.rs"
+    printf '// See member/Cargo.toml for a separate package.\n#[test]\nfn unit() {}\n' > "$WORKSPACE/lib.rs"
+    touch "$WORKSPACE/.cargo/config.toml" "$WORKSPACE/.cargo/notes.txt"
+    for path in Cargo.toml Cargo.lock .cargo/config.toml member/Cargo.toml .cargo/notes.txt; do
+      struo --format json query affected-tests --changed-path "$path" |
+        jq -ec '[.[].id] | sort' || return
+    done
+
+    mkdir "$WORKSPACE/app"
+    mv "$WORKSPACE/Cargo.toml" "$WORKSPACE/Cargo.lock" "$WORKSPACE/lib.rs" "$WORKSPACE/member" "$WORKSPACE/app/"
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "cargo"
+kind = "cargo_workspace"
+srcs = ["app/Cargo.toml"]
+
+[target.attrs]
+manifest = "app/Cargo.toml"
+TOML
+    struo --format json query affected-tests --changed-path app/Cargo.lock |
+      jq -ec '[.[].id] | sort' || return
+
+    sed '/^\[workspace\]/,$d' "$WORKSPACE/app/Cargo.toml" > "$WORKSPACE/app/package.toml"
+    mv "$WORKSPACE/app/package.toml" "$WORKSPACE/app/Cargo.toml"
+    mv "$WORKSPACE/app/Cargo.lock" "$WORKSPACE/Cargo.lock"
+    cat > "$WORKSPACE/Cargo.toml" <<'TOML'
+[workspace]
+members = ["app", "app/member"]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+TOML
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[workspace]
+include = ["app/struo.toml"]
+exclude = ["Cargo.toml"]
+
+[[target]]
+name = "independent"
+kind = "rust_test"
+srcs = ["checks/smoke.rs"]
+
+[target.attrs]
+crate_root = "checks/smoke.rs"
+TOML
+    mkdir -p "$WORKSPACE/checks"
+    touch "$WORKSPACE/checks/smoke.rs"
+    cat > "$WORKSPACE/app/struo.toml" <<'TOML'
+[[target]]
+name = "cargo"
+kind = "cargo_workspace"
+srcs = ["Cargo.toml"]
+TOML
+    struo --format json query affected-tests --changed-path Cargo.toml |
+      jq -ec '[.[].id] | sort' || return
+    cp "$WORKSPACE/Cargo.lock" "$WORKSPACE/app/Cargo.lock"
+    struo --format json query affected-tests --changed-path app/Cargo.lock |
+      jq -ec '[.[].id] | sort' || return
+    mkdir -p "$WORKSPACE/app/.cargo"
+    touch "$WORKSPACE/app/.cargo/config.toml"
+    struo --format json query affected-tests --changed-path app/.cargo/config.toml |
+      jq -ec '[.[].id] | sort' || return
+    cat >> "$WORKSPACE/app/struo.toml" <<'TOML'
+
+[target.attrs]
+lockfile = "lock.snapshot"
+resolver_inputs = ["Cargo.toml", ".cargo/*.toml", "*.snapshot"]
+TOML
+    rm "$WORKSPACE/app/.cargo/config.toml"
+    struo --format json query affected-tests --changed-path app/.cargo/config.toml |
+      jq -ec '[.[].id] | sort' || return
+    cp "$WORKSPACE/Cargo.lock" "$WORKSPACE/app/lock.snapshot"
+    rm "$WORKSPACE/app/lock.snapshot"
+    struo --format json query affected-tests --changed-path app/lock.snapshot |
+      jq -ec '[.[].id] | sort'
+  }
+
+  It 'selects all Cargo members for workspace inputs but not for a member manifest'
+    Skip if 'Rust toolchain is unavailable' rust_toolchain_unavailable
+
+    When call cargo_manifest_selection
+    The status should be success
+    The line 1 of stdout should equal '["cargo_member_unit_tests","cargo_root_unit_tests"]'
+    The line 2 of stdout should equal '["cargo_member_unit_tests","cargo_root_unit_tests"]'
+    The line 3 of stdout should equal '["cargo_member_unit_tests","cargo_root_unit_tests"]'
+    The line 4 of stdout should equal '["cargo_member_unit_tests"]'
+    The line 5 of stdout should equal '["cargo_root_unit_tests"]'
+    The line 6 of stdout should equal '["cargo_member_unit_tests","cargo_root_unit_tests"]'
+    The line 7 of stdout should equal '["app/cargo_member_unit_tests","app/cargo_root_unit_tests"]'
+    The line 8 of stdout should equal '["app/cargo_root_unit_tests"]'
+    The line 9 of stdout should equal '["app/cargo_root_unit_tests"]'
+    The line 10 of stdout should equal '["app/cargo_member_unit_tests","app/cargo_root_unit_tests"]'
+    The line 11 of stdout should equal '["app/cargo_member_unit_tests","app/cargo_root_unit_tests"]'
+  End
 End

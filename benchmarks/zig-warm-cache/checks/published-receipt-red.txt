@@ -1,0 +1,37 @@
+[1m[92m    Blocking[0m waiting for file lock on build directory
+[1m[33mwarning[0m: output filename collision at /home/user/workspace/repo/target/release/deps/libstruo_cache_core.rlib
+  [1m[94m|[0m
+  [1m[94m= [0m[1mnote[0m: the lib target `struo_cache_core` in package `struo-cache-core v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-cache-core)` has the same output filename as the lib target `struo_cache_core` in package `struo-cache-core v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-cache-core)`
+  [1m[94m= [0m[1mnote[0m: this may become a hard error in the future; see <https://github.com/rust-lang/cargo/issues/6313>
+  [1m[94m= [0m[1mhelp[0m: consider changing their names to be unique or compiling them separately
+[1m[33mwarning[0m: output filename collision at /home/user/workspace/repo/target/release/deps/libstruo_cache_core.so
+  [1m[94m|[0m
+  [1m[94m= [0m[1mnote[0m: the lib target `struo_cache_core` in package `struo-cache-core v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-cache-core)` has the same output filename as the lib target `struo_cache_core` in package `struo-cache-core v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-cache-core)`
+  [1m[94m= [0m[1mnote[0m: this may become a hard error in the future; see <https://github.com/rust-lang/cargo/issues/6313>
+  [1m[94m= [0m[1mhelp[0m: consider changing their names to be unique or compiling them separately
+[1m[33mwarning[0m: output filename collision at /home/user/workspace/repo/target/release/deps/libstruo_cache_core.so.dwp
+  [1m[94m|[0m
+  [1m[94m= [0m[1mnote[0m: the lib target `struo_cache_core` in package `struo-cache-core v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-cache-core)` has the same output filename as the lib target `struo_cache_core` in package `struo-cache-core v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-cache-core)`
+  [1m[94m= [0m[1mnote[0m: this may become a hard error in the future; see <https://github.com/rust-lang/cargo/issues/6313>
+  [1m[94m= [0m[1mhelp[0m: consider changing their names to be unique or compiling them separately
+[1m[92m   Compiling[0m struo-cache-core v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-cache-core)
+[1m[92m   Compiling[0m struo-frontend v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-frontend)
+[1m[92m   Compiling[0m microsandbox v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m lsp-types v0.97.0
+[1m[92m   Compiling[0m struo-cas v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-cas)
+[1m[92m   Compiling[0m starlark_map v0.14.2
+[1m[92m   Compiling[0m tokio-tungstenite v0.28.0
+[1m[92m   Compiling[0m struo-core v0.0.0 (/home/user/workspace/repo/.amp/in/zig-published/crates/struo-core)
+[1m[92m   Compiling[0m annotate-snippets v0.9.2
+[1m[92m   Compiling[0m logos v0.15.1
+[1m[92m   Compiling[0m nix v0.28.0
+[1m[92m   Compiling[0m alsa-sys v0.4.0
+[1m[91merror[E0463][0m[1m: can't find crate for `struo_cas`[0m
+ [1m[94m--> [0mcrates/struo-core/src/contract/traced.rs:7:5
+  [1m[94m|[0m
+[1m[94m7[0m [1m[94m|[0m use struo_cas::CacheProvider;
+  [1m[94m|[0m     [1m[91m^^^^^^^^^[0m [1m[91mcan't find crate[0m
+
+[1mFor more information about this error, try `rustc --explain E0463`.[0m
+[1m[91merror[0m: could not compile `struo-core` (lib) due to 1 previous error
+[1m[33mwarning[0m: build failed, waiting for other jobs to finish...

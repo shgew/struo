@@ -18,6 +18,7 @@ const MAX_RESOLVER_FILES_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) struct ExpandedWorkspaceTargets {
     pub(crate) targets: Vec<Target>,
     pub(crate) diagnostics: BTreeMap<String, Vec<crate::Diagnostic>>,
+    pub(crate) deferred: crate::deferred_graph::DeferredExpansions,
     pub(crate) record: ResolutionRecord,
 }
 
@@ -35,6 +36,8 @@ pub struct ResolutionRecord {
     pub resolvers: Vec<ResolverInputs>,
     /// Everything the resolvers learned from outside the workspace.
     pub observations: crate::analysis::AnalysisObservations,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loading: Option<crate::LoadingInputs>,
 }
 
 /// The workspace files one resolver was given, and the patterns that selected
@@ -59,6 +62,13 @@ impl ResolutionRecord {
     /// what catches a manifest that did not exist last time.
     #[must_use]
     pub fn touched_by(&self, changed: &BTreeSet<String>) -> bool {
+        if self
+            .loading
+            .as_ref()
+            .is_some_and(|loading| loading.validate_current().is_err())
+        {
+            return true;
+        }
         self.resolvers.iter().any(|resolver| {
             let prefix = if resolver.package.is_empty() {
                 String::new()
@@ -87,45 +97,51 @@ impl ResolutionRecord {
     }
 }
 
-#[derive(Debug)]
-enum ResolverOutput {
-    Targets(Vec<ResolvedTargetSpec>),
-    Expanded(ResolvedTargetSet),
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResolvedTargetSet {
     #[serde(default)]
     targets: Vec<ResolvedTargetSpec>,
+    #[serde(default)]
+    fallback_targets: Vec<ResolvedTargetSpec>,
     roots: Option<Vec<String>>,
     #[serde(default)]
+    owner_srcs: Vec<String>,
+    #[serde(default)]
     attrs: BTreeMap<String, AttrValue>,
+    #[serde(default)]
+    deferred: Vec<crate::deferred_graph::DeferredGraph>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ResolvedTargetSpec {
-    name: String,
-    kind: String,
+pub(crate) struct ResolvedTargetSpec {
+    pub(crate) name: String,
+    pub(crate) kind: String,
     #[serde(default)]
-    deps: Vec<String>,
+    pub(crate) deps: Vec<String>,
     #[serde(default)]
-    dependencies: BTreeMap<String, Vec<String>>,
+    pub(crate) dependencies: BTreeMap<String, Vec<String>>,
     #[serde(default)]
-    srcs: Vec<String>,
+    pub(crate) srcs: Vec<String>,
     #[serde(default)]
-    visibility: Vec<String>,
+    pub(crate) visibility: Vec<String>,
     #[serde(default)]
-    attrs: BTreeMap<String, AttrValue>,
+    pub(crate) attrs: BTreeMap<String, AttrValue>,
 }
 
 pub(crate) fn expand_workspace_targets(
     root: &Path,
     targets: Vec<Target>,
+    deferred: Vec<Target>,
     schemas: &[TargetKindSchema],
     options: &crate::analysis::AnalysisOptions,
+    configuration: &crate::BuildConfiguration,
+    loading: Option<crate::LoadingInputs>,
 ) -> Result<ExpandedWorkspaceTargets> {
+    if let Some(loading) = &loading {
+        loading.validate_current()?;
+    }
     if targets.len() > MAX_EXPANDED_TARGETS {
         return Err(resolution_error(
             "workspace",
@@ -142,21 +158,42 @@ pub(crate) fn expand_workspace_targets(
         return Ok(ExpandedWorkspaceTargets {
             targets,
             diagnostics: BTreeMap::new(),
-            record: ResolutionRecord::default(),
+            deferred: BTreeMap::new(),
+            record: ResolutionRecord {
+                loading,
+                ..ResolutionRecord::default()
+            },
         });
     }
-    let mut record = ResolutionRecord::default();
+    let mut record = ResolutionRecord {
+        loading,
+        ..ResolutionRecord::default()
+    };
+    let mut resolver_loading = record
+        .loading
+        .as_ref()
+        .map(|_| crate::LoadingInputs::default());
+    let resolver_kinds = schemas
+        .iter()
+        .filter(|schema| schema.has_resolver)
+        .map(|schema| schema.kind.clone())
+        .collect();
     let mut expanded = AnalysisEngine::resolve_workspace_targets(
         root,
+        &resolver_kinds,
         options,
+        configuration,
+        record.loading.as_mut(),
         &mut record.observations,
         |resolve| {
             Ok(expand_resolver_targets(
                 root,
                 targets,
+                deferred,
                 schemas,
                 resolve,
                 &mut record.resolvers,
+                resolver_loading.as_mut(),
             ))
         },
     )
@@ -166,15 +203,24 @@ pub(crate) fn expand_workspace_targets(
     })??;
     expanded.record.resolvers = std::mem::take(&mut record.resolvers);
     expanded.record.observations = std::mem::take(&mut record.observations);
+    if let Some((loading, captured)) = record.loading.as_mut().zip(resolver_loading.as_ref()) {
+        loading.merge(captured)?;
+    }
+    if let Some(loading) = &record.loading {
+        loading.validate_current()?;
+    }
+    expanded.record.loading = record.loading;
     Ok(expanded)
 }
 
 fn expand_resolver_targets<F>(
     root: &Path,
     mut targets: Vec<Target>,
+    mut deferred_seeds: Vec<Target>,
     schemas: &[TargetKindSchema],
     resolve: &mut F,
     inputs: &mut Vec<ResolverInputs>,
+    mut loading: Option<&mut crate::LoadingInputs>,
 ) -> Result<ExpandedWorkspaceTargets>
 where
     F: FnMut(&GraphTarget, &BTreeMap<String, String>) -> anyhow::Result<Option<serde_json::Value>>
@@ -182,10 +228,23 @@ where
 {
     let mut ids = targets.iter().map(Target::id).collect::<BTreeSet<_>>();
     let mut diagnostics = BTreeMap::<String, Vec<crate::Diagnostic>>::new();
+    let mut deferred = BTreeMap::new();
+    let mut loaded_on_demand = BTreeSet::new();
+    let mut fallbacks = FallbackTargets::default();
     let mut index = 0;
-    while index < targets.len() {
+    loop {
+        if index == targets.len()
+            && !load_wanted_seeds(
+                &mut targets,
+                &mut ids,
+                &mut deferred_seeds,
+                &mut loaded_on_demand,
+            )
+        {
+            break;
+        }
         let target = targets[index].clone();
-        if target_kind_has_resolver(schemas, &target.kind) {
+        if !deferred.contains_key(&target.id()) && target_kind_has_resolver(schemas, &target.kind) {
             let graph_target = graph_target_from_schema(&target, schemas);
             let owner_diagnostics = validate_resolver_owner(&graph_target, schemas)?;
             if !owner_diagnostics.is_empty() {
@@ -196,7 +255,7 @@ where
                 index += 1;
                 continue;
             }
-            let (files, gathered) = resolver_files_recorded(root, &target)?;
+            let (files, gathered) = resolver_files_recorded(root, &target, loading.as_deref_mut())?;
             inputs.push(gathered);
             let raw = match resolve(&graph_target, &files) {
                 Ok(Some(raw)) => raw,
@@ -215,14 +274,16 @@ where
                     continue;
                 }
             };
-            let output = parse_resolver_output(&target.id(), raw)?;
-            let (specs, roots, attrs) = match output {
-                ResolverOutput::Targets(specs) => (specs, None, BTreeMap::new()),
-                ResolverOutput::Expanded(expanded) => {
-                    (expanded.targets, expanded.roots, expanded.attrs)
-                }
-            };
-            if specs.len() > MAX_EXPANDED_TARGETS - targets.len() {
+            let ResolvedTargetSet {
+                targets: specs,
+                fallback_targets,
+                roots,
+                attrs,
+                owner_srcs,
+                deferred: requests,
+            } = parse_resolver_output(&target.id(), raw)?;
+            let (promised, expansions) = crate::deferred_graph::lower(&target, requests, schemas)?;
+            if specs.len() + promised.len() > MAX_EXPANDED_TARGETS.saturating_sub(targets.len()) {
                 return Err(resolution_error(
                     &target.id(),
                     format!(
@@ -233,12 +294,11 @@ where
             let emitted_names = specs
                 .iter()
                 .map(|spec| spec.name.clone())
+                .chain(promised.iter().map(|target| target.name.clone()))
                 .collect::<BTreeSet<_>>();
-            let emitted_ids = specs
-                .into_iter()
-                .map(|spec| resolved_target(&target, spec))
-                .collect::<Result<Vec<_>>>()?;
-            for emitted in &emitted_ids {
+            let mut emitted = resolve_emitted_targets(&target, specs, &mut ids)?;
+            deferred.extend(expansions);
+            for emitted in &promised {
                 if !ids.insert(emitted.id()) {
                     return Err(resolution_error(
                         &target.id(),
@@ -246,34 +306,199 @@ where
                     ));
                 }
             }
+            emitted.extend(promised);
+            fallbacks.collect(&target, fallback_targets, &ids, &deferred_seeds, schemas)?;
             let roots = roots.unwrap_or_else(|| emitted_names.iter().cloned().collect());
-            for root_ref in roots {
-                let dependency = resolve_root(&target.package, &root_ref, &emitted_names)
-                    .map_err(|message| resolution_error(&target.id(), message))?;
-                if !targets[index].deps.contains(&dependency) {
-                    targets[index].deps.push(dependency);
-                }
-            }
-            for name in attrs.keys() {
-                if targets[index].typed_attrs.contains_key(name) {
-                    return Err(resolution_error(
-                        &target.id(),
-                        format!(
-                            "resolver attribute `{name}` conflicts with a value declared by the owner target"
-                        ),
-                    ));
-                }
-            }
-            targets[index].typed_attrs.extend(attrs);
-            targets.extend(emitted_ids);
+            merge_owner_inputs(&mut targets[index], roots, owner_srcs, &emitted_names)?;
+            merge_owner_attrs(
+                &mut targets[index],
+                attrs,
+                loaded_on_demand.contains(&target.id()),
+            )?;
+            targets.extend(emitted);
         }
         index += 1;
     }
+    fallbacks.append(&mut targets, &ids);
     Ok(ExpandedWorkspaceTargets {
         targets,
         diagnostics,
+        deferred,
         record: ResolutionRecord::default(),
     })
+}
+
+fn merge_owner_inputs(
+    owner: &mut Target,
+    roots: Vec<String>,
+    sources: Vec<String>,
+    emitted_names: &BTreeSet<String>,
+) -> Result<()> {
+    for root_ref in roots {
+        let dependency = resolve_root(&owner.package, &root_ref, emitted_names)
+            .map_err(|message| resolution_error(&owner.id(), message))?;
+        if !owner.deps.contains(&dependency) {
+            owner.deps.push(dependency);
+        }
+    }
+    for source in sources {
+        let source = glob::Pattern::escape(&source);
+        if !owner.srcs.contains(&source) {
+            owner.srcs.push(source);
+        }
+    }
+    Ok(())
+}
+
+fn resolve_emitted_targets(
+    owner: &Target,
+    specs: Vec<ResolvedTargetSpec>,
+    ids: &mut BTreeSet<String>,
+) -> Result<Vec<Target>> {
+    specs
+        .into_iter()
+        .map(|spec| {
+            let target = resolved_target(owner, spec)?;
+            if !ids.insert(target.id()) {
+                return Err(resolution_error(
+                    &owner.id(),
+                    format!("resolver emitted duplicate target `{}`", target.id()),
+                ));
+            }
+            Ok(target)
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct FallbackTargets {
+    ids: BTreeSet<String>,
+    deferred_ids: Option<BTreeSet<String>>,
+    candidates: Vec<Target>,
+}
+
+impl FallbackTargets {
+    fn collect(
+        &mut self,
+        owner: &Target,
+        specs: Vec<ResolvedTargetSpec>,
+        ids: &BTreeSet<String>,
+        deferred: &[Target],
+        schemas: &[TargetKindSchema],
+    ) -> Result<()> {
+        if specs.is_empty() {
+            return Ok(());
+        }
+        let deferred_ids = self
+            .deferred_ids
+            .get_or_insert_with(|| deferred.iter().map(Target::id).collect());
+        for spec in specs {
+            if !spec.deps.is_empty()
+                || !spec.dependencies.is_empty()
+                || spec.attrs.contains_key("_affected_deps")
+                || target_kind_has_resolver(schemas, &spec.kind)
+            {
+                return Err(resolution_error(
+                    &owner.id(),
+                    format!(
+                        "fallback target `{}` must be a leaf without a resolver",
+                        spec.name
+                    ),
+                ));
+            }
+            let candidate = resolved_target(owner, spec)?;
+            let id = candidate.id();
+            if self.candidates.len() < MAX_EXPANDED_TARGETS
+                && !ids.contains(&id)
+                && !deferred_ids.contains(&id)
+                && self.ids.insert(id)
+            {
+                self.candidates.push(candidate);
+            }
+        }
+        Ok(())
+    }
+
+    fn append(self, targets: &mut Vec<Target>, ids: &BTreeSet<String>) {
+        let remaining = MAX_EXPANDED_TARGETS.saturating_sub(targets.len());
+        if remaining != 0 && !self.candidates.is_empty() {
+            targets.extend(
+                self.candidates
+                    .into_iter()
+                    .filter(|target| !ids.contains(&target.id()))
+                    .take(remaining),
+            );
+        }
+    }
+}
+
+/// Add a resolver's attributes to its owner, which must not declare them
+/// already. A seed loaded on demand is not part of the invocation, so it keeps
+/// no default test roots.
+fn merge_owner_attrs(
+    owner: &mut Target,
+    mut attrs: BTreeMap<String, AttrValue>,
+    on_demand: bool,
+) -> Result<()> {
+    if let Some(name) = attrs
+        .keys()
+        .find(|name| owner.typed_attrs.contains_key(*name))
+    {
+        return Err(resolution_error(
+            &owner.id(),
+            format!(
+                "resolver attribute `{name}` conflicts with a value declared by the owner target"
+            ),
+        ));
+    }
+    if on_demand {
+        attrs.remove("_default_test_roots");
+    }
+    owner.typed_attrs.extend(attrs);
+    Ok(())
+}
+
+/// Move into `targets` each deferred seed whose package holds a target that a
+/// loaded target depends on, other than the seed itself. Returns whether any
+/// seed moved.
+fn load_wanted_seeds(
+    targets: &mut Vec<Target>,
+    ids: &mut BTreeSet<String>,
+    deferred: &mut Vec<Target>,
+    loaded: &mut BTreeSet<String>,
+) -> bool {
+    let wanted = targets
+        .iter()
+        .flat_map(|target| {
+            target
+                .deps
+                .iter()
+                .chain(target.dependency_edges.values().flatten())
+        })
+        .filter(|id| !ids.contains(id.as_str()))
+        .map(|id| {
+            (
+                id.rsplit_once('/').map_or("", |(package, _)| package),
+                id.as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let (load, keep) = std::mem::take(deferred)
+        .into_iter()
+        .partition::<Vec<_>, _>(|seed| {
+            wanted
+                .iter()
+                .any(|(package, id)| seed.package == *package && seed.id() != *id)
+        });
+    *deferred = keep;
+    let moved = !load.is_empty();
+    for seed in load {
+        if ids.insert(seed.id()) {
+            loaded.insert(seed.id());
+            targets.push(seed);
+        }
+    }
+    moved
 }
 
 fn target_kind_has_resolver(schemas: &[TargetKindSchema], kind: &str) -> bool {
@@ -312,10 +537,13 @@ fn validate_resolver_owner(
     Ok(diagnostics)
 }
 
-fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<ResolverOutput> {
+fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<ResolvedTargetSet> {
     if raw.is_array() {
         serde_json::from_value::<Vec<ResolvedTargetSpec>>(raw)
-            .map(ResolverOutput::Targets)
+            .map(|targets| ResolvedTargetSet {
+                targets,
+                ..ResolvedTargetSet::default()
+            })
             .map_err(|source| {
                 resolution_error(
                     target,
@@ -323,14 +551,12 @@ fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<Resolve
                 )
             })
     } else if raw.is_object() {
-        serde_json::from_value::<ResolvedTargetSet>(raw)
-            .map(ResolverOutput::Expanded)
-            .map_err(|source| {
-                resolution_error(
-                    target,
-                    format!("resolver returned an invalid target set: {source}"),
-                )
-            })
+        serde_json::from_value::<ResolvedTargetSet>(raw).map_err(|source| {
+            resolution_error(
+                target,
+                format!("resolver returned an invalid target set: {source}"),
+            )
+        })
     } else {
         Err(resolution_error(
             target,
@@ -339,7 +565,58 @@ fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<Resolve
     }
 }
 
-fn resolved_target(owner: &Target, spec: ResolvedTargetSpec) -> Result<Target> {
+pub(crate) fn deferred_output(
+    expansion: &crate::deferred_graph::DeferredExpansion,
+    raw: serde_json::Value,
+    schemas: &[TargetKindSchema],
+) -> Result<Vec<GraphTarget>> {
+    let owner = Target {
+        package: expansion.owner.package.clone(),
+        name: expansion.owner.name.clone(),
+        kind: String::new(),
+        deps: Vec::new(),
+        dependency_edges: BTreeMap::new(),
+        srcs: Vec::new(),
+        visibility: Vec::new(),
+        attrs: BTreeMap::new(),
+        typed_attrs: BTreeMap::new(),
+        resolver_input_exclude: Vec::new(),
+    };
+    let set = parse_resolver_output(&owner.id(), raw)?;
+    if set.roots.is_some() || !set.attrs.is_empty() {
+        return Err(resolution_error(
+            &owner.id(),
+            "deferred callbacks cannot change owner roots or attributes",
+        ));
+    }
+    let (promised, mut deferred) = crate::deferred_graph::lower(&owner, set.deferred, schemas)?;
+    if set.targets.len() + promised.len() > MAX_EXPANDED_TARGETS {
+        return Err(resolution_error(
+            &owner.id(),
+            "deferred graph exceeds target limit",
+        ));
+    }
+    let mut targets = set
+        .targets
+        .into_iter()
+        .map(|spec| resolved_target(&owner, spec))
+        .collect::<Result<Vec<_>>>()?;
+    targets.extend(promised);
+    let mut ids = BTreeSet::new();
+    targets.into_iter().map(|target| {
+        if !ids.insert(target.id()) {
+            return Err(resolution_error(&owner.id(), format!("duplicate deferred target `{}`", target.id())));
+        }
+        let mut graph_target = graph_target_from_schema(&target, schemas);
+        graph_target.deferred = deferred.remove(&target.id());
+        if graph_target.deferred.is_none() && target_kind_has_resolver(schemas, &target.kind) {
+            return Err(resolution_error(&owner.id(), "deferred callbacks must emit concrete targets or further deferred declarations, not load-time resolvers"));
+        }
+        Ok(graph_target)
+    }).collect()
+}
+
+pub(crate) fn resolved_target(owner: &Target, spec: ResolvedTargetSpec) -> Result<Target> {
     validate_target_name(&spec.name)
         .map_err(|source| resolution_error(&owner.id(), source.to_string()))?;
     if spec.kind.is_empty() {
@@ -412,7 +689,7 @@ fn resolve_root(
 
 #[cfg(test)]
 fn resolver_files(root: &Path, target: &Target) -> Result<BTreeMap<String, String>> {
-    Ok(resolver_files_recorded(root, target)?.0)
+    Ok(resolver_files_recorded(root, target, None)?.0)
 }
 
 /// Read a resolver's declared input files, reporting what selected them.
@@ -420,6 +697,7 @@ fn resolver_files(root: &Path, target: &Target) -> Result<BTreeMap<String, Strin
 fn resolver_files_recorded(
     root: &Path,
     target: &Target,
+    mut loading: Option<&mut crate::LoadingInputs>,
 ) -> Result<(BTreeMap<String, String>, ResolverInputs)> {
     let package_root = root.join(&target.package);
     let canonical_package_root =
@@ -428,6 +706,7 @@ fn resolver_files_recorded(
             source,
         })?;
     let mut files = BTreeMap::new();
+    let mut selected = BTreeSet::new();
     let mut total_bytes = 0_u64;
     let source_patterns = resolver_source_patterns(target)?;
     let excludes = resolver_exclude_patterns(target);
@@ -451,6 +730,10 @@ fn resolver_files_recorded(
         })?;
         for workspace_relative in matches {
             let path = root.join(&workspace_relative);
+            path.strip_prefix(&package_root).map_err(|_| {
+                resolution_error(&target.id(), "resolver input is outside its owner package")
+            })?;
+            selected.insert(workspace_relative);
             if !path.is_file() {
                 continue;
             }
@@ -511,6 +794,9 @@ fn resolver_files_recorded(
                 path: path.display().to_string(),
                 source,
             })?;
+            if let Some(loading) = loading.as_deref_mut() {
+                loading.record_file(&path, Some(crate::loading::sha256(&bytes)))?;
+            }
             // A resolver source glob can legitimately match binary assets (an
             // image in an asset catalog, a compiled resource). A text resolver
             // cannot use them, so skip rather than failing the whole graph load;
@@ -527,6 +813,15 @@ fn resolver_files_recorded(
         excludes,
         paths: files.keys().cloned().collect(),
     };
+    if let Some(loading) = loading {
+        loading.record_resolver_files(
+            root,
+            &target.package,
+            &gathered.patterns,
+            &gathered.excludes,
+            selected.into_iter().collect(),
+        )?;
+    }
     Ok((files, gathered))
 }
 
@@ -535,7 +830,7 @@ fn resolver_files_recorded(
 ///
 /// A name becomes a pattern for that directory both directly under the package
 /// and at any depth below it, matching where discovery looks for the same names.
-fn resolver_exclude_patterns(target: &Target) -> Vec<String> {
+pub(crate) fn resolver_exclude_patterns(target: &Target) -> Vec<String> {
     target
         .resolver_input_exclude
         .iter()
@@ -642,6 +937,319 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(path, contents).unwrap();
+    }
+
+    fn configuration_fixture(root: &Path) -> String {
+        let manifest = r#"[workspace.configuration]
+tokens = ["baseline"]
+[modules]
+paths = ["defs.star"]
+[[target]]
+name = "settings"
+kind = "configured_set"
+[target.attrs]
+choice = "first"
+"#;
+        write(root.join("struo.toml"), manifest);
+        write(
+            root.join("defs.star"),
+            r#"def _resolve(ctx):
+    preimages = ctx["configuration_preimages"]
+    return {"attrs": {
+        "selected": "override" if "override" in ctx["configuration"]["tokens"] else "baseline",
+        "guard": preimages["struo.toml"] if preimages != None else "unknown",
+    }}
+configured_set = target_kind(
+    attrs = [attr("choice", "string"), attr("selected", "string"), attr("guard", "string")],
+    resolver = _resolve,
+)
+"#,
+        );
+        manifest.to_string()
+    }
+
+    #[test]
+    fn workspace_resolver_can_emit_a_target_with_another_resolver() {
+        let temp = tempfile::tempdir().unwrap();
+        write(
+            temp.path().join("struo.toml"),
+            r#"[modules]
+paths = ["defs.star"]
+[[target]]
+name = "root"
+kind = "first_kind"
+"#,
+        );
+        write(
+            temp.path().join("defs.star"),
+            r#"def _first(ctx):
+    return {"targets": [{"name": "generated", "kind": "second_kind"}]}
+def _second(ctx):
+    return {"attrs": {"marker": "expanded"}}
+first_kind = target_kind(resolver = _first)
+second_kind = target_kind(resolver = _second, attrs = [attr("marker", "string")])
+"#,
+        );
+
+        let graph = crate::graph::load_graph_workspace(temp.path()).unwrap();
+        let generated = graph
+            .iter()
+            .find(|target| target.label.id == "generated")
+            .unwrap();
+        assert_eq!(
+            generated.attrs["marker"],
+            AttrValue::String("expanded".into())
+        );
+    }
+
+    #[test]
+    fn selected_built_in_resolver_can_expand_a_second_resolver() {
+        let temp = tempfile::tempdir().unwrap();
+        write(
+            temp.path().join("package.json"),
+            r#"{"name":"fixture","version":"1.0.0","scripts":{"prepack":"bob build"},"react-native-builder-bob":{"source":"src"}}"#,
+        );
+        write(
+            temp.path().join("package-lock.json"),
+            r#"{"lockfileVersion":3,"packages":{"":{"name":"fixture","version":"1.0.0"}}}"#,
+        );
+        let engine = AnalysisEngine::for_target_kinds(
+            temp.path(),
+            crate::analysis::AnalysisOptions::default(),
+            &BTreeSet::from(["react_native_workspace".into()]),
+        )
+        .unwrap();
+
+        let graph = engine.load_graph_workspace(temp.path()).unwrap();
+        assert!(graph.iter().any(|target| target.label.id == "node_modules"));
+    }
+
+    #[test]
+    fn constructor_provenance_rejects_compiled_module_aba() {
+        let temp = tempfile::tempdir().unwrap();
+        configuration_fixture(temp.path());
+        let path = temp.path().join("defs.star");
+        let original = std::fs::read_to_string(&path).unwrap();
+        let original = format!(
+            "def _implementation(ctx):\n    return {{\"marker\": \"implementation_A\"}}\n{}",
+            original.replace(
+                "resolver = _resolve,",
+                "impl = _implementation,\n    resolver = _resolve,"
+            )
+        );
+        write(path.clone(), &original);
+        let mut loading = crate::LoadingInputs::default();
+        let configuration =
+            crate::load_workspace_configuration_recorded(temp.path(), &mut loading).unwrap();
+        let targets = crate::load_workspace_with_configuration_recorded(
+            temp.path(),
+            &configuration,
+            &mut loading,
+        )
+        .unwrap();
+        write(
+            path.clone(),
+            &original.replace("implementation_A", "implementation_B"),
+        );
+        let engine = AnalysisEngine::for_target_kinds(
+            temp.path(),
+            crate::analysis::AnalysisOptions::default(),
+            &BTreeSet::from(["configured_set".into()]),
+        )
+        .unwrap();
+        assert!(engine.module_source().contains("implementation_B"));
+        write(path, &original);
+        loading.validate_current().unwrap();
+        let error = engine
+            .with_loading_inputs(Some(loading))
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets)
+            .unwrap_err();
+        assert_eq!(
+            crate::analysis::AnalysisFailure::find(&error)
+                .unwrap()
+                .diagnostic
+                .code,
+            "loading_snapshot_changed"
+        );
+    }
+
+    #[test]
+    fn constructor_provenance_rejects_retained_configuration_with_fresh_guards() {
+        for override_configuration in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let manifest = configuration_fixture(temp.path());
+            let mut engine = AnalysisEngine::for_workspace(temp.path()).unwrap();
+            if override_configuration {
+                let baseline = crate::load_workspace_configuration(temp.path()).unwrap();
+                let configuration = baseline.merged_with(&crate::ConfigurationOverrides {
+                    tokens: vec!["invocation_override".into()],
+                    ..Default::default()
+                });
+                engine = engine.with_configuration(configuration, String::new());
+            }
+            write(
+                temp.path().join("struo.toml"),
+                &manifest.replace("baseline", "replacement"),
+            );
+            let error = engine.load_graph_workspace(temp.path()).unwrap_err();
+            assert_eq!(
+                crate::analysis::AnalysisFailure::find(&error)
+                    .unwrap()
+                    .diagnostic
+                    .code,
+                "loading_snapshot_changed"
+            );
+        }
+    }
+
+    #[test]
+    fn constructor_provenance_preserves_overrides_without_authorizing_arbitrary_targets() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = configuration_fixture(temp.path());
+        let baseline = crate::load_workspace_configuration(temp.path()).unwrap();
+        let configuration = baseline.merged_with(&crate::ConfigurationOverrides {
+            tokens: vec!["override".into()],
+            ..Default::default()
+        });
+        let engine = AnalysisEngine::for_workspace(temp.path())
+            .unwrap()
+            .with_configuration(configuration.clone(), String::new());
+        let graph = engine.load_graph_workspace(temp.path()).unwrap();
+        assert_eq!(
+            graph[0].attrs["selected"],
+            AttrValue::String("override".into())
+        );
+        assert_eq!(
+            graph[0].attrs["guard"],
+            AttrValue::String(crate::loading::sha256(manifest.as_bytes()))
+        );
+        let targets =
+            crate::load_workspace_with_configuration(temp.path(), &configuration).unwrap();
+        let (graph, record) = engine
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets)
+            .unwrap();
+        assert_eq!(graph[0].attrs["guard"], AttrValue::String("unknown".into()));
+        assert!(record.loading.is_none());
+    }
+
+    #[test]
+    fn parsed_configuration_cannot_be_rebound_to_later_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = configuration_fixture(temp.path());
+        let mut loading = crate::LoadingInputs::default();
+        let configuration =
+            crate::load_workspace_configuration_recorded(temp.path(), &mut loading).unwrap();
+        let targets = crate::load_workspace_with_configuration_recorded(
+            temp.path(),
+            &configuration,
+            &mut loading,
+        )
+        .unwrap();
+        assert_eq!(
+            targets[0].typed_attrs["choice"],
+            AttrValue::String("first".into())
+        );
+        write(
+            temp.path().join("struo.toml"),
+            &manifest.replace("first", "second"),
+        );
+        let engine = AnalysisEngine::for_workspace(temp.path())
+            .unwrap()
+            .with_configuration(configuration, String::new())
+            .with_loading_inputs(Some(loading.clone()));
+        let error = engine
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets)
+            .unwrap_err();
+        let failure = crate::analysis::AnalysisFailure::find(&error).unwrap();
+        assert_eq!(failure.diagnostic.code, "loading_snapshot_changed");
+        assert_eq!(
+            loading.configuration_preimages(temp.path()).unwrap()["struo.toml"],
+            Some(crate::loading::sha256(manifest.as_bytes()))
+        );
+    }
+
+    #[test]
+    fn effective_configuration_and_parsed_preimages_reach_resolvers() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = configuration_fixture(temp.path());
+        let mut loading = crate::LoadingInputs::default();
+        let baseline =
+            crate::load_workspace_configuration_recorded(temp.path(), &mut loading).unwrap();
+        let configuration = baseline.merged_with(&crate::ConfigurationOverrides {
+            tokens: vec!["override".into()],
+            ..Default::default()
+        });
+        let targets = crate::load_workspace_with_configuration_recorded(
+            temp.path(),
+            &configuration,
+            &mut loading,
+        )
+        .unwrap();
+        let engine = AnalysisEngine::for_workspace(temp.path())
+            .unwrap()
+            .with_configuration(configuration.clone(), String::new())
+            .with_loading_inputs(Some(loading.clone()));
+        let (graph, record) = engine
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets.clone())
+            .unwrap();
+        assert_eq!(
+            graph[0].attrs["selected"],
+            AttrValue::String("override".into())
+        );
+        assert_eq!(
+            graph[0].attrs["guard"],
+            AttrValue::String(crate::loading::sha256(manifest.as_bytes()))
+        );
+        assert_eq!(
+            record
+                .loading
+                .as_ref()
+                .unwrap()
+                .configuration_preimages(temp.path())
+                .unwrap(),
+            loading.configuration_preimages(temp.path()).unwrap()
+        );
+        record.loading.as_ref().unwrap().validate_current().unwrap();
+        let unknown = AnalysisEngine::for_workspace(temp.path())
+            .unwrap()
+            .with_configuration(configuration, String::new())
+            .load_graph_workspace_from_targets_recorded(temp.path(), targets)
+            .unwrap();
+        assert_eq!(
+            unknown.0[0].attrs["guard"],
+            AttrValue::String("unknown".into())
+        );
+        assert!(unknown.1.loading.is_none());
+    }
+
+    #[test]
+    fn fallback_targets_reject_affected_dependency_edges() {
+        let temp = tempfile::tempdir().unwrap();
+        write(
+            temp.path().join("struo.toml"),
+            r#"[modules]
+paths = ["defs.star"]
+[[target]]
+name = "owner"
+kind = "resolved_set"
+"#,
+        );
+        write(
+            temp.path().join("defs.star"),
+            r#"def _resolve(ctx):
+    return {"fallback_targets": [{"name": "leaf", "kind": "resolved_leaf", "attrs": {"_affected_deps": ["owner"]}}]}
+
+resolved_set = target_kind(resolver = _resolve)
+resolved_leaf = target_kind(attrs = [attr("_affected_deps", "list<string>")])
+"#,
+        );
+        let error = crate::graph::load_graph_workspace(temp.path()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("fallback target `leaf` must be a leaf without a resolver"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1255,5 +1863,82 @@ kind = "rust_library"
 
         let error = resolver_files(temp.path(), &target).unwrap_err();
         assert!(error.to_string().contains("outside its owner package"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recorded_resolver_inputs_keep_literal_files_under_directory_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for package in ["real", "linked"] {
+            let owner = root.join(package);
+            write(owner.join("main.src"), "body\n");
+            write(owner.join("ignored/noise.src"), "ignored\n");
+            if package == "linked" {
+                write(owner.join("storage/deps.lock"), "locked\n");
+                symlink("storage", owner.join("metadata")).unwrap();
+            } else {
+                write(owner.join("metadata/deps.lock"), "locked\n");
+            }
+            let patterns = ["metadata/deps.lock", "**/*.src", "main.src"].map(str::to_owned);
+            let target = Target {
+                package: package.to_owned(),
+                kind: "resolved_set".to_owned(),
+                name: "packages".to_owned(),
+                deps: Vec::new(),
+                dependency_edges: BTreeMap::new(),
+                srcs: patterns.to_vec(),
+                visibility: Vec::new(),
+                attrs: BTreeMap::new(),
+                typed_attrs: BTreeMap::new(),
+                resolver_input_exclude: vec!["ignored".to_owned()],
+            };
+            let capture = |expected: &[&str]| {
+                let mut loading = crate::LoadingInputs::default();
+                let (files, _) =
+                    resolver_files_recorded(root, &target, Some(&mut loading)).unwrap();
+                assert_eq!(
+                    files.keys().map(String::as_str).collect::<Vec<_>>(),
+                    expected
+                );
+                loading
+            };
+            let present = ["main.src", "metadata/deps.lock"];
+            let lock = owner.join("metadata/deps.lock");
+            let initial: crate::LoadingInputs =
+                serde_json::from_slice(&serde_json::to_vec(&capture(&present)).unwrap()).unwrap();
+            initial.validate_current().unwrap();
+            write(owner.join("ignored/noise.src"), "still ignored\n");
+            initial.validate_current().unwrap();
+            write(owner.join("extra.src"), "extra\n");
+            assert!(initial.validate_current().is_err());
+            std::fs::remove_file(owner.join("extra.src")).unwrap();
+            write(lock.clone(), "changed\n");
+            assert!(initial.validate_current().is_err());
+            std::fs::remove_file(&lock).unwrap();
+            assert!(initial.validate_current().is_err());
+            let missing = capture(&["main.src"]);
+            missing.validate_current().unwrap();
+            write(lock.clone(), "locked\n");
+            assert!(missing.validate_current().is_err());
+
+            if package == "linked" {
+                let link = owner.join("metadata");
+                write(owner.join("other/deps.lock"), "different\n");
+                std::fs::remove_file(&link).unwrap();
+                symlink("other", &link).unwrap();
+                assert!(initial.validate_current().is_err());
+                write(lock, "locked\n");
+                initial.validate_current().unwrap();
+
+                std::fs::remove_file(&link).unwrap();
+                symlink("../real/metadata", &link).unwrap();
+                assert!(initial.validate_current().is_err());
+                let error = resolver_files(root, &target).unwrap_err();
+                assert!(error.to_string().contains("outside its owner package"));
+            }
+        }
     }
 }

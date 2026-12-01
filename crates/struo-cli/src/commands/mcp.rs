@@ -15,10 +15,11 @@
 //! agents can use to query status, read logs, or stop the process later.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
-use struo_core::ResourceLimits;
+use struo_core::{ResourceLimits, ResourcePool};
 
 mod args;
 mod artifacts;
@@ -112,10 +113,17 @@ pub async fn serve(
     allow_run: bool,
     resource_limits: ResourceLimits,
 ) -> Result<()> {
-    let resources = struo_frontend::analysis::analysis_resource_pool();
+    let resources = crate::dispatch::resource_pool(&resource_limits)
+        .context("missing MCP command resource pool")?;
+    let server = Server {
+        workspace,
+        allow_run,
+        resource_limits,
+        resources: resources.clone(),
+    };
     tokio::task::spawn_blocking(move || {
         struo_frontend::analysis::with_analysis_resources_blocking(resources, || {
-            serve_blocking(workspace, allow_run, resource_limits)
+            serve_blocking(&server)
         })
     })
     .await
@@ -127,6 +135,7 @@ struct Server {
     workspace: PathBuf,
     allow_run: bool,
     resource_limits: ResourceLimits,
+    resources: Arc<ResourcePool>,
 }
 
 #[derive(Debug)]
@@ -141,6 +150,7 @@ impl Server {
         Self::with_resource_limits(workspace, allow_run, ResourceLimits::default())
     }
 
+    #[cfg(test)]
     fn with_resource_limits(
         workspace: PathBuf,
         allow_run: bool,
@@ -149,6 +159,7 @@ impl Server {
         Self {
             workspace,
             allow_run,
+            resources: Arc::new(ResourcePool::new(resource_limits.clone())),
             resource_limits,
         }
     }
@@ -409,12 +420,23 @@ impl Server {
 
     fn tool_query_test_plan(&self, args: &Value) -> Result<Value> {
         let args: TestPlanQueryArgs = parse_args(args)?;
-        let plan = crate::commands::query::test_plan_record(
-            &self.workspace,
-            &args.changed_paths,
-            args.target.as_deref(),
-        )?;
-        Ok(serde_json::to_value(plan)?)
+        anyhow::ensure!(
+            !args.coverage_selection || self.allow_run,
+            "coverage selection executes native discovery; restart MCP with --allow-run"
+        );
+        let workspace = self.workspace.clone();
+        let limits = self.resource_limits.clone();
+        run_async_result(async move {
+            let plan = crate::commands::query::test_plan_record_with_coverage(
+                &workspace,
+                &args.changed_paths,
+                args.target.as_deref(),
+                args.coverage_selection,
+                limits,
+            )
+            .await?;
+            Ok(serde_json::to_value(plan)?)
+        })
     }
 
     fn tool_query_test_results(&self, args: &Value) -> Result<Value> {
@@ -536,22 +558,27 @@ impl Server {
         let workers = args.jobs;
         let summary_only = args.summary_only;
         let resource_limits = self.resource_limits.clone();
-        run_async_result(async move {
-            let report = crate::commands::test_schedule::execute(
-                &workspace,
-                None,
-                plan,
-                workers,
-                struo_core::SandboxMode::Off,
-                resource_limits,
-            )
-            .await?;
-            let mut value = serde_json::to_value(report)?;
-            if summary_only {
-                summarize_test_run_results(&mut value)?;
-            }
-            Ok(value)
-        })
+        run_async_result(crate::dispatch::with_command_resources(
+            self.resources.clone(),
+            resource_limits.clone(),
+            async move {
+                let report = crate::commands::test_schedule::execute(
+                    &workspace,
+                    None,
+                    plan,
+                    workers,
+                    struo_core::SandboxMode::Off,
+                    resource_limits,
+                    crate::commands::test_schedule::Configuration::default(),
+                )
+                .await?;
+                let mut value = serde_json::to_value(report)?;
+                if summary_only {
+                    summarize_test_run_results(&mut value)?;
+                }
+                Ok(value)
+            },
+        ))
     }
 
     fn tool_query_verification(&self, args: &Value) -> Result<Value> {

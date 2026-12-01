@@ -1,0 +1,47 @@
+25904 1795956039.221232 execve("/home/user/struo-pytest-release/e54b6bfe959a1167157bc88d9ef8ddcc71843e7d", ["/home/user/struo-pytest-release/e54b6bfe959a1167157bc88d9ef8ddcc71843e7d", "-C", "/tmp/tmp.phMwZeG7ry/w", "--memory-limit", "512MiB", "--format", "json", "test", "tests"], 0x7ffdef0aa310 /* 7 vars */) = 0
+25952 1795956039.481979 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "--version"], 0x7ffebff7cb58 /* 7 vars */) = 0
+25952 1795956039.484505 +++ exited with 0 +++
+25904 1795956039.484522 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=25952, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+25904 1795956039.493148 wait4(25952, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 25952
+25953 1795956039.494368 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "-c", "import pytest; print(pytest.__version__)"], 0x7ffebff7cb58 /* 7 vars */) = 0
+25953 1795956039.578410 +++ exited with 0 +++
+25904 1795956039.578444 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=25953, si_uid=1000, si_status=0, si_utime=7 /* 0.07 s */, si_stime=1 /* 0.01 s */} ---
+25904 1795956039.586038 wait4(25953, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 25953
+25954 1795956039.594729 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "--version"], 0x7ffebff7cb58 /* 7 vars */) = 0
+25954 1795956039.596831 +++ exited with 0 +++
+25913 1795956039.596839 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=25954, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+25913 1795956039.605934 wait4(25954, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 25954
+25955 1795956039.606793 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "-c", "import pytest; print(pytest.__version__)"], 0x7ffebff7cb58 /* 7 vars */) = 0
+25955 1795956039.689990 +++ exited with 0 +++
+25913 1795956039.690011 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=25955, si_uid=1000, si_status=0, si_utime=7 /* 0.07 s */, si_stime=0} ---
+25913 1795956039.698355 wait4(25955, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 25955
+25960 1795956039.711632 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "--version"], 0x7ffebff7cb58 /* 7 vars */) = 0
+25960 1795956039.713658 +++ exited with 0 +++
+25904 1795956039.713673 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=25960, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+25904 1795956039.722720 wait4(25960, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 25960
+25961 1795956039.723681 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "-c", "import pytest; print(pytest.__version__)"], 0x7ffebff7cb58 /* 7 vars */) = 0
+25961 1795956039.807044 +++ exited with 0 +++
+25904 1795956039.807073 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=25961, si_uid=1000, si_status=0, si_utime=6 /* 0.06 s */, si_stime=0} ---
+25904 1795956039.815402 wait4(25961, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 25961
+25962 1795956039.830088 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "--version"], 0x7ffebff7cb58 /* 7 vars */) = 0
+25962 1795956039.832201 +++ exited with 0 +++
+25904 1795956039.832216 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=25962, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+25904 1795956039.841246 wait4(25962, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 25962
+25963 1795956039.842224 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "-c", "import pytest; print(pytest.__version__)"], 0x7ffebff7cb58 /* 7 vars */) = 0
+25963 1795956039.925879 +++ exited with 0 +++
+25904 1795956039.925921 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=25963, si_uid=1000, si_status=0, si_utime=4 /* 0.04 s */, si_stime=1 /* 0.01 s */} ---
+25904 1795956039.933957 wait4(25963, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 25963
+25956 1795956039.935690 +++ exited with 0 +++
+25958 1795956039.935701 +++ exited with 0 +++
+25905 1795956039.935783 +++ exited with 0 +++
+25906 1795956039.935818 +++ exited with 0 +++
+25957 1795956039.935839 +++ exited with 0 +++
+25908 1795956039.935847 +++ exited with 0 +++
+25913 1795956039.935868 +++ exited with 0 +++
+25907 1795956039.935875 +++ exited with 0 +++
+25909 1795956039.935891 +++ exited with 0 +++
+25910 1795956039.935895 +++ exited with 0 +++
+25911 1795956039.935901 +++ exited with 0 +++
+25912 1795956039.935952 +++ exited with 0 +++
+25959 1795956039.936014 +++ exited with 0 +++
+25904 1795956039.940572 +++ exited with 0 +++

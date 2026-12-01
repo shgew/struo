@@ -1,0 +1,131 @@
+{
+  "date": "2026-11-28T21:37:58.676008+00:00",
+  "method": "Five untraced standalone -version invocations per tool, rotating order, same installed tools and isolated HOME/XDG settings as profile.py. Not an in-build causal attribution.",
+  "samples": [
+    {
+      "round": 1,
+      "argv": [
+        "/home/user/.local/share/mise/installs/kotlin/2.4.21/kotlinc/bin/kotlinc",
+        "-version"
+      ],
+      "seconds": 0.8275167599995257
+    },
+    {
+      "round": 1,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/java",
+        "-version"
+      ],
+      "seconds": 0.013374887000281888
+    },
+    {
+      "round": 1,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/javac",
+        "-version"
+      ],
+      "seconds": 0.0486424229993645
+    },
+    {
+      "round": 2,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/java",
+        "-version"
+      ],
+      "seconds": 0.011854443000629544
+    },
+    {
+      "round": 2,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/javac",
+        "-version"
+      ],
+      "seconds": 0.047250861000065925
+    },
+    {
+      "round": 2,
+      "argv": [
+        "/home/user/.local/share/mise/installs/kotlin/2.4.21/kotlinc/bin/kotlinc",
+        "-version"
+      ],
+      "seconds": 0.8245218600004591
+    },
+    {
+      "round": 3,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/javac",
+        "-version"
+      ],
+      "seconds": 0.05293206100031966
+    },
+    {
+      "round": 3,
+      "argv": [
+        "/home/user/.local/share/mise/installs/kotlin/2.4.21/kotlinc/bin/kotlinc",
+        "-version"
+      ],
+      "seconds": 0.8330009110004539
+    },
+    {
+      "round": 3,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/java",
+        "-version"
+      ],
+      "seconds": 0.01304161100051715
+    },
+    {
+      "round": 4,
+      "argv": [
+        "/home/user/.local/share/mise/installs/kotlin/2.4.21/kotlinc/bin/kotlinc",
+        "-version"
+      ],
+      "seconds": 0.8357317350000812
+    },
+    {
+      "round": 4,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/java",
+        "-version"
+      ],
+      "seconds": 0.01324204800039297
+    },
+    {
+      "round": 4,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/javac",
+        "-version"
+      ],
+      "seconds": 0.047830839999733143
+    },
+    {
+      "round": 5,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/java",
+        "-version"
+      ],
+      "seconds": 0.011773842999900808
+    },
+    {
+      "round": 5,
+      "argv": [
+        "/home/user/.local/share/mise/installs/java/temurin-17.0.21.1+2/bin/javac",
+        "-version"
+      ],
+      "seconds": 0.04723495100006403
+    },
+    {
+      "round": 5,
+      "argv": [
+        "/home/user/.local/share/mise/installs/kotlin/2.4.21/kotlinc/bin/kotlinc",
+        "-version"
+      ],
+      "seconds": 0.847165829000005
+    }
+  ],
+  "median_seconds": {
+    "kotlinc": 0.8330009110004539,
+    "java": 0.01304161100051715,
+    "javac": 0.047830839999733143
+  }
+}

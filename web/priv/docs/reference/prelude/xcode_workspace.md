@@ -13,10 +13,33 @@ settings, and file membership are read from it rather than restated in
 `PROJECT_NAME` expands to the owning project's name, including when a workspace
 contains several projects. Products using it retain their native module names.
 
+When resolving compiler settings such as `HEADER_SEARCH_PATHS`, `$(SRCROOT)`
+defaults to the directory containing the `.xcodeproj`. A relative `SRCROOT`
+override is resolved from that directory, while `$(PROJECT_DIR)` still names
+the project directory. Relative Objective-C bridging header paths resolve
+from the project directory as well.
+
+`SWIFT_ACTIVE_COMPILATION_CONDITIONS` accepts strings and arrays whose entries
+can contain multiple conditions. Struo keeps quoted text together in Swift and
+Clang definitions. It evaluates matching definitions at each project, target,
+and xcconfig layer before expanding `$(inherited)`. A simulator-only target
+assignment can append to the project definitions without changing device builds.
+
 `build_settings` supplies native command-line overrides after project, target,
 and xcconfig settings. For example, `build_settings = { MACOSX_DEPLOYMENT_TARGET = "13.0" }`
 applies the same deployment target to every lowered native target without
 editing the Xcode project.
+
+Each `OTHER_SWIFT_FLAGS` list entry can contain multiple compiler arguments.
+Whitespace inside double quotes stays in a single argument, and Struo removes
+the grouping quotes before passing the argument to the compiler.
+When an explicit Clang module-map flag refers to a linked XCFramework's
+framework under `$(BUILT_PRODUCTS_DIR)`, Struo points it at the selected
+slice's module map. Other module-map flags keep their original expansion.
+
+For Swift 6 targets, Struo omits `SWIFT_UPCOMING_FEATURE_*` flags for features
+that Xcode considers part of the language mode. Features that still require
+opt-in are passed through.
 
 Shared schemes contribute their `SkippedTests` exclusions to lowered test
 bundles. When several schemes reference the same bundle, only exclusions common
@@ -29,6 +52,26 @@ file references from both classic build phases and Xcode 16 file-system
 synchronized groups, reads schemes to identify testable targets, replays shell
 script phases as prebuild actions, and lowers Swift package dependencies into
 Apple libraries.
+Synchronized groups include WAV and CAF audio and OpenType and TrueType fonts
+as bundle resources unless target membership excludes them.
+An absolute `.bundle` reference outside the workspace is copied with its
+directory structure intact when a target includes it in its Resources phase.
+Listing it in the project navigator alone does not copy it.
+
+Quoted includes can find headers from synchronized groups in the same Xcode
+project by basename, even when the consuming target does not depend on the
+target that owns the group. Struo tracks those headers as compiler inputs.
+It does not add their directories to the search path. `USE_HEADERMAP = NO`
+disables this lookup for the consuming target.
+The resolver supplies `project_quote_headers` to the lowered Apple target as
+an ordered list of workspace-relative header paths for this compile-only map.
+`SWIFT_DISABLE_HEADERMAPS = YES` leaves the map enabled for C-family sources
+but omits it from Swift compilation via `project_quote_headers_clang_only`.
+
+For classic Xcode projects, an iOS app's Copy Files phase can embed a same-project
+watchOS app product under `$(CONTENTS_FOLDER_PATH)/Watch` using the Products
+Directory destination. The phase name does not matter. An explicit target
+dependency alone builds the watchOS app without embedding it.
 
 Pointing `project` at an `.xcworkspace` resolves every `.xcodeproj` the
 workspace references and merges their targets into one graph, so dependencies
@@ -36,7 +79,12 @@ that cross a project boundary are wired. A referenced project that is not on
 disk is skipped instead of failing the graph.
 
 Xcode projects, including projects in nested packages, are recognized
-automatically, so their seeds are supplied without any `struo.toml`.
+automatically, so their seeds are supplied without any `struo.toml`. When
+`project` is omitted, a single `.xcworkspace` at the top of the package is
+resolved, so nested demo or tool projects it does not reference stay out of the
+graph. Without one, the single top-level `.xcodeproj` is resolved. A directory
+that holds only an `.xcworkspace`, with every project in a subdirectory, is
+discovered as one seed for that workspace rather than one seed per project.
 
 When an Xcode project uses a workspace-level `Package.resolved`, Struo uses its
 matching pinned revisions while lowering remote Swift packages. Checksum-pinned
@@ -66,8 +114,9 @@ for native propagation, dependency errors, and current limitations.
 
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `project` | string | no | single `*.xcodeproj` in the package | Package-relative path to the `.xcodeproj` or `.xcworkspace` |
-| `configuration` | string | no | `Debug` | Xcode build configuration whose settings drive target lowering |
+| `coverage_per_test` | bool | no | `false` | Instrument reachable product dependencies and measure complete test bundles as atomic LLVM coverage units |
+| `project` | string | no | single top-level `*.xcworkspace`, else single top-level `*.xcodeproj` | Package-relative path to the `.xcodeproj` or `.xcworkspace` |
+| `configuration` | string | no | `Debug`, with test bundles built with their schemes' Test action configuration | Xcode build configuration whose settings drive target lowering. When set, it applies to test bundles too |
 | `build_settings` | map&lt;string,string&gt; | no | `{}` | Native build-setting overrides applied after project, target, and xcconfig settings |
 | `sdk_variant` | string | no | `simulator` | `simulator` or `device` selection applied to lowered targets on non-macOS platforms |
 | `xcode_developer_dir` | string | no | active Xcode | `DEVELOPER_DIR` override folded into lowered targets' cache keys |
@@ -82,12 +131,21 @@ None of these attributes are configurable by platform select.
 | --- | --- | --- |
 | `deps` | `apple_linkable`, `apple_application`, `apple_test_bundle`, `native_linkable` | Native Xcode targets lowered into Apple application, library, framework, and test targets |
 
+References to workspace products in `BUILT_PRODUCTS_DIR` create dependencies
+from both Frameworks and Copy Files phases, including install-only phases
+used by generated static package projects. An explicit target dependency is
+not required.
+
+Graph reproductions retain generated package projects and empty checkout
+source placeholders under `Tuist/.build`, while omitting unrelated package
+repositories, downloaded artifacts, and compiled-output caches.
+
 ## Lowering
 
 | Xcode product type | Emitted target kind |
 | --- | --- |
-| Application, iMessage app, App Clip | [`apple_application`](/reference/prelude/apple_application) |
-| App extension, embedded watch app | [`apple_application`](/reference/prelude/apple_application) with `application_extension` |
+| Application, iMessage app, App Clip, watch app | [`apple_application`](/reference/prelude/apple_application) |
+| App extension | [`apple_application`](/reference/prelude/apple_application) with `application_extension` |
 | Framework | [`apple_framework`](/reference/prelude/apple_framework) |
 | Static framework, static or dynamic library | [`apple_library`](/reference/prelude/apple_library) |
 | Unit test and interface test bundle | [`apple_test_bundle`](/reference/prelude/apple_test_bundle) |
@@ -128,8 +186,11 @@ be in place before the build.
 
 App extensions build as `.appex` bundles and are embedded in their host
 application's `PlugIns` directory, or `Contents/PlugIns` on macOS. Extension-point
-metadata comes from the extension's `Info.plist`. Embedded watch applications
-still build as application bundles without their native embedded layout.
+metadata comes from the extension's `Info.plist`.
+
+If the host has packaging scripts, Struo preserves undeclared bundle entries
+that may belong to those scripts. Use a clean build to verify that a removed
+copy phase no longer contributes to such a host's bundle.
 
 Targets without compilable sources are skipped, and dependency edges to targets
 that were not emitted are dropped so the remaining graph stays loadable.

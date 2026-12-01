@@ -1,0 +1,161 @@
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use struo_core::{ResourcePermit, ResourcePool};
+
+use super::{BoundedWriter, MAX_SNAPSHOT_BYTES};
+
+mod admission;
+pub(super) use admission::usable_memory;
+pub(crate) use admission::DiscoveryAdmission;
+
+const CAPTURE_MEMORY_BYTES: u64 = MAX_SNAPSHOT_BYTES * 8;
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DiscoveryHandoff(Arc<Option<Retained>>);
+
+#[derive(Debug)]
+struct Retained {
+    raw: Box<RawValue>,
+    _raw_memory: ResourcePermit,
+    resources: Arc<ResourcePool>,
+    memory: Mutex<Memory>,
+}
+
+#[derive(Debug, Default)]
+struct Memory {
+    decoded: Vec<ResourcePermit>,
+    sealed: Option<u64>,
+}
+
+fn reserve(bytes: u64) -> Result<ResourcePermit> {
+    struo_frontend::analysis::analysis_resource_pool()
+        .try_reserve_memory(bytes)
+        .context("insufficient memory budget for invocation test discovery")
+}
+
+impl Retained {
+    fn new(raw: Box<RawValue>) -> Result<Self> {
+        anyhow::ensure!(
+            raw.get().len() as u64 <= MAX_SNAPSHOT_BYTES,
+            "internal test snapshot exceeds size limit"
+        );
+        let memory = reserve(raw.get().len() as u64 * 2)?;
+        Ok(Self {
+            raw,
+            _raw_memory: memory,
+            resources: struo_frontend::analysis::analysis_resource_pool(),
+            memory: Mutex::default(),
+        })
+    }
+}
+
+impl DiscoveryHandoff {
+    #[cfg(test)]
+    pub(crate) fn capture<T: Serialize>(value: impl FnOnce() -> Result<T>) -> Result<Self> {
+        Self::capture_with(|writer| Ok(serde_json::to_writer(writer, &value()?)?))
+    }
+
+    pub(crate) fn capture_with(
+        value: impl FnOnce(&mut dyn std::io::Write) -> Result<()>,
+    ) -> Result<Self> {
+        let _memory = reserve(CAPTURE_MEMORY_BYTES)?;
+        let mut bytes = Vec::new();
+        value(&mut BoundedWriter {
+            inner: &mut bytes,
+            remaining: MAX_SNAPSHOT_BYTES,
+        })
+        .context("capturing invocation test discovery")?;
+        let raw = RawValue::from_string(String::from_utf8(bytes)?)?;
+        Ok(Self(Arc::new(Some(Retained::new(raw)?))))
+    }
+
+    pub(crate) fn restore<T: DeserializeOwned>(&self) -> Result<Option<T>> {
+        let Some(retained) = self.0.as_ref() else {
+            return Ok(None);
+        };
+        let mut state = retained.memory.lock().expect("discovery memory lock");
+        anyhow::ensure!(
+            state.sealed.is_none(),
+            "invocation discovery was already imported for execution"
+        );
+        let memory = retained
+            .resources
+            .try_reserve_memory(retained.raw.get().len() as u64 * 16)
+            .context("insufficient memory budget for invocation test discovery")?;
+        let value = serde_json::from_str(retained.raw.get())
+            .context("reading invocation test discovery")?;
+        state.decoded.push(memory);
+        Ok(Some(value))
+    }
+
+    pub(crate) fn is_present(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl Serialize for DiscoveryHandoff {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0
+            .as_ref()
+            .as_ref()
+            .map(|retained| &retained.raw)
+            .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Retained {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let _memory = reserve(CAPTURE_MEMORY_BYTES).map_err(serde::de::Error::custom)?;
+        let raw = Box::<RawValue>::deserialize(deserializer)?;
+        Self::new(raw).map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for DiscoveryHandoff {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(Arc::new(Option::<Retained>::deserialize(
+            deserializer,
+        )?)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use struo_core::{ResourceLimits, ResourcePool};
+
+    #[test]
+    fn capture_admits_before_cloning_and_rejects_insufficient_memory() {
+        let resources = Arc::new(ResourcePool::new(ResourceLimits::new(1, 1024)));
+        struo_frontend::analysis::with_analysis_resources_blocking(resources, || {
+            assert!(DiscoveryHandoff::capture(|| -> Result<String> {
+                panic!("cloned discovery before admission")
+            })
+            .is_err());
+            assert!(serde_json::from_str::<DiscoveryHandoff>("{}").is_err());
+        });
+    }
+
+    #[test]
+    fn decoded_and_serialized_state_keep_their_reservations_until_last_owner_drops() {
+        let limit = 256 * 1024 * 1024;
+        let resources = Arc::new(ResourcePool::new(ResourceLimits::new(1, limit)));
+        struo_frontend::analysis::with_analysis_resources_blocking(resources.clone(), || {
+            let handoff = DiscoveryHandoff::capture(|| Ok("x".repeat(64 * 1024))).unwrap();
+            let pressure = resources.try_reserve_memory(limit - 512 * 1024).unwrap();
+            assert!(handoff.restore::<String>().is_err());
+            drop(pressure);
+            let restored: String = handoff.restore().unwrap().unwrap();
+            let owner = handoff.clone();
+            drop(handoff);
+            assert!(resources.try_reserve_memory(limit - 512 * 1024).is_none());
+            drop(restored);
+            drop(owner);
+            assert!(resources.try_reserve_memory(limit - 512 * 1024).is_some());
+        });
+    }
+}

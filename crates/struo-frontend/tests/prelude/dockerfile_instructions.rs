@@ -281,9 +281,8 @@ fn dockerfile_parser_handles_tabs_and_global_stage_arguments() {
 fn dockerfile_copy_json_retains_paths_with_spaces() {
     let source = format!(
         r#"{}
-ctx = {{"label": {{"package": "app", "name": "image", "id": "app/image"}}}}
 instruction = {{"opcode": "COPY", "argument": "[\"some file.txt\", \"/file.txt\"]"}}
-result = repr(_dockerfile_copy_inputs(ctx, instruction, ".", ["app/some file.txt", "app/unrelated.txt"]))
+result = repr(_dockerfile_copy_inputs(instruction, "app", ["app/some file.txt", "app/unrelated.txt"]))
 "#,
         dockerfile_prelude_source()
     );
@@ -563,6 +562,54 @@ fn dockerfile_steps_without_context_files_build_against_an_empty_staged_director
     assert_eq!(copy.argv.last().unwrap(), ".");
     let run = action_by_identifier(&store, "image:3:run");
     assert_eq!(run.argv.last().unwrap(), ".struo/tmp/image/empty-context");
+}
+
+#[test]
+fn dockerfile_ignore_rules_reach_only_steps_that_read_the_context() {
+    let workspace = TempDir::new().unwrap();
+    std::fs::write(
+        workspace.path().join("Dockerfile"),
+        "FROM scratch\nRUN true\nCOPY early.txt /e\n",
+    )
+    .unwrap();
+    std::fs::write(workspace.path().join("early.txt"), "early").unwrap();
+    std::fs::write(workspace.path().join(".dockerignore"), "docs/\n").unwrap();
+    let source = format!(
+        r#"{}
+def _dockerfile_toolchain(ctx, auto_builder = False):
+    return ("/tools/docker", "docker-test", "remote", "remote-builder")
+def host_which(name):
+    return "/tools/" + name
+def host_command(argv, merge_stderr = False, check = True):
+    return ""
+ctx = {{
+    "label": {{"package": "", "name": "image", "id": "image"}},
+    "attr": {{"platform": "linux/arm64", "pull": False, "cacheable": True}},
+    "srcs": [],
+    "build_dir": ".struo/out/image",
+    "scratch_dir": ".struo/tmp/image",
+    "capability": "build",
+}}
+result = repr(_dockerfile_image_impl(ctx))
+"#,
+        dockerfile_prelude_source()
+    );
+    let store = AnalysisStore::new(
+        workspace.path().to_path_buf(),
+        String::new(),
+        ".struo/out/image".into(),
+    );
+    let (store, result) = with_active_store(store, || eval_prelude_source_to_repr(source));
+    result.unwrap();
+    for step in ["1", "2"] {
+        let rules = written(
+            &store,
+            &format!("instructions/{step}/Dockerfile.dockerignore"),
+        );
+        assert!(!rules.contains("docs/"), "step {step}: {rules:?}");
+    }
+    let copy_rules = written(&store, "instructions/3/Dockerfile.dockerignore");
+    assert!(copy_rules.contains("docs/"), "{copy_rules:?}");
 }
 
 #[test]
@@ -983,4 +1030,35 @@ fn dockerfile_instruction_snapshots_are_intermediate_and_the_export_is_not() {
     assert!(action_by_identifier(&store, "image:1:from").intermediate);
     assert!(action_by_identifier(&store, "image:2:copy").intermediate);
     assert!(!action_by_identifier(&store, "image:dockerfile-export").intermediate);
+}
+
+#[test]
+fn dockerfile_auto_exports_trailing_labels_without_rebuilding_the_copy() {
+    let recipe = "FROM scratch\nCOPY early.txt /early\nLABEL example=one\n";
+    let (before, _) = analyze(recipe, "build");
+    let (after, _) = analyze(&recipe.replace("example=one", "example=two"), "build");
+    let copy = action_by_identifier(&before, "image:2:copy");
+    assert!(copy.intermediate);
+    assert_eq!(copy.argv, action_by_identifier(&after, "image:2:copy").argv);
+    assert_eq!(
+        written(&before, "instructions/2/Dockerfile"),
+        written(&after, "instructions/2/Dockerfile")
+    );
+    assert!(!before
+        .actions
+        .iter()
+        .any(|action| action.identifier.as_deref() == Some("image:3:label")));
+    let export = action_by_identifier(&before, "image:dockerfile-export");
+    assert!(!export.intermediate);
+    assert!(export
+        .display_name
+        .as_deref()
+        .unwrap()
+        .contains("LABEL line 3"));
+    assert!(export
+        .inputs
+        .iter()
+        .any(|path| path.ends_with("instructions/2/image")));
+    assert!(written(&before, "export/Dockerfile").contains("LABEL example=one"));
+    assert!(written(&after, "export/Dockerfile").contains("LABEL example=two"));
 }

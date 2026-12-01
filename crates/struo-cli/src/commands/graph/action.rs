@@ -184,6 +184,8 @@ mod tests {
 
     fn graph_target(kind: &str, name: &str) -> GraphTarget {
         GraphTarget {
+            deferred: None,
+            definition_deps: Vec::new(),
             label: TargetLabel {
                 package: "apps/ios".to_string(),
                 name: name.to_string(),

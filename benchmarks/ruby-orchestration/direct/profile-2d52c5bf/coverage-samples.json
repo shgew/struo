@@ -1,0 +1,94 @@
+{
+  "samples": [
+    {
+      "tests::./spec/string_spec.rb[1:1]": 104.576521,
+      "tests::./spec/math_spec.rb[1:1]": 101.556764
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 103.083905,
+      "tests::./spec/string_spec.rb[1:1]": 102.625323
+    },
+    {
+      "tests::./spec/string_spec.rb[1:1]": 101.095948,
+      "tests::./spec/math_spec.rb[1:1]": 101.570078
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 102.600156,
+      "tests::./spec/string_spec.rb[1:1]": 101.926689
+    },
+    {
+      "tests::./spec/string_spec.rb[1:1]": 103.398086,
+      "tests::./spec/math_spec.rb[1:1]": 101.524594
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 104.955123,
+      "tests::./spec/string_spec.rb[1:1]": 108.989266
+    },
+    {
+      "tests::./spec/string_spec.rb[1:1]": 103.516418,
+      "tests::./spec/math_spec.rb[1:1]": 102.856106
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 103.390482,
+      "tests::./spec/string_spec.rb[1:1]": 100.896282
+    },
+    {
+      "tests::./spec/string_spec.rb[1:1]": 101.441206,
+      "tests::./spec/math_spec.rb[1:1]": 101.261168
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 101.490539,
+      "tests::./spec/string_spec.rb[1:1]": 101.801083
+    },
+    {
+      "tests::./spec/string_spec.rb[1:1]": 102.634961,
+      "tests::./spec/math_spec.rb[1:1]": 102.356157
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 102.488225,
+      "tests::./spec/string_spec.rb[1:1]": 101.621766
+    },
+    {
+      "tests::./spec/string_spec.rb[1:1]": 101.270276,
+      "tests::./spec/math_spec.rb[1:1]": 101.6981
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 101.519725,
+      "tests::./spec/string_spec.rb[1:1]": 105.075288
+    },
+    {
+      "tests::./spec/string_spec.rb[1:1]": 101.670167,
+      "tests::./spec/math_spec.rb[1:1]": 102.422682
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 103.471022,
+      "tests::./spec/string_spec.rb[1:1]": 101.281697
+    },
+    {
+      "tests::./spec/string_spec.rb[1:1]": 101.545202,
+      "tests::./spec/math_spec.rb[1:1]": 102.728366
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 101.579597,
+      "tests::./spec/string_spec.rb[1:1]": 102.116076
+    },
+    {
+      "tests::./spec/string_spec.rb[1:1]": 101.694693,
+      "tests::./spec/math_spec.rb[1:1]": 101.605706
+    },
+    {
+      "tests::./spec/math_spec.rb[1:1]": 101.854063,
+      "tests::./spec/string_spec.rb[1:1]": 101.115774
+    }
+  ],
+  "summary": {
+    "tests::./spec/math_spec.rb[1:1]": {
+      "median": 102.11,
+      "p95": 103.47
+    },
+    "tests::./spec/string_spec.rb[1:1]": {
+      "median": 101.75,
+      "p95": 105.08
+    }
+  }
+}

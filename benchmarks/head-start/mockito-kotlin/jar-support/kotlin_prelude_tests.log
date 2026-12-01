@@ -1,0 +1,14 @@
+
+running 9 tests
+test prelude_android_kotlin_compile_declares_merged_classes_action ... ok
+test prelude_android_kotlin_toolchain_helpers_resolve_stdlib ... ok
+test prelude_kotlin_jvm_test_emits_test_info_and_uses_runtime_role ... ok
+test prelude_kotlin_apple_target_inference_covers_ios_simulator ... ok
+test prelude_kotlin_apple_identity_includes_konan_data_dir ... ok
+test prelude_kotlin_jvm_binary_run_uses_runtime_role ... ok
+test prelude_kotlin_jvm_library_separates_compile_and_runtime_roles ... ok
+test prelude_kotlin_jvm_compiles_java_sources_against_kotlin_output ... ok
+test kotlin_jvm_target_kind_schemas_are_discoverable ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 680 filtered out; finished in 4.52s
+

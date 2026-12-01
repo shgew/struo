@@ -1,0 +1,251 @@
+_CARGO_CONFIG_PATHS = [".cargo/config", ".cargo/config.toml"]
+
+def _cargo_local_host_path(path):
+    if host_os() != "windows":
+        return path
+    prefix, rooted, segments = _cargo_manifest_metadata_path(path, True)
+    parts = _cargo_manifest_normalize_metadata_parts(segments, rooted)
+    return (prefix + ("/" if rooted else "") + "/".join(parts)).replace("/", "\\")
+
+def _cargo_local_canonical_path(path):
+    path = host_path_canonicalize(_cargo_local_host_path(path))
+    return path.replace("\\", "/") if host_os() == "windows" else path
+
+def _cargo_local_document(ctx, path, documents = None):
+    relative = _cargo_owner_relative_path(ctx, path)
+    original = (ctx.get("files") or {}).get(relative)
+    text = original if original != None else host_file_read(_cargo_local_host_path(path))
+    if documents != None:
+        if path in documents and documents[path] != text:
+            fail("Cargo manifest changed during discovery: `" + path + "`")
+        documents[path] = text
+    return toml_decode(text)
+
+def _cargo_local_layout_files(root):
+    files = []
+    for path in ["src/lib.rs", "src/main.rs", "build.rs"] + _CARGO_DEFAULT_READMES:
+        if host_file_exists(_cargo_local_host_path(root + "/" + path)):
+            files.append(path)
+    for directory in ["src/bin", "tests", "examples", "benches"]:
+        base = root + "/" + directory
+        for name in host_read_dir(_cargo_local_host_path(base)):
+            path = directory + "/" + name
+            if name.endswith(".rs") and host_file_exists(_cargo_local_host_path(root + "/" + path)):
+                files.append(path)
+            elif host_file_exists(_cargo_local_host_path(root + "/" + path + "/main.rs")):
+                files.append(path + "/main.rs")
+    return files
+
+def _cargo_local_member_pattern(root, member):
+    parts = []
+    literal = not any([character in member for character in ["*", "?", "["]])
+    for part in _cargo_manifest_path(root, member + "/Cargo.toml").split("/"):
+        if part in ["", "."]:
+            continue
+        if literal and part == ".." and parts and parts[-1] != "..":
+            parts.pop()
+        else:
+            parts.append(part)
+    return "/".join(parts)
+
+def _cargo_local_workspace(ctx, path, document, documents):
+    if "workspace" in document:
+        return path, document
+    explicit = (document.get("package") or {}).get("workspace")
+    if explicit != None:
+        owner = _cargo_local_canonical_path(_cargo_manifest_path(path, explicit))
+        workspace = _cargo_local_document(ctx, owner + "/Cargo.toml", documents)
+        if "workspace" not in workspace:
+            fail("Cargo package.workspace does not name a workspace: `" + owner + "`")
+        return owner, workspace
+    parent = path
+    prefix = _cargo_manifest_metadata_path(path, True)[0] if host_os() == "windows" else ""
+    for _ in range(len(path.split("/")) + 1):
+        if parent.rstrip("/") == prefix:
+            break
+        parent = _parent_dir(parent)
+        if not parent:
+            break
+        manifest = parent + "/Cargo.toml"
+        if host_file_exists(_cargo_local_host_path(manifest)):
+            workspace = _cargo_local_document(ctx, manifest, documents)
+            if "workspace" in workspace:
+                excluded = (workspace["workspace"] or {}).get("exclude", [])
+                if any([_cargo_path_within(_cargo_comparison_path(path), _cargo_comparison_path(_cargo_manifest_path(parent, entry))) for entry in excluded if not any([character in entry for character in ["*", "?", "["]])]):
+                    return path, document
+                return parent, workspace
+    return path, document
+
+def _cargo_local_packages(ctx, manifest, external = False):
+    ctx = dict(ctx, _cargo_path_memo = {})
+    manifest = _cargo_local_canonical_path(_workspace_absolute(manifest))
+    root = _parent_dir(manifest)
+    documents = {}
+    document = _cargo_local_document(ctx, manifest, documents)
+    root, document = _cargo_local_workspace(ctx, root, document, documents)
+    if document.get("patch") or document.get("replace"):
+        return None
+    workspace = document.get("workspace") or {}
+    owner_root = _cargo_owner_relative_path(ctx, root)
+    if owner_root == None:
+        fail("Cargo workspace manifest is outside its Struo package")
+    for field in ["members", "default-members"]:
+        for member in workspace.get(field, []):
+            if not any([character in member for character in ["*", "?", "["]]) and not host_file_exists(_cargo_local_host_path(_cargo_manifest_path(root, member + "/Cargo.toml"))):
+                _diagnostic_fail("cargo.workspace_member", "manifest", "Cargo " + field + " manifest is missing for `" + member + "`", "Point " + field + " at existing workspace packages.")
+    members = {}
+    if document.get("package") != None:
+        members[root] = True
+    patterns = [_cargo_local_member_pattern(owner_root, member) for member in workspace.get("members", [])]
+    excludes = [_cargo_layout_path_key(owner_root, member + "/Cargo.toml") for member in workspace.get("exclude", [])]
+    excluded = {_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path))): True for path in glob(excludes)}
+    for member in workspace.get("exclude", []):
+        if not any([character in member for character in ["*", "?", "["]]):
+            directory = ("//" if root.startswith("//") else ("/" if root.startswith("/") else "")) + _cargo_layout_path_key(root, member)
+            excluded[directory.rstrip("/")] = True
+    for path in glob(patterns, exclude = excludes):
+        members[_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path)))] = True
+    pending = sorted(members)
+    seen = {}
+    packages = []
+    for _ in range(10000):
+        if not pending:
+            defaults = sorted(members) if document.get("package") == None else [root]
+            if "default-members" in workspace:
+                default_patterns = [_cargo_local_member_pattern(owner_root, member) for member in workspace["default-members"]]
+                defaults = [_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path))) for path in glob(default_patterns)]
+                if any([path not in members for path in defaults]):
+                    fail("Cargo default-members must name workspace members")
+            package = ctx["label"]["package"]
+            prefix = "../" * len(package.split("/")) if package else ""
+            inputs = []
+            for path in sorted(documents):
+                relative = _cargo_workspace_relative_root(ctx, path)
+                if not _is_absolute_path(relative):
+                    inputs.append(prefix + relative)
+            return {"packages": packages, "root": root, "document": document, "default_members": defaults, "documents": documents, "manifest_inputs": inputs}
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen[path] = True
+        doc = _cargo_local_document(ctx, path + "/Cargo.toml", documents)
+        if doc.get("patch") or doc.get("replace"):
+            return None
+        registries = {name: value["index"] for name, value in (_cargo_config_document(ctx).get("registries") or {}).items() if value.get("index")}
+        package_root, package_workspace = _cargo_local_workspace(ctx, path, doc, documents)
+        files = _cargo_local_layout_files(path)
+        inherited_readme = type(doc["package"].get("readme")) == "dict"
+        workspace_files = [name for name in _CARGO_DEFAULT_READMES if host_file_exists(_cargo_local_host_path(package_root + "/" + name))] if inherited_readme else []
+        package = _cargo_manifest_package(doc, path, workspace = package_workspace, workspace_root = package_root, registries = registries, files = files, workspace_files = workspace_files)
+        targets = _cargo_manifest_targets(package, doc, files)
+        dependencies = []
+        for dependency in package["dependencies"]:
+            if dependency.get("kind") == "dev" and path not in members:
+                dependencies.append(dependency)
+                continue
+            if dependency.get("path") == None:
+                if not external:
+                    return None
+                dependencies.append(dict(dependency, source = dependency["source"] if dependency["source"].startswith("git+") else _cargo_registry_source(dependency["source"])))
+                continue
+            source = _cargo_local_canonical_path(dependency["path"])
+            if "workspace" in document and source.startswith(root + "/") and not any([_cargo_path_within(source, directory) for directory in excluded]):
+                members[source] = True
+            dependencies.append(dict(dependency, source = "path+" + source))
+            pending.append(source)
+        packages.append(dict(package, source = "path+" + path, workspace_member = path in members, dependencies = dependencies, targets = targets, proc_macro = any(["proc-macro" in target["kind"] for target in targets])))
+    fail("Cargo local manifest discovery exceeded 10000 packages")
+
+def _cargo_local_platform(rustc, triple):
+    cfg = {}
+    for line in host_cached_command([rustc, "--print", "cfg", "--target", triple], inputs = []).split("\n"):
+        key, equals, value = line.partition("=")
+        if key:
+            cfg.setdefault(key, [])
+            if equals:
+                cfg[key].append(json_decode(value))
+    return {"triple": triple, "cfg": cfg}
+
+def _cargo_local_nodes(packages, units, ids, context):
+    nodes = []
+    libraries = {_cargo_solver_identity(package): _cargo_library_target(package) for package in packages}
+    for package in packages:
+        identity = _cargo_solver_identity(package)
+        unit = units.get((identity, context)) or units.get((identity, "host" if context == "target" else "target"))
+        if unit == None:
+            continue
+        edges = {}
+        for edge in unit["dependencies"]:
+            dependency = package["dependencies"][edge["slot"]]
+            child = ids[tuple(edge["package"])]
+            library = libraries[tuple(edge["package"])]
+            name = (dependency.get("rename") or (library["name"] if library != None else dependency["name"])).replace("-", "_")
+            edges.setdefault((name, child), []).append({"kind": dependency.get("cargo_kind"), "target": dependency.get("cargo_target")})
+        nodes.append({"id": ids[identity], "features": unit["features"], "_graph_host_only": context == "target" and (identity, "target") not in units, "deps": [{"name": name, "pkg": child, "dep_kinds": kinds} for (name, child), kinds in sorted(edges.items())]})
+    return nodes
+
+def _cargo_local_roots(ctx, local):
+    packages = local["packages"]
+    roots = []
+    requested = _rust_attr(ctx, "features", [])
+    consumed = {}
+    for package in packages:
+        if not package["workspace_member"]:
+            continue
+        features = []
+        aliases = {dependency.get("rename") or dependency["name"]: True for dependency in package["dependencies"]}
+        for feature in requested:
+            owner, slash, name = feature.partition("/")
+            if slash and owner == package["name"]:
+                features.append(name)
+                consumed[feature] = True
+            if slash and owner in aliases:
+                features.append(feature)
+                consumed[feature] = True
+            elif not slash and feature in package["features"]:
+                features.append(feature)
+                consumed[feature] = True
+        if _rust_attr(ctx, "all_features", False):
+            features = sorted(_unique(features + sorted(package["features"])))
+        roots.append({"name": package["name"], "source": package["source"], "features": features, "default_features": not _rust_attr(ctx, "no_default_features", False)})
+    for feature in requested:
+        if feature not in consumed:
+            _diagnostic_fail("cargo.feature", "features", "Cargo workspace has no requested feature `" + feature + "`", "Select a declared workspace feature or dependency/feature.")
+    return roots
+
+def _cargo_local_metadata(ctx, manifest, rustc, host_triple):
+    local = _cargo_local_packages(ctx, manifest)
+    if local == None:
+        return None
+    packages = local["packages"]
+    roots = _cargo_local_roots(ctx, local)
+    workspace = local["document"].get("workspace") or {}
+    resolver = workspace.get("resolver", local["document"].get("package", {}).get("resolver"))
+    if resolver == None:
+        root_packages = [package for package in packages if _parent_dir(package["manifest_path"]) == local["root"]]
+        edition = root_packages[0]["edition"] if root_packages else "2015"
+        resolver = "3" if edition == "2024" else ("2" if edition == "2021" else "1")
+    lock_path = _rust_attr(ctx, "lockfile", "Cargo.lock")
+    lock_text = (ctx.get("files") or {}).get(lock_path)
+    locked = _cargo_lock_packages(toml_decode(lock_text), retain_replacements = True) if lock_text != None else []
+    host = _cargo_local_platform(rustc, host_triple)
+    target = _rust_target(ctx) or host_triple
+    configuration = _cargo_config_document(ctx).get("resolver") or {}
+    answer = _cargo_resolve_manifest_graph(packages, roots, locked = locked, resolver = resolver, host = host, target = host if target == host_triple else _cargo_local_platform(rustc, target), dev_units = True, incompatible_rust_versions = configuration.get("incompatible-rust-versions"), rustc_version = host_command([rustc, "--version"]).split(" ")[1])
+    if answer["status"] != "resolved":
+        _diagnostic_fail(answer["diagnostic"]["code"], "manifest", answer["diagnostic"]["message"], "Reconcile dependency requirements and Cargo.lock.")
+    ids = {_cargo_solver_identity(package): package["source"] for package in packages}
+    units = {(tuple(unit["package"]), unit["context"]): unit for unit in answer["units"]}
+    variants = _cargo_host_variants(units, [4000000])
+    force_split = _cargo_requires_host_variants(ctx, _rust_target(ctx), host_triple)
+    members = [ids[_cargo_solver_identity(package)] for package in packages if package["workspace_member"]]
+    metadata = {
+        "packages": [dict(package, id = ids[_cargo_solver_identity(package)], source = None, _graph_share_host = not force_split and _cargo_solver_identity(package) not in variants, _graph_member_host = (force_split or _cargo_solver_identity(package) in variants) and (_cargo_solver_identity(package), "host") in units and not package.get("proc_macro", False)) for package in packages],
+        "_struo_workspace_inputs": local["manifest_inputs"],
+        "workspace_root": local["root"],
+        "workspace_members": members,
+        "workspace_default_members": ["path+" + path for path in local["default_members"]],
+        "resolve": {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "target")},
+    }
+    host_metadata = dict(metadata, resolve = {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "host")})
+    return {"metadata": metadata, "host_metadata": host_metadata, "split_host": force_split or bool(variants), "lock": toml_decode(lock_text) if lock_text != None else {}}

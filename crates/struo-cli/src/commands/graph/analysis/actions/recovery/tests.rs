@@ -14,6 +14,65 @@ mod arg_files;
 #[cfg(unix)]
 mod fingerprint_outputs;
 
+#[tokio::test]
+async fn missing_observation_content_never_reobserves_or_replaces_retained_identity() {
+    let workspace = Workspace::new();
+    let producers = Producers::default();
+    let source = workspace.path().join("metadata");
+    std::fs::write(&source, "changed-origin").unwrap();
+    let action = struo_core::Action::FetchResponse {
+        url: format!("file://{}", source.display()),
+        git_revision: None,
+        git_object_prefix: false,
+        destination: struo_core::WorkspacePath::try_from("response").unwrap(),
+        trust_identity: "fixture".into(),
+        refresh_identity: "epoch-1".into(),
+        max_bytes: 1024,
+        request_headers: std::collections::BTreeMap::default(),
+        response_headers: Vec::new(),
+        allow_not_found: false,
+        cache_only: false,
+        integrity: None,
+        authorization_env: None,
+        input_digest: None,
+    };
+    let digest = action.digest();
+    let retained = single_output("response", Digest::of_bytes(b"retained observation"));
+    workspace
+        .cache
+        .put_action_result(&digest, &retained)
+        .await
+        .unwrap();
+    let producer = Producer {
+        target_id: "metadata".into(),
+        capability: "build".into(),
+        index: 0,
+        identifier: "observe".into(),
+        report: ProducerReport::default(),
+        action: producers.store_action(&action, digest).unwrap(),
+        setup: None,
+        inputs: BTreeMap::new(),
+        outputs: retained.outputs.clone(),
+    };
+    let repair = Repair {
+        workspace: workspace.path(),
+        cache: &workspace.cache,
+        source_digest_cache: None,
+        resources: &workspace.resources,
+        producers: &producers,
+    };
+    let error = repair.rerun(&producer, 0).await.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("refresh_identity"),
+        "{error:#}"
+    );
+    assert!(!workspace.path().join("response").exists());
+    assert_eq!(
+        workspace.cache.get_action_result(&digest).await.unwrap(),
+        Some(retained)
+    );
+}
+
 #[test]
 fn only_confirmed_absence_counts_as_a_missing_blob() {
     let digest = Digest::of_bytes(b"gone");
@@ -109,6 +168,8 @@ fn local_io_errors_do_not_inherit_unavailability_from_their_source() {
 
 fn target() -> GraphTarget {
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "recovering".to_string(),
@@ -144,6 +205,72 @@ fn action(value: serde_json::Value) -> DeclaredAction {
 }
 
 const PRODUCED: &str = ".struo/out/produced.txt";
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cached_zip_output_restores_without_materializing_its_generated_archive() {
+    const ARCHIVE: &str = ".struo/out/generated.zip";
+    const EXTRACTED: &str = ".struo/out/extracted";
+    let workspace = Workspace::new();
+    std::fs::write(
+        workspace.path().join("example.zip"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../struo-frontend/prelude/examples/archive-extract-minimal/example.zip"
+        )),
+    )
+    .unwrap();
+    let analysis = || AnalysisResult {
+        actions: vec![
+            action(serde_json::json!({
+                "identifier": "produce_archive",
+                "argv": ["/bin/cp", "example.zip", ARCHIVE],
+                "inputs": ["example.zip"],
+                "outputs": [ARCHIVE],
+                "cacheable": true,
+            })),
+            action(serde_json::json!({
+                "identifier": "extract_archive",
+                "operation": {"kind": "extract_zip", "source": ARCHIVE, "destination": EXTRACTED},
+                "inputs": [ARCHIVE],
+                "outputs": [EXTRACTED],
+                "cacheable": true,
+            })),
+        ],
+        provider: serde_json::json!({}),
+        declared_outputs: vec![],
+        observations: AnalysisObservations::default(),
+    };
+    workspace
+        .build_with(analysis(), &Producers::default(), None)
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(workspace.path().join(".struo/out")).unwrap();
+    let producers = Producers::default();
+    let warm = workspace
+        .build_with(analysis(), &producers, None)
+        .await
+        .unwrap();
+    assert_eq!(warm.cache_state, EvidenceCacheState::Hit);
+    let mut result = warm.result;
+    result.outputs.retain(|path, _| path == EXTRACTED);
+    assert_eq!(result.outputs.len(), 1);
+    Repair {
+        workspace: workspace.path(),
+        cache: &workspace.cache,
+        source_digest_cache: Some(&workspace.digests),
+        resources: &workspace.resources,
+        producers: &producers,
+    }
+    .restore(&result)
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join(EXTRACTED).join("hello.txt")).unwrap(),
+        "Hello from a ZIP archive.\n"
+    );
+    assert!(!workspace.path().join(ARCHIVE).exists());
+}
 
 /// A cacheable producer, an uncacheable action that cleans what it produced,
 /// and an uncacheable consumer that reads it, so the consumer always needs
@@ -238,6 +365,7 @@ impl Workspace {
             bus,
             &workers,
             producers,
+            None,
         )
         .await
     }
@@ -301,6 +429,58 @@ impl Workspace {
         let (prefix, rest) = hex.split_at(2);
         self.path().join("cas/cas").join(prefix).join(rest)
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cached_output_readers_share_validation_but_recheck_after_writers() {
+    let workspace = Workspace::new();
+    let producers = Producers::default();
+    let outcome = workspace
+        .build_with(analysis(&counting("first")), &producers, None)
+        .await
+        .unwrap();
+    let digest = outcome.result.outputs[PRODUCED];
+    let readers = OutputLock::open_shared(workspace.path(), [PRODUCED]).unwrap();
+    assert!(try_lock_all(&readers).unwrap().is_none());
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        workspace.restore(&producers, digest),
+    )
+    .await
+    .expect("existing readers must not block validation")
+    .unwrap();
+    drop(readers);
+
+    for path in [PRODUCED, ".struo/out"] {
+        let writers = OutputLock::open_all(workspace.path(), digest, [path]).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(busy) = try_lock_all(&writers).unwrap() {
+                wait_for_action_lock(&writers[busy], digest).await.unwrap();
+            }
+        })
+        .await
+        .expect("writer must acquire the locks after restoration cleanup");
+        let restore = workspace.restore(&producers, digest);
+        tokio::pin!(restore);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut restore)
+                .await
+                .is_err()
+        );
+        std::fs::write(workspace.path().join(PRODUCED), b"replaced by writer").unwrap();
+        drop(writers);
+        tokio::time::timeout(Duration::from_secs(5), restore)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(workspace.read(PRODUCED), "first");
+    }
+
+    std::fs::remove_file(workspace.path().join(PRODUCED)).unwrap();
+    workspace.restore(&producers, digest).await.unwrap();
+    assert_eq!(workspace.read(PRODUCED), "first");
+    assert_eq!(workspace.runs(), 1);
 }
 
 #[cfg(unix)]
@@ -612,14 +792,17 @@ async fn producers_that_need_each_other_fail_instead_of_waiting_forever() {
             index: 0,
             identifier: name.to_string(),
             report: ProducerReport::default(),
-            action: super::super::declared_to_action(
-                workspace.path(),
-                &declared,
-                Digest::of_bytes(b"modules"),
-                &[],
-                SandboxMode::Off,
-            )
-            .unwrap(),
+            action: {
+                let action = super::super::declared_to_action(
+                    workspace.path(),
+                    &declared,
+                    Digest::of_bytes(b"modules"),
+                    &[],
+                    SandboxMode::Off,
+                )
+                .unwrap();
+                producers.store_action(&action, action.digest()).unwrap()
+            },
             setup: None,
             inputs: BTreeMap::from([(input.0.to_string(), input.1)]),
             outputs: BTreeMap::from([(output.0.to_string(), output.1)]),
@@ -650,6 +833,113 @@ async fn producers_that_need_each_other_fail_instead_of_waiting_forever() {
 
     assert!(format!("{error:#}").contains("form a cycle"), "{error:#}");
     assert!(!workspace.path().join(left).exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ordered_pending_inputs_reassert_current_bytes_after_producer_repair() {
+    use super::super::{pending_outputs, AvailableInput, PendingResults};
+
+    for repair_in_first_pass in [false, true] {
+        let workspace = Workspace::new();
+        let producers = Producers::default();
+        let old = workspace.cache.put_blob(b"old").await.unwrap();
+        let current = workspace.cache.put_blob(b"current").await.unwrap();
+        std::fs::write(workspace.path().join("a.txt"), b"a:old").unwrap();
+        let produced = struo_core::capture_outputs_admitted(
+            &[struo_core::WorkspacePath::from_package_relative("", "a.txt").unwrap()],
+            workspace.path(),
+            &workspace.cache,
+            struo_core::OutputSymlinkMode::default(),
+            None,
+        )
+        .await
+        .unwrap()["a.txt"];
+        std::fs::remove_file(workspace.path().join("a.txt")).unwrap();
+        std::fs::remove_file(workspace.blob_path(produced)).unwrap();
+        std::fs::write(workspace.path().join("z.txt"), b"old").unwrap();
+        let declared = action(serde_json::json!({
+            "identifier": "produce-a",
+            "argv": ["/bin/sh", "-c", "printf a: > a.txt; cat z.txt >> a.txt; printf run >> runs.log"],
+            "inputs": ["z.txt"],
+            "outputs": ["a.txt"],
+        }));
+        let producer_action = super::super::declared_to_action(
+            workspace.path(),
+            &declared,
+            Digest::of_bytes(b"modules"),
+            &[],
+            SandboxMode::Off,
+        )
+        .unwrap();
+        producers.record(Producer {
+            target_id: "tools/recovering".into(),
+            capability: "build".into(),
+            index: 0,
+            identifier: "produce-a".into(),
+            report: ProducerReport::default(),
+            action: producers
+                .store_action(&producer_action, producer_action.digest())
+                .unwrap(),
+            setup: None,
+            inputs: BTreeMap::from([("z.txt".into(), old)]),
+            outputs: BTreeMap::from([("a.txt".into(), produced)]),
+        });
+        let mut pending = vec![single_output("z.txt", current)];
+        if repair_in_first_pass {
+            pending.push(single_output("a.txt", produced));
+        }
+        let available = BTreeMap::from([
+            (
+                "a.txt".into(),
+                AvailableInput {
+                    blob_digest: produced,
+                    same_target: true,
+                    materialized: false,
+                },
+            ),
+            (
+                "z.txt".into(),
+                AvailableInput {
+                    blob_digest: current,
+                    same_target: true,
+                    materialized: false,
+                },
+            ),
+        ]);
+        let consumer = action(serde_json::json!({
+            "inputs": ["a.txt", "z.txt"],
+            "outputs": ["copy.txt"],
+            "depends_on_prior_actions": true,
+        }));
+        let repair = Repair {
+            workspace: workspace.path(),
+            cache: &workspace.cache,
+            source_digest_cache: None,
+            resources: &workspace.resources,
+            producers: &producers,
+        };
+        pending_outputs::restore_admitted(
+            &repair,
+            PendingResults {
+                restored_at_end: &pending,
+                intermediate: &[],
+            },
+            &available,
+            &consumer,
+        )
+        .await
+        .unwrap();
+
+        assert!(repair.has_repairs());
+        assert_eq!(workspace.runs(), 1);
+        assert_eq!(workspace.read("a.txt"), "a:old");
+        assert_eq!(
+            workspace.read("z.txt"),
+            "current",
+            "repair_in_first_pass={repair_in_first_pass}"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -715,5 +1005,44 @@ async fn a_repair_is_reported_as_another_attempt_of_the_same_action() {
     assert_eq!(
         cache_key,
         first.per_action_outcomes[0].action_digest.to_string()
+    );
+}
+
+#[tokio::test]
+async fn shared_uncached_result_is_reused_only_while_its_outputs_are_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.join("cas")));
+    let write = struo_core::Action::WriteFile {
+        path: struo_core::WorkspacePath::try_from("out/shared").unwrap(),
+        bytes: bytes::Bytes::from_static(b"shared"),
+        input_digest: None,
+    };
+    let producers = Producers::default();
+    let runs = AtomicUsize::new(0);
+    let run = || async {
+        runs.fetch_add(1, Ordering::SeqCst);
+        super::super::uncached::run_uncached_action(&write, workspace, &cache, false).await
+    };
+    let digest = write.digest();
+    producers
+        .run_uncached_once(workspace, digest, run)
+        .await
+        .unwrap();
+    producers
+        .run_uncached_once(workspace, digest, run)
+        .await
+        .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    std::fs::write(workspace.join("out/shared"), "replaced").unwrap();
+    producers
+        .run_uncached_once(workspace, digest, run)
+        .await
+        .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("out/shared")).unwrap(),
+        "shared"
     );
 }

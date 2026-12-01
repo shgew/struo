@@ -1,4 +1,4 @@
-use super::{CacheProvider, TUIST_STREAM_REMOTE_UPLOAD_LIMIT};
+use super::{CacheProvider, STREAM_REMOTE_UPLOAD_LIMIT};
 use crate::{Digest, Result};
 use std::io::{self, Write};
 
@@ -16,17 +16,43 @@ impl CacheProvider {
         W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
         G: Send + 'static,
     {
+        self.put_produced_sized(guard, None, produce).await
+    }
+
+    /// Like [`put_produced`](Self::put_produced), validating a known byte length
+    /// before publication and using it to size the compression workspace.
+    pub async fn put_produced_sized<W, G>(
+        &self,
+        guard: G,
+        expected: Option<u64>,
+        produce: W,
+    ) -> Result<Digest>
+    where
+        W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
+        G: Send + 'static,
+    {
         let digest = match self {
-            Self::Local(cas) => cas.put_produced(guard, produce).await?,
-            Self::Tuist(cache) => cache.local().put_produced(guard, produce).await?,
+            Self::Local(cas) => cas.put_produced_sized(guard, expected, produce).await?,
+            Self::Tuist(cache) => {
+                cache
+                    .local()
+                    .put_produced_sized(guard, expected, produce)
+                    .await?
+            }
+            Self::Remote(cache) => {
+                cache
+                    .local()
+                    .put_produced_sized(guard, expected, produce)
+                    .await?
+            }
         };
         self.mirror_produced(digest).await
     }
 
-    /// Overlap digest calculation with an owned synchronous blob producer.
+    /// Overlap compression with an owned synchronous blob producer.
     ///
     /// The caller supplies a guard covering two worker reservations. One worker
-    /// produces/encodes bytes; a second hashes a bounded one-chunk queue. Both
+    /// produces and hashes bytes; a second compresses from a bounded one-chunk queue. Both
     /// workers finish before the guard is released, even on error or cancellation.
     /// Use [`put_produced`](Self::put_produced) when no additional capacity is available.
     /// Publication, digest validation and remote mirroring semantics are unchanged.
@@ -35,18 +61,91 @@ impl CacheProvider {
         W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
         G: Send + 'static,
     {
+        self.put_produced_pipelined_sized(guard, None, produce)
+            .await
+    }
+
+    /// Like [`put_produced_pipelined`](Self::put_produced_pipelined), with a
+    /// known byte length validated before publication.
+    pub async fn put_produced_pipelined_sized<W, G>(
+        &self,
+        guard: G,
+        expected: Option<u64>,
+        produce: W,
+    ) -> Result<Digest>
+    where
+        W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
+        G: Send + 'static,
+    {
         let digest = match self {
-            Self::Local(cas) => cas.put_produced_pipelined(guard, produce).await?,
-            Self::Tuist(cache) => cache.local().put_produced_pipelined(guard, produce).await?,
+            Self::Local(cas) => {
+                cas.put_produced_pipelined_sized(guard, expected, produce)
+                    .await?
+            }
+            Self::Tuist(cache) => {
+                cache
+                    .local()
+                    .put_produced_pipelined_sized(guard, expected, produce)
+                    .await?
+            }
+            Self::Remote(cache) => {
+                cache
+                    .local()
+                    .put_produced_pipelined_sized(guard, expected, produce)
+                    .await?
+            }
         };
+        self.mirror_produced(digest).await
+    }
+
+    /// Produce and hash on one worker and compress on two zstd workers.
+    /// Supply a guard covering all three reservations; the encoder and its
+    /// workers are destroyed before this guard is released, even on cancellation.
+    pub async fn put_produced_parallel_sized<W, G>(
+        &self,
+        guard: G,
+        expected: u64,
+        produce: W,
+    ) -> Result<Digest>
+    where
+        W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
+        G: Send + 'static,
+    {
+        self.put_produced_parallel_sized_with_extra(guard, expected, false, produce)
+            .await
+    }
+
+    /// Internal capture path. Set `third_worker` only when `guard` covers a
+    /// fourth reservation in addition to the producer and two codec workers.
+    #[doc(hidden)]
+    pub async fn put_produced_parallel_sized_with_extra<W, G>(
+        &self,
+        guard: G,
+        expected: u64,
+        third_worker: bool,
+        produce: W,
+    ) -> Result<Digest>
+    where
+        W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
+        G: Send + 'static,
+    {
+        let digest = self
+            .local()
+            .put_produced_parallel_sized(guard, expected, 2 + u32::from(third_worker), produce)
+            .await?;
         self.mirror_produced(digest).await
     }
 
     async fn mirror_produced(&self, digest: Digest) -> Result<Digest> {
         if let Self::Tuist(cache) = self {
-            if cache.local().blob_size(&digest).await? <= TUIST_STREAM_REMOTE_UPLOAD_LIMIT {
+            if cache.local().blob_size(&digest).await? <= STREAM_REMOTE_UPLOAD_LIMIT {
                 let bytes = cache.local().get_blob(&digest).await?;
                 let _ = cache.put_blob(&bytes).await?;
+            }
+        }
+        if let Self::Remote(cache) = self {
+            if cache.local().blob_size(&digest).await? <= STREAM_REMOTE_UPLOAD_LIMIT {
+                cache.publish_local_blob(&digest).await;
             }
         }
         Ok(digest)

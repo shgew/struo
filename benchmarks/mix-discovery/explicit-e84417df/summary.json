@@ -1,0 +1,26 @@
+{
+  "noop": {
+    "native": {
+      "n": 20,
+      "median": 0.3848444435,
+      "exploratory_p95": 0.427227299
+    },
+    "struo": {
+      "n": 20,
+      "median": 2.3053565259999997,
+      "exploratory_p95": 2.463333511
+    }
+  },
+  "edit": {
+    "native": {
+      "n": 20,
+      "median": 0.624348475,
+      "exploratory_p95": 0.720795649
+    },
+    "struo": {
+      "n": 20,
+      "median": 2.716288466,
+      "exploratory_p95": 3.177652171
+    }
+  }
+}

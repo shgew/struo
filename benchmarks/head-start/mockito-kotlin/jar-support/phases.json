@@ -1,0 +1,429 @@
+{
+  "method": "Sessions ordered by UUIDv7 and paired with successive rounds; seed excluded. Each session asserts one compiler cache miss and two post-command input checks. Compiler duration is duration_ms; outside_command is wall minus command. Other phases are nonoverlapping timestamp intervals; independent medians do not sum. Generated validation overlaps post-command.",
+  "before": {
+    "samples": [
+      {
+        "round": 1,
+        "wall_seconds": 2.2251920540002175,
+        "compiler_command_seconds": 1.645,
+        "outside_command_seconds": 0.5801920540002174,
+        "analysis_and_support_seconds": 0.014546871185302734,
+        "prerequisites_and_prepare_seconds": 0.14420199394226074,
+        "post_command_seconds": 0.2853870391845703,
+        "generated_validation_seconds": 0.279
+      },
+      {
+        "round": 2,
+        "wall_seconds": 2.240047568000591,
+        "compiler_command_seconds": 1.664,
+        "outside_command_seconds": 0.5760475680005912,
+        "analysis_and_support_seconds": 0.014529943466186523,
+        "prerequisites_and_prepare_seconds": 0.14479684829711914,
+        "post_command_seconds": 0.281170129776001,
+        "generated_validation_seconds": 0.274
+      },
+      {
+        "round": 3,
+        "wall_seconds": 2.221969807998903,
+        "compiler_command_seconds": 1.646,
+        "outside_command_seconds": 0.5759698079989031,
+        "analysis_and_support_seconds": 0.014492988586425781,
+        "prerequisites_and_prepare_seconds": 0.14423108100891113,
+        "post_command_seconds": 0.2823910713195801,
+        "generated_validation_seconds": 0.276
+      },
+      {
+        "round": 4,
+        "wall_seconds": 2.227861462999499,
+        "compiler_command_seconds": 1.648,
+        "outside_command_seconds": 0.5798614629994991,
+        "analysis_and_support_seconds": 0.014508962631225586,
+        "prerequisites_and_prepare_seconds": 0.14788508415222168,
+        "post_command_seconds": 0.28217101097106934,
+        "generated_validation_seconds": 0.276
+      },
+      {
+        "round": 5,
+        "wall_seconds": 2.2239538110006833,
+        "compiler_command_seconds": 1.649,
+        "outside_command_seconds": 0.5749538110006833,
+        "analysis_and_support_seconds": 0.014084815979003906,
+        "prerequisites_and_prepare_seconds": 0.1445631980895996,
+        "post_command_seconds": 0.2814459800720215,
+        "generated_validation_seconds": 0.274
+      },
+      {
+        "round": 6,
+        "wall_seconds": 2.2418085529989185,
+        "compiler_command_seconds": 1.663,
+        "outside_command_seconds": 0.5788085529989184,
+        "analysis_and_support_seconds": 0.014407157897949219,
+        "prerequisites_and_prepare_seconds": 0.1455090045928955,
+        "post_command_seconds": 0.2820589542388916,
+        "generated_validation_seconds": 0.275
+      },
+      {
+        "round": 7,
+        "wall_seconds": 2.2292504790002567,
+        "compiler_command_seconds": 1.653,
+        "outside_command_seconds": 0.5762504790002567,
+        "analysis_and_support_seconds": 0.015172958374023438,
+        "prerequisites_and_prepare_seconds": 0.1444408893585205,
+        "post_command_seconds": 0.28188300132751465,
+        "generated_validation_seconds": 0.276
+      },
+      {
+        "round": 8,
+        "wall_seconds": 2.2221373620013765,
+        "compiler_command_seconds": 1.646,
+        "outside_command_seconds": 0.5761373620013766,
+        "analysis_and_support_seconds": 0.01371312141418457,
+        "prerequisites_and_prepare_seconds": 0.1449108123779297,
+        "post_command_seconds": 0.2826359272003174,
+        "generated_validation_seconds": 0.275
+      },
+      {
+        "round": 9,
+        "wall_seconds": 2.2502695789989957,
+        "compiler_command_seconds": 1.669,
+        "outside_command_seconds": 0.5812695789989957,
+        "analysis_and_support_seconds": 0.01429295539855957,
+        "prerequisites_and_prepare_seconds": 0.14568710327148438,
+        "post_command_seconds": 0.2851541042327881,
+        "generated_validation_seconds": 0.278
+      },
+      {
+        "round": 10,
+        "wall_seconds": 2.233361372998843,
+        "compiler_command_seconds": 1.656,
+        "outside_command_seconds": 0.5773613729988429,
+        "analysis_and_support_seconds": 0.014220952987670898,
+        "prerequisites_and_prepare_seconds": 0.1453840732574463,
+        "post_command_seconds": 0.28282594680786133,
+        "generated_validation_seconds": 0.275
+      },
+      {
+        "round": 11,
+        "wall_seconds": 2.2306716760012932,
+        "compiler_command_seconds": 1.652,
+        "outside_command_seconds": 0.5786716760012933,
+        "analysis_and_support_seconds": 0.013931989669799805,
+        "prerequisites_and_prepare_seconds": 0.1456589698791504,
+        "post_command_seconds": 0.2834630012512207,
+        "generated_validation_seconds": 0.276
+      },
+      {
+        "round": 12,
+        "wall_seconds": 2.239607543000602,
+        "compiler_command_seconds": 1.665,
+        "outside_command_seconds": 0.5746075430006021,
+        "analysis_and_support_seconds": 0.013746976852416992,
+        "prerequisites_and_prepare_seconds": 0.14432692527770996,
+        "post_command_seconds": 0.2809450626373291,
+        "generated_validation_seconds": 0.274
+      },
+      {
+        "round": 13,
+        "wall_seconds": 2.225558079999246,
+        "compiler_command_seconds": 1.648,
+        "outside_command_seconds": 0.5775580799992459,
+        "analysis_and_support_seconds": 0.014044046401977539,
+        "prerequisites_and_prepare_seconds": 0.14500999450683594,
+        "post_command_seconds": 0.2818570137023926,
+        "generated_validation_seconds": 0.275
+      },
+      {
+        "round": 14,
+        "wall_seconds": 2.2504040920011903,
+        "compiler_command_seconds": 1.673,
+        "outside_command_seconds": 0.5774040920011903,
+        "analysis_and_support_seconds": 0.014125823974609375,
+        "prerequisites_and_prepare_seconds": 0.14486217498779297,
+        "post_command_seconds": 0.28229403495788574,
+        "generated_validation_seconds": 0.276
+      },
+      {
+        "round": 15,
+        "wall_seconds": 2.244115832998432,
+        "compiler_command_seconds": 1.667,
+        "outside_command_seconds": 0.5771158329984318,
+        "analysis_and_support_seconds": 0.013844013214111328,
+        "prerequisites_and_prepare_seconds": 0.14395403861999512,
+        "post_command_seconds": 0.2818889617919922,
+        "generated_validation_seconds": 0.275
+      },
+      {
+        "round": 16,
+        "wall_seconds": 2.250692933001119,
+        "compiler_command_seconds": 1.658,
+        "outside_command_seconds": 0.592692933001119,
+        "analysis_and_support_seconds": 0.014332056045532227,
+        "prerequisites_and_prepare_seconds": 0.14673995971679688,
+        "post_command_seconds": 0.28784704208374023,
+        "generated_validation_seconds": 0.281
+      },
+      {
+        "round": 17,
+        "wall_seconds": 2.242687231999298,
+        "compiler_command_seconds": 1.663,
+        "outside_command_seconds": 0.5796872319992981,
+        "analysis_and_support_seconds": 0.014529943466186523,
+        "prerequisites_and_prepare_seconds": 0.14490008354187012,
+        "post_command_seconds": 0.2832348346710205,
+        "generated_validation_seconds": 0.276
+      },
+      {
+        "round": 18,
+        "wall_seconds": 2.2602967840011843,
+        "compiler_command_seconds": 1.683,
+        "outside_command_seconds": 0.5772967840011842,
+        "analysis_and_support_seconds": 0.013755083084106445,
+        "prerequisites_and_prepare_seconds": 0.14449596405029297,
+        "post_command_seconds": 0.2819068431854248,
+        "generated_validation_seconds": 0.275
+      },
+      {
+        "round": 19,
+        "wall_seconds": 2.2372243509998953,
+        "compiler_command_seconds": 1.659,
+        "outside_command_seconds": 0.5782243509998952,
+        "analysis_and_support_seconds": 0.013753890991210938,
+        "prerequisites_and_prepare_seconds": 0.14527416229248047,
+        "post_command_seconds": 0.2820870876312256,
+        "generated_validation_seconds": 0.275
+      },
+      {
+        "round": 20,
+        "wall_seconds": 2.2327134769984696,
+        "compiler_command_seconds": 1.656,
+        "outside_command_seconds": 0.5767134769984696,
+        "analysis_and_support_seconds": 0.01428985595703125,
+        "prerequisites_and_prepare_seconds": 0.14453816413879395,
+        "post_command_seconds": 0.2814760208129883,
+        "generated_validation_seconds": 0.275
+      }
+    ],
+    "medians": {
+      "wall_seconds": 2.235292861999369,
+      "compiler_command_seconds": 1.657,
+      "outside_command_seconds": 0.5773827325000166,
+      "analysis_and_support_seconds": 0.014255404472351074,
+      "prerequisites_and_prepare_seconds": 0.14488112926483154,
+      "post_command_seconds": 0.28212904930114746,
+      "generated_validation_seconds": 0.275
+    }
+  },
+  "after": {
+    "samples": [
+      {
+        "round": 1,
+        "wall_seconds": 1.8629356469991762,
+        "compiler_command_seconds": 1.706,
+        "outside_command_seconds": 0.15693564699917628,
+        "analysis_and_support_seconds": 0.01380610466003418,
+        "prerequisites_and_prepare_seconds": 0.004745960235595703,
+        "post_command_seconds": 0.0051500797271728516,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 2,
+        "wall_seconds": 1.8523698310000327,
+        "compiler_command_seconds": 1.695,
+        "outside_command_seconds": 0.15736983100003266,
+        "analysis_and_support_seconds": 0.013943910598754883,
+        "prerequisites_and_prepare_seconds": 0.00475311279296875,
+        "post_command_seconds": 0.005280971527099609,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 3,
+        "wall_seconds": 1.820276892000038,
+        "compiler_command_seconds": 1.66,
+        "outside_command_seconds": 0.16027689200003814,
+        "analysis_and_support_seconds": 0.014371871948242188,
+        "prerequisites_and_prepare_seconds": 0.004914999008178711,
+        "post_command_seconds": 0.005445957183837891,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 4,
+        "wall_seconds": 1.8541694879986608,
+        "compiler_command_seconds": 1.694,
+        "outside_command_seconds": 0.16016948799866082,
+        "analysis_and_support_seconds": 0.014206171035766602,
+        "prerequisites_and_prepare_seconds": 0.0050449371337890625,
+        "post_command_seconds": 0.005311012268066406,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 5,
+        "wall_seconds": 1.8408366709991242,
+        "compiler_command_seconds": 1.683,
+        "outside_command_seconds": 0.15783667099912413,
+        "analysis_and_support_seconds": 0.014113903045654297,
+        "prerequisites_and_prepare_seconds": 0.004800081253051758,
+        "post_command_seconds": 0.005187034606933594,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 6,
+        "wall_seconds": 1.829935484998714,
+        "compiler_command_seconds": 1.671,
+        "outside_command_seconds": 0.1589354849987139,
+        "analysis_and_support_seconds": 0.014091968536376953,
+        "prerequisites_and_prepare_seconds": 0.005012035369873047,
+        "post_command_seconds": 0.005769014358520508,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 7,
+        "wall_seconds": 1.846547126000587,
+        "compiler_command_seconds": 1.689,
+        "outside_command_seconds": 0.15754712600058696,
+        "analysis_and_support_seconds": 0.013948917388916016,
+        "prerequisites_and_prepare_seconds": 0.004881858825683594,
+        "post_command_seconds": 0.005381107330322266,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 8,
+        "wall_seconds": 1.8400732779991813,
+        "compiler_command_seconds": 1.682,
+        "outside_command_seconds": 0.15807327799918136,
+        "analysis_and_support_seconds": 0.01354217529296875,
+        "prerequisites_and_prepare_seconds": 0.00483393669128418,
+        "post_command_seconds": 0.005215883255004883,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 9,
+        "wall_seconds": 1.849305321000429,
+        "compiler_command_seconds": 1.692,
+        "outside_command_seconds": 0.15730532100042915,
+        "analysis_and_support_seconds": 0.013424873352050781,
+        "prerequisites_and_prepare_seconds": 0.004731178283691406,
+        "post_command_seconds": 0.005074977874755859,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 10,
+        "wall_seconds": 1.861709676000828,
+        "compiler_command_seconds": 1.704,
+        "outside_command_seconds": 0.15770967600082808,
+        "analysis_and_support_seconds": 0.013559103012084961,
+        "prerequisites_and_prepare_seconds": 0.005013942718505859,
+        "post_command_seconds": 0.005185127258300781,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 11,
+        "wall_seconds": 1.83926971999972,
+        "compiler_command_seconds": 1.681,
+        "outside_command_seconds": 0.15826971999972006,
+        "analysis_and_support_seconds": 0.014812946319580078,
+        "prerequisites_and_prepare_seconds": 0.005027055740356445,
+        "post_command_seconds": 0.0051729679107666016,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 12,
+        "wall_seconds": 1.85564015700038,
+        "compiler_command_seconds": 1.696,
+        "outside_command_seconds": 0.15964015700038003,
+        "analysis_and_support_seconds": 0.014384031295776367,
+        "prerequisites_and_prepare_seconds": 0.0048410892486572266,
+        "post_command_seconds": 0.005160093307495117,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 13,
+        "wall_seconds": 1.892102967000028,
+        "compiler_command_seconds": 1.733,
+        "outside_command_seconds": 0.1591029670000279,
+        "analysis_and_support_seconds": 0.014245986938476562,
+        "prerequisites_and_prepare_seconds": 0.0049550533294677734,
+        "post_command_seconds": 0.005419015884399414,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 14,
+        "wall_seconds": 1.8438705629996548,
+        "compiler_command_seconds": 1.685,
+        "outside_command_seconds": 0.15887056299965474,
+        "analysis_and_support_seconds": 0.013874053955078125,
+        "prerequisites_and_prepare_seconds": 0.004869937896728516,
+        "post_command_seconds": 0.005277872085571289,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 15,
+        "wall_seconds": 1.8876783340001566,
+        "compiler_command_seconds": 1.729,
+        "outside_command_seconds": 0.15867833400015652,
+        "analysis_and_support_seconds": 0.014511823654174805,
+        "prerequisites_and_prepare_seconds": 0.004832029342651367,
+        "post_command_seconds": 0.0051958560943603516,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 16,
+        "wall_seconds": 1.8560875969997142,
+        "compiler_command_seconds": 1.695,
+        "outside_command_seconds": 0.1610875969997141,
+        "analysis_and_support_seconds": 0.013908863067626953,
+        "prerequisites_and_prepare_seconds": 0.0050809383392333984,
+        "post_command_seconds": 0.005393028259277344,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 17,
+        "wall_seconds": 1.8733141510001587,
+        "compiler_command_seconds": 1.713,
+        "outside_command_seconds": 0.16031415100015867,
+        "analysis_and_support_seconds": 0.014718055725097656,
+        "prerequisites_and_prepare_seconds": 0.004998922348022461,
+        "post_command_seconds": 0.005263805389404297,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 18,
+        "wall_seconds": 1.8339065370000753,
+        "compiler_command_seconds": 1.674,
+        "outside_command_seconds": 0.1599065370000754,
+        "analysis_and_support_seconds": 0.01519918441772461,
+        "prerequisites_and_prepare_seconds": 0.005098819732666016,
+        "post_command_seconds": 0.005132913589477539,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 19,
+        "wall_seconds": 1.8598864760006109,
+        "compiler_command_seconds": 1.698,
+        "outside_command_seconds": 0.1618864760006109,
+        "analysis_and_support_seconds": 0.014674901962280273,
+        "prerequisites_and_prepare_seconds": 0.0054931640625,
+        "post_command_seconds": 0.005316019058227539,
+        "generated_validation_seconds": 0.0
+      },
+      {
+        "round": 20,
+        "wall_seconds": 1.841092070000741,
+        "compiler_command_seconds": 1.684,
+        "outside_command_seconds": 0.157092070000741,
+        "analysis_and_support_seconds": 0.0140380859375,
+        "prerequisites_and_prepare_seconds": 0.004821062088012695,
+        "post_command_seconds": 0.005006074905395508,
+        "generated_validation_seconds": 0.0
+      }
+    ],
+    "medians": {
+      "wall_seconds": 1.850837576000231,
+      "compiler_command_seconds": 1.693,
+      "outside_command_seconds": 0.15877444849990563,
+      "analysis_and_support_seconds": 0.014102935791015625,
+      "prerequisites_and_prepare_seconds": 0.004898428916931152,
+      "post_command_seconds": 0.00523984432220459,
+      "generated_validation_seconds": 0.0
+    }
+  }
+}

@@ -31,8 +31,9 @@ pub const DEFAULT_EXECUTION_TIMEOUT: Duration = Duration::from_mins(10);
 /// Wait before resubmitting to a full queue, doubling up to the maximum.
 const QUEUE_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_QUEUE_BACKOFF: Duration = Duration::from_secs(10);
-/// The capabilities document is a handful of short fields.
-const CAPABILITIES_LIMIT: usize = 64 * 1024;
+/// The capabilities document is a handful of short fields plus fields meant for
+/// the execution gateway, such as up to 2,000 size keys, which Struo ignores.
+const CAPABILITIES_LIMIT: usize = 1024 * 1024;
 const PRECONDITION_FAILURE_TYPE: &str = "type.googleapis.com/google.rpc.PreconditionFailure";
 
 /// A connection to the project's remote execution service and the CAS its
@@ -155,7 +156,18 @@ impl TuistCache {
                     "the Tuist server did not advertise an absolute execution root; update the server to one that supports Struo remote execution",
                 )
             })?;
-        let executor = grpc_endpoint(&capabilities.endpoint)
+        let endpoint = match &self.execution_endpoint_override {
+            Some(endpoint) => {
+                tracing::debug!(
+                    execution_override = %redact::endpoint(endpoint),
+                    advertised = %redact::endpoint(&capabilities.endpoint),
+                    "TUIST_EXECUTION_ENDPOINT replaces the execution endpoint the service advertises"
+                );
+                endpoint
+            }
+            None => &capabilities.endpoint,
+        };
+        let executor = grpc_endpoint(endpoint)
             .map_err(|message| status::remote(operation, ErrorKind::Misconfigured, message))?
             .http2_keep_alive_interval(Duration::from_secs(30))
             .keep_alive_while_idle(true)
@@ -165,7 +177,7 @@ impl TuistCache {
             .as_deref()
             .unwrap_or(&capabilities.cas_endpoint);
         tracing::debug!(
-            executor = %redact::endpoint(&capabilities.endpoint),
+            executor = %redact::endpoint(endpoint),
             cas = %redact::endpoint(cas_endpoint),
             image = %capabilities.image,
             "resolved Tuist remote execution"
@@ -292,6 +304,16 @@ impl TuistExecution {
                 .upload_reapi_blob(digest, bytes, "upload execution input")
         })
         .await
+    }
+
+    /// Upload small blobs held in memory together, in as few requests as the
+    /// batch size allows.
+    pub async fn upload_blobs(&self, blobs: &[(reapi::Digest, Vec<u8>)]) -> Result<()> {
+        for (digest, bytes) in blobs {
+            validate_sha256_digest(digest, bytes, "upload execution input")?;
+        }
+        self.refreshing(|| self.cas.upload_reapi_blobs(blobs, "upload execution input"))
+            .await
     }
 
     /// Stream a file whose content `digest` describes.
@@ -486,15 +508,15 @@ impl TuistExecution {
                     inline_stderr: false,
                     inline_output_files: Vec::new(),
                 };
-                client
-                    .execute(self.cas.authorized_grpc_request(request, "execute").await?)
-                    .await
+                let mut request = self.cas.authorized_grpc_request(request, "execute").await?;
+                crate::request_metadata::attach(&mut request);
+                client.execute(request).await
             }
             Some(name) => {
                 let request = reapi::WaitExecutionRequest { name: name.clone() };
-                client
-                    .wait_execution(self.cas.authorized_grpc_request(request, "execute").await?)
-                    .await
+                let mut request = self.cas.authorized_grpc_request(request, "execute").await?;
+                crate::request_metadata::attach(&mut request);
+                client.wait_execution(request).await
             }
         };
         follow(stream, operation_name).await

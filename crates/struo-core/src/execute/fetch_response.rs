@@ -1,0 +1,357 @@
+#[cfg(test)]
+mod path_tests;
+mod paths;
+#[cfg(test)]
+mod policy_tests;
+#[cfg(test)]
+mod tests;
+mod transfer;
+
+pub(super) use paths::validate_workspace;
+
+use std::io::Write as _;
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::executor::staging::StagingPermit;
+use crate::{Action, Error, ExecutionPermit, Integrity, RemoteIoLimits, Result};
+
+use super::download::IntegrityHasher;
+use super::{file_step, spawn_admitted};
+
+struct StagedResponse {
+    directory: tempfile::TempDir,
+    body: std::fs::File,
+    _staging: Option<StagingPermit>,
+}
+
+pub(super) fn validate_request(action: &Action) -> Result<Option<&str>> {
+    let Action::FetchResponse {
+        url,
+        git_revision,
+        git_object_prefix,
+        allow_not_found,
+        integrity,
+        authorization_env,
+        request_headers,
+        response_headers,
+        ..
+    } = action
+    else {
+        return Err(failed("expected fetch_response action"));
+    };
+    transfer::validate_headers(request_headers, response_headers)?;
+    let source = url.strip_prefix("git+");
+    if *git_object_prefix && git_revision.is_none() {
+        return Err(failed("git_object_prefix requires git_revision"));
+    }
+    if let Some(revision) = git_revision {
+        if source.is_none() {
+            return Err(failed("git_revision requires a git+ source"));
+        }
+        super::git::validate_revision_expression(revision)?;
+        if *git_object_prefix {
+            super::git::object_prefix_parts(revision)?;
+        }
+    }
+    if !(url.starts_with("http://")
+        || url.starts_with("https://")
+        || request_headers.is_empty() && response_headers.is_empty())
+    {
+        return Err(failed("HTTP headers require an HTTP(S) source"));
+    }
+    if let Some(source) = source {
+        super::git::validate_repository_url(source)?;
+        if *allow_not_found || integrity.is_some() || authorization_env.is_some() {
+            return Err(failed("Git reference observations do not support allow_not_found, integrity or authorization_env"));
+        }
+    }
+    Ok(source)
+}
+
+fn validate_source<'a>(
+    action: &'a Action,
+    workspace: &Path,
+) -> Result<(Option<&'a str>, reqwest::Url, Option<std::path::PathBuf>)> {
+    action.validate_execution_policy()?;
+    let Action::FetchResponse {
+        url,
+        destination,
+        trust_identity,
+        refresh_identity,
+        max_bytes,
+        integrity,
+        authorization_env,
+        ..
+    } = action
+    else {
+        return Err(failed("expected fetch_response action"));
+    };
+    validate_workspace(url, destination, workspace)?;
+    for (field, value) in [
+        ("trust_identity", trust_identity),
+        ("refresh_identity", refresh_identity),
+    ] {
+        if value.trim().is_empty() {
+            return Err(failed(format!("{field} must not be empty")));
+        }
+    }
+    if *max_bytes == 0 {
+        return Err(failed("max_bytes must be positive"));
+    }
+    if authorization_env
+        .as_ref()
+        .is_some_and(|name| name.trim().is_empty())
+    {
+        return Err(failed("authorization_env must not be empty"));
+    }
+    if let Some(pin) = integrity {
+        let normalized = Integrity::new(pin.algorithm.name(), &pin.hex).map_err(failed)?;
+        if normalized != *pin {
+            return Err(failed("integrity must use canonical lowercase hex"));
+        }
+    }
+    let git_source = validate_request(action)?;
+    let parsed =
+        reqwest::Url::parse(git_source.unwrap_or(url)).map_err(|_| failed("invalid source URL"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() || parsed.fragment().is_some() {
+        return Err(failed(
+            "source URL must not contain user-info or a fragment",
+        ));
+    }
+    if !matches!(parsed.scheme(), "http" | "https" | "file") {
+        return Err(failed(
+            "source must use HTTP, HTTPS, or an absolute file URL",
+        ));
+    }
+    let source_file = if parsed.scheme() == "file" {
+        if parsed.query().is_some() || parsed.host_str().is_some_and(|host| host != "localhost") {
+            return Err(failed("file URL must be local and have no query"));
+        }
+        let path = parsed
+            .to_file_path()
+            .map_err(|()| failed("file URL must be absolute"))?;
+        if !path.is_absolute() {
+            return Err(failed("file URL must be absolute"));
+        }
+        Some(path)
+    } else {
+        None
+    };
+    Ok((git_source, parsed, source_file))
+}
+
+#[allow(clippy::too_many_lines)]
+pub(super) async fn fetch_response(
+    action: &Action,
+    workspace: &Path,
+    lease: Option<&ExecutionPermit>,
+) -> Result<()> {
+    let (git_source, parsed, source_file) = validate_source(action, workspace)?;
+    let Action::FetchResponse {
+        destination,
+        git_revision,
+        git_object_prefix,
+        max_bytes,
+        allow_not_found,
+        integrity,
+        authorization_env,
+        request_headers,
+        response_headers,
+        ..
+    } = action
+    else {
+        unreachable!("validated fetch_response action")
+    };
+    let limits = lease.map_or_else(RemoteIoLimits::default, ExecutionPermit::io_limits);
+    let bound = (*max_bytes).min(limits.max_response_bytes);
+    let absolute = destination.resolve(workspace);
+    let parent = absolute
+        .parent()
+        .ok_or_else(|| failed("destination has no parent"))?
+        .to_path_buf();
+    let metadata_bound = if response_headers.is_empty() {
+        128
+    } else {
+        transfer::MAX_HEADER_BYTES as u64 + 128
+    };
+    let staged = stage_response(
+        destination.as_str(),
+        parent.clone(),
+        if git_revision.is_some() {
+            limits.max_staging_bytes
+        } else {
+            bound.saturating_add(metadata_bound)
+        },
+        lease,
+    )
+    .await?;
+    let deadline = tokio::time::Instant::now() + limits.artifact_download_timeout;
+    let transfer = async {
+        if let Some(source) = git_source {
+            super::git::reference_response(
+                source,
+                git_revision.as_deref(),
+                *git_object_prefix,
+                staged.body.try_clone().map_err(|e| failed(e.to_string()))?,
+                bound,
+                &parent,
+                lease.cloned(),
+                staged.clone(),
+            )
+            .await?;
+            return Ok((true, std::collections::BTreeMap::new()));
+        }
+        match source_file {
+            Some(path) => transfer::file(
+                path,
+                Arc::clone(&staged),
+                bound,
+                *allow_not_found,
+                integrity.as_ref(),
+                deadline,
+                lease,
+            )
+            .await
+            .map(|found| (found, std::collections::BTreeMap::new())),
+            None => {
+                transfer::http(
+                    parsed,
+                    Arc::clone(&staged),
+                    bound,
+                    *allow_not_found,
+                    integrity.as_ref(),
+                    authorization_env.as_deref(),
+                    request_headers,
+                    response_headers,
+                    limits,
+                    lease,
+                )
+                .await
+            }
+        }
+    };
+    let (found, headers) = tokio::time::timeout_at(deadline, transfer)
+        .await
+        .map_err(|_| Error::Timeout(limits.artifact_download_timeout))??;
+    let staged = Arc::clone(&staged);
+    let label = destination.as_str().to_string();
+    let retain_headers = !response_headers.is_empty();
+    spawn_admitted(lease, move || {
+        publish_response(
+            &staged,
+            (found, headers),
+            retain_headers,
+            (&label, &absolute),
+            deadline,
+            limits,
+        )
+    })
+    .await
+    .map_err(|_| failed("response publication task failed"))?
+}
+
+async fn stage_response(
+    label: &str,
+    parent: std::path::PathBuf,
+    staging_bytes: u64,
+    lease: Option<&ExecutionPermit>,
+) -> Result<Arc<StagedResponse>> {
+    let staging = match lease {
+        Some(lease) => Some(lease.acquire_staging(staging_bytes).await?),
+        None => None,
+    };
+    Ok(Arc::new(
+        file_step(lease, "fetch_response", label, move || {
+            std::fs::create_dir_all(&parent)?;
+            let directory = tempfile::Builder::new()
+                .prefix(".struo-response-")
+                .tempdir_in(parent)?;
+            let body = std::fs::File::create(directory.path().join("body"))?;
+            Ok(StagedResponse {
+                directory,
+                body,
+                _staging: staging,
+            })
+        })
+        .await?,
+    ))
+}
+
+fn publish_response(
+    staged: &StagedResponse,
+    (found, headers): (bool, std::collections::BTreeMap<String, Vec<String>>),
+    retain_headers: bool,
+    (label, absolute): (&str, &Path),
+    deadline: tokio::time::Instant,
+    limits: RemoteIoLimits,
+) -> Result<()> {
+    let status = if found { "found" } else { "not_found" };
+    let mut metadata = serde_json::json!({ "version": 1, "status": status });
+    if retain_headers {
+        metadata["headers"] = serde_json::to_value(headers).expect("headers are serializable");
+    }
+    let metadata = metadata.to_string();
+    if metadata.len() > transfer::MAX_HEADER_BYTES + 128 {
+        return Err(failed("response metadata exceeds 64 KiB"));
+    }
+    std::fs::write(staged.directory.path().join("response.json"), metadata)
+        .map_err(|_| failed("writing response metadata failed"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        for path in [
+            staged.directory.path().join("body"),
+            staged.directory.path().join("response.json"),
+        ] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+                .map_err(|_| failed("setting response permissions failed"))?;
+        }
+        std::fs::set_permissions(
+            staged.directory.path(),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .map_err(|_| failed("setting response permissions failed"))?;
+    }
+    if tokio::time::Instant::now() >= deadline {
+        return Err(Error::Timeout(limits.artifact_download_timeout));
+    }
+    crate::directory_blob::publish_atomic_directory(label, staged.directory.path(), absolute)
+}
+
+fn failed(reason: impl Into<String>) -> Error {
+    Error::FetchResponse {
+        reason: reason.into(),
+    }
+}
+
+fn check_size(size: u64, bound: u64) -> Result<()> {
+    if size > bound {
+        return Err(Error::ExecutorResourceLimit {
+            executor: crate::Executor::Local.name().to_string(),
+            resource: "response bytes",
+            limit: bound,
+        });
+    }
+    Ok(())
+}
+
+fn verify(hasher: Option<IntegrityHasher>, integrity: Option<&Integrity>) -> Result<()> {
+    if let (Some(hasher), Some(pin)) = (hasher, integrity) {
+        if hasher.finish() != pin.hex {
+            return Err(failed("response integrity mismatch"));
+        }
+    }
+    Ok(())
+}
+
+async fn append(
+    staged: Arc<StagedResponse>,
+    bytes: bytes::Bytes,
+    lease: Option<&ExecutionPermit>,
+) -> Result<()> {
+    file_step(lease, "fetch_response", "body", move || {
+        (&staged.body).write_all(&bytes)
+    })
+    .await
+}

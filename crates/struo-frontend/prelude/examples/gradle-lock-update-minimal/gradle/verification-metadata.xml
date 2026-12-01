@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata>
+  <configuration><verify-metadata>true</verify-metadata><verify-signatures>false</verify-signatures></configuration>
+  <components>
+    <component group="dev.example" name="platform" version="1.0">
+      <artifact name="platform-1.0.module"><sha256 value="69ced75815ae028f23b13b73a11b35baffd31b36a0352d62cbd03e9acc17436c"/></artifact>
+    </component>
+  </components>
+</verification-metadata>

@@ -1,0 +1,33 @@
+{
+  "fixture": "zlib-direct-sources-v1",
+  "zlib_commit": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf",
+  "paired_rounds": 20,
+  "host": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "logical_cpus": 16,
+  "date_utc": "2026-11-29T14:37:14Z",
+  "tracker_enabled": true,
+  "trace_perturbs_timing": true,
+  "deterministic_archive_modes": [
+    "after",
+    "before"
+  ],
+  "binaries": {
+    "before": {
+      "sha256": "54f30a6e01ec3c03e2204f07c053621912e04ef836f67e9d4320dcfff74befb4",
+      "revision": "eaf0f422 + retained Linux wait patch"
+    },
+    "after": {
+      "sha256": "b1aa21e63ac0c1a473aa22e7f989e2c7657e124064ca3ee2fa7fa2dc218fb007",
+      "revision": "d03b6cc53e5a4b1c0cf15f90bd2d5839017446fa"
+    },
+    "ninja": {
+      "sha256": "607e668f90dd6cd82e1a42ae572647ad1b1fd43063964295b9547836d8c15d99",
+      "revision": "1.13.2"
+    }
+  },
+  "toolchain": {
+    "/usr/bin/cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "/usr/bin/c++": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "/usr/bin/ar": "GNU ar (GNU Binutils for Ubuntu) 2.42\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) any later version.\nThis program has absolutely no warranty."
+  }
+}

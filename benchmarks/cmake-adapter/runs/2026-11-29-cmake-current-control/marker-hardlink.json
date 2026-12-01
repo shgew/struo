@@ -1,0 +1,12 @@
+{
+  "baseline": {
+    "other_link_after": "must not change\n",
+    "marker_after": "0c3e75ebf9d847b9289b48ba0fdb35ad363ba5922c8839974fd56e133b152e29\n",
+    "same_inode_after": false
+  },
+  "trial": {
+    "other_link_after": "cd658c17dfb85a9bc631021500136a02bbf35ce74c46d712216f17900472916b\n",
+    "marker_after": "cd658c17dfb85a9bc631021500136a02bbf35ce74c46d712216f17900472916b\n",
+    "same_inode_after": true
+  }
+}

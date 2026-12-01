@@ -18,6 +18,8 @@ use crate::{
 
 static DEFAULT_LIMITS: LazyLock<ResourceLimits> = LazyLock::new(ResourceLimits::default);
 
+mod observation_lock;
+
 /// Whether a result came from cache or fresh execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheState {
@@ -69,6 +71,25 @@ impl Runner {
         execute::prepare_path(path, mode, workspace_root, Some(&lease)).await
     }
 
+    /// Validate workspace-private report policy before preparing graph prerequisites.
+    pub fn validate_workspace_private_artifacts(
+        action: &Action,
+        clean_paths: &[crate::WorkspacePath],
+        create_dirs: &[crate::WorkspacePath],
+        limits: &std::collections::BTreeMap<crate::WorkspacePath, u32>,
+    ) -> Result<()> {
+        crate::local::validate_workspace_artifacts(
+            action,
+            crate::remote::CommandFilesystemSetup {
+                clean_paths,
+                create_dirs,
+                post_setup_inputs: &[],
+                inline_files: &[],
+            },
+            limits,
+        )
+    }
+
     /// Execute a caller-admitted command with explicit workspace setup.
     /// Graph callers must include setup in their own command/cache identity.
     /// Docker applies it after staging inputs; native unsandboxed execution
@@ -86,6 +107,8 @@ impl Runner {
         clean_paths: &[crate::WorkspacePath],
         create_dirs: &[crate::WorkspacePath],
         post_setup_inputs: &[crate::WorkspacePath],
+        inline_files: &[(crate::WorkspacePath, Vec<u8>)],
+        capture: crate::OutputCapture<'_>,
     ) -> Result<ActionResult> {
         let executor = Executor::resolve(action)?;
         if !matches!(action, Action::RunCommand { .. }) {
@@ -96,12 +119,29 @@ impl Runner {
                 executor.unsupported("execution permit does not match the resolved executor")
             );
         }
-        if !matches!(executor, Executor::Docker | Executor::Tuist) && !post_setup_inputs.is_empty()
+        let input_sandbox = matches!(
+            action,
+            Action::RunCommand {
+                sandbox: crate::SandboxMode::Inputs | crate::SandboxMode::CopiedInputs,
+                ..
+            }
+        ) && executor == Executor::Local;
+        if !input_sandbox && !inline_files.is_empty() {
+            return Err(executor.unsupported("inline files outside native input sandboxes"));
+        }
+        if !matches!(executor, Executor::Docker | Executor::Tuist)
+            && !input_sandbox
+            && !post_setup_inputs.is_empty()
         {
             return Err(executor.unsupported("restoring inputs after command filesystem setup"));
         }
-        if matches!(action, Action::RunCommand { sandbox, .. } if executor == Executor::Local && *sandbox != crate::SandboxMode::Off)
-            && (!clean_paths.is_empty() || !create_dirs.is_empty())
+        if matches!(
+            action,
+            Action::RunCommand {
+                sandbox: crate::SandboxMode::ReadOnlyWorkspace,
+                ..
+            }
+        ) && (!clean_paths.is_empty() || !create_dirs.is_empty())
         {
             return Err(executor.unsupported("explicit filesystem setup in native input sandboxes"));
         }
@@ -117,7 +157,9 @@ impl Runner {
                 clean_paths,
                 create_dirs,
                 post_setup_inputs,
+                inline_files,
             },
+            capture,
         )
         .await
     }
@@ -193,6 +235,8 @@ impl Runner {
 
     /// Execute without reading or writing the action cache, with shared admission.
     pub async fn run_fresh(&self, action: &Action, stream_to_parent: bool) -> Result<ActionResult> {
+        reject_uncached_observation(action)?;
+        action.validate_execution_policy()?;
         let executor = Executor::resolve(action)?;
         let permit = self
             .resources
@@ -213,23 +257,42 @@ impl Runner {
     async fn run_inner(&self, action: &Action, stream_to_parent: bool) -> Result<Outcome> {
         let executor = Executor::resolve(action)?;
         let key = action.digest();
+        let observation_lock = if let Action::FetchResponse { destination, .. } = action {
+            action.validate_workspace_paths(&self.workspace_root)?;
+            Some(observation_lock::acquire(&self.workspace_root, destination).await?)
+        } else {
+            None
+        };
         if let Some(hit) = lookup_cached(
             action,
             &self.cache,
             &self.workspace_root,
             &key,
             Some(&self.resources),
+            observation_lock.clone(),
         )
         .await?
         {
             return Ok(hit);
         }
+        action.validate_execution_policy()?;
         let permit = self
             .resources
             .acquire(executor, action.resource_request())
             .await;
-        if let Some(hit) =
-            lookup_cached(action, &self.cache, &self.workspace_root, &key, None).await?
+        let permit = match &observation_lock {
+            Some(lock) => permit.with_lifetime_owner(Arc::clone(lock)),
+            None => permit,
+        };
+        if let Some(hit) = lookup_cached(
+            action,
+            &self.cache,
+            &self.workspace_root,
+            &key,
+            None,
+            observation_lock,
+        )
+        .await?
         {
             return Ok(hit);
         }
@@ -243,6 +306,25 @@ impl Runner {
             Some(permit.clone()),
         ))
         .await?;
+        if matches!(action, Action::FetchResponse { .. }) {
+            let winner =
+                crate::establish_retained_observation(action, &self.cache, &result).await?;
+            if winner != result {
+                restore_observation(
+                    action,
+                    &winner,
+                    &self.workspace_root,
+                    &self.cache,
+                    Some(permit),
+                )
+                .await?;
+            }
+            return Ok(Outcome {
+                action: key,
+                result: winner,
+                cache: CacheState::Miss,
+            });
+        }
         store_result(action, &self.cache, self.opts, key, result).await
     }
 }
@@ -263,6 +345,15 @@ pub async fn run(
         opts,
     ))
     .await
+}
+
+fn reject_uncached_observation(action: &Action) -> Result<()> {
+    if matches!(action, Action::FetchResponse { .. }) {
+        return Err(crate::Error::FetchResponse {
+            reason: "retained observations cannot bypass authority; change refresh_identity and use Runner::run instead".into(),
+        });
+    }
+    Ok(())
 }
 
 pub async fn run_with_cache(
@@ -298,6 +389,7 @@ pub async fn run_uncached_admitted(
     observer: Option<&dyn ActionOutputObserver>,
     lease: crate::ExecutionPermit,
 ) -> Result<ActionResult> {
+    reject_uncached_observation(action)?;
     let executor = Executor::resolve(action)?;
     if matches!(action, Action::RunCommand { .. }) && lease.executor() != Some(executor) {
         return Err(executor.unsupported("execution permit does not match the resolved executor"));
@@ -314,6 +406,39 @@ pub async fn run_uncached_admitted(
     .await
 }
 
+/// Execute a caller-admitted local command without reading or writing the
+/// action cache and without storing its outputs. Sandboxed outputs are copied
+/// back to the workspace, and the result lists none, so the caller records them
+/// itself. Other executors fail closed.
+pub async fn run_uncached_admitted_leaving_outputs(
+    action: &Action,
+    workspace_root: &Path,
+    cache: &CacheProvider,
+    observer: Option<&dyn ActionOutputObserver>,
+    lease: Option<crate::ExecutionPermit>,
+) -> Result<ActionResult> {
+    reject_uncached_observation(action)?;
+    let executor = Executor::resolve(action)?;
+    if lease
+        .as_ref()
+        .is_some_and(|lease| lease.executor() != Some(executor))
+    {
+        return Err(executor.unsupported("execution permit does not match the resolved executor"));
+    }
+    execute::run_admitted_with_setup(
+        action,
+        workspace_root,
+        cache,
+        false,
+        false,
+        observer,
+        lease,
+        crate::remote::CommandFilesystemSetup::default(),
+        execute::OutputCapture::Leave,
+    )
+    .await
+}
+
 /// Execute one action without reading or writing the action cache.
 /// This is a caller-admitted primitive for local graph work. Use
 /// [`Runner::run_fresh`] for hosted work so admission follows sandbox cleanup.
@@ -323,6 +448,7 @@ pub async fn run_uncached(
     cache: &CacheProvider,
     stream_to_parent: bool,
 ) -> Result<ActionResult> {
+    reject_uncached_observation(action)?;
     Box::pin(execute::run(
         action,
         workspace_root,
@@ -344,6 +470,7 @@ pub async fn run_uncached_observed(
     stream_to_parent: bool,
     observer: &dyn ActionOutputObserver,
 ) -> Result<ActionResult> {
+    reject_uncached_observation(action)?;
     Box::pin(execute::run_observed(
         action,
         workspace_root,
@@ -361,6 +488,7 @@ pub async fn run_uncached_contract(
     cache: &CacheProvider,
     stream_to_parent: bool,
 ) -> Result<ActionResult> {
+    reject_uncached_observation(action)?;
     Box::pin(execute::run(
         action,
         workspace_root,
@@ -389,18 +517,39 @@ pub async fn materialize_outputs(
     outputs::restore(result, workspace_root, cache).await
 }
 
-#[instrument(skip(action, cache, resources), fields(action_digest = %key))]
+#[instrument(skip(action, cache, resources, observation_lock), fields(action_digest = %key))]
 async fn lookup_cached(
     action: &Action,
     cache: &CacheProvider,
     workspace_root: &Path,
     key: &Digest,
     resources: Option<&ExecutorResources>,
+    observation_lock: Option<Arc<Vec<std::fs::File>>>,
 ) -> Result<Option<Outcome>> {
     if !action_uses_cache(action) {
         return Ok(None);
     }
-    match lookup_cached_available(cache, workspace_root, key, resources).await {
+    action.validate_workspace_paths(workspace_root)?;
+    if matches!(action, Action::FetchResponse { .. }) {
+        let Some(result) = crate::lookup_retained_observation(action, cache).await? else {
+            return Ok(None);
+        };
+        let permit = match resources {
+            Some(resources) => Some(resources.acquire_materialization().await),
+            None => None,
+        };
+        let permit = permit.map(|permit| match observation_lock {
+            Some(lock) => permit.with_lifetime_owner(lock),
+            None => permit,
+        });
+        restore_observation(action, &result, workspace_root, cache, permit).await?;
+        return Ok(Some(Outcome {
+            action: *key,
+            result,
+            cache: CacheState::Hit,
+        }));
+    }
+    match lookup_cached_available(action, cache, workspace_root, key, resources).await {
         Err(crate::Error::Cas(error)) if error.is_unavailable() => {
             warn!(action_digest = %key, error = %error, "cache unavailable; executing the action instead of reusing it");
             Ok(None)
@@ -409,7 +558,31 @@ async fn lookup_cached(
     }
 }
 
+async fn restore_observation(
+    action: &Action,
+    result: &ActionResult,
+    workspace_root: &Path,
+    cache: &CacheProvider,
+    permit: Option<crate::ExecutionPermit>,
+) -> Result<()> {
+    outputs::restore_admitted(result, workspace_root, cache, permit)
+        .await
+        .map_err(|error| {
+            if is_incomplete_cache_entry(&error) {
+                if matches!(action, Action::FetchResponse { cache_only: true, .. }) {
+                    return crate::Error::FetchResponseCacheOnlyMiss { action: action.digest() };
+                }
+                crate::Error::FetchResponse {
+                    reason: "retained observation is missing output content; recover the original cache blobs or change refresh_identity to acquire a new observation".into(),
+                }
+            } else {
+                error
+            }
+        })
+}
+
 async fn lookup_cached_available(
+    action: &Action,
     cache: &CacheProvider,
     workspace_root: &Path,
     key: &Digest,
@@ -434,6 +607,22 @@ async fn lookup_cached_available(
             }
             _ => None,
         };
+        if let Action::ExtractZip {
+            source,
+            destination,
+            ..
+        } = action
+        {
+            execute::validate_local_zip_paths(workspace_root, source, destination)?;
+            source
+                .resolve(workspace_root)
+                .symlink_metadata()
+                .map_err(|error| crate::Error::FileAction {
+                    action: "extract_zip",
+                    path: source.as_str().to_string(),
+                    source: error,
+                })?;
+        }
         match outputs::restore_admitted(&result, workspace_root, cache, permit).await {
             Ok(()) => {
                 debug!("cache hit");
@@ -508,8 +697,18 @@ async fn store_result(
 }
 
 fn action_uses_cache(action: &Action) -> bool {
-    !matches!(action, Action::LinkPath { .. })
+    !matches!(
+        action,
+        Action::LinkPath { .. }
+            | Action::RunCommand {
+                sandbox: crate::SandboxMode::ReadOnlyWorkspace,
+                ..
+            }
+    )
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod observation_tests;

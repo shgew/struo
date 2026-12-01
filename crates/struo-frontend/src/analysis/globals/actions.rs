@@ -6,7 +6,8 @@ use anyhow::{anyhow, Context};
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
 use starlark::starlark_module;
-use starlark::values::dict::AllocDict;
+use starlark::values::dict::{AllocDict, DictRef};
+use starlark::values::list::ListRef;
 use starlark::values::none::NoneType;
 use starlark::values::Value;
 
@@ -17,11 +18,27 @@ use super::{
 };
 use crate::analysis::action_history::unpack_history;
 use crate::analysis::presentation::{record_action, unpack_presentation, unpack_source_files};
-use crate::analysis::store::{with_store_mut, DeclaredAction, DeclaredActionOperation};
+use crate::analysis::store::{
+    with_store_mut, DeclaredAction, DeclaredActionOperation, DeclaredInputDiscovery,
+    DeclaredReadyOutput,
+};
+use crate::analysis::transitive_set;
 use crate::analysis::values::{unpack_string_dict, unpack_string_list};
 
 #[starlark_module]
 pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
+    /// A set of strings built from this target's `direct` items and the
+    /// `transitive` sets of its dependencies, in time proportional to its own
+    /// items. Entries of `transitive` may be sets, lists of strings, or `None`.
+    /// Flatten it with `.to_list()`, or pass it to `run_action(inputs = ...)`
+    /// or `cmd_args`, which retain shared references until consumed.
+    fn transitive_set<'v>(
+        #[starlark(require = named)] direct: Option<Value<'v>>,
+        #[starlark(require = named)] transitive: Option<Value<'v>>,
+    ) -> anyhow::Result<transitive_set::TransitiveSet> {
+        transitive_set::build(direct, transitive)
+    }
+
     /// Reserve a workspace-relative output path under the active
     /// target's build directory and return it. Outside analysis this
     /// returns the bare name.
@@ -42,10 +59,35 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         outputs: Value<'v>,
         args: Value<'v>,
         #[starlark(require = named)] presentation: Option<Value<'v>>,
+        #[starlark(require = named)] read_artifacts: Option<Value<'v>>,
     ) -> anyhow::Result<NoneType> {
         let presentation = unpack_presentation(presentation);
         let inputs = unpack_string_list(inputs, "inputs")?;
         let outputs = unpack_string_list(outputs, "outputs")?;
+        let mut artifact_limits = BTreeMap::new();
+        if let Some(value) = read_artifacts {
+            let entries = DictRef::from_value(value).context("read_artifacts must be a dict")?;
+            anyhow::ensure!(
+                entries.len() <= 64,
+                "read_artifacts accepts at most 64 paths"
+            );
+            for (key, value) in entries.iter() {
+                let path = key
+                    .unpack_str()
+                    .context("read_artifacts paths must be strings")?;
+                anyhow::ensure!(
+                    inputs.iter().any(|input| input == path),
+                    "read_artifacts path `{path}` must be a declared input"
+                );
+                let limit = value
+                    .unpack_i32()
+                    .filter(|limit| *limit > 0)
+                    .context("read_artifacts limits must be positive integers")?
+                    .unsigned_abs();
+                artifact_limits.insert(path.to_owned(), limit);
+            }
+            crate::analysis::store::validate_artifact_limits(&artifact_limits)?;
+        }
         let args = args
             .to_json_value()
             .context("action planner arguments must be serializable data")?;
@@ -55,17 +97,21 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         with_store_mut(|store| {
             if let Some(store) = store {
                 store.actions.push(DeclaredAction {
+                    input_discovery: None,
+                    ready_outputs: Vec::new(),
                     presentation,
                     history: None,
+                    local_state: None,
                     resources: struo_core::ResourceRequest::default(),
                     operation: Some(DeclaredActionOperation::ExpandActions {
                         implementation: implementation.to_string(),
                         args,
                         build_dir: store.build_dir.clone(),
+                        read_artifacts: artifact_limits,
                     }),
-                    argv: Vec::new(),
+                    argv: Vec::new().into(),
                     arg_files: Vec::new(),
-                    inputs,
+                    inputs: inputs.into(),
                     outputs,
                     stdout: None,
                     stderr: None,
@@ -75,11 +121,13 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
                     env: BTreeMap::new(),
                     sandbox: None,
                     network: None,
+                    timeout_ms: None,
                     success_exit_codes: vec![0],
                     cacheable: true,
                     inherit_parent_env: false,
                     depends_on_prior_actions: true,
                     intermediate: false,
+                    private_artifact_outputs: false,
                     toolchain_identity: None,
                     identifier: Some(format!("expand_actions:{implementation}")),
                     display_name: None,
@@ -90,29 +138,42 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
-    /// Build a structured command-line fragment. `args` is a list of
-    /// string arguments. When `use_arg_file` is set, it must be a dict
-    /// with `path` plus optional `format` and `arg_format`. The supported
+    /// Build a structured command-line fragment. `args` is a transitive set
+    /// or a list of strings and transitive sets. `format` rewrites each item,
+    /// replacing its one `{}` with the item, and `before_each` adds a separate
+    /// argument before each item. When `use_arg_file` is set, it must be a
+    /// dict with `path` plus optional `format` and `arg_format`. The supported
     /// format is `"line-delimited"`.
     fn cmd_args<'v>(
         args: Value<'v>,
         use_arg_file: Option<Value<'v>>,
+        #[starlark(require = named)] format: Option<String>,
+        #[starlark(require = named)] before_each: Option<String>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
-        let args = unpack_string_list(args, "cmd_args.args")?;
+        let declared =
+            crate::analysis::DeclaredArgs::unpack(args, format.clone(), before_each.clone())?;
         let arg_file = match use_arg_file {
             Some(value) => unpack_cmd_args_arg_file(value)?,
             None => None,
         };
         if let Some(arg_file) = &arg_file {
-            validate_declared_arg_file_args(arg_file.format, &args, &arg_file.path)?;
+            validate_declared_arg_file_args(arg_file.format, &declared, &arg_file.path)?;
             apply_arg_format(&arg_file.arg_format, &arg_file.path)?;
         }
         let heap = eval.heap();
+        let args = ListRef::from_value(args)
+            .map_or(args, |list| heap.alloc(list.iter().collect::<Vec<_>>()));
         let mut pairs = vec![
             (CMD_ARGS_MARKER.to_string(), Value::new_bool(true)),
-            ("args".to_string(), heap.alloc(args)),
+            ("args".to_string(), args),
         ];
+        if let Some(format) = format {
+            pairs.push(("format".to_string(), heap.alloc(format)));
+        }
+        if let Some(before_each) = before_each {
+            pairs.push(("before_each".to_string(), heap.alloc(before_each)));
+        }
         if let Some(arg_file) = arg_file {
             pairs.extend([
                 ("arg_file_path".to_string(), heap.alloc(arg_file.path)),
@@ -147,7 +208,15 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
     /// digest; `identifier`: optional label for diagnostics;
     /// `intermediate`: optional bool, default false, for outputs only later
     /// actions of the same target read, so a cache hit doesn't restore them
-    /// to disk unless one of those actions has to run.
+    /// to disk unless one of those actions has to run, and an uncacheable
+    /// sandboxed run records directories as fingerprints, not cache contents;
+    /// `input_discovery`: optional dict with `depfile`, a path the command
+    /// writes in Make dependency syntax naming the files it read, which Struo
+    /// removes before the command runs and does not cache, `record`,
+    /// a path Struo writes and caches as an extra output, and `candidates`, inputs that leave the cache
+    /// key when the command runs locally without a sandbox. A cached result
+    /// is then reused only while every workspace file the depfile named, or
+    /// every candidate when the command wrote none, is unchanged.
     #[allow(
         clippy::too_many_arguments,
         reason = "run_action mirrors the declared-action fields, including optional stream redirection"
@@ -175,14 +244,27 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] display_name: Option<String>,
         #[starlark(require = named)] source_files: Option<Value<'v>>,
         #[starlark(require = named)] intermediate: Option<bool>,
+        #[starlark(require = named)] private_artifact_outputs: Option<bool>,
         #[starlark(require = named)] resources: Option<Value<'v>>,
+        #[starlark(require = named)] input_discovery: Option<Value<'v>>,
+        #[starlark(require = named)] timeout_ms: Option<i64>,
+        #[starlark(require = named)] ready_outputs: Option<Value<'v>>,
+        #[starlark(require = named)] local_state: Option<Value<'v>>,
     ) -> anyhow::Result<NoneType> {
         validate_sandbox(sandbox.as_deref())?;
         validate_network(network.as_deref())?;
+        let timeout_ms = timeout_ms
+            .map(|value| {
+                u64::try_from(value)
+                    .ok()
+                    .filter(|value| *value > 0)
+                    .ok_or_else(|| anyhow!("run_action timeout_ms must be a positive integer"))
+            })
+            .transpose()?;
         let resources = unpack_resources(resources)?;
         let argv = unpack_action_argv(argv, "argv")?;
         let inputs = inputs
-            .map(|value| unpack_string_list(value, "inputs"))
+            .map(|value| super::super::DeclaredInputs::unpack(value, "inputs"))
             .transpose()?
             .unwrap_or_default();
         let outputs = outputs
@@ -213,6 +295,38 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
             .unwrap_or_default();
         let cacheable = cacheable.unwrap_or(true);
         let inherit_parent_env = inherit_parent_env.unwrap_or(false);
+        anyhow::ensure!(
+            sandbox.as_deref() == Some("read-only-workspace")
+                || !env
+                    .keys()
+                    .chain(env.values())
+                    .map(String::as_str)
+                    .chain(cwd.as_deref())
+                    .any(|value| value.contains("{{struo.private_root}}")),
+            "private paths require read-only-workspace"
+        );
+        anyhow::ensure!(
+            network.as_deref() != Some("bind-only")
+                || sandbox.as_deref() == Some("read-only-workspace"),
+            "bind-only requires read-only-workspace"
+        );
+        if sandbox.as_deref() == Some("read-only-workspace") {
+            anyhow::ensure!(
+                !cacheable && !inherit_parent_env && !intermediate.unwrap_or(false)
+                    && matches!(network.as_deref(), Some("deny" | "bind-only"))
+                    && clean_paths.is_empty() && create_dirs.is_empty()
+                    && argv.arg_files.is_empty()
+                    && !(stdout.is_some() && stdout == stderr)
+                    && stdout.iter().chain(stderr.iter()).all(|path| outputs.contains(path))
+                    && stdout.iter().chain(stderr.iter()).all(|pipe| {
+                        outputs.iter().all(|output| output == pipe
+                            || !(std::path::Path::new(output).starts_with(pipe)
+                                || std::path::Path::new(pipe).starts_with(output)))
+                    })
+                    && outputs.iter().all(|path| path.starts_with(".struo/out/")),
+                "read-only-workspace requires cacheable = False, network = \"deny\" or \"bind-only\", explicit environment, outputs under .struo/out/, and no filesystem setup or intermediate outputs"
+            );
+        }
         if inherit_parent_env && sandbox.as_deref().is_some_and(|mode| mode != "off") {
             return Err(anyhow!(
                 "run_action inherit_parent_env requires sandbox = \"off\""
@@ -227,7 +341,62 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         }
         success_exit_codes.sort_unstable();
         success_exit_codes.dedup();
+        let private_artifact_outputs = private_artifact_outputs.unwrap_or(false);
+        if private_artifact_outputs {
+            anyhow::ensure!(
+                !cacheable && !inherit_parent_env && !intermediate.unwrap_or(false)
+                    && sandbox.as_deref().is_none_or(|mode| mode == "off")
+                    && argv.arg_files.is_empty(),
+                "private_artifact_outputs requires an uncached command with sandbox off and no intermediate outputs, inherited environment, or argument files"
+            );
+            anyhow::ensure!(
+                success_exit_codes == [0],
+                "private_artifact_outputs requires success_exit_codes = [0]"
+            );
+        }
+        let input_discovery = input_discovery
+            .filter(|value| !value.is_none())
+            .map(|value| unpack_input_discovery(value, &inputs, &outputs))
+            .transpose()?;
+        let ready_outputs: Vec<DeclaredReadyOutput> = ready_outputs
+            .filter(|value| !value.is_none())
+            .map(|value| -> anyhow::Result<_> {
+                Ok(serde_json::from_value(value.to_json_value()?)?)
+            })
+            .transpose()?
+            .unwrap_or_default();
+        let mut ready_paths = std::collections::BTreeSet::new();
+        for ready in &ready_outputs {
+            struo_core::WorkspacePath::try_from(ready.path.as_str())?;
+            anyhow::ensure!(
+                outputs.contains(&ready.path),
+                "ready_outputs path must be a declared output"
+            );
+            anyhow::ensure!(
+                ready_paths.insert(&ready.path),
+                "duplicate ready_outputs path"
+            );
+            anyhow::ensure!(
+                matches!(ready.stream.as_str(), "stdout" | "stderr"),
+                "ready_outputs stream must be stdout or stderr"
+            );
+            anyhow::ensure!(
+                !ready.event.is_empty(),
+                "ready_outputs event must not be empty"
+            );
+            anyhow::ensure!(
+                if ready.stream == "stdout" {
+                    stdout.is_none()
+                } else {
+                    stderr.is_none()
+                },
+                "ready_outputs cannot observe a redirected stream"
+            );
+        }
         let action = DeclaredAction {
+            local_state: crate::analysis::local_state::unpack(local_state)?,
+            input_discovery,
+            ready_outputs,
             presentation: unpack_presentation(presentation),
             history: unpack_history(history),
             resources,
@@ -244,17 +413,81 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
             env,
             sandbox,
             network,
+            timeout_ms,
             success_exit_codes,
             cacheable,
             inherit_parent_env,
             depends_on_prior_actions: depends_on_prior_actions.unwrap_or(true),
             intermediate: intermediate.unwrap_or(false),
+            private_artifact_outputs,
             toolchain_identity,
             identifier,
             display_name,
             source_files: unpack_source_files(source_files)?,
         };
+        crate::analysis::local_state::validate(&action)?;
         record_action(action);
         Ok(NoneType)
     }
+}
+
+fn unpack_input_discovery(
+    value: Value<'_>,
+    inputs: &crate::analysis::DeclaredInputs,
+    outputs: &[String],
+) -> anyhow::Result<DeclaredInputDiscovery> {
+    let mut fields = unpack_string_or_list_dict(value)?;
+    let mut string = |key: &str| match fields.remove(key) {
+        Some(Field::String(value)) => Ok(value),
+        _ => Err(anyhow!("input_discovery needs a string `{key}`")),
+    };
+    let depfile = string("depfile")?;
+    let record = string("record")?;
+    if outputs.contains(&record) || record == depfile {
+        anyhow::bail!(
+            "input_discovery record `{record}` must be a path of its own, not one of the action's outputs; Struo writes it after the command runs"
+        );
+    }
+    let candidates = match fields.remove("candidates") {
+        Some(Field::List(values)) => values,
+        None => Vec::new(),
+        Some(Field::String(_)) => anyhow::bail!("input_discovery `candidates` must be a list"),
+    };
+    if let Some(key) = fields.keys().next() {
+        anyhow::bail!(
+            "input_discovery has unknown key `{key}`; use depfile, record, and candidates"
+        );
+    }
+    let declared = inputs.iter().collect::<std::collections::HashSet<_>>();
+    if let Some(missing) = candidates.iter().find(|path| !declared.contains(path)) {
+        anyhow::bail!("input_discovery candidate `{missing}` must be one of the action's inputs");
+    }
+    Ok(DeclaredInputDiscovery {
+        depfile,
+        record,
+        candidates,
+    })
+}
+
+enum Field {
+    String(String),
+    List(Vec<String>),
+}
+
+fn unpack_string_or_list_dict(value: Value<'_>) -> anyhow::Result<BTreeMap<String, Field>> {
+    let dict = starlark::values::dict::DictRef::from_value(value)
+        .ok_or_else(|| anyhow!("input_discovery must be a dict, got `{}`", value.get_type()))?;
+    dict.iter()
+        .map(|(key, value)| {
+            let key = key
+                .unpack_str()
+                .ok_or_else(|| anyhow!("input_discovery keys must be strings"))?
+                .to_string();
+            let field = match value.unpack_str() {
+                Some(text) => Field::String(text.to_string()),
+                None => Field::List(unpack_string_list(value, &key)?),
+            };
+            Ok((key, field))
+        })
+        .collect()
 }

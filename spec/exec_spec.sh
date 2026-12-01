@@ -109,6 +109,38 @@ Describe 'struo exec'
     The stderr should include 'cache miss'
   End
 
+  It 'refreshes glob membership before looking up an annotated script result'
+    mkdir -p "$WORKSPACE/src"
+    printf 'one' > "$WORKSPACE/src/1.txt"
+    cat > "$WORKSPACE/build.sh" <<'SH'
+#!/bin/sh
+# struo input "src/*.txt"
+cat src/*.txt
+SH
+    struo exec -- /bin/sh build.sh >/dev/null 2>&1 || exit 1
+    printf 'two' > "$WORKSPACE/src/2.txt"
+
+    When call struo exec -- /bin/sh build.sh
+    The status should be success
+    The stdout should equal 'onetwo'
+    The stderr should include 'cache miss'
+  End
+
+  It 'rejects annotated globs that resolve outside the workspace'
+    mkdir -p "$WORKSPACE/src"
+    printf 'outside' > "$SPEC_ROOT/outside.txt"
+    ln -s "$SPEC_ROOT/outside.txt" "$WORKSPACE/src/link.txt"
+    cat > "$WORKSPACE/build.sh" <<'SH'
+#!/bin/sh
+# struo input "src/*.txt"
+printf 'should not run'
+SH
+
+    When call struo exec -- /bin/sh build.sh
+    The status should be failure
+    The stderr should include 'is outside the workspace'
+  End
+
   It 'runs annotated scripts in an input sandbox with symlinked declared files'
     mkdir -p "$WORKSPACE/scripts"
     printf 'declared-input' > "$WORKSPACE/declared.txt"
@@ -258,6 +290,18 @@ SH
     The path "$WORKSPACE/node_modules/.bin/vitest" should be symlink
   End
 
+  It 'requires credentials for Vercel Sandbox execution'
+    When call env -u VERCEL_TOKEN VERCEL_TEAM_ID=team-test VERCEL_PROJECT_ID=prj-test "$STRUO_BIN" -C "$WORKSPACE" exec --remote --compute vercel -- node --version
+    The status should not equal 0
+    The stderr should include 'set VERCEL_TOKEN'
+  End
+
+  It 'requires credentials for Runloop execution'
+    When call env -u RUNLOOP_API_KEY -u STRUO_RUNLOOP_API_KEY "$STRUO_BIN" -C "$WORKSPACE" exec --remote --compute runloop -- true
+    The status should be failure
+    The stderr should include 'set STRUO_RUNLOOP_API_KEY or RUNLOOP_API_KEY'
+  End
+
   It 'runs a command through the daytona compute provider'
     copy_exec_fixture daytona
     start_python_server "$WORKSPACE/daytona_api.py" "$WORKSPACE/daytona_deleted" > "$WORKSPACE/daytona_port" &
@@ -271,10 +315,68 @@ SH
     The file "$WORKSPACE/daytona_deleted" should be exist
   End
 
+  It 'requires Boat credentials without provisioning a sandbox'
+    When call env -u BOAT_API_KEY -u STRUO_BOAT_API_KEY "$STRUO_BIN" -C "$WORKSPACE" exec --remote --compute boat -- sh -c 'printf must-not-run'
+    The status should be failure
+    The stdout should equal ''
+    The stderr should include 'set STRUO_BOAT_API_KEY or BOAT_API_KEY'
+  End
+
+  It 'resolves LangSmith infrastructure without provisioning when credentials are missing'
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[infrastructures.remote_tests]
+kind = "langsmith"
+snapshot = "node-tests:v1"
+[infrastructure.execution]
+provider = "remote_tests"
+TOML
+    When call env -u LANGSMITH_API_KEY -u STRUO_LANGSMITH_API_KEY "$STRUO_BIN" -C "$WORKSPACE" exec --remote -- sh -c 'printf must-not-run'
+    The status should be failure
+    The stdout should equal ''
+    The stderr should include 'set STRUO_LANGSMITH_API_KEY or LANGSMITH_API_KEY'
+  End
+
+  It 'resolves Tensorlake infrastructure without provisioning when credentials are missing'
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[infrastructures.remote_tests]
+kind = "tensorlake"
+image = "node-tests-v1"
+namespace = "test-namespace"
+[infrastructure.execution]
+provider = "remote_tests"
+TOML
+    When call env -u TENSORLAKE_API_KEY -u STRUO_TENSORLAKE_API_KEY "$STRUO_BIN" -C "$WORKSPACE" exec --remote -- sh -c 'printf must-not-run'
+    The status should be failure
+    The stdout should equal ''
+    The stderr should include 'set STRUO_TENSORLAKE_API_KEY or TENSORLAKE_API_KEY'
+  End
+
+  It 'resolves Together infrastructure and reports missing sandbox credentials'
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[infrastructures.remote_tests]
+kind = "together"
+snapshot = "12d5c7bb-dab3-46da-a795-445644447243"
+[infrastructure.execution]
+provider = "remote_tests"
+TOML
+    unset TOGETHER_API_KEY STRUO_TOGETHER_API_KEY
+    When call struo exec --remote --compute remote_tests -- node --version
+    The status should be failure
+    The stderr should include 'set STRUO_TOGETHER_API_KEY or TOGETHER_API_KEY'
+    The stderr should include 'organization must have Together Code Sandbox access enabled'
+    The stdout should equal ''
+  End
+
   It 'propagates the underlying exit code'
     When call struo exec -e PATH=/usr/bin:/bin -- /bin/sh -c 'exit 7'
     The status should equal 7
     The stderr should include 'exit=7'
+  End
+
+  It 'diagnoses missing Blaxel credentials without provisioning'
+    When call env STRUO_BLAXEL_WORKSPACE= STRUO_BLAXEL_API_KEY= BL_WORKSPACE= BL_API_KEY= "$STRUO_BIN" -C "$WORKSPACE" exec --remote --compute blaxel -- true
+    The status should be failure
+    The stderr should include 'set STRUO_BLAXEL_WORKSPACE or BL_WORKSPACE'
   End
 
   It 'does not cache failing exits by default'

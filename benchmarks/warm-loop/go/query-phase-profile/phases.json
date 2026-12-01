@@ -1,0 +1,16 @@
+{
+  "native_invocation": 13.542,
+  "seed_validation": 1.166,
+  "analysis_engine": 15.214,
+  "host_tree_digest": 61.224,
+  "resolve_seed": 90.163,
+  "replay_decode_key": 1.237,
+  "replay_input_validation": 2.928,
+  "replay_host_validation": 33.321,
+  "replay_graph_validation": 0.666,
+  "resolve_without_trees": 59.752,
+  "replay_host_without_trees": 2.973,
+  "wall_without_trees": 105.656,
+  "unattributed": 8.223,
+  "wall": 166.707
+}

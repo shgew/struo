@@ -7,16 +7,26 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+struo-cache-core.workspace = true
 anyhow.workspace = true
+async-compression = { version = "0.4", features = ["tokio", "zstd"] }
+async-trait.workspace = true
+aws-config.workspace = true
+aws-credential-types.workspace = true
+aws-sdk-sts = { version = "1", default-features = false }
 bazel-remote-apis.workspace = true
 blake3.workspace = true
+bytes.workspace = true
 futures.workspace = true
 hex.workspace = true
+httparse = "1"
+object_store.workspace = true
 # Decodes `google.rpc` error details; the version bazel-remote-apis already uses.
 prost = "0.14"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+subtle = "2"
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -25,10 +35,15 @@ tracing.workspace = true
 reqwest.workspace = true
 schlussel.workspace = true
 tempfile.workspace = true
-uuid.workspace = true
-zstd.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+zstd = { workspace = true, features = ["zstdmt"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+aws-runtime = "1"
 http-body = "1"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 

@@ -1,0 +1,38 @@
+{
+  "baseline": {
+    "edit": {
+      "median_s": 0.6793946215,
+      "exploratory_p95_s": 0.70659491,
+      "max_s": 0.721384609
+    },
+    "noop": {
+      "median_s": 0.6308032465,
+      "exploratory_p95_s": 0.664830141,
+      "max_s": 0.668961342
+    }
+  },
+  "candidate": {
+    "edit": {
+      "median_s": 0.6724933805,
+      "exploratory_p95_s": 0.696141807,
+      "max_s": 0.700684673
+    },
+    "noop": {
+      "median_s": 0.6275844415,
+      "exploratory_p95_s": 0.659314156,
+      "max_s": 0.659657591
+    }
+  },
+  "native": {
+    "edit": {
+      "median_s": 0.32892990499999997,
+      "exploratory_p95_s": 0.347961443,
+      "max_s": 0.35041045
+    },
+    "noop": {
+      "median_s": 0.31347014500000003,
+      "exploratory_p95_s": 0.331108492,
+      "max_s": 0.337517028
+    }
+  }
+}

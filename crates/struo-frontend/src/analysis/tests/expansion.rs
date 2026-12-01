@@ -1,5 +1,27 @@
 use super::*;
 
+#[test]
+fn glob_components_keep_class_separators_and_literal_brackets_together() {
+    run(r#"
+def check():
+    for pattern, expected in [
+        ("[a/b]/*.exs", ["[a/b]", "*.exs"]),
+        ("[!]/]/**/x", ["[!]/]", "**", "x"]),
+        ("[]/]/*.exs", ["[]/]", "*.exs"]),
+        ("[[]/é?.exs", ["[[]", "é?.exs"]),
+        ("/a//b/", ["", "a", "", "b", ""]),
+        ("", [""]),
+    ]:
+        if glob_components(pattern) != expected:
+            fail(pattern)
+check()
+"#)
+    .unwrap();
+    for pattern in ["[", "[]", "[!]"] {
+        assert!(run(&format!("glob_components({pattern:?})")).is_err());
+    }
+}
+
 fn expand(body: &str) -> anyhow::Result<AnalysisResult> {
     let engine = AnalysisEngine::from_source(format!(
         r#"
@@ -42,6 +64,45 @@ fn expansion_preserves_arguments_and_declared_outputs() {
         result.actions[0].operation,
         Some(DeclaredActionOperation::WriteFile { .. })
     ));
+}
+
+#[test]
+fn expansion_context_materializes_replayed_input_sets_as_flat_paths() {
+    let engine = AnalysisEngine::from_source(
+        r#"
+def plan(ctx):
+    run_action(argv = ["consume"] + ctx["inputs"], inputs = ctx["inputs"], outputs = ctx["outputs"])
+def impl(ctx):
+    paths = transitive_set(direct = ["root"], transitive = [["leaf"]])
+    run_action(argv = ["scan"], inputs = ["direct", paths, "direct"])
+    expand_actions(implementation = "plan", inputs = [], outputs = ["result"], args = {})
+    return {}
+custom = {"_struo_target_kind": True, "kind": "custom", "impl": impl}
+"#
+        .to_string(),
+    )
+    .unwrap();
+    let workspace = TempDir::new().unwrap();
+    let target = target("custom");
+    let analysis = engine
+        .analyze_target(&target, workspace.path(), &[])
+        .unwrap();
+    let mut parent = analysis.actions[1].clone();
+    parent.inputs = analysis.actions[0].inputs.clone();
+    let mut replayed: DeclaredAction =
+        serde_json::from_value(serde_json::to_value(parent).unwrap()).unwrap();
+    replayed.resolve_inputs(workspace.path()).unwrap();
+    let result = engine
+        .expand_actions(&target, workspace.path(), &replayed)
+        .unwrap();
+    assert_eq!(
+        result.actions[0].argv,
+        ["consume", "direct", "root", "leaf", "direct"]
+    );
+    assert_eq!(
+        result.actions[0].inputs,
+        ["direct", "root", "leaf", "direct"]
+    );
 }
 
 #[test]

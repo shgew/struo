@@ -1,0 +1,12 @@
+{
+  "binary_sha256": {
+    "baseline": "453ed570af218148bccb2296bd046d68d264e0f65ce3a9def5afca3409eb99c3"
+  },
+  "docker_sha256": "6820392e4066adec6915f5e70bba0d287242dd13cae80f401d9a9eaa6361f3c9",
+  "rounds": 20,
+  "dockerfile_sha256": "9843bd27b27cdb7392c6a3c3f08fb8b8832f12dbf11b04c32d5192c725280981",
+  "instructions": true,
+  "edit_recipe": true,
+  "buildx": "github.com/docker/buildx v0.30.1 9e66234aa13328a5e75b75aa5574e1ca6d6d9c01",
+  "builder": "Name:          struo-oci-local\nDriver:        remote\nLast Activity: 2026-11-29 13:44:38 +0000 UTC\n\nNodes:\nName:             struo-oci-local0\nEndpoint:         tcp://127.0.0.1:53732\nStatus:           running\nBuildKit version: v0.26.3\nPlatforms:        linux/amd64, linux/amd64/v2, linux/amd64/v3, linux/amd64/v4, linux/386\nLabels:\n org.mobyproject.buildkit.worker.executor:         oci\n org.mobyproject.buildkit.worker.hostname:         sbx-2639ee6d\n org.mobyproject.buildkit.worker.network:          host\n org.mobyproject.buildkit.worker.oci.process-mode: no-sandbox\n org.mobyproject.buildkit.worker.selinux.enabled:  false\n org.mobyproject.buildkit.worker.snapshotter:      native\nGC Policy rule#0:\n All:            false\n Filters:        type==source.local,type==exec.cachemount,type==source.git.checkout\n Keep Duration:  48h0m0s\n Max Used Space: 488.3MiB\nGC Policy rule#1:\n All:            false\n Keep Duration:  1440h0m0s\n Reserved Space: 953.7MiB\n Max Used Space: 7.451GiB\n Min Free Space: 1.863GiB\nGC Policy rule#2:\n All:            false\n Reserved Space: 953.7MiB\n Max Used Space: 7.451GiB\n Min Free Space: 1.863GiB\nGC Policy rule#3:\n All:            true\n Reserved Space: 953.7MiB\n Max Used Space: 7.451GiB\n Min Free Space: 1.863GiB\n"
+}

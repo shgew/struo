@@ -9,6 +9,7 @@ repository.workspace = true
 [features]
 default = []
 remote-microsandbox = ["dep:microsandbox"]
+linux-posix-spawn = []
 
 [dependencies]
 struo-cas.workspace = true
@@ -22,13 +23,17 @@ blake3.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
 hex.workspace = true
+httparse = "1"
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 same-file.workspace = true
+rusqlite.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
+sha1.workspace = true
 sha2.workspace = true
+subtle = "2"
 sysinfo.workspace = true
 thiserror.workspace = true
 tar.workspace = true
@@ -38,6 +43,8 @@ tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
+uuid.workspace = true
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
 jsonwebtoken = { version = "10.2.0", default-features = false, features = ["rust_crypto"] }
 libc.workspace = true
 
@@ -47,11 +54,14 @@ microsandbox = { git = "https://github.com/superradcompany/microsandbox.git", re
 [target.'cfg(any(target_os = "linux", target_vendor = "apple"))'.dependencies]
 rustix = { version = "1.1", features = ["fs"] }
 
-[dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "test-util"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1", features = ["event", "process"] }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-rustix = { version = "1.1", features = ["process"] }
+[dev-dependencies]
+async-trait.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "test-util"] }
+tokio-rustls = "0.26"
+rcgen = "0.14"
 
 [lints]
 workspace = true

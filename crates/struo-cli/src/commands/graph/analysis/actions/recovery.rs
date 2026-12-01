@@ -32,12 +32,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use futures::future::{BoxFuture, FutureExt as _, Shared};
 use struo_cas::{ActionResult, CacheProvider, Digest};
-#[cfg(test)]
-use struo_core::ResourceRequest;
-use struo_core::{Action, ResourcePool, RunEvent, RunEventBus, TargetResult};
+use struo_core::{ResourcePool, ResourceRequest, RunEvent, RunEventBus, TargetResult};
 
 use super::legacy_outputs::{self, FingerprintKind};
-use super::{cacheable_action_locks, restore_outputs, SourceDigestCache};
+use super::output_locks::{LockPlanCache, OutputLock};
+use super::{restore_outputs, SourceDigestCache};
+
+mod snapshot;
+pub(super) use snapshot::StoredAction;
 
 /// The attempt a repair reports: the producer's first attempt was the run or
 /// cache hit that recorded it.
@@ -105,7 +107,7 @@ pub(in crate::commands::graph::analysis) struct Producer {
     pub(super) index: usize,
     pub(super) identifier: String,
     pub(super) report: ProducerReport,
-    pub(super) action: Action,
+    pub(super) action: StoredAction,
     /// Command setup run before the command, absent for built-in operations.
     pub(super) setup: Option<CommandSetup>,
     /// Outputs of other actions that must be on disk before it runs.
@@ -153,6 +155,13 @@ pub(in crate::commands::graph::analysis) struct Producers {
 }
 
 struct ProducersInner {
+    snapshot_compressor: Mutex<Option<zstd::zstd_safe::CCtx<'static>>>,
+    lock_plans: OnceLock<Arc<LockPlanCache>>,
+    execution_lease: OnceLock<Arc<struo_core::WorkspaceExecutionLease>>,
+    local_state: OnceLock<struo_core::LocalExecutionState>,
+    workspace_targets: Mutex<HashSet<String>>,
+    workspace_outputs: Mutex<HashSet<String>>,
+    state_owners: Mutex<HashMap<String, (String, usize)>>,
     by_output: Mutex<HashMap<(String, Digest), Arc<Producer>>>,
     fingerprints: Mutex<HashMap<(String, Digest), FingerprintEvidence>>,
     /// One repair per producer action, kept after it finishes so its answer
@@ -164,8 +173,15 @@ struct ProducersInner {
     limits: RepairLimits,
     reporting: OnceLock<Reporting>,
     executors: OnceLock<struo_core::ExecutorResources>,
+    discovery_admission: OnceLock<crate::commands::test_schedule::DiscoveryAdmission>,
     execution: OnceLock<struo_core::RemoteExecution>,
     remote_concurrency: OnceLock<usize>,
+    /// Uncached producers that succeeded in this invocation, by action
+    /// digest. Targets that declare the same action share one execution, as
+    /// a native build graph shares one action between the targets that need
+    /// it, instead of rewriting outputs another target may be reading. A
+    /// declaration waits while the same action runs for another target.
+    uncached: Mutex<HashMap<Digest, Arc<tokio::sync::Mutex<Option<ActionResult>>>>>,
 }
 
 impl Default for Producers {
@@ -175,9 +191,42 @@ impl Default for Producers {
 }
 
 impl Producers {
+    pub(in crate::commands::graph::analysis) fn copy_fingerprints_from(&self, other: &Self) {
+        let fingerprints = lock(&other.inner.fingerprints).clone();
+        lock(&self.inner.fingerprints).extend(fingerprints);
+        if let Some(admission) = other.inner.discovery_admission.get() {
+            self.set_discovery_admission(admission.clone());
+        }
+    }
+
+    pub(in crate::commands::graph::analysis) fn set_discovery_admission(
+        &self,
+        admission: crate::commands::test_schedule::DiscoveryAdmission,
+    ) {
+        let _ = self.inner.discovery_admission.set(admission);
+    }
+
+    pub(in crate::commands::graph::analysis) fn ensure_memory_admission(
+        &self,
+        host: &Arc<ResourcePool>,
+        request: &ResourceRequest,
+    ) -> Result<()> {
+        if let Some(admission) = self.inner.discovery_admission.get() {
+            admission.ensure_fits(host, request)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::commands::graph::analysis) fn with_limits(limits: RepairLimits) -> Self {
         Self {
             inner: Arc::new(ProducersInner {
+                snapshot_compressor: Mutex::new(None),
+                lock_plans: OnceLock::new(),
+                execution_lease: OnceLock::new(),
+                local_state: OnceLock::new(),
+                workspace_targets: Mutex::new(HashSet::new()),
+                workspace_outputs: Mutex::new(HashSet::new()),
+                state_owners: Mutex::new(HashMap::new()),
                 by_output: Mutex::new(HashMap::new()),
                 fingerprints: Mutex::new(HashMap::new()),
                 repairs: Mutex::new(HashMap::new()),
@@ -186,8 +235,10 @@ impl Producers {
                 limits,
                 reporting: OnceLock::new(),
                 executors: OnceLock::new(),
+                discovery_admission: OnceLock::new(),
                 execution: OnceLock::new(),
                 remote_concurrency: OnceLock::new(),
+                uncached: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -200,6 +251,78 @@ impl Producers {
             .execution
             .set(execution)
             .expect("execution is configured before graph work");
+    }
+
+    pub(in crate::commands::graph::analysis) fn set_local_reuse(
+        &self,
+        lease: Arc<struo_core::WorkspaceExecutionLease>,
+        state: Option<struo_core::LocalExecutionState>,
+    ) {
+        let _ = self.inner.execution_lease.set(lease);
+        if let Some(state) = state {
+            let _ = self.inner.local_state.set(state);
+        }
+    }
+
+    pub(in crate::commands::graph::analysis) fn execution_lease(
+        &self,
+    ) -> Option<Arc<struo_core::WorkspaceExecutionLease>> {
+        self.inner.execution_lease.get().cloned()
+    }
+
+    pub(in crate::commands::graph::analysis) fn inherit_local_reuse(&self, prior: &Self) {
+        if let Some(lease) = prior.inner.execution_lease.get() {
+            self.set_local_reuse(Arc::clone(lease), prior.local_state().cloned());
+        }
+        lock(&self.inner.workspace_targets)
+            .extend(lock(&prior.inner.workspace_targets).iter().cloned());
+        lock(&self.inner.workspace_outputs)
+            .extend(lock(&prior.inner.workspace_outputs).iter().cloned());
+    }
+
+    pub(in crate::commands::graph::analysis) fn local_state(
+        &self,
+    ) -> Option<&struo_core::LocalExecutionState> {
+        self.inner.local_state.get()
+    }
+
+    pub(in crate::commands::graph::analysis) fn mark_workspace_target(&self, target: &str) {
+        lock(&self.inner.workspace_targets).insert(target.to_string());
+    }
+
+    pub(in crate::commands::graph::analysis) fn workspace_target(&self, target: &str) -> bool {
+        lock(&self.inner.workspace_targets).contains(target)
+    }
+
+    pub(super) fn register_state_owner(
+        &self,
+        path: &str,
+        target: &str,
+        index: usize,
+    ) -> Result<()> {
+        let mut owners = lock(&self.inner.state_owners);
+        let owner = (target.to_owned(), index);
+        anyhow::ensure!(
+            owners.get(path).is_none_or(|prior| prior == &owner),
+            "local_state family is already owned by another action in this invocation"
+        );
+        owners.insert(path.to_owned(), owner);
+        Ok(())
+    }
+
+    pub(in crate::commands::graph::analysis) fn mark_workspace_outputs<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a String>,
+    ) {
+        lock(&self.inner.workspace_outputs).extend(paths.into_iter().cloned());
+    }
+
+    fn workspace_output(&self, path: &str) -> bool {
+        let outputs = lock(&self.inner.workspace_outputs);
+        Path::new(path)
+            .ancestors()
+            .filter_map(Path::to_str)
+            .any(|path| outputs.contains(path))
     }
 
     /// Bound outstanding remote requests by what the execution service
@@ -243,6 +366,46 @@ impl Producers {
         }
     }
 
+    /// Run an uncached action once per invocation, or return the result of
+    /// the identical action that already succeeded while every output it
+    /// recorded is still on disk unchanged. A failed run is not remembered,
+    /// so it fails every target that declares it.
+    pub(super) async fn run_uncached_once<F, Fut>(
+        &self,
+        workspace: &Path,
+        digest: Digest,
+        run: F,
+    ) -> Result<ActionResult>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<ActionResult>>,
+    {
+        let cell = Arc::clone(lock(&self.inner.uncached).entry(digest).or_default());
+        let mut slot = cell.lock().await;
+        if let Some(result) = slot.take() {
+            let outputs = result
+                .outputs
+                .iter()
+                .map(|(path, digest)| (workspace.join(path), *digest))
+                .collect::<Vec<_>>();
+            let unchanged = tokio::task::spawn_blocking(move || {
+                outputs
+                    .iter()
+                    .all(|(path, digest)| struo_core::existing_output_matches_digest(path, *digest))
+            })
+            .await?;
+            if unchanged {
+                *slot = Some(result.clone());
+                return Ok(result);
+            }
+        }
+        let result = run().await?;
+        if result.exit_code == 0 {
+            *slot = Some(result.clone());
+        }
+        Ok(result)
+    }
+
     pub(in crate::commands::graph::analysis) fn record(&self, producer: Producer) {
         if producer.outputs.is_empty() {
             return;
@@ -257,18 +420,7 @@ impl Producers {
     pub(in crate::commands::graph::analysis) fn log_paths(&self) -> Vec<String> {
         lock(&self.inner.by_output)
             .values()
-            .flat_map(|producer| match &producer.action {
-                Action::RunCommand {
-                    stdout_path,
-                    stderr_path,
-                    ..
-                } => stdout_path
-                    .iter()
-                    .chain(stderr_path)
-                    .map(|path| path.as_str().to_string())
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            })
+            .flat_map(|producer| producer.action.log_paths.iter().cloned())
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -328,13 +480,16 @@ impl Producers {
         path: &str,
         digest: Digest,
     ) -> bool {
-        lock(&self.inner.fingerprints).contains_key(&(path.to_string(), digest))
+        let fingerprints = lock(&self.inner.fingerprints);
+        !fingerprints.is_empty() && fingerprints.contains_key(&(path.to_string(), digest))
     }
 
     pub(in crate::commands::graph) fn executors(
         &self,
         host: &Arc<ResourcePool>,
     ) -> Result<&struo_core::ExecutorResources> {
+        // ExecutorResources reserves 16 MiB for host-only materialization.
+        self.ensure_memory_admission(host, &ResourceRequest::new(1, 16 * 1024 * 1024))?;
         let executors = self.inner.executors.get_or_init(|| {
             let resources = struo_core::ExecutorResources::new(Arc::clone(host));
             match self.inner.remote_concurrency.get() {
@@ -353,6 +508,17 @@ impl Producers {
         lock(&self.inner.by_output)
             .get(&(path.to_string(), digest))
             .cloned()
+    }
+
+    fn validate_zip_outputs(&self, workspace: &Path, result: &ActionResult) -> Result<()> {
+        for (path, digest) in &result.outputs {
+            if let Some(producer) = self.producer_of(path, *digest) {
+                if let Some((source, destination)) = producer.action.zip_paths.as_deref() {
+                    struo_core::validate_local_zip_paths(workspace, source, destination)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn spend_repair(&self) -> bool {
@@ -454,6 +620,10 @@ impl RepairEnv {
 }
 
 impl Repair<'_> {
+    pub(super) fn has_repairs(&self) -> bool {
+        !lock(&self.producers.inner.repairs).is_empty()
+    }
+
     /// Restore `result`, running the producer of any output whose bytes the
     /// cache confirms are gone.
     ///
@@ -478,29 +648,68 @@ impl Repair<'_> {
 
     async fn restore_attempt(&self, result: &ActionResult) -> Result<()> {
         let resources = self.producers.executors(self.resources)?;
+        if let Some(cache) = self.source_digest_cache {
+            let plans = self
+                .producers
+                .inner
+                .lock_plans
+                .get_or_init(|| LockPlanCache::new(Arc::clone(resources.host())));
+            let locks = plans.open_shared(self.workspace, &result.outputs)?;
+            let matches = with_output_locks_and_permit(
+                locks,
+                Digest::of_bytes(b"output-validation"),
+                || resources.acquire_materialization(),
+                |lease| async move {
+                    let _lease = lease;
+                    self.producers
+                        .validate_zip_outputs(self.workspace, result)?;
+                    Ok(result.outputs.iter().all(|(path, digest)| {
+                        !self.producers.has_fingerprint(path, *digest)
+                            && cache.output_matches(self.workspace, path, *digest)
+                    }))
+                },
+            )
+            .await?;
+            if matches {
+                return Ok(());
+            }
+        }
         with_action_lock_and_permit(
             self.workspace,
             Digest::of_bytes(b"output-restoration"),
             result.outputs.keys().map(String::as_str),
+            &ResourceRequest::default(),
             || resources.acquire_materialization(),
             |lease| async move {
+                self.producers
+                    .validate_zip_outputs(self.workspace, result)?;
                 let fingerprints = self
                     .producers
                     .verify_fingerprints(self.workspace, result, &lease)
                     .await?;
-                if fingerprints.is_empty() {
-                    return restore_outputs(
-                        self.workspace,
-                        self.cache,
-                        result,
-                        self.source_digest_cache,
-                        lease,
-                    )
-                    .await;
-                }
                 let mut restorable = result.clone();
                 for path in fingerprints {
                     restorable.outputs.remove(&path);
+                }
+                if restorable.outputs.is_empty() {
+                    return Ok(());
+                }
+                let mut local = restorable.clone();
+                local
+                    .outputs
+                    .retain(|path, _| self.producers.workspace_output(path));
+                restorable
+                    .outputs
+                    .retain(|path, _| !self.producers.workspace_output(path));
+                if !local.outputs.is_empty() {
+                    restore_outputs(
+                        self.workspace,
+                        &self.cache.local_tier(),
+                        &local,
+                        self.source_digest_cache,
+                        lease.clone(),
+                    )
+                    .await?;
                 }
                 if restorable.outputs.is_empty() {
                     return Ok(());
@@ -589,7 +798,7 @@ impl Repair<'_> {
                 limits.depth
             );
         }
-        let digest = producer.action.digest();
+        let digest = producer.action.digest;
         let _edge = waiter
             .map(|waiter| self.producers.begin_wait(waiter, digest))
             .transpose()?;
@@ -606,7 +815,7 @@ impl Repair<'_> {
         depth: usize,
     ) -> Shared<BoxFuture<'static, RepairOutcome>> {
         let env = self.owned();
-        let digest = producer.action.digest();
+        let digest = producer.action.digest;
         let task = tokio::spawn(async move {
             let repair = env.repair();
             if !repair.producers.spend_repair() {
@@ -640,8 +849,19 @@ impl Repair<'_> {
         .shared()
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn rerun(&self, producer: &Producer, depth: usize) -> Result<()> {
-        let digest = producer.action.digest();
+        let digest = producer.action.digest;
+        let action = &producer.action.load()?;
+        anyhow::ensure!(
+            !matches!(action, struo_core::Action::FetchResponse { .. }),
+            "retained observation is missing output content; recover the original cache blobs or change refresh_identity to acquire a new observation"
+        );
+        anyhow::ensure!(
+            !self.producers.workspace_target(&producer.target_id),
+            "workspace output for {} was evicted; run the build again to regenerate it under its managed state lease",
+            producer.target_id
+        );
         if !producer.inputs.is_empty() {
             self.restore_at(
                 &ActionResult {
@@ -658,12 +878,19 @@ impl Repair<'_> {
         }
         let reporting = self.producers.inner.reporting.get();
         let resources = self.producers.executors(self.resources)?;
-        let executor = struo_core::Executor::resolve(&producer.action)?;
+        let executor = struo_core::Executor::resolve(action)?;
+        if executor.resource_domain() == struo_core::ResourceDomain::Host {
+            self.producers
+                .ensure_memory_admission(self.resources, action.resource_request())?;
+        }
+        let clean_paths = producer.setup.iter().flat_map(|setup| &setup.clean_paths);
+        let paths = producer.outputs.keys().chain(clean_paths);
         let result = with_action_lock_and_permit(
             self.workspace,
             digest,
-            producer.outputs.keys().map(String::as_str),
-            || resources.acquire(executor, producer.action.resource_request()),
+            paths.map(String::as_str),
+            action.resource_request(),
+            || resources.acquire(executor, action.resource_request()),
             |lease| async move {
                 let attempt = match reporting {
                     Some(reporting) => Some(AttemptReport::start(reporting, producer).await),
@@ -671,25 +898,9 @@ impl Repair<'_> {
                 };
                 let outcome = async {
                     let setup = producer.setup.as_ref();
-                    if let Some(setup) = setup {
-                        if struo_core::Executor::resolve(&producer.action)?
-                            == struo_core::Executor::Local
-                        {
-                            super::prepare_command_setup_admitted(
-                                self.workspace,
-                                &setup.clean_paths,
-                                &setup.create_dirs,
-                                &lease,
-                            )
-                            .await?;
-                        }
-                        super::preparation::write_args(self.workspace, &setup.arg_files, &lease)
-                            .await?;
-                    }
-                    let outputs = producer.outputs.keys().cloned().collect::<Vec<_>>();
-                    super::preparation::output_parents(self.workspace, &outputs, &lease).await?;
+                    self.prepare_rerun(producer, action, &lease).await?;
                     let result = super::provider::execute(
-                        &producer.action,
+                        action,
                         self.workspace,
                         self.cache,
                         None,
@@ -697,6 +908,8 @@ impl Repair<'_> {
                         setup.map_or(&[], |setup| setup.clean_paths.as_slice()),
                         setup.map_or(&[], |setup| setup.create_dirs.as_slice()),
                         setup.map_or(&[], |setup| setup.arg_files.as_slice()),
+                        struo_core::OutputCapture::Store,
+                        false,
                     )
                     .await?;
                     if result.exit_code == 0 {
@@ -736,6 +949,37 @@ impl Repair<'_> {
             );
         }
         Ok(())
+    }
+
+    async fn prepare_rerun(
+        &self,
+        producer: &Producer,
+        action: &struo_core::Action,
+        lease: &struo_core::ExecutionPermit,
+    ) -> Result<()> {
+        if let Some(setup) = producer.setup.as_ref() {
+            if matches!(
+                action,
+                struo_core::Action::RunCommand {
+                    sandbox: struo_core::SandboxMode::Off,
+                    ..
+                }
+            ) && struo_core::Executor::resolve(action)? == struo_core::Executor::Local
+            {
+                super::prepare_command_setup_admitted(
+                    self.workspace,
+                    &setup.clean_paths,
+                    &setup.create_dirs,
+                    lease,
+                )
+                .await?;
+            }
+            if !super::preparation::private_arg_files(action)? {
+                super::preparation::write_args(self.workspace, &setup.arg_files, lease).await?;
+            }
+        }
+        let outputs = producer.outputs.keys().cloned().collect::<Vec<_>>();
+        super::preparation::output_parents(self.workspace, action, &outputs, lease).await
     }
 }
 
@@ -841,6 +1085,7 @@ pub(super) async fn with_action_lock_and_permit<'a, T, A, Admit, F, Fut>(
     workspace: &Path,
     digest: Digest,
     outputs: impl IntoIterator<Item = &'a str>,
+    request: &ResourceRequest,
     acquire: A,
     work: F,
 ) -> Result<T>
@@ -850,7 +1095,24 @@ where
     F: FnOnce(struo_core::ExecutionPermit) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
-    let locks = Arc::new(cacheable_action_locks(workspace, digest, outputs)?);
+    let mut locks = OutputLock::open_all(workspace, digest, outputs)?;
+    locks.extend(OutputLock::open_slots(request)?);
+    with_output_locks_and_permit(locks, digest, acquire, work).await
+}
+
+async fn with_output_locks_and_permit<T, A, Admit, F, Fut>(
+    locks: Vec<OutputLock>,
+    digest: Digest,
+    acquire: A,
+    work: F,
+) -> Result<T>
+where
+    A: Fn() -> Admit,
+    Admit: Future<Output = struo_core::ExecutionPermit>,
+    F: FnOnce(struo_core::ExecutionPermit) -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    let locks = Arc::new(locks);
     let mut work = Some(work);
     loop {
         let permit = acquire().await;
@@ -867,7 +1129,7 @@ where
 
 /// Lock every file, or none of them and return the first one another holder
 /// has.
-fn try_lock_all(locks: &[std::fs::File]) -> Result<Option<usize>> {
+fn try_lock_all(locks: &[OutputLock]) -> Result<Option<usize>> {
     for (index, lock) in locks.iter().enumerate() {
         match lock.try_lock() {
             Ok(()) => {}
@@ -883,7 +1145,7 @@ fn try_lock_all(locks: &[std::fs::File]) -> Result<Option<usize>> {
     Ok(None)
 }
 
-async fn wait_for_action_lock(lock: &std::fs::File, digest: Digest) -> Result<()> {
+async fn wait_for_action_lock(lock: &OutputLock, digest: Digest) -> Result<()> {
     loop {
         match lock.try_lock() {
             Ok(()) => {

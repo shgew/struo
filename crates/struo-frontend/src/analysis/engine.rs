@@ -1,7 +1,9 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
@@ -10,11 +12,13 @@ use starlark::environment::{FrozenModule, Module};
 use starlark::eval::Evaluator;
 use starlark::syntax::{AstModule, Dialect};
 use starlark::values::dict::{AllocDict, DictRef};
+use starlark::values::list::AllocList;
 use starlark::values::Value;
 
 use sha2::Digest as _;
 
 use super::globals::{globals_for_prelude, UnchangedWorkspace};
+use super::provider::{ProviderValue, SharedProvider};
 use super::store::{
     with_active_store, with_store, AnalysisObservations, AnalysisStore, CachedToolCommand,
     CommandPolicy, DeclaredAction, HostCache, HostToolFailure,
@@ -23,11 +27,15 @@ use super::values::{attr_value_to_starlark, json_to_value, value_to_json};
 use crate::graph::{Diagnostic, GraphTarget, TargetKindSchema};
 use crate::Target;
 
+mod deferred_graph;
 mod expansion;
+mod loading;
+
+pub use deferred_graph::ExpandedGraph;
 
 /// Bump when the meaning of an analysis key or a stored analysis changes in a
 /// way an older record would not notice.
-const ANALYSIS_KEY_SCHEMA: &str = "struo.analysis.v1";
+const ANALYSIS_KEY_SCHEMA: &str = "struo.analysis.v2";
 
 /// Resolve a workspace root to one spelling, so two paths naming the same tree
 /// through a symlink or a relative prefix do not get separate records.
@@ -41,6 +49,8 @@ type ResolverCallback<'a> =
 /// Extra execution context supplied by command surfaces.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct AnalysisOptions {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local_execution_state: bool,
     /// Selected execution binding, independent of the coordinator platform.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub execution: Option<struo_core::RemoteExecution>,
@@ -108,13 +118,20 @@ impl std::error::Error for AnalysisFailure {}
 pub struct AnalysisEngine {
     source_path: Arc<str>,
     source: Arc<str>,
-    module: Arc<FrozenModule>,
-    target_kind_callbacks: TargetKindCallbacks,
-    target_kind_schemas: Arc<[TargetKindSchema]>,
+    portable_source: Option<&'static str>,
+    compiled: Arc<CompiledPrelude>,
     host_cache: HostCache,
     options: AnalysisOptions,
     configuration: crate::manifest::BuildConfiguration,
     configuration_path_suffix: String,
+    constructor_loading: Option<crate::LoadingInputs>,
+    loading: Option<crate::LoadingInputs>,
+}
+
+struct CompiledPrelude {
+    module: FrozenModule,
+    target_kind_callbacks: TargetKindCallbacks,
+    target_kind_schemas: Vec<TargetKindSchema>,
 }
 
 impl fmt::Debug for AnalysisEngine {
@@ -123,13 +140,19 @@ impl fmt::Debug for AnalysisEngine {
             .field("source_path", &self.source_path)
             .field("source_len", &self.source.len())
             .field("module", &"<compiled>")
-            .field("target_kind_callbacks", &self.target_kind_callbacks)
-            .field("target_kind_schemas", &self.target_kind_schemas.len())
+            .field(
+                "target_kind_callbacks",
+                &self.compiled.target_kind_callbacks,
+            )
+            .field(
+                "target_kind_schemas",
+                &self.compiled.target_kind_schemas.len(),
+            )
             .field("host_cache", &self.host_cache)
             .field("options", &self.options)
             .field("configuration", &self.configuration)
             .field("configuration_path_suffix", &self.configuration_path_suffix)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -138,7 +161,7 @@ impl AnalysisEngine {
     /// independent of checkout and host executable locations.
     pub fn implementation_fingerprint(&self) -> String {
         let mut hash = sha2::Sha256::new();
-        hash.update(self.source.as_bytes());
+        hash.update(self.portable_source.unwrap_or(&self.source).as_bytes());
         hash.update(self.configuration.canonical_bytes());
         hex::encode(hash.finalize())
     }
@@ -161,16 +184,29 @@ impl AnalysisEngine {
 
     pub(crate) fn resolve_workspace_targets<T>(
         root: &Path,
+        resolver_kinds: &BTreeSet<String>,
         options: &AnalysisOptions,
+        configuration: &crate::BuildConfiguration,
+        mut loading: Option<&mut crate::LoadingInputs>,
         observations: &mut AnalysisObservations,
         operation: impl FnOnce(&mut ResolverCallback<'_>) -> Result<T>,
     ) -> Result<T> {
-        let source = crate::modules::combined_module_source_for_workspace(root)?;
+        let source = {
+            let mut unrecorded = crate::LoadingInputs::default();
+            crate::modules::resolver_module_source(
+                root,
+                resolver_kinds,
+                loading.as_deref_mut().unwrap_or(&mut unrecorded),
+            )?
+        };
         resolve_targets_in_starlark(
             &source,
             root,
             &HostCache::default(),
-            &crate::manifest::load_workspace_configuration(root)?,
+            ResolverConfiguration {
+                configuration,
+                loading: loading.as_deref(),
+            },
             options,
             observations,
             operation,
@@ -179,15 +215,99 @@ impl AnalysisEngine {
 
     /// [`for_workspace`](Self::for_workspace) with explicit options.
     pub fn for_workspace_with_options(root: &Path, options: AnalysisOptions) -> Result<Self> {
-        let source = crate::modules::combined_module_source_for_workspace(root)?;
-        let mut engine = Self::from_source_with_path(
-            crate::modules::COMBINED_MODULE_PATH,
+        Self::for_workspace_recorded(root, options, crate::LoadingInputs::default())
+    }
+
+    pub fn for_workspace_recorded(
+        root: &Path,
+        options: AnalysisOptions,
+        mut loading: crate::LoadingInputs,
+    ) -> Result<Self> {
+        let source =
+            crate::modules::combined_module_source_for_workspace_recorded(root, &mut loading)?;
+        Self::from_workspace_source(root, options, loading, source)
+    }
+
+    /// Compile only the required built-in kinds for metadata, without changing the
+    /// full-workspace implementation identity used by existing portable plans.
+    /// For metadata inspection without dependency providers only.
+    pub fn for_metadata_target_kinds_recorded(
+        root: &Path,
+        target_kinds: &BTreeSet<String>,
+        mut loading: crate::LoadingInputs,
+    ) -> Result<Self> {
+        let source = crate::modules::resolver_module_source(root, target_kinds, &mut loading)?;
+        let full = crate::modules::built_in_module_source();
+        let source = if source == full {
+            Cow::Borrowed(full)
+        } else {
+            source
+        };
+        if source.starts_with(full) {
+            return Self::from_workspace_source(root, AnalysisOptions::default(), loading, source);
+        }
+        let Some((source, compiled)) = scoped_metadata_prelude(&source, full.len()) else {
+            return Self::from_workspace_source(
+                root,
+                AnalysisOptions::default(),
+                loading,
+                Cow::Borrowed(full),
+            );
+        };
+        let mut engine = Self::from_compiled_workspace(
+            root,
+            AnalysisOptions::default(),
+            loading,
             source,
-            options,
-            true,
+            compiled,
         )?;
-        engine.configuration = crate::manifest::load_workspace_configuration(root)?;
+        engine.portable_source = Some(full);
         Ok(engine)
+    }
+
+    fn from_workspace_source(
+        root: &Path,
+        options: AnalysisOptions,
+        loading: crate::LoadingInputs,
+        source: Cow<'static, str>,
+    ) -> Result<Self> {
+        static BUILT_IN_PRELUDE: OnceLock<Arc<CompiledPrelude>> = OnceLock::new();
+        let path = crate::modules::COMBINED_MODULE_PATH;
+        let compiled = if matches!(source, Cow::Borrowed(_)) {
+            if let Some(compiled) = BUILT_IN_PRELUDE.get() {
+                Arc::clone(compiled)
+            } else {
+                let compiled = Arc::new(compile_prelude(path, &source, true)?);
+                Arc::clone(BUILT_IN_PRELUDE.get_or_init(|| compiled))
+            }
+        } else {
+            Arc::new(compile_prelude(path, &source, true)?)
+        };
+        Self::from_compiled_workspace(root, options, loading, source.into(), compiled)
+    }
+
+    fn from_compiled_workspace(
+        root: &Path,
+        options: AnalysisOptions,
+        mut loading: crate::LoadingInputs,
+        source: Arc<str>,
+        compiled: Arc<CompiledPrelude>,
+    ) -> Result<Self> {
+        let configuration =
+            crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
+        loading.compact();
+        Ok(Self {
+            source_path: crate::modules::COMBINED_MODULE_PATH.into(),
+            source,
+            portable_source: None,
+            compiled,
+            host_cache: HostCache::default(),
+            options,
+            configuration,
+            configuration_path_suffix: String::new(),
+            constructor_loading: Some(loading),
+            loading: None,
+        })
     }
 
     /// Like [`for_workspace_with_options`](Self::for_workspace_with_options)
@@ -202,15 +322,39 @@ impl AnalysisEngine {
         options: AnalysisOptions,
         target_kinds: &BTreeSet<String>,
     ) -> Result<Self> {
-        let source =
-            crate::modules::combined_analysis_module_source_for_workspace(root, target_kinds)?;
+        Self::for_target_kinds_recorded(
+            root,
+            options,
+            target_kinds,
+            crate::LoadingInputs::default(),
+        )
+    }
+
+    pub fn for_target_kinds_recorded(
+        root: &Path,
+        options: AnalysisOptions,
+        target_kinds: &BTreeSet<String>,
+        mut loading: crate::LoadingInputs,
+    ) -> Result<Self> {
+        let source = crate::modules::combined_analysis_module_source_for_workspace_recorded(
+            root,
+            target_kinds,
+            &mut loading,
+        )?;
+        if let Some((source, compiled)) = cached_scoped_prelude(&SCOPED_METADATA_PRELUDES, &source)
+        {
+            return Self::from_compiled_workspace(root, options, loading, source, compiled);
+        }
         let mut engine = Self::from_source_with_path(
             crate::modules::COMBINED_MODULE_PATH,
             source,
             options,
             true,
         )?;
-        engine.configuration = crate::manifest::load_workspace_configuration(root)?;
+        engine.configuration =
+            crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
+        loading.compact();
+        engine.constructor_loading = Some(loading);
         Ok(engine)
     }
 
@@ -240,18 +384,22 @@ impl AnalysisEngine {
     ) -> Result<Self> {
         let source_path = source_path.into();
         let source = source.into();
-        let (module, target_kind_callbacks, target_kind_schemas) =
-            compile_target_kind_callbacks(&source_path, &source, extract_target_kind_schemas)?;
+        let compiled = Arc::new(compile_prelude(
+            &source_path,
+            &source,
+            extract_target_kind_schemas,
+        )?);
         Ok(Self {
             source_path,
             source,
-            module: Arc::new(module),
-            target_kind_callbacks,
-            target_kind_schemas: target_kind_schemas.into(),
+            portable_source: None,
+            compiled,
             host_cache: HostCache::default(),
             options,
             configuration: crate::manifest::BuildConfiguration::default(),
             configuration_path_suffix: String::new(),
+            constructor_loading: None,
+            loading: None,
         })
     }
 
@@ -262,12 +410,21 @@ impl AnalysisEngine {
 
     #[must_use]
     pub fn target_kind_has_impl(&self, kind: &str) -> bool {
-        self.target_kind_callbacks.has_impl(kind)
+        self.compiled.target_kind_callbacks.has_impl(kind)
+    }
+
+    pub fn target_kind_accepts_ready_dependencies(&self, kind: &str) -> bool {
+        self.compiled
+            .target_kind_callbacks
+            .by_kind
+            .get(kind)
+            .is_some_and(|flags| flags.accepts_ready_dependencies)
     }
 
     #[must_use]
     pub fn target_kind_has_resolver(&self, kind: &str) -> bool {
-        self.target_kind_schemas
+        self.compiled
+            .target_kind_schemas
             .iter()
             .any(|schema| schema.kind == kind && schema.has_resolver())
     }
@@ -276,8 +433,10 @@ impl AnalysisEngine {
         super::with_analysis_resources_blocking(Arc::clone(&self.host_cache.resources), || {
             crate::graph::load_graph_workspace_with_compiled_schemas(
                 root,
-                &self.target_kind_schemas,
+                &self.compiled.target_kind_schemas,
                 &self.options,
+                &self.configuration,
+                self.graph_loading_inputs(false)?,
             )
             .map_err(anyhow::Error::new)
         })
@@ -302,15 +461,43 @@ impl AnalysisEngine {
         root: &Path,
         targets: Vec<Target>,
     ) -> Result<(Vec<GraphTarget>, crate::ResolutionRecord)> {
+        self.load_graph_workspace_from_seeds_recorded(root, targets, Vec::new())
+    }
+
+    /// Load the graph from `targets`, adding a `deferred` seed only once a
+    /// loaded target depends on a target in its package other than the seed
+    /// itself. A deferred seed's default test roots stay out of the graph.
+    pub fn load_graph_workspace_from_seeds_recorded(
+        &self,
+        root: &Path,
+        targets: Vec<Target>,
+        deferred: Vec<Target>,
+    ) -> Result<(Vec<GraphTarget>, crate::ResolutionRecord)> {
         super::with_analysis_resources_blocking(Arc::clone(&self.host_cache.resources), || {
-            crate::graph::load_graph_workspace_with_compiled_schemas_and_targets_recorded(
+            crate::graph::load_graph_workspace_with_context(
                 root,
-                &self.target_kind_schemas,
+                &self.compiled.target_kind_schemas,
                 targets,
+                deferred,
                 &self.options,
+                &self.configuration,
+                self.graph_loading_inputs(true)?,
             )
             .map_err(anyhow::Error::new)
         })
+    }
+
+    /// Trust the caller's assertion that supplied targets came from this snapshot.
+    ///
+    /// Preserve the exact targets/snapshot pairing returned by a recorded loader.
+    /// This setter cannot verify that association: an empty, unrelated, or
+    /// mismatched snapshot does not prove the origin of arbitrary targets.
+    /// Passing `None` clears that assertion. Constructor observations remain
+    /// retained and are reconciled separately.
+    #[must_use]
+    pub fn with_loading_inputs(mut self, loading: Option<crate::LoadingInputs>) -> Self {
+        self.loading = loading;
+        self
     }
 
     #[must_use]
@@ -350,9 +537,10 @@ impl AnalysisEngine {
         tool_paths: BTreeMap<String, String>,
         commands: Vec<CachedToolCommand>,
     ) -> Self {
-        let resources = Arc::clone(&self.host_cache.resources);
-        self.host_cache = HostCache::with_tool_cache(tool_paths, commands);
-        self.host_cache.resources = resources;
+        let mut host_cache = HostCache::with_tool_cache(tool_paths, commands);
+        host_cache.resources = Arc::clone(&self.host_cache.resources);
+        host_cache.retain_host_observations(&self.host_cache);
+        self.host_cache = host_cache;
         self
     }
 
@@ -361,12 +549,34 @@ impl AnalysisEngine {
         self.host_cache.cacheable_tool_commands()
     }
 
+    pub fn transitive_sets(&self) -> super::TransitiveSets {
+        self.host_cache.transitive_sets.clone()
+    }
+
     pub fn observed_host_environment(&self) -> BTreeMap<String, Option<String>> {
         self.host_cache.observed_environment()
     }
 
-    pub fn observed_host_paths(&self) -> BTreeSet<PathBuf> {
+    pub fn observed_host_paths(&self) -> BTreeSet<OsString> {
         self.host_cache.observed_paths()
+    }
+
+    pub fn receipt_host_observations(&self) -> super::ReceiptHostObservations {
+        self.host_cache
+            .receipt_observations
+            .lock()
+            .expect("receipt observations lock")
+            .clone()
+    }
+
+    pub fn retain_resolver_observations(&self, observations: &AnalysisObservations) {
+        if !observations.is_complete() {
+            self.host_cache.mark_receipt_incomplete();
+        }
+        for observation in observations.entries() {
+            super::globals::observe_recorded_paths(&self.host_cache, observation);
+            self.host_cache.record_receipt_observation(observation);
+        }
     }
 
     /// Run a single target's target kind impl and collect its declared
@@ -409,16 +619,11 @@ impl AnalysisEngine {
         dependency_providers: &BTreeMap<String, Vec<JsonValue>>,
         capability: &str,
     ) -> Result<AnalysisResult> {
-        let dep_providers = dep_providers.iter().collect::<Vec<_>>();
-        let dependency_providers = dependency_providers
-            .iter()
-            .map(|(role, providers)| (role.clone(), providers.iter().collect::<Vec<_>>()))
-            .collect::<BTreeMap<_, _>>();
-        self.analyze_target_capability_with_provider_refs(
+        self.analyze_target_capability_with_providers(
             target,
             workspace_root,
-            &dep_providers,
-            &dependency_providers,
+            dep_providers,
+            dependency_providers,
             capability,
         )
     }
@@ -427,25 +632,15 @@ impl AnalysisEngine {
         &self,
         target: &GraphTarget,
         workspace_root: &Path,
-        dep_providers: &[Arc<JsonValue>],
-        dependency_providers: &BTreeMap<String, Vec<Arc<JsonValue>>>,
+        dep_providers: &[SharedProvider],
+        dependency_providers: &BTreeMap<String, Vec<SharedProvider>>,
         capability: &str,
     ) -> Result<AnalysisResult> {
-        let dep_providers = dep_providers.iter().map(Arc::as_ref).collect::<Vec<_>>();
-        let dependency_providers = dependency_providers
-            .iter()
-            .map(|(role, providers)| {
-                (
-                    role.clone(),
-                    providers.iter().map(Arc::as_ref).collect::<Vec<_>>(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        self.analyze_target_capability_with_provider_refs(
+        self.analyze_target_capability_with_providers(
             target,
             workspace_root,
-            &dep_providers,
-            &dependency_providers,
+            dep_providers,
+            dependency_providers,
             capability,
         )
     }
@@ -468,8 +663,8 @@ impl AnalysisEngine {
         &self,
         target: &GraphTarget,
         workspace_root: &Path,
-        dep_providers: &[Arc<JsonValue>],
-        dependency_providers: &BTreeMap<String, Vec<Arc<JsonValue>>>,
+        dep_providers: &[SharedProvider],
+        dependency_providers: &BTreeMap<String, Vec<SharedProvider>>,
         capability: &str,
         executable_identity: &str,
     ) -> Option<String> {
@@ -484,19 +679,21 @@ impl AnalysisEngine {
         part(self.source.as_bytes());
         part(canonical_root(workspace_root).to_string_lossy().as_bytes());
         part(capability.as_bytes());
-        part(&serde_json::to_vec(target).ok()?);
-        part(&serde_json::to_vec(&self.options).ok()?);
-        part(&serde_json::to_vec(&self.configuration).ok()?);
+        let mut buffer = serde_json::to_vec(target).ok()?;
+        part(&buffer);
+        part(json_bytes(&self.options, &mut buffer)?);
+        part(json_bytes(&self.configuration, &mut buffer)?);
         part(self.configuration_path_suffix.as_bytes());
         part(&(dep_providers.len() as u64).to_le_bytes());
         for provider in dep_providers {
-            part(&serde_json::to_vec(provider.as_ref()).ok()?);
+            part(provider.fingerprint()?);
         }
+        part(&(dependency_providers.len() as u64).to_le_bytes());
         for (role, providers) in dependency_providers {
             part(role.as_bytes());
             part(&(providers.len() as u64).to_le_bytes());
             for provider in providers {
-                part(&serde_json::to_vec(provider.as_ref()).ok()?);
+                part(provider.fingerprint()?);
             }
         }
         Some(hex::encode(hasher.finalize()))
@@ -514,7 +711,19 @@ impl AnalysisEngine {
         policy: CommandPolicy,
         unchanged: &UnchangedWorkspace,
     ) -> bool {
-        super::globals::observations_hold(
+        self.validate_observations(workspace_root, observations, policy, unchanged)
+            .is_ok()
+    }
+
+    /// Validate replay once, returning a borrowed reason without formatting it.
+    pub fn validate_observations<'a>(
+        &self,
+        workspace_root: &Path,
+        observations: &'a AnalysisObservations,
+        policy: CommandPolicy,
+        unchanged: &UnchangedWorkspace,
+    ) -> std::result::Result<(), super::StaleObservation<'a>> {
+        super::globals::validate_observations(
             workspace_root,
             &self.host_cache,
             observations,
@@ -524,7 +733,8 @@ impl AnalysisEngine {
     }
 
     /// The first recorded answer that no longer matches, for diagnosing why a
-    /// stored analysis was not reused.
+    /// stored analysis was not reused. Use `validate_observations` when the
+    /// caller also needs the replay decision.
     pub fn first_stale_observation(
         &self,
         workspace_root: &Path,
@@ -532,40 +742,43 @@ impl AnalysisEngine {
         policy: CommandPolicy,
         unchanged: &UnchangedWorkspace,
     ) -> Option<String> {
-        super::globals::first_stale_observation(
-            workspace_root,
-            &self.host_cache,
-            observations,
-            policy,
-            unchanged,
-        )
+        self.validate_observations(workspace_root, observations, policy, unchanged)
+            .err()
+            .map(|stale| stale.to_string())
     }
 
-    fn analyze_target_capability_with_provider_refs(
+    fn analyze_target_capability_with_providers<P: ProviderValue>(
         &self,
         target: &GraphTarget,
         workspace_root: &Path,
-        dep_providers: &[&JsonValue],
-        dependency_providers: &BTreeMap<String, Vec<&JsonValue>>,
+        dep_providers: &[P],
+        dependency_providers: &BTreeMap<String, Vec<P>>,
         capability: &str,
     ) -> Result<AnalysisResult> {
+        self.validate_loading_resource_pool()?;
         let analysis = TargetAnalysis {
             target,
             workspace_root,
             dep_providers,
             dependency_providers,
             capability,
-            options: self.options.clone(),
+            options: &self.options,
             configuration: &self.configuration,
             configuration_path_suffix: &self.configuration_path_suffix,
         };
         analyze_target_with_host_cache(
-            &self.module,
-            &self.target_kind_callbacks,
+            &self.compiled.module,
+            &self.compiled.target_kind_callbacks,
             self.host_cache.clone(),
             &analysis,
         )
     }
+}
+
+fn json_bytes<'a>(value: &impl Serialize, buffer: &'a mut Vec<u8>) -> Option<&'a [u8]> {
+    buffer.clear();
+    serde_json::to_writer(&mut *buffer, value).ok()?;
+    Some(buffer)
 }
 
 /// Cached view of which target kinds declare executable impls.
@@ -578,6 +791,7 @@ struct TargetKindCallbacks {
 struct TargetKindCallbackFlags {
     export_name: String,
     has_impl: bool,
+    accepts_ready_dependencies: bool,
 }
 
 impl TargetKindCallbacks {
@@ -608,22 +822,22 @@ pub fn analyze_target(
     AnalysisEngine::new()?.analyze_target(target, workspace_root, dep_providers)
 }
 
-struct TargetAnalysis<'a> {
+struct TargetAnalysis<'a, P> {
     target: &'a GraphTarget,
     workspace_root: &'a Path,
-    dep_providers: &'a [&'a JsonValue],
-    dependency_providers: &'a BTreeMap<String, Vec<&'a JsonValue>>,
+    dep_providers: &'a [P],
+    dependency_providers: &'a BTreeMap<String, Vec<P>>,
     capability: &'a str,
-    options: AnalysisOptions,
+    options: &'a AnalysisOptions,
     configuration: &'a crate::manifest::BuildConfiguration,
     configuration_path_suffix: &'a str,
 }
 
-fn analyze_target_with_host_cache(
+fn analyze_target_with_host_cache<P: ProviderValue>(
     module: &FrozenModule,
     target_kind_callbacks: &TargetKindCallbacks,
     host_cache: HostCache,
-    analysis: &TargetAnalysis<'_>,
+    analysis: &TargetAnalysis<'_, P>,
 ) -> Result<AnalysisResult> {
     let build_dir = format!(
         ".struo/out/{}{}",
@@ -640,6 +854,7 @@ fn analyze_target_with_host_cache(
         host_cache,
     );
     store.execution.clone_from(&analysis.options.execution);
+    store.local_execution_state = analysis.options.local_execution_state;
 
     let (store, result) = with_active_store(store, || {
         analyze_in_starlark(
@@ -651,6 +866,7 @@ fn analyze_target_with_host_cache(
         )
     });
     let provider = result?;
+    super::local_state::validate_actions(&store.actions, store.local_execution_state)?;
     Ok(AnalysisResult {
         actions: store.actions,
         provider,
@@ -666,11 +882,49 @@ pub fn target_kind_has_impl(kind: &str) -> Result<bool> {
     Ok(AnalysisEngine::new()?.target_kind_has_impl(kind))
 }
 
-fn compile_target_kind_callbacks(
+type ScopedMetadataPreludes = BTreeMap<Arc<str>, Option<Arc<CompiledPrelude>>>;
+static SCOPED_METADATA_PRELUDES: OnceLock<Mutex<ScopedMetadataPreludes>> = OnceLock::new();
+
+fn cached_scoped_prelude(
+    cache: &OnceLock<Mutex<ScopedMetadataPreludes>>,
+    source: &str,
+) -> Option<(Arc<str>, Arc<CompiledPrelude>)> {
+    let preludes = cache.get()?.try_lock().ok()?;
+    let (source, compiled) = preludes.get_key_value(source)?;
+    Some((Arc::clone(source), Arc::clone(compiled.as_ref()?)))
+}
+
+fn scoped_metadata_prelude(
+    source: &str,
+    source_budget: usize,
+) -> Option<(Arc<str>, Arc<CompiledPrelude>)> {
+    let mut preludes = SCOPED_METADATA_PRELUDES
+        .get_or_init(Mutex::default)
+        .lock()
+        .ok()?;
+    if let Some((source, compiled)) = preludes.get_key_value(source) {
+        return Some((Arc::clone(source), Arc::clone(compiled.as_ref()?)));
+    }
+    // Reuse the full prelude after the scoped cache fills. This bounds both
+    // retained modules and compilation work with many distinct closures.
+    if preludes.len() >= 8
+        || preludes.keys().map(|key| key.len()).sum::<usize>() + source.len() > source_budget
+    {
+        return None;
+    }
+    let source: Arc<str> = source.into();
+    let compiled = compile_prelude(crate::modules::COMBINED_MODULE_PATH, &source, true)
+        .ok()
+        .map(Arc::new);
+    preludes.insert(Arc::clone(&source), compiled.clone());
+    Some((source, compiled?))
+}
+
+fn compile_prelude(
     path: &str,
     source: &str,
     extract_target_kind_schemas: bool,
-) -> Result<(FrozenModule, TargetKindCallbacks, Vec<TargetKindSchema>)> {
+) -> Result<CompiledPrelude> {
     Module::with_temp_heap(|module| {
         let ast = AstModule::parse(path, source.to_string(), &Dialect::Standard)
             .map_err(|error| anyhow!("prelude parse failed: {error:?}"))?;
@@ -698,6 +952,10 @@ fn compile_target_kind_callbacks(
                     TargetKindCallbackFlags {
                         export_name: export.name.to_string(),
                         has_impl: impl_value.is_some_and(|value| !value.is_none()),
+                        accepts_ready_dependencies: dict
+                            .get_str("accepts_ready_dependencies")
+                            .and_then(Value::unpack_bool)
+                            .unwrap_or(false),
                     },
                 )
                 .is_some()
@@ -711,14 +969,18 @@ fn compile_target_kind_callbacks(
         let module = module
             .freeze()
             .map_err(|error| anyhow!("prelude freeze failed: {error:?}"))?;
-        Ok((module, TargetKindCallbacks { by_kind }, target_kind_schemas))
+        Ok(CompiledPrelude {
+            module,
+            target_kind_callbacks: TargetKindCallbacks { by_kind },
+            target_kind_schemas,
+        })
     })
 }
 
-fn analyze_in_starlark(
+fn analyze_in_starlark<P: ProviderValue>(
     compiled_module: &FrozenModule,
     target_kind_callbacks: &TargetKindCallbacks,
-    analysis: &TargetAnalysis<'_>,
+    analysis: &TargetAnalysis<'_, P>,
     build_dir: &str,
     scratch_dir: &str,
 ) -> Result<JsonValue> {
@@ -740,7 +1002,7 @@ fn analyze_in_starlark(
             return Ok(JsonValue::Null);
         }
         let mut eval = Evaluator::new(&module);
-        let ctx = build_ctx(&eval, analysis, build_dir, scratch_dir);
+        let ctx = build_ctx(&eval, analysis, build_dir, scratch_dir)?;
         let provider = eval
             .eval_function(impl_value, &[ctx], &[])
             .map_err(|error| {
@@ -750,11 +1012,17 @@ fn analyze_in_starlark(
     })
 }
 
+#[derive(Clone, Copy)]
+struct ResolverConfiguration<'a> {
+    configuration: &'a crate::BuildConfiguration,
+    loading: Option<&'a crate::LoadingInputs>,
+}
+
 fn resolve_targets_in_starlark<T>(
     source: &str,
     workspace_root: &Path,
     host_cache: &HostCache,
-    configuration: &crate::manifest::BuildConfiguration,
+    context: ResolverConfiguration<'_>,
     options: &AnalysisOptions,
     observations: &mut AnalysisObservations,
     operation: impl FnOnce(&mut ResolverCallback<'_>) -> Result<T>,
@@ -772,6 +1040,7 @@ fn resolve_targets_in_starlark<T>(
         eval.eval_module(ast, &globals)
             .map_err(|error| anyhow!("prelude eval failed: {error:?}"))?;
         let target_kinds = crate::modules::exported_target_kind_values(&module);
+        let mut fallback_budget = 64 * 1024 * 1024;
         let mut resolve = |target: &GraphTarget,
                            files: &BTreeMap<String, String>|
          -> Result<Option<JsonValue>> {
@@ -786,13 +1055,25 @@ fn resolve_targets_in_starlark<T>(
                 build_dir,
                 host_cache.clone(),
             );
+            store.resolving_graph = true;
             store.execution.clone_from(&options.execution);
+            store.local_execution_state = options.local_execution_state;
             let (store, result) = with_active_store(store, || -> Result<Option<JsonValue>> {
-                let ctx = build_resolver_ctx(&eval, target, files, configuration);
+                let ctx = build_resolver_ctx(
+                    &eval,
+                    target,
+                    files,
+                    context.configuration,
+                    context.loading,
+                    workspace_root,
+                )?;
                 let graph_data = eval
                     .eval_function(resolver, &[ctx], &[])
                     .map_err(|error| analysis_failure(target, "resolver", &error.to_string()))?;
-                Ok(Some(value_to_json(graph_data)))
+                Ok(Some(super::values::resolver_output_to_json(
+                    graph_data,
+                    &mut fallback_budget,
+                )))
             });
             let value = result?;
             if !store.actions.is_empty() || !store.declared_outputs.is_empty() {
@@ -968,79 +1249,88 @@ fn build_resolver_ctx<'v>(
     target: &GraphTarget,
     files: &BTreeMap<String, String>,
     configuration: &crate::manifest::BuildConfiguration,
-) -> Value<'v> {
+    loading: Option<&crate::LoadingInputs>,
+    workspace_root: &Path,
+) -> Result<Value<'v>> {
     let heap = eval.heap();
     let label = heap.alloc(AllocDict([
-        ("package", heap.alloc(target.label.package.clone())),
-        ("name", heap.alloc(target.label.name.clone())),
-        ("id", heap.alloc(target.label.id.clone())),
+        ("package", heap.alloc(&target.label.package)),
+        ("name", heap.alloc(&target.label.name)),
+        ("id", heap.alloc(&target.label.id)),
     ]));
     let attr_pairs = target
         .attrs
         .iter()
-        .map(|(key, value)| (key.clone(), attr_value_to_starlark(eval, value)))
-        .collect::<Vec<_>>();
+        .map(|(key, value)| (key, attr_value_to_starlark(eval, value)));
     let attr = heap.alloc(AllocDict(attr_pairs));
     let file_pairs = files
         .iter()
-        .map(|(path, contents)| (path.clone(), heap.alloc(contents.clone())))
-        .collect::<Vec<_>>();
+        .map(|(path, contents)| (path, heap.alloc(contents)));
     let file_values = heap.alloc(AllocDict(file_pairs));
     let configuration = configuration_value(eval, configuration);
-    heap.alloc(AllocDict([
+    let preimages = match loading {
+        Some(loading) => {
+            let preimages = loading.configuration_preimages(workspace_root)?;
+            heap.alloc(AllocDict(preimages.iter().map(|(path, digest)| {
+                (
+                    path,
+                    digest
+                        .as_ref()
+                        .map_or_else(Value::new_none, |digest| heap.alloc(digest)),
+                )
+            })))
+        }
+        None => Value::new_none(),
+    };
+    Ok(heap.alloc(AllocDict([
         ("label", label),
         ("attr", attr),
         ("attrs", attr),
-        ("srcs", heap.alloc(target.srcs.clone())),
+        ("srcs", heap.alloc(AllocList(&target.srcs))),
         ("files", file_values),
         ("configuration", configuration),
+        ("configuration_preimages", preimages),
         (
             "execution",
             super::globals::selected_execution_context(eval),
         ),
-    ]))
+    ])))
 }
 
-fn build_ctx<'v>(
+fn build_ctx<'v, P: ProviderValue>(
     eval: &Evaluator<'v, '_, '_>,
-    analysis: &TargetAnalysis<'_>,
+    analysis: &TargetAnalysis<'_, P>,
     build_dir: &str,
     scratch_dir: &str,
-) -> Value<'v> {
+) -> Result<Value<'v>> {
     let heap = eval.heap();
     let label = heap.alloc(AllocDict([
-        ("package", heap.alloc(analysis.target.label.package.clone())),
-        ("name", heap.alloc(analysis.target.label.name.clone())),
-        ("id", heap.alloc(analysis.target.label.id.clone())),
+        ("package", heap.alloc(&analysis.target.label.package)),
+        ("name", heap.alloc(&analysis.target.label.name)),
+        ("id", heap.alloc(&analysis.target.label.id)),
     ]));
-    let attr_pairs: Vec<(String, Value<'v>)> = analysis
+    let attr_pairs = analysis
         .target
         .attrs
         .iter()
-        .map(|(key, value)| (key.clone(), attr_value_to_starlark(eval, value)))
-        .collect();
+        .map(|(key, value)| (key, attr_value_to_starlark(eval, value)));
     let attr = heap.alloc(AllocDict(attr_pairs));
-    let srcs_value = heap.alloc(analysis.target.srcs.clone());
-    let dep_values: Vec<Value<'v>> = analysis
+    let srcs_value = heap.alloc(AllocList(&analysis.target.srcs));
+    let dep_values = analysis
         .dep_providers
         .iter()
-        .map(|provider| json_to_value(eval, provider))
-        .collect();
+        .map(|provider| provider.materialize(eval))
+        .collect::<Result<Vec<Value<'v>>>>()?;
     let deps = heap.alloc(dep_values);
     let mut providers_by_role = Vec::with_capacity(analysis.dependency_providers.len() + 1);
-    providers_by_role.push(("deps".to_string(), deps));
-    providers_by_role.extend(
-        analysis
-            .dependency_providers
+    providers_by_role.push(("deps", deps));
+    for (role, providers) in analysis.dependency_providers {
+        let values = providers
             .iter()
-            .map(|(role, providers)| {
-                let values = providers
-                    .iter()
-                    .map(|provider| json_to_value(eval, provider))
-                    .collect::<Vec<_>>();
-                (role.clone(), heap.alloc(values))
-            }),
-    );
+            .map(|provider| provider.materialize(eval))
+            .collect::<Result<Vec<_>>>()?;
+        providers_by_role.push((role.as_str(), heap.alloc(values)));
+    }
     let deps_by_role = heap.alloc(AllocDict(providers_by_role));
     let is_run = analysis.capability == "run";
     let run = heap.alloc(AllocDict([
@@ -1050,34 +1340,37 @@ fn build_ctx<'v>(
         ),
         (
             "args",
-            heap.alloc(if is_run {
-                analysis.options.run_arguments.clone()
+            heap.alloc(AllocList(if is_run {
+                analysis.options.run_arguments.as_slice()
             } else {
-                Vec::new()
-            }),
+                &[]
+            })),
         ),
     ]));
     let test = heap.alloc(AllocDict([
-        ("filters", heap.alloc(analysis.options.test_filters.clone())),
+        (
+            "filters",
+            heap.alloc(AllocList(&analysis.options.test_filters)),
+        ),
         (
             "batch_id",
             analysis
                 .options
                 .test_batch_id
                 .as_ref()
-                .map_or(Value::new_none(), |id| heap.alloc(id.clone())),
+                .map_or(Value::new_none(), |id| heap.alloc(id)),
         ),
     ]));
     let configuration = configuration_value(eval, analysis.configuration);
-    heap.alloc(AllocDict([
+    Ok(heap.alloc(AllocDict([
         ("label", label),
         ("attr", attr),
         ("srcs", srcs_value),
         ("deps", deps),
         ("deps_by_role", deps_by_role),
-        ("build_dir", heap.alloc(build_dir.to_string())),
-        ("scratch_dir", heap.alloc(scratch_dir.to_string())),
-        ("capability", heap.alloc(analysis.capability.to_string())),
+        ("build_dir", heap.alloc(build_dir)),
+        ("scratch_dir", heap.alloc(scratch_dir)),
+        ("capability", heap.alloc(analysis.capability)),
         ("run", run),
         ("test", test),
         ("configuration", configuration),
@@ -1085,7 +1378,7 @@ fn build_ctx<'v>(
             "execution",
             super::globals::selected_execution_context(eval),
         ),
-    ]))
+    ])))
 }
 
 fn configuration_value<'v>(
@@ -1094,8 +1387,149 @@ fn configuration_value<'v>(
 ) -> Value<'v> {
     let heap = eval.heap();
     heap.alloc(AllocDict([
-        ("os", heap.alloc(configuration.os.clone())),
-        ("arch", heap.alloc(configuration.arch.clone())),
-        ("tokens", heap.alloc(configuration.tokens.clone())),
+        ("os", heap.alloc(&configuration.os)),
+        ("arch", heap.alloc(&configuration.arch)),
+        ("tokens", heap.alloc(AllocList(&configuration.tokens))),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_prelude_lookup_requires_an_exact_successful_entry_and_never_waits() {
+        let cache = OnceLock::<Mutex<ScopedMetadataPreludes>>::new();
+        let fixture = "def _impl(ctx):\n    return {}\nexample_kind = target_kind(impl = _impl)\n";
+        let source = &format!("{}\n{fixture}", crate::modules::common_module_source());
+        assert!(cached_scoped_prelude(&cache, source).is_none());
+        assert!(cache.get().is_none());
+
+        let compiled = compile_prelude(crate::modules::COMBINED_MODULE_PATH, source, true).unwrap();
+        let entries = cache.get_or_init(Mutex::default);
+        {
+            let mut entries = entries.lock().unwrap();
+            entries.insert(source.as_str().into(), Some(Arc::new(compiled)));
+            entries.insert("invalid source".into(), None);
+            assert!(cached_scoped_prelude(&cache, source).is_none());
+        }
+
+        let (matched, compiled) = cached_scoped_prelude(&cache, source).unwrap();
+        assert_eq!(&*matched, source.as_str());
+        assert!(compiled.target_kind_callbacks.has_impl("example_kind"));
+        assert!(cached_scoped_prelude(&cache, source.trim_end()).is_none());
+        assert!(cached_scoped_prelude(&cache, "invalid source").is_none());
+    }
+
+    #[test]
+    fn scoped_metadata_preserves_full_workspace_identity() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::write(
+            root.join("struo.toml"),
+            "[workspace.configuration]\ntokens = ['metadata']\n",
+        )
+        .unwrap();
+        let scoped = |kinds: &[&str]| {
+            AnalysisEngine::for_metadata_target_kinds_recorded(
+                root,
+                &kinds.iter().map(|kind| (*kind).into()).collect(),
+                crate::LoadingInputs::default(),
+            )
+            .unwrap()
+        };
+        let full = AnalysisEngine::for_workspace(root).unwrap();
+        let built_in = scoped(&["jest_test", "shellspec_test"]);
+        assert!(built_in.target_kind_has_impl("jest_test"));
+        assert!(built_in.target_kind_has_impl("shellspec_test"));
+        assert!(!built_in.target_kind_has_impl("swift_package"));
+        assert!(built_in.module_source().len() < full.module_source().len());
+        assert_eq!(
+            built_in.implementation_fingerprint(),
+            full.implementation_fingerprint()
+        );
+        assert_eq!(
+            scoped(&["unknown_kind"]).module_source(),
+            full.module_source()
+        );
+        let with_definitions = scoped(&["jest_test", "cargo_graph_definitions"]);
+        assert!(with_definitions.target_kind_has_impl("cargo_graph_definitions"));
+        assert_eq!(
+            with_definitions.implementation_fingerprint(),
+            full.implementation_fingerprint()
+        );
+
+        std::fs::write(
+            root.join("struo.toml"),
+            "[modules]\npaths = ['local.star']\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("local.star"),
+            "def _impl(ctx):\n    return {}\nlocal = target_kind(impl = _impl)\n",
+        )
+        .unwrap();
+        let with_modules = scoped(&["jest_test"]);
+        let full = AnalysisEngine::for_workspace(root).unwrap();
+        assert!(with_modules.target_kind_has_impl("local"));
+        assert_eq!(with_modules.module_source(), full.module_source());
+        assert_eq!(
+            with_modules.implementation_fingerprint(),
+            full.implementation_fingerprint()
+        );
+    }
+
+    #[test]
+    fn unrecorded_resolver_releases_loading_memory_before_expanding() {
+        let workspace = tempfile::tempdir().unwrap();
+        let capacity = 256 * 1024 * 1024;
+        let pool = Arc::new(struo_core::ResourcePool::new(
+            struo_core::ResourceLimits::new(1, capacity + 1024),
+        ));
+        super::super::with_analysis_resources_blocking(Arc::clone(&pool), || {
+            AnalysisEngine::resolve_workspace_targets(
+                workspace.path(),
+                &BTreeSet::from(["cmake_native_workspace".into()]),
+                &AnalysisOptions::default(),
+                &crate::BuildConfiguration::default(),
+                None,
+                &mut AnalysisObservations::default(),
+                |_| {
+                    assert!(pool.try_reserve_memory(capacity).is_some());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn workspace_analysis_refreshes_configuration_and_modules() {
+        let workspace = tempfile::tempdir().unwrap();
+        let manifest = workspace.path().join("struo.toml");
+        std::fs::write(&manifest, "[workspace.configuration]\ntokens = ['first']\n").unwrap();
+        let first = AnalysisEngine::for_workspace(workspace.path()).unwrap();
+
+        std::fs::write(
+            &manifest,
+            "[workspace.configuration]\ntokens = ['second']\n",
+        )
+        .unwrap();
+        let second = AnalysisEngine::for_workspace(workspace.path()).unwrap();
+        assert!(Arc::ptr_eq(&first.compiled, &second.compiled));
+        assert_ne!(
+            first.implementation_fingerprint(),
+            second.implementation_fingerprint()
+        );
+
+        std::fs::write(&manifest, "[modules]\npaths = ['local.star']\n").unwrap();
+        std::fs::write(
+            workspace.path().join("local.star"),
+            "def _impl(ctx):\n    return {}\nlocal = target_kind(impl = _impl)\n",
+        )
+        .unwrap();
+        let local = AnalysisEngine::for_workspace(workspace.path()).unwrap();
+        assert!(local.target_kind_has_impl("local"));
+        assert!(!second.target_kind_has_impl("local"));
+    }
 }

@@ -10,6 +10,7 @@
 //! lease, so a cancelled action keeps its reservation until its filesystem
 //! work and cleanup have finished.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -20,8 +21,8 @@ use super::{
 };
 use crate::stream::ActionOutputObserver;
 use crate::{
-    contract, local, outputs, Action, Error, ExecutionPermit, OutputSymlinkMode, Result,
-    WorkspacePath,
+    access_trace, contract, local, outputs, Action, Error, ExecutionPermit, OutputSymlinkMode,
+    Result, WorkspacePath,
 };
 
 /// The filesystem contract a sandboxed run is held to.
@@ -40,10 +41,14 @@ pub(super) struct SandboxPolicy<'a> {
     pub copy_inputs: bool,
     /// Audit the execroot against the declaration once the child exits.
     pub validate_contract: bool,
+    /// Whether outputs are stored in the cache before they are copied back.
+    pub capture: super::OutputCapture<'a>,
     /// The action's admission, held by the sandbox's blocking work.
     pub lease: Option<&'a ExecutionPermit>,
+    pub setup: crate::remote::CommandFilesystemSetup<'a>,
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn execute_sandboxed_command(
     action: &Action,
     invocation: local::Invocation<'_>,
@@ -53,8 +58,52 @@ pub(super) async fn execute_sandboxed_command(
     stream_to_parent: bool,
     observer: Option<&dyn ActionOutputObserver>,
 ) -> Result<ActionResult> {
-    let sandbox = prepare_input_sandbox(action, &policy, invocation.cwd, workspace_root).await?;
+    let trace = if policy.validate_contract {
+        access_trace::current()
+    } else {
+        None
+    };
+    let sandbox = prepare_input_sandbox(
+        action,
+        &policy,
+        invocation.cwd,
+        workspace_root,
+        trace.is_some() && access_trace::stages_undeclared_files(),
+    )
+    .await?;
     let execroot = sandbox.execroot.clone();
+    let wrapper = match &trace {
+        Some(request) => Some(write_trace_spec(
+            request,
+            &policy,
+            &execroot,
+            workspace_root,
+            invocation.network,
+        )?),
+        None => None,
+    };
+    let mut invocation = invocation;
+    invocation.trace = wrapper.as_ref();
+    if let super::OutputCapture::PrivateArtifacts { limits, .. } = policy.capture {
+        for path in limits.keys() {
+            let absolute =
+                checked_setup_path(&execroot, path, false).map_err(|source| Error::ReadOutput {
+                    path: path.as_str().to_owned(),
+                    source,
+                })?;
+            match absolute.symlink_metadata() {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => {
+                    return Err(Error::ReadOutput {
+                        path: path.as_str().to_owned(),
+                        source: std::io::Error::other(
+                            "private artifact must be absent before execution",
+                        ),
+                    })
+                }
+            }
+        }
+    }
     let result = if let Some(observer) = observer {
         local::execute_command_observed(invocation, &execroot, cache, stream_to_parent, observer)
             .await
@@ -65,6 +114,69 @@ pub(super) async fn execute_sandboxed_command(
     };
 
     let mut result = result?;
+    let mut private_digests = None;
+    let mut sandbox = sandbox;
+    if let super::OutputCapture::PrivateArtifacts { limits, receipts } = policy.capture {
+        if action.accepts_exit_code(result.exit_code) {
+            let limits = limits.clone();
+            let outputs = policy.outputs.to_vec();
+            let capture_root = execroot.clone();
+            let (dir, captured) = spawn_admitted(policy.lease, move || {
+                let captured = limits
+                    .into_iter()
+                    .map(|(path, limit)| {
+                        let bytes = read_private_artifact(&capture_root, &path, limit)?;
+                        Ok((path, bytes))
+                    })
+                    .collect::<Result<Vec<_>>>()
+                    .and_then(|captured| {
+                        for path in outputs {
+                            let check = || {
+                                let absolute = checked_setup_path(&capture_root, &path, false)?;
+                                if !absolute.symlink_metadata()?.is_file() {
+                                    return Err(std::io::Error::other(
+                                        "private capture co-output is not a regular file",
+                                    ));
+                                }
+                                Ok(())
+                            };
+                            check().map_err(|source| Error::ReadOutput {
+                                path: path.as_str().to_owned(),
+                                source,
+                            })?;
+                        }
+                        Ok(captured)
+                    });
+                (sandbox.dir, captured)
+            })
+            .await
+            .map_err(|source| Error::FileAction {
+                action: "capture_private_artifacts",
+                path: execroot.display().to_string(),
+                source: std::io::Error::other(source),
+            })?;
+            let mut digests = std::collections::BTreeMap::new();
+            let local = cache.local_tier();
+            for (path, bytes) in captured? {
+                #[cfg(test)]
+                let capture_path = path.resolve(&execroot);
+                let digest = local
+                    .put_produced_sized(
+                        policy.lease.cloned(),
+                        Some(bytes.len() as u64),
+                        move |writer| {
+                            #[cfg(test)]
+                            outputs::producer_tests::before_capture(&capture_path);
+                            writer.write_all(&bytes)
+                        },
+                    )
+                    .await?;
+                digests.insert(path, digest);
+            }
+            sandbox.dir = dir;
+            private_digests = Some((receipts, digests));
+        }
+    }
     if policy.validate_contract {
         let violations = contract::audit_filesystem(
             &execroot,
@@ -87,7 +199,9 @@ pub(super) async fn execute_sandboxed_command(
         }
         return Ok(result);
     }
-    if action.accepts_exit_code(result.exit_code) {
+    if action.accepts_exit_code(result.exit_code) && policy.capture == super::OutputCapture::Leave {
+        copy_sandbox_outputs(policy.outputs, sandbox.dir, workspace_root, policy.lease).await?;
+    } else if action.accepts_exit_code(result.exit_code) {
         let output_paths = policy.outputs.to_vec();
         let output_symlink_mode = policy.output_symlink_mode;
         let capture_root = execroot.clone();
@@ -121,8 +235,49 @@ pub(super) async fn execute_sandboxed_command(
         })?;
         result.outputs = captured?;
         copy_sandbox_outputs(policy.outputs, dir, workspace_root, policy.lease).await?;
+        if let Some((receipts, digests)) = private_digests {
+            let _ = receipts.set(digests);
+        }
     }
     Ok(result)
+}
+
+fn read_private_artifact(root: &Path, path: &WorkspacePath, limit: u32) -> Result<Vec<u8>> {
+    let read = || {
+        let absolute = checked_setup_path(root, path, false)?;
+        if !absolute.symlink_metadata()?.is_file() {
+            return Err(std::io::Error::other(
+                "private artifact is not a regular file",
+            ));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = options.open(absolute)?;
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::other(
+                "private artifact is not a regular file",
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(u64::from(limit) + 1).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let bytes = read().map_err(|source| Error::ReadOutput {
+        path: path.as_str().to_owned(),
+        source,
+    })?;
+    if bytes.len() > limit as usize {
+        return Err(Error::PrivateArtifactSize {
+            path: path.as_str().to_owned(),
+            limit,
+        });
+    }
+    Ok(bytes)
 }
 
 /// Owns one execution's sandbox directory and removes it when dropped.
@@ -223,11 +378,13 @@ struct PreparedSandbox {
     before_workspace: contract::ContractSnapshot,
 }
 
+#[allow(clippy::too_many_lines)]
 async fn prepare_input_sandbox(
     action: &Action,
     policy: &SandboxPolicy<'_>,
     cwd: Option<&WorkspacePath>,
     workspace_root: &Path,
+    stage_undeclared: bool,
 ) -> Result<PreparedSandbox> {
     let SandboxPolicy {
         inputs,
@@ -241,6 +398,10 @@ async fn prepare_input_sandbox(
     let digest = action.digest().to_string();
     let input_paths = inputs.to_vec();
     let output_paths = outputs.to_vec();
+    let clean_paths = policy.setup.clean_paths.to_vec();
+    let create_dirs = policy.setup.create_dirs.to_vec();
+    let post_setup_inputs = policy.setup.post_setup_inputs.to_vec();
+    let inline_files = policy.setup.inline_files.to_vec();
     let cwd_path = cwd.cloned();
     let workspace = workspace_root.to_path_buf();
     let keep = keep_sandbox();
@@ -257,15 +418,39 @@ async fn prepare_input_sandbox(
         let staged = (|| {
             std::fs::create_dir_all(&execroot)?;
             for input in &input_paths {
+                if inline_files.iter().any(|(path, _)| path == input) {
+                    continue;
+                }
                 stage_sandbox_input_blocking(&workspace, &execroot, input, copy_inputs)?;
+            }
+            for path in &clean_paths {
+                let destination = checked_setup_path(&execroot, path, false)?;
+                remove_path_blocking(&destination)?;
+            }
+            for path in &create_dirs {
+                std::fs::create_dir_all(checked_setup_path(&execroot, path, true)?)?;
             }
             for output in &output_paths {
                 if let Some(parent) = output.resolve(&execroot).parent() {
+                    checked_setup_path(&execroot, output, false)?;
                     std::fs::create_dir_all(parent)?;
                 }
             }
             if let Some(cwd) = &cwd_path {
+                checked_setup_path(&execroot, cwd, true)?;
                 std::fs::create_dir_all(cwd.resolve(&execroot))?;
+            }
+            for input in &post_setup_inputs {
+                checked_setup_path(&execroot, input, false)?;
+                stage_sandbox_input_blocking(&workspace, &execroot, input, copy_inputs)?;
+            }
+            for (path, bytes) in &inline_files {
+                let destination = checked_setup_path(&execroot, path, false)?;
+                remove_path_blocking(&destination)?;
+                if let Some(parent) = destination.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(destination, bytes)?;
             }
             if copy_inputs {
                 let keep_writable = output_paths
@@ -298,15 +483,6 @@ async fn prepare_input_sandbox(
     })?;
     let execroot = dir.root().join("execroot");
 
-    let before_execroot = if validate_contract {
-        contract::snapshot_tree(&execroot, &[]).map_err(|source| Error::FileAction {
-            action: "snapshot_sandbox",
-            path: execroot.display().to_string(),
-            source,
-        })?
-    } else {
-        contract::ContractSnapshot(std::collections::BTreeMap::new())
-    };
     let before_workspace = if validate_contract {
         contract::snapshot_tree(workspace_root, &[".struo"]).map_err(|source| {
             Error::FileAction {
@@ -314,6 +490,29 @@ async fn prepare_input_sandbox(
                 path: workspace_root.display().to_string(),
                 source,
             }
+        })?
+    } else {
+        contract::ContractSnapshot(std::collections::BTreeMap::new())
+    };
+    if stage_undeclared {
+        stage_undeclared_files(
+            &before_workspace,
+            workspace_root,
+            &execroot,
+            inputs,
+            outputs,
+        )
+        .map_err(|source| Error::FileAction {
+            action: "stage_undeclared_files",
+            path: execroot.display().to_string(),
+            source,
+        })?;
+    }
+    let before_execroot = if validate_contract {
+        contract::snapshot_tree(&execroot, &[]).map_err(|source| Error::FileAction {
+            action: "snapshot_sandbox",
+            path: execroot.display().to_string(),
+            source,
         })?
     } else {
         contract::ContractSnapshot(std::collections::BTreeMap::new())
@@ -326,9 +525,112 @@ async fn prepare_input_sandbox(
     })
 }
 
+/// Write the trace helper's spec for this execroot.
+fn write_trace_spec(
+    request: &access_trace::Request,
+    policy: &SandboxPolicy<'_>,
+    execroot: &Path,
+    workspace_root: &Path,
+    network: crate::NetworkPolicy,
+) -> Result<access_trace::Wrapper> {
+    let spec = access_trace::Spec {
+        log: request.log_path(),
+        execroot: execroot.to_path_buf(),
+        workspace: workspace_root.to_path_buf(),
+        readable: policy
+            .inputs
+            .iter()
+            .chain(policy.outputs)
+            .map(|path| path.as_str().to_string())
+            .collect(),
+        deny_network: network.is_denied(),
+    };
+    let path = request.spec_path();
+    let bytes = serde_json::to_vec(&spec).map_err(std::io::Error::other);
+    bytes
+        .and_then(|bytes| std::fs::write(&path, bytes))
+        .map_err(|source| Error::FileAction {
+            action: "write_trace_spec",
+            path: path.display().to_string(),
+            source,
+        })?;
+    Ok(access_trace::Wrapper {
+        program: request.helper.clone(),
+        spec: path,
+    })
+}
+
+/// Stage every workspace file no declared input or output covers, so a
+/// backend that observes reads only by denying them sees reads of files the
+/// action did not declare. Regular files are cloned where the filesystem
+/// supports it, which `std::fs::copy` does on APFS.
+fn stage_undeclared_files(
+    workspace: &contract::ContractSnapshot,
+    workspace_root: &Path,
+    execroot: &Path,
+    inputs: &[WorkspacePath],
+    outputs: &[WorkspacePath],
+) -> std::io::Result<()> {
+    let covered = |relative: &str| {
+        inputs.iter().chain(outputs).any(|declared| {
+            let declared = declared.as_str().trim_end_matches('/');
+            relative == declared || relative.starts_with(&format!("{declared}/"))
+        })
+    };
+    for (relative, fingerprint) in &workspace.0 {
+        let destination = execroot.join(relative);
+        if covered(relative) || std::fs::symlink_metadata(&destination).is_ok() {
+            continue;
+        }
+        if fingerprint == "dir" {
+            std::fs::create_dir_all(&destination)?;
+            continue;
+        }
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let source = workspace_root.join(relative);
+        if fingerprint.starts_with("link:") {
+            copy_sandbox_output_blocking(&source, &destination)?;
+        } else if fingerprint.starts_with("file:") {
+            std::fs::copy(&source, &destination)?;
+        }
+    }
+    Ok(())
+}
+
 fn keep_sandbox() -> bool {
     std::env::var("STRUO_KEEP_SANDBOX")
         .is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "yes"))
+}
+
+fn checked_setup_path(
+    root: &Path,
+    path: &WorkspacePath,
+    include_leaf: bool,
+) -> std::io::Result<PathBuf> {
+    let destination = path.resolve(root);
+    if destination == root && !include_leaf {
+        return Err(std::io::Error::other("cannot clean the sandbox root"));
+    }
+    let checked = if include_leaf {
+        destination.as_path()
+    } else {
+        destination.parent().unwrap_or(root)
+    };
+    for ancestor in checked.ancestors().take_while(|path| *path != root) {
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(std::io::Error::other(
+                    "sandbox setup cannot traverse a symlink",
+                ))
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(destination)
 }
 
 fn stage_sandbox_input_blocking(
@@ -392,25 +694,55 @@ async fn copy_sandbox_outputs(
     let execroot = sandbox.root().join("execroot");
     let label = execroot.display().to_string();
     let workspace = workspace_root.to_path_buf();
+    let failure = label.clone();
     spawn_admitted(lease, move || {
-        let copied = output_paths.iter().try_for_each(|output| {
-            let source = output.resolve(&execroot);
-            copy_sandbox_output_blocking(&source, &output.resolve(&workspace))
-        });
+        let copied = copy_outputs_blocking(&output_paths, &execroot, &workspace, &label);
         sandbox.remove_now();
         copied
     })
     .await
     .map_err(|source| Error::FileAction {
         action: "copy_sandbox_outputs",
-        path: label.clone(),
+        path: failure,
         source: std::io::Error::other(source.to_string()),
     })?
-    .map_err(|source| Error::FileAction {
-        action: "copy_sandbox_outputs",
-        path: label,
-        source,
-    })
+}
+
+/// Copy every declared output out of the execroot, after checking that the
+/// command produced all of them, so a missing output names itself and leaves
+/// the workspace untouched.
+fn copy_outputs_blocking(
+    outputs: &[WorkspacePath],
+    execroot: &Path,
+    workspace: &Path,
+    label: &str,
+) -> Result<()> {
+    for output in outputs {
+        match std::fs::symlink_metadata(output.resolve(execroot)) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Error::MissingOutput {
+                    path: output.as_str().to_string(),
+                });
+            }
+            Err(source) => {
+                return Err(Error::ReadOutput {
+                    path: output.as_str().to_string(),
+                    source,
+                });
+            }
+        }
+    }
+    outputs
+        .iter()
+        .try_for_each(|output| {
+            copy_sandbox_output_blocking(&output.resolve(execroot), &output.resolve(workspace))
+        })
+        .map_err(|source| Error::FileAction {
+            action: "copy_sandbox_outputs",
+            path: label.to_string(),
+            source,
+        })
 }
 
 /// Give the directories above each staged input the permissions they have in

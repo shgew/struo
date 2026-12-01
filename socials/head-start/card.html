@@ -1,0 +1,321 @@
+<!doctype html>
+<!--
+  Head Start card for X and LinkedIn: a 16:9 video (2000×1124) of an open source
+  project built with its own tool and with Struo, drawn on the project's real
+  target graph from the results a Head Start benchmark committed. Scenes: one
+  build replay per entry in `scenes`, the commit-history heat map, and a summary
+  of build time by distance to the cache. The last frame is also the still PNG.
+  ../render.sh injects window.CARD with the results inlined as CARD.data and
+  drives window.frame(seconds). See ../AGENTS.md and AGENTS.md.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../.cache/noora-tokens.css">
+<style>
+  @font-face { font-family: "Geist Mono"; src: url("../../web/priv/static/fonts/GeistMono-latin.woff2") format("woff2"); font-weight: 100 900; }
+  :root {
+    color-scheme: dark;
+    --struo-brand: oklch(0.665 0.181 48); /* struo.run link orange */
+    --bg: var(--noora-surface-background-primary);
+    --border: var(--noora-surface-border-primary);
+    --label: var(--noora-surface-label-primary);
+    --label-2: var(--noora-surface-label-secondary);
+    --label-3: var(--noora-surface-label-tertiary);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1000px; height: 562px; overflow: hidden; }
+  body { position: relative; background: var(--bg); color: var(--label); font-family: "Geist Mono", ui-monospace, monospace; }
+  header { height: 52px; padding: 0 60px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); }
+  .brand { display: flex; align-items: center; gap: 9px; font-size: 21px; font-weight: 500; letter-spacing: -0.02em; }
+  .brand img { width: 22px; height: 22px; }
+  .brand span { color: var(--label-3); font-weight: 400; }
+  .crumbs { font-size: 12.5px; color: var(--label-3); }
+  main { margin: 0 60px; height: 510px; display: grid; grid-template-columns: 232px 1fr; }
+  aside { border-right: 1px solid var(--border); padding: 30px 24px 0 0; display: flex; flex-direction: column; gap: 13px; }
+  .tile {
+    width: 80px; height: 80px; border-radius: 19px; display: grid; place-items: center;
+    border: 1px solid color-mix(in oklch, var(--label) 16%, transparent);
+    box-shadow: 0 1px 0 color-mix(in oklch, var(--label) 18%, transparent) inset, 0 18px 40px -16px #000;
+  }
+  .tile img { width: 48px; height: 48px; object-fit: contain; }
+  .tile img.mono { filter: brightness(0) invert(0.97); }
+  h1 { font-size: 34px; font-weight: 600; letter-spacing: -0.05em; line-height: 1; margin-top: 2px; }
+  aside p { font-size: 12px; line-height: 1.5; color: var(--label-2); }
+  .stats { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 11.5px; color: var(--label-2); }
+  .stats b { color: var(--label); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  aside .meta { margin-top: auto; padding-bottom: 20px; font-size: 10px; line-height: 1.6; color: var(--label-3); }
+  section { position: relative; }
+  .scene { position: absolute; inset: 24px 0 0 28px; display: none; }
+  .title { display: flex; align-items: baseline; justify-content: space-between; height: 32px; }
+  .title h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.03em; }
+  .title span { font-size: 11px; color: var(--label-3); }
+  .lane { display: grid; grid-template-columns: 100px 1fr; height: 160px; border-top: 1px solid var(--border); padding: 12px 0; }
+  .lane + .lane { border-bottom: 1px solid var(--border); }
+  .who { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; }
+  .clock { font-size: 24px; font-weight: 600; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--label-2); }
+  .clock.done { color: var(--label); }
+  .lane.struo .clock.done { color: var(--struo-brand); }
+  .count { font-size: 10.5px; font-weight: 400; color: var(--label-3); line-height: 1.5; }
+  .count b { color: var(--label-2); font-weight: 500; }
+  svg { width: 100%; height: 136px; overflow: visible; }
+  svg line { stroke: var(--label); stroke-opacity: 0.07; stroke-width: 0.6; }
+  svg circle { fill: transparent; stroke: color-mix(in oklch, var(--label) 30%, transparent); stroke-width: 0.8; }
+  svg circle.running { fill: color-mix(in oklch, var(--struo-brand) 35%, transparent); stroke: var(--struo-brand); stroke-width: 1.4; }
+  svg circle.compiled { fill: var(--struo-brand); stroke: var(--struo-brand); }
+  svg circle.restored { fill: var(--label-2); stroke: var(--label-2); }
+  svg .ring { fill: none; stroke: var(--label); stroke-width: 1; stroke-dasharray: 2 2; }
+  svg text { font: 500 9.5px "Geist Mono", monospace; fill: var(--label); paint-order: stroke; stroke: var(--bg); stroke-width: 3.5px; stroke-linejoin: round; }
+  svg text.dim { fill: var(--label-2); font-weight: 400; }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 9px; font-size: 10.5px; color: var(--label-2); }
+  .legend { display: flex; gap: 14px; color: var(--label-3); }
+  .legend i { display: inline-block; width: 7px; height: 7px; border-radius: 99px; margin-right: 5px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .num b { color: var(--label); font-weight: 600; }
+  #hot svg { height: 300px; margin-top: 14px; }
+  #hot .heat { fill: var(--struo-brand); stroke: none; }
+  .lead { font-size: 22px; font-weight: 600; letter-spacing: -0.04em; line-height: 1.2; }
+  .lead em { font-style: normal; color: var(--struo-brand); }
+  .rows { margin-top: 18px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 10px 0; }
+  .bar { display: grid; grid-template-columns: 190px 1fr; align-items: center; height: 30px; font-size: 11.5px; color: var(--label-2); }
+  .bar small { display: block; font-size: 9.5px; color: var(--label-3); white-space: nowrap; }
+  .bar .track { position: relative; height: 12px; }
+  .bar .fill { height: 12px; border-radius: 3px; background: color-mix(in oklch, var(--label) 28%, transparent); min-width: 3px; }
+  .bar.accent { color: var(--label); }
+  .bar.accent .fill { background: var(--struo-brand); }
+  .bar .time { position: absolute; top: 50%; translate: 0 -50%; padding-left: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bar.accent .time { color: var(--struo-brand); font-weight: 600; }
+  .bar.slower .time { color: var(--label-2); font-weight: 400; }
+  .summary .foot { margin-top: 12px; display: block; line-height: 1.6; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="../../web/priv/static/images/struo-mark.webp" alt="">struo <span>· head start</span></div>
+  <div class="crumbs" id="crumbs"></div>
+</header>
+<main>
+  <aside>
+    <div class="tile" id="tile"></div>
+    <h1 id="project"></h1>
+    <p id="subtitle"></p>
+    <div class="stats" id="stats"></div>
+    <div class="meta" id="meta"></div>
+  </aside>
+  <section>
+    <div class="scene" id="replay">
+      <div class="title"><h2 id="scene-label"></h2><span id="scene-detail"></span></div>
+      <div class="lane"><div class="who"><span id="native-name"></span><span class="clock" id="clock-native"></span><span class="count" id="count-native"></span></div><svg id="graph-native"></svg></div>
+      <div class="lane struo"><div class="who">struo<span class="clock" id="clock-struo"></span><span class="count" id="count-struo"></span></div><svg id="graph-struo"></svg></div>
+      <div class="foot">
+        <span class="legend"><span><i style="background:var(--struo-brand)"></i>compiled</span><span><i style="background:var(--label-2)"></i>restored from cache</span></span>
+        <span class="num" id="traffic"></span>
+      </div>
+    </div>
+    <div class="scene" id="hot">
+      <div class="title"><h2 id="hot-label"></h2><span id="hot-detail"></span></div>
+      <svg id="graph-hot"></svg>
+      <div class="foot"><span class="legend"><span><i style="background:var(--struo-brand)"></i>brighter: rebuilt by more commits</span></span><span class="num" id="hot-stats"></span></div>
+    </div>
+    <div class="scene summary" id="summary">
+      <div class="lead" id="lead"></div>
+      <div class="rows" id="rows"></div>
+      <div class="foot num" id="summary-foot"></div>
+    </div>
+  </section>
+</main>
+<script>
+  const d = window.CARD;
+  const { meta, summary, timeline, history } = d.data;
+  const $ = (id) => document.getElementById(id);
+  const fmt = (s) => (s < 10 ? s.toFixed(1) : s.toFixed(0)) + "s";
+  const n = (x) => Math.round(x).toLocaleString("en-US");
+  const native = meta.native.split(" ")[0];
+  const profiles = Object.fromEntries(summary.profiles.map((p) => [p.name, p]));
+  const distance = (p) => (p.rtt_ms ? `${p.rtt_ms} ms away` : "on the same machine");
+  const bandwidth = (p) => (p.mbit ? (p.mbit >= 1000 ? `${p.mbit / 1000} Gbit/s` : `${p.mbit} Mbit/s`) : "unlimited");
+
+  $("project").textContent = d.project;
+  $("subtitle").textContent = d.subtitle;
+  $("native-name").textContent = native;
+  $("meta").innerHTML = [
+    `${meta.struo} vs ${meta.native.split(" ").slice(0, 2).join(" ")}`,
+    ...(meta.struo_build_origin?.startsWith("Unpublished") ? [`unpublished CI · ${meta.struo_source_revision.slice(0, 7)}`] : []),
+    `${d.project} ${meta.revision.slice(0, 7)}, ${meta.revision_date.slice(0, 10)}`,
+    meta.machine.replace(/^Linux x86_64/, "linux x64"),
+    `median of ${meta.runs} runs, ${meta.date.slice(0, 10)}`,
+  ].map((m) => `<div>${m}</div>`).join("");
+  const img = document.createElement("img");
+  img.src = d.logo; img.alt = "";
+  if (d.logo_mode === "mono") img.className = "mono";
+  $("tile").append(img);
+
+  // Layered layout of the real graph: leaves on the left, the root on the
+  // right, each layer wrapped into columns and ordered by its dependencies.
+  const deps = timeline.nodes;
+  const ids = Object.keys(deps);
+  const depth = {};
+  const depthOf = (id) => (depth[id] ??= deps[id].length ? 1 + Math.max(...deps[id].map(depthOf)) : 0);
+  ids.forEach(depthOf);
+  const layers = [];
+  ids.forEach((id) => (layers[depth[id]] ??= []).push(id));
+  const edges = ids.reduce((sum, id) => sum + deps[id].length, 0);
+  $("stats").innerHTML = [[n(ids.length), "targets"], [n(edges), "dependency edges"], [layers.length, "levels deep"]]
+    .map(([v, k]) => `<b>${v}</b><span>${k}</span>`).join("");
+
+  function layout(width, height, perColumn) {
+    const step = height / (perColumn - 1), sub = width / 70;
+    const columns = layers.map((l) => Math.ceil(l.length / perColumn));
+    const gap = (width - columns.reduce((a, c) => a + (c - 1) * sub, 0)) / (layers.length - 1);
+    const pos = {};
+    const mean = (id) => deps[id].reduce((s, dep) => s + pos[dep][1], 0) / deps[id].length;
+    let x = 0;
+    layers.forEach((layer, i) => {
+      const order = i ? [...layer].sort((a, b) => mean(a) - mean(b)) : [...layer].sort();
+      const rows = Math.ceil(order.length / columns[i]);
+      order.forEach((id, k) => {
+        const col = Math.floor(k / rows), row = k % rows, inCol = Math.min(rows, order.length - col * rows);
+        pos[id] = [x + col * sub, height / 2 + (row - (inCol - 1) / 2) * step];
+      });
+      x += (columns[i] - 1) * sub + gap;
+    });
+    return pos;
+  }
+  const ns = "http://www.w3.org/2000/svg";
+  const el = (name, attrs, parent) => {
+    const e = document.createElementNS(ns, name);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    parent?.append(e);
+    return e;
+  };
+  const firstParty = (id) => !/-\d+\.\d+/.test(id);
+  function drawGraph(svg, width, height, perColumn) {
+    const pos = layout(width, height, perColumn);
+    svg.setAttribute("viewBox", `-8 -8 ${width + 16} ${height + 16}`);
+    for (const id of ids) for (const dep of deps[id]) el("line", { x1: pos[dep][0], y1: pos[dep][1], x2: pos[id][0], y2: pos[id][1] }, svg);
+    const circles = {};
+    for (const id of ids) circles[id] = el("circle", { cx: pos[id][0], cy: pos[id][1], r: firstParty(id) ? 3.6 : 2.4 }, svg);
+    return { pos, circles };
+  }
+
+  const lanes = {};
+  for (const lane of ["native", "struo"]) {
+    const svg = $(`graph-${lane}`);
+    const g = drawGraph(svg, 500, 130, 14);
+    lanes[lane] = { ...g, ring: el("circle", { class: "ring", r: 7 }, svg), label: el("text", { "text-anchor": "middle" }, svg) };
+  }
+
+  // Commit-history heat map: each target's share of commits that invalidate it.
+  const hot = drawGraph($("graph-hot"), 600, 290, 22);
+  const heat = history.invalidations_per_target;
+  for (const id of ids) {
+    const share = (heat[id] ?? 0) / history.commits;
+    if (!share) continue;
+    hot.circles[id].setAttribute("class", "heat");
+    hot.circles[id].setAttribute("r", 2.6 + 9 * Math.sqrt(share));
+    hot.circles[id].style.fillOpacity = 0.25 + 0.75 * Math.sqrt(share);
+  }
+  // Label the most-changed named targets, skipping any too close to a label
+  // already placed; labels alternate above and below their node.
+  const placed = [];
+  const direct = Object.entries(history.direct_changes_per_target)
+    .filter(([id]) => d.names?.[id]).sort((a, b) => b[1] - a[1]);
+  for (const [id, count] of direct) {
+    if (placed.length >= (d.hot_labels ?? 3)) break;
+    const [x, y] = hot.pos[id];
+    const below = placed.length % 2 === 1;
+    const ly = below ? y + 24 : y - 16;
+    if (placed.some(([px, py]) => Math.abs(px - x) < 120 && Math.abs(py - ly) < 14)) continue;
+    placed.push([x, ly]);
+    const text = el("text", { x, y: ly, "text-anchor": x > 520 ? "end" : "middle" }, $("graph-hot"));
+    text.innerHTML = `${d.names[id]} <tspan class="dim">· ${Math.round((count / history.commits) * 100)}% of commits</tspan>`;
+  }
+  $("hot-label").textContent = `where ${n(history.commits)} commits landed`;
+  $("hot-detail").textContent = `${history.from.slice(0, 10)} to ${history.to.slice(0, 10)}`;
+  $("hot-stats").innerHTML = `<b>${history.commits_invalidating_nothing_percent}%</b> rebuild nothing · median <b>${history.invalidated_median}</b>, p90 <b>${history.invalidated_p90}</b> of ${n(history.targets)} targets`;
+
+  function trafficLine(e) {
+    const up = e.uploaded_mib >= 1 ? ` · <b>${n(e.uploaded_mib)} MiB</b> up` : "";
+    return `<b>${n(e.cache_requests)}</b> cache requests · p95 <b>${e.request_ms.p95.toFixed(1)} ms</b> · <b>${n(e.downloaded_mib)} MiB</b> down${up}`;
+  }
+
+  // Replay: Struo's median run as logged; the native tool's per-unit order from
+  // its timings report, scaled to its median time in that scenario.
+  function paint(lane, run, t, edited, scale = 1) {
+    const { circles, ring, label, pos } = lanes[lane];
+    let compiled = 0, restored = 0;
+    for (const id of ids) {
+      const e = run.targets[id];
+      let state = "";
+      if (e && t >= e.end * scale) state = e.compiled ? "compiled" : "restored";
+      else if (e && t >= e.start * scale && e.compiled) state = "running";
+      if (state === "compiled") compiled++;
+      if (state === "restored") restored++;
+      if (circles[id].getAttribute("class") !== state) circles[id].setAttribute("class", state);
+    }
+    ring.style.display = label.style.display = edited ? "" : "none";
+    if (edited) {
+      const [cx, cy] = pos[edited.id];
+      ring.setAttribute("cx", cx); ring.setAttribute("cy", cy);
+      label.setAttribute("x", cx); label.setAttribute("y", cy - 11);
+      label.textContent = `${edited.name} edited`;
+    }
+    const seconds = run.seconds * scale, done = t >= seconds;
+    $(`clock-${lane}`).textContent = fmt(Math.min(t, seconds)) + (done ? " ✓" : "");
+    $(`clock-${lane}`).classList.toggle("done", done);
+    $(`count-${lane}`).innerHTML = `<b>${compiled}</b> compiled<br><b>${restored}</b> restored`;
+    return done;
+  }
+
+  // Summary: build time for one scenario by the cache's distance.
+  const focus = summary.scenarios[d.summary.scenario];
+  const nativeSeconds = focus.native.median_seconds;
+  const bars = [{ name: native, detail: "builds everything", seconds: nativeSeconds }]
+    .concat(summary.profiles.map((p) => ({ name: `struo · ${p.rtt_ms ? p.rtt_ms + " ms" : "loopback"}`, detail: p.mbit ? bandwidth(p) : "unlimited bandwidth", seconds: focus[`struo-${p.name}`].median_seconds, accent: true })))
+    .sort((a, b) => !b.accent - !a.accent || a.seconds - b.seconds);
+  const max = Math.max(...bars.map((b) => b.seconds));
+  const lead = focus[`struo-${d.summary.profile}`];
+  $("lead").innerHTML = `${d.summary.title}, cache ${distance(profiles[d.summary.profile])}:<br><em>${(nativeSeconds / lead.median_seconds).toFixed(1)}× faster</em> than ${native}`;
+  $("rows").innerHTML = bars.map((b) => `<div class="bar${b.accent ? " accent" : ""}${b.accent && b.seconds > nativeSeconds ? " slower" : ""}"><span>${b.name}<small>${b.detail}</small></span>
+    <div class="track"><div class="fill" style="width:${(b.seconds / max) * 80}%"></div><span class="time" style="left:${(b.seconds / max) * 80}%">${fmt(b.seconds)}</span></div></div>`).join("");
+  // The cases where Struo is not faster are on the card too.
+  const cold = summary.scenarios.cold?.["struo-loopback"];
+  const incremental = Object.entries(summary.scenarios).filter(([k]) => k.startsWith("incremental-"));
+  $("summary-foot").innerHTML = [
+    ...(d.summary.notes ?? []),
+    cold && `no shared cache yet: struo <b>${fmt(cold.median_seconds)}</b>, as it also stores every result`,
+    incremental.length && `edits in an already-built checkout: ${incremental.map(([k, v]) => `${k.slice(17)} <b>${fmt(v["struo-loopback"].median_seconds)}</b> vs <b>${fmt(v.native.median_seconds)}</b>`).join(", ")}`,
+  ].filter(Boolean).join("<br>");
+
+  const speed = d.video.speed, hold = d.video.hold;
+  const scenes = d.scenes.map((s) => {
+    const run = timeline.struo[s.scenario][s.profile];
+    const scale = summary.scenarios[s.scenario].native.median_seconds / timeline.native.seconds;
+    return { ...s, run, scale, length: Math.max(timeline.native.seconds * scale, run.seconds) / speed + hold };
+  });
+  window.DURATION = scenes.reduce((a, s) => a + s.length, 0) + d.video.hot + d.video.summary;
+  const show = (id) => ["replay", "hot", "summary"].forEach((s) => ($(s).style.display = s === id ? "block" : "none"));
+
+  window.frame = (time) => {
+    let start = 0;
+    for (const [i, scene] of scenes.entries()) {
+      if (time < start + scene.length) {
+        const t = (time - start) * speed;
+        show("replay");
+        $("scene-label").textContent = scene.label;
+        $("scene-detail").textContent = `cache ${distance(profiles[scene.profile])} · ${i + 1}/${scenes.length}`;
+        $("crumbs").textContent = `replayed at ${speed}× speed`;
+        paint("native", timeline.native, t, scene.edited, scene.scale);
+        const done = paint("struo", scene.run, t, scene.edited);
+        $("traffic").innerHTML = done ? trafficLine(summary.scenarios[scene.scenario][`struo-${scene.profile}`]) : "";
+        return;
+      }
+      start += scene.length;
+    }
+    show(time < start + d.video.hot ? "hot" : "summary");
+    $("crumbs").textContent = time < start + d.video.hot ? "commit history" : `median of ${meta.runs} runs`;
+  };
+  window.frame(window.DURATION);
+</script>
+</body>
+</html>

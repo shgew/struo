@@ -124,11 +124,20 @@ pub fn load_graph_for_capability_with_configuration(
     target_id: &str,
     capability: &str,
     resolved: &super::ResolvedConfiguration,
-) -> Result<Option<Vec<GraphTarget>>> {
-    let graph =
-        struo_frontend::load_graph_workspace_with_configuration(workspace, &resolved.configuration)
-            .context("loading graph")?;
-    Ok(graph_supports(&graph, target_id, capability).then_some(graph))
+) -> Result<Option<(Vec<GraphTarget>, struo_frontend::LoadingInputs)>> {
+    let (graph, loading) = resolved
+        .load_graph_recorded(workspace)
+        .context("loading graph")?;
+    let claimed = if graph.iter().any(|target| target.label.id == target_id) {
+        false
+    } else {
+        struo_frontend::deferred_graph::selector_anchor(
+            graph.iter().filter_map(|target| target.deferred.as_deref()),
+            target_id,
+        )?
+        .is_some()
+    };
+    Ok((claimed || graph_supports(&graph, target_id, capability)).then_some((graph, loading)))
 }
 
 pub(super) fn graph_supports(graph: &[GraphTarget], target_id: &str, capability: &str) -> bool {
@@ -278,8 +287,13 @@ pub(super) fn render_human(record: &CapabilityRunRecord) -> String {
         record.output_groups.join(", ")
     };
     let mut out = format!(
-        "struo: {} {} ({}) cache {}, exit=0\noutputs: {}\n",
-        record.capability, record.target, record.kind, record.cache, groups
+        "struo: {} {} ({}) cache {}, exit={}\noutputs: {}\n",
+        record.capability,
+        record.target,
+        record.kind,
+        record.cache,
+        record.result.exit_code,
+        groups
     );
     if !record.required_outputs.is_empty() {
         out.push_str("requires: ");

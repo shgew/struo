@@ -1,0 +1,18 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/prelude.rs (target/debug/deps/prelude-1251d8ccf0ae5fcf)
+
+running 9 tests
+test prelude_android_kotlin_compile_declares_merged_classes_action ... ok
+test prelude_android_kotlin_toolchain_helpers_resolve_stdlib ... ok
+test prelude_kotlin_apple_target_inference_covers_ios_simulator ... ok
+test prelude_kotlin_jvm_binary_run_uses_runtime_role ... ok
+test prelude_kotlin_apple_identity_includes_konan_data_dir ... ok
+test prelude_kotlin_jvm_test_emits_test_info_and_uses_runtime_role ... ok
+test prelude_kotlin_jvm_library_separates_compile_and_runtime_roles ... ok
+test prelude_kotlin_jvm_compiles_java_sources_against_kotlin_output ... ok
+test kotlin_jvm_target_kind_schemas_are_discoverable ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 679 filtered out; finished in 3.66s
+

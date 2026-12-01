@@ -13,6 +13,14 @@ use crate::digest_writer::DigestWriter;
 use crate::{Error, Result};
 
 pub(crate) const FILE_BLOB_MAGIC: &[u8] = b"struo.file.v1\0";
+const FILE_BLOB_HEADER_LEN: usize = FILE_BLOB_MAGIC.len() + size_of::<u32>();
+
+pub(crate) fn file_blob_len(metadata: &std::fs::Metadata) -> Option<u64> {
+    metadata
+        .is_file()
+        .then(|| metadata.len().checked_add(FILE_BLOB_HEADER_LEN as u64))
+        .flatten()
+}
 
 #[cfg(test)]
 pub(crate) fn capture_file_blob(path: &Path) -> std::io::Result<Vec<u8>> {
@@ -57,7 +65,7 @@ pub(crate) fn file_blob_header(metadata: &std::fs::Metadata) -> Vec<u8> {
     #[cfg(not(unix))]
     let mode = 0o644_u32;
 
-    let mut header = Vec::with_capacity(FILE_BLOB_MAGIC.len() + 4);
+    let mut header = Vec::with_capacity(FILE_BLOB_HEADER_LEN);
     header.extend_from_slice(FILE_BLOB_MAGIC);
     header.extend_from_slice(&mode.to_le_bytes());
     header
@@ -82,7 +90,24 @@ pub(crate) fn digest_source_file(
     header.extend_from_slice(FILE_BLOB_MAGIC);
     header.extend_from_slice(&mode.to_le_bytes());
     let file = std::fs::File::open(path)?;
-    Digest::of_parts_and_reader(&[&header], file)
+    digest_source_payload(&header, file, metadata.len())
+}
+
+fn digest_source_payload(header: &[u8], reader: impl Read, len: u64) -> std::io::Result<Digest> {
+    use std::io::{BufReader, Write};
+
+    const BUFFER: usize = 1024 * 1024;
+    if len < BUFFER as u64
+        || crate::resource_scope::current()
+            .is_none_or(|permit| permit.request().memory_bytes < 16 * BUFFER as u64)
+    {
+        return Digest::of_parts_and_reader(&[header], reader);
+    }
+
+    let mut writer = DigestWriter::default();
+    writer.write_all(header)?;
+    std::io::copy(&mut BufReader::with_capacity(BUFFER, reader), &mut writer)?;
+    Ok(writer.finish())
 }
 
 pub(crate) fn digest_file_blob(
@@ -152,6 +177,85 @@ fn decode_file_blob<'a>(logical_path: &str, bytes: &'a [u8]) -> Result<(u32, &'a
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn admitted_large_source_reads_serially_to_eof_with_a_larger_buffer() {
+        use std::io::{self, Cursor};
+        use std::sync::Arc;
+
+        struct Observe<'a> {
+            reader: Cursor<&'a [u8]>,
+            requests: &'a mut Vec<usize>,
+            interrupted: bool,
+            fail_after_first_read: bool,
+        }
+
+        impl Read for Observe<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if !std::mem::replace(&mut self.interrupted, true) {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                if self.fail_after_first_read && self.reader.position() > 0 {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                let len = buf.len().min(80 * 1024);
+                let count = self.reader.read(&mut buf[..len])?;
+                if count > 0 {
+                    self.requests.push(buf.len());
+                }
+                Ok(count)
+            }
+        }
+
+        const MIB: usize = 1024 * 1024;
+        let header = b"struo.file.v1\0\xed\x09\0\0";
+        let bytes = [&[0xab; 13][..], &vec![0x37; MIB][..], b"tail"].concat();
+        let expected = Digest::of_bytes(&[&header[..], &bytes].concat());
+        let hash = |observed: &mut Vec<usize>, len, fail_after_first_read| {
+            observed.clear();
+            digest_source_payload(
+                header,
+                Observe {
+                    reader: Cursor::new(bytes.as_slice()),
+                    requests: observed,
+                    interrupted: false,
+                    fail_after_first_read,
+                },
+                len,
+            )
+        };
+        let pool = Arc::new(crate::ResourcePool::new(crate::ResourceLimits::new(
+            1,
+            64 * MIB as u64,
+        )));
+        let request = crate::ResourceRequest::new(1, 32 * MIB as u64);
+        let permit = pool.acquire(request).await;
+        let mut observed = Vec::new();
+        assert_eq!(hash(&mut observed, MIB as u64, false).unwrap(), expected);
+        let fallback_max = *observed.iter().max().unwrap();
+        crate::with_resource_permit(permit, async {
+            assert_eq!(hash(&mut observed, MIB as u64, false).unwrap(), expected);
+            assert!(observed.iter().filter(|&&size| size == MIB).count() > 1);
+            assert_eq!(
+                hash(&mut observed, MIB as u64 - 1, false).unwrap(),
+                expected
+            );
+            assert_eq!(observed.iter().max(), Some(&fallback_max));
+            assert_eq!(
+                hash(&mut observed, MIB as u64, true).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        })
+        .await;
+        let small = pool
+            .acquire(crate::ResourceRequest::new(1, 16 * MIB as u64 - 1))
+            .await;
+        crate::with_resource_permit(small, async {
+            assert_eq!(hash(&mut observed, MIB as u64, false).unwrap(), expected);
+            assert_eq!(observed.iter().max(), Some(&fallback_max));
+        })
+        .await;
+    }
 
     #[test]
     fn streamed_modern_and_legacy_digests_match_exact_reference_bytes() {

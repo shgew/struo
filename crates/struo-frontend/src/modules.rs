@@ -10,7 +10,7 @@ use crate::manifest::load_module_paths_toml_str;
 use crate::TOML_BUILD_FILE_NAME;
 use include_dir::{include_dir, Dir};
 use starlark::environment::{GlobalsBuilder, Module};
-use starlark::syntax::{AstModule, Dialect};
+use starlark::syntax::{self, AstModule, Dialect};
 use starlark::values::dict::DictRef;
 use starlark::values::list::ListRef;
 use starlark::values::Value;
@@ -22,7 +22,93 @@ const PRELUDE_INDEX_PATH: &str = "index.star";
 const COMMON_PRELUDE_PATH: &str = "common.star";
 static PRELUDE_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/prelude");
 static BUILT_IN_MODULE_SOURCE: LazyLock<String> = LazyLock::new(load_built_in_module_source);
-static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(load_prelude_index);
+static MATCHED_PRELUDE: LazyLock<Option<EmbeddedPrelude>> = LazyLock::new(|| {
+    match_embedded_prelude(EMBEDDED_PRELUDE?, |path| {
+        prelude_file(path)?.contents_utf8()
+    })
+});
+static PRELUDE_INDEX: LazyLock<PreludeIndex> = LazyLock::new(|| {
+    let Some((_, sources, dependencies, kinds, _)) = *MATCHED_PRELUDE else {
+        return load_prelude_index();
+    };
+    for source in sources {
+        validate_built_in_prelude_source_path(source);
+    }
+    let owned = |entries: IndexEntries| {
+        entries
+            .iter()
+            .map(|(key, items)| {
+                (
+                    key.to_string(),
+                    items.iter().map(ToString::to_string).collect(),
+                )
+            })
+            .collect()
+    };
+    validate_prelude_index(
+        sources.iter().map(ToString::to_string).collect(),
+        owned(dependencies),
+        &owned(kinds),
+    )
+});
+type IndexEntries = &'static [(&'static str, &'static [&'static str])];
+type EmbeddedPrelude = (
+    [u8; 32],
+    &'static [&'static str],
+    IndexEntries,
+    IndexEntries,
+    &'static str,
+);
+#[allow(unexpected_cfgs)]
+const EMBEDDED_PRELUDE: Option<EmbeddedPrelude> = {
+    #[cfg(struo_embedded_prelude_exports)]
+    {
+        include!(concat!(env!("OUT_DIR"), "/prelude_index.rs"))
+    }
+    #[cfg(not(struo_embedded_prelude_exports))]
+    {
+        None
+    }
+};
+type PreludeExportIndex = [(&'static str, [u8; 32], &'static [&'static str])];
+#[allow(unexpected_cfgs)]
+const EMBEDDED_EXPORTS: &PreludeExportIndex = {
+    #[cfg(struo_embedded_prelude_exports)]
+    {
+        include!(concat!(env!("OUT_DIR"), "/prelude_exports.rs"))
+    }
+    #[cfg(not(struo_embedded_prelude_exports))]
+    {
+        &[]
+    }
+};
+static SOURCE_BY_EXPORT: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
+    let mut sources = BTreeMap::new();
+    for path in &PRELUDE_INDEX.sources {
+        let source = prelude_source(path);
+        if let Some(names) = embedded_export_names(path, source) {
+            for &name in names {
+                sources.insert(name.to_owned(), path.clone());
+            }
+        } else {
+            for name in builtin_exports::definitions(path, source) {
+                sources.insert(name, path.clone());
+            }
+        }
+    }
+    sources
+});
+
+mod builtin_exports;
+mod export_definitions;
+
+fn embedded_export_names(path: &str, source: &str) -> Option<&'static [&'static str]> {
+    let index = EMBEDDED_EXPORTS
+        .binary_search_by(|(candidate, _, _)| (*candidate).cmp(path))
+        .ok()?;
+    let (_, digest, names) = &EMBEDDED_EXPORTS[index];
+    (blake3::hash(source.as_bytes()).as_bytes() == digest).then_some(*names)
+}
 
 struct PreludeIndex {
     sources: Vec<String>,
@@ -33,30 +119,92 @@ struct PreludeIndex {
 }
 
 pub(crate) fn built_in_module_source() -> &'static str {
-    BUILT_IN_MODULE_SOURCE.as_str()
+    if let Some((_, _, _, _, source)) = *MATCHED_PRELUDE {
+        LazyLock::force(&PRELUDE_INDEX);
+        source
+    } else {
+        BUILT_IN_MODULE_SOURCE.as_str()
+    }
+}
+
+pub(crate) fn prelude_source_chunks(source: &str) -> Vec<(&str, &str)> {
+    let Some(suffix) = source.strip_prefix(built_in_module_source()) else {
+        return vec![(BUILT_IN_MODULE_PATH, source)];
+    };
+    let mut chunks = PRELUDE_INDEX
+        .sources
+        .iter()
+        .map(|path| (path.as_str(), prelude_source(path)))
+        .collect::<Vec<_>>();
+    if !suffix.is_empty() {
+        chunks.push((COMBINED_MODULE_PATH, suffix));
+    }
+    chunks
 }
 
 pub(crate) fn common_module_source() -> &'static str {
     prelude_source(COMMON_PRELUDE_PATH)
 }
 
-pub(crate) fn combined_module_source_for_workspace(root: &Path) -> Result<Cow<'static, str>> {
-    let module_files = load_module_files(root)?;
+pub(crate) fn combined_module_source_for_workspace_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Cow<'static, str>> {
+    let module_files = load_module_files_recorded(root, loading)?;
     Ok(combine_module_sources(
         built_in_module_source(),
         &module_files,
     ))
 }
 
-pub(crate) fn combined_analysis_module_source_for_workspace(
+pub(crate) fn resolver_module_source(
+    root: &Path,
+    required: &BTreeSet<String>,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Cow<'static, str>> {
+    let module_files = load_module_files_recorded(root, loading)?;
+    if module_files.is_empty()
+        && required
+            .iter()
+            .all(|kind| PRELUDE_INDEX.source_by_target_kind.contains_key(kind))
+    {
+        Ok(Cow::Owned(built_in_analysis_module_source(required)))
+    } else {
+        Ok(combine_module_sources(
+            built_in_module_source(),
+            &module_files,
+        ))
+    }
+}
+
+pub(crate) fn combined_analysis_module_source_for_workspace_recorded(
     root: &Path,
     required_target_kinds: &BTreeSet<String>,
+    loading: &mut crate::LoadingInputs,
 ) -> Result<String> {
-    let module_files = load_module_files(root)?;
-    let mut source = built_in_analysis_module_source(required_target_kinds);
+    let module_files = load_module_files_recorded(root, loading)?;
+    let mut required = required_target_kinds.clone();
+    for module_file in &module_files {
+        required.extend(builtin_exports::references(
+            &module_file.display_path,
+            &module_file.source,
+        )?);
+    }
+    let mut source = built_in_analysis_module_source(&required);
     source.reserve_exact(module_source_suffix_len(&module_files));
     append_module_sources(&mut source, &module_files);
     Ok(source)
+}
+
+pub(crate) fn module_schema_context(
+    path: &str,
+    source: &str,
+) -> Result<(String, BTreeSet<String>)> {
+    let references = builtin_exports::references(path, source)?;
+    Ok((
+        built_in_analysis_module_source(&references),
+        builtin_exports::definitions(path, source),
+    ))
 }
 
 pub(crate) fn combine_module_sources<'a>(
@@ -116,7 +264,53 @@ pub(crate) struct ModuleFile {
 }
 
 pub(crate) fn load_module_files(root: &Path) -> Result<Vec<ModuleFile>> {
-    let patterns = load_module_path_patterns(root)?;
+    load_module_files_recorded(root, &mut crate::LoadingInputs::default())
+}
+
+pub(crate) fn load_module_files_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<ModuleFile>> {
+    let patterns = load_module_path_patterns_recorded(root, loading)?;
+    let files = discover_module_files(root, patterns)?;
+    loading.record_modules(root, files.keys())?;
+    let module_files = files
+        .into_iter()
+        .map(|(display_path, path)| {
+            let source = loading
+                .read_configuration(&path)?
+                .ok_or_else(|| Error::Read {
+                    path: display_path.clone(),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "module vanished during loading",
+                    ),
+                })?;
+            loading.record_file(
+                &root.join(&display_path),
+                Some(crate::loading::sha256(source.as_bytes())),
+            )?;
+            Ok(ModuleFile {
+                display_path,
+                source,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for module_file in &module_files {
+        validate_module_file_source(module_file)?;
+    }
+    Ok(module_files)
+}
+
+pub(crate) fn module_file_paths(root: &Path) -> Result<Vec<String>> {
+    let patterns = crate::loading::read_bounded(&root.join(TOML_BUILD_FILE_NAME))?
+        .map(|source| load_module_paths_toml_str(TOML_BUILD_FILE_NAME, &source))
+        .transpose()?
+        .unwrap_or_default();
+    Ok(discover_module_files(root, patterns)?.into_keys().collect())
+}
+
+fn discover_module_files(root: &Path, patterns: Vec<String>) -> Result<BTreeMap<String, PathBuf>> {
     let canonical_root = std::fs::canonicalize(root).map_err(|source| Error::Read {
         path: root.display().to_string(),
         source,
@@ -151,23 +345,7 @@ pub(crate) fn load_module_files(root: &Path) -> Result<Vec<ModuleFile>> {
         }
     }
 
-    let module_files = files
-        .into_iter()
-        .map(|(display_path, path)| {
-            let source = std::fs::read_to_string(&path).map_err(|source| Error::Read {
-                path: display_path.clone(),
-                source,
-            })?;
-            Ok(ModuleFile {
-                display_path,
-                source,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    for module_file in &module_files {
-        validate_module_file_source(module_file)?;
-    }
-    Ok(module_files)
+    Ok(files)
 }
 
 fn resolve_module_file(
@@ -208,19 +386,13 @@ fn validate_module_file_source(module_file: &ModuleFile) -> Result<()> {
     })
 }
 
-fn load_module_path_patterns(root: &Path) -> Result<Vec<String>> {
+fn load_module_path_patterns_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<String>> {
     let path = root.join(TOML_BUILD_FILE_NAME);
-    let src = match std::fs::read_to_string(&path) {
-        Ok(src) => src,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Vec::new());
-        }
-        Err(source) => {
-            return Err(Error::Read {
-                path: path.display().to_string(),
-                source,
-            });
-        }
+    let Some(src) = loading.read_configuration(&path)? else {
+        return Ok(Vec::new());
     };
     load_module_paths_toml_str(TOML_BUILD_FILE_NAME, &src)
 }
@@ -342,10 +514,14 @@ fn is_native_project_value(value: Value<'_>) -> bool {
 }
 
 fn load_built_in_module_source() -> String {
-    let mut source = String::with_capacity(PRELUDE_INDEX.sources.iter().fold(0, |length, path| {
+    compose_built_in_module_source(&PRELUDE_INDEX.sources)
+}
+
+fn compose_built_in_module_source(sources: &[String]) -> String {
+    let mut source = String::with_capacity(sources.iter().fold(0, |length, path| {
         length.saturating_add(prelude_source(path).len() + 1)
     }));
-    for path in &PRELUDE_INDEX.sources {
+    for path in sources {
         source.push_str(prelude_source(path));
         source.push('\n');
     }
@@ -355,7 +531,11 @@ fn load_built_in_module_source() -> String {
 fn built_in_analysis_module_source(required_target_kinds: &BTreeSet<String>) -> String {
     let mut selected = BTreeSet::from([COMMON_PRELUDE_PATH]);
     for kind in required_target_kinds {
-        if let Some(path) = PRELUDE_INDEX.source_by_target_kind.get(kind) {
+        if let Some(path) = PRELUDE_INDEX
+            .source_by_target_kind
+            .get(kind)
+            .or_else(|| SOURCE_BY_EXPORT.get(kind))
+        {
             selected.insert(path.as_str());
         }
     }
@@ -403,10 +583,31 @@ fn valid_identifier(value: &str) -> bool {
         && chars.all(|char| char == '_' || char.is_ascii_alphanumeric())
 }
 
+fn prelude_file(path: &str) -> Option<&'static include_dir::File<'static>> {
+    PRELUDE_DIR
+        .files()
+        .find(|file| file.path().as_os_str() == path)
+        .or_else(|| PRELUDE_DIR.get_file(path))
+}
+
+fn match_embedded_prelude(
+    embedded: EmbeddedPrelude,
+    file: impl Fn(&str) -> Option<&'static str>,
+) -> Option<EmbeddedPrelude> {
+    let (digest, paths, _, _, source) = embedded;
+    if blake3::hash(file(PRELUDE_INDEX_PATH)?.as_bytes()).as_bytes() != &digest {
+        return None;
+    }
+    let mut rest = source;
+    for path in paths {
+        rest = rest.strip_prefix(file(path)?)?.strip_prefix('\n')?;
+    }
+    rest.is_empty().then_some(embedded)
+}
+
 fn prelude_source(path: &str) -> &'static str {
-    let file = PRELUDE_DIR
-        .get_file(path)
-        .unwrap_or_else(|| panic!("built-in prelude source `{path}` is missing"));
+    let file =
+        prelude_file(path).unwrap_or_else(|| panic!("built-in prelude source `{path}` is missing"));
     file.contents_utf8()
         .unwrap_or_else(|| panic!("built-in prelude source `{path}` is not UTF-8"))
 }
@@ -442,45 +643,53 @@ fn load_prelude_index() -> PreludeIndex {
             .collect::<Vec<_>>();
         let dependencies = prelude_index_string_lists(&module, "PRELUDE_DEPENDENCIES");
         let target_kinds = prelude_index_string_lists(&module, "PRELUDE_TARGET_KINDS");
-        for (path, dependencies_for_path) in &dependencies {
-            assert!(
-                sources.contains(path),
-                "built-in prelude dependency owner `{path}` is not in PRELUDE_SOURCES"
-            );
-            for dependency in dependencies_for_path {
-                assert!(
-                    sources.contains(dependency),
-                    "built-in prelude dependency `{dependency}` is not in PRELUDE_SOURCES"
-                );
-            }
-        }
-        let mut source_by_target_kind = BTreeMap::new();
-        for (path, kinds) in &target_kinds {
-            assert!(
-                sources.contains(path),
-                "built-in prelude target kind owner `{path}` is not in PRELUDE_SOURCES"
-            );
-            for kind in kinds {
-                assert!(
-                    valid_identifier(kind),
-                    "built-in prelude target kind `{kind}` is not an identifier"
-                );
-                let prior = source_by_target_kind.insert(kind.clone(), path.clone());
-                assert!(
-                    prior.is_none(),
-                    "built-in target kind `{kind}` is indexed by both `{}` and `{path}`",
-                    prior.unwrap_or_default()
-                );
-            }
-        }
-        PreludeIndex {
-            sources,
-            dependencies,
-            #[cfg(test)]
-            target_kinds,
-            source_by_target_kind,
-        }
+        validate_prelude_index(sources, dependencies, &target_kinds)
     })
+}
+
+fn validate_prelude_index(
+    sources: Vec<String>,
+    dependencies: BTreeMap<String, Vec<String>>,
+    target_kinds: &BTreeMap<String, Vec<String>>,
+) -> PreludeIndex {
+    for (path, dependencies_for_path) in &dependencies {
+        assert!(
+            sources.contains(path),
+            "built-in prelude dependency owner `{path}` is not in PRELUDE_SOURCES"
+        );
+        for dependency in dependencies_for_path {
+            assert!(
+                sources.contains(dependency),
+                "built-in prelude dependency `{dependency}` is not in PRELUDE_SOURCES"
+            );
+        }
+    }
+    let mut source_by_target_kind = BTreeMap::new();
+    for (path, kinds) in target_kinds {
+        assert!(
+            sources.contains(path),
+            "built-in prelude target kind owner `{path}` is not in PRELUDE_SOURCES"
+        );
+        for kind in kinds {
+            assert!(
+                valid_identifier(kind),
+                "built-in prelude target kind `{kind}` is not an identifier"
+            );
+            let prior = source_by_target_kind.insert(kind.clone(), path.clone());
+            assert!(
+                prior.is_none(),
+                "built-in target kind `{kind}` is indexed by both `{}` and `{path}`",
+                prior.unwrap_or_default()
+            );
+        }
+    }
+    PreludeIndex {
+        sources,
+        dependencies,
+        #[cfg(test)]
+        target_kinds: target_kinds.clone(),
+        source_by_target_kind,
+    }
 }
 
 fn prelude_index_string_lists(module: &Module<'_>, name: &str) -> BTreeMap<String, Vec<String>> {
@@ -528,6 +737,47 @@ fn validate_built_in_prelude_source_path(path: &str) {
 mod tests {
     use super::*;
 
+    #[cfg(struo_embedded_prelude_exports)]
+    #[test]
+    fn embedded_prelude_matches_evaluated_index_and_source() {
+        let evaluated = load_prelude_index();
+        assert_eq!(PRELUDE_INDEX.sources, evaluated.sources);
+        assert_eq!(PRELUDE_INDEX.dependencies, evaluated.dependencies);
+        assert_eq!(
+            PRELUDE_INDEX.source_by_target_kind,
+            evaluated.source_by_target_kind
+        );
+        assert_eq!(
+            built_in_module_source(),
+            compose_built_in_module_source(&evaluated.sources)
+        );
+        assert!(MATCHED_PRELUDE.is_some());
+    }
+
+    #[test]
+    fn embedded_prelude_rejects_stale_index_or_source() {
+        let embedded = (
+            *blake3::hash(b"index").as_bytes(),
+            &["first.star", "second.star"][..],
+            &[][..],
+            &[][..],
+            "first\nsecond\n",
+        );
+        let check = |index, second| {
+            match_embedded_prelude(embedded, |path| match path {
+                PRELUDE_INDEX_PATH => Some(index),
+                "first.star" => Some("first"),
+                "second.star" => second,
+                _ => None,
+            })
+            .is_some()
+        };
+        assert!(check("index", Some("second")));
+        assert!(!check("different index", Some("second")));
+        assert!(!check("index", Some("second\n")));
+        assert!(!check("index", None));
+    }
+
     #[test]
     fn custom_module_files_are_appended_to_built_in_modules() {
         let custom = ModuleFile {
@@ -557,6 +807,69 @@ demo_kind = target_kind(docs = "Demo")
     }
 
     #[test]
+    fn resolver_source_includes_all_required_built_in_families_but_not_unrelated_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let required = BTreeSet::from(["cmake_native_workspace".into(), "xcode_workspace".into()]);
+        let mut loading = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut loading).unwrap();
+
+        assert!(source.contains("cmake_native_workspace = target_kind("));
+        assert!(source.contains("xcode_workspace = target_kind("));
+        assert!(!source.contains("rust_library = target_kind("));
+    }
+
+    #[test]
+    fn resolver_source_falls_back_to_full_prelude_for_unmapped_kinds() {
+        let temp = tempfile::tempdir().unwrap();
+        let required = BTreeSet::from(["unmapped_test_kind".into()]);
+        let source =
+            resolver_module_source(temp.path(), &required, &mut crate::LoadingInputs::default())
+                .unwrap();
+        assert_eq!(source, built_in_module_source());
+    }
+
+    #[test]
+    fn resolver_source_keeps_full_prelude_with_workspace_modules_and_tracks_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let required = BTreeSet::from(["cmake_native_workspace".into()]);
+        let mut absent = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut absent).unwrap();
+        assert!(!source.contains("rust_library = target_kind("));
+        absent.validate_current().unwrap();
+
+        std::fs::write(
+            temp.path().join(TOML_BUILD_FILE_NAME),
+            "[modules]\npaths = ['*.star']\n",
+        )
+        .unwrap();
+        let path = temp.path().join("defs.star");
+        std::fs::write(&path, "workspace_alias = rust_library\n").unwrap();
+        assert!(absent.validate_current().is_err());
+        let mut present = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut present).unwrap();
+        assert!(source.starts_with(built_in_module_source()));
+        assert!(source.contains("workspace_alias = rust_library"));
+        present.validate_current().unwrap();
+
+        std::fs::write(&path, "workspace_alias = cmake_project\n").unwrap();
+        assert!(present.validate_current().is_err());
+        let mut edited = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut edited).unwrap();
+        assert!(source.contains("workspace_alias = cmake_project"));
+        edited.validate_current().unwrap();
+
+        let added = temp.path().join("extra.star");
+        std::fs::write(&added, "another_alias = rust_library\n").unwrap();
+        assert!(edited.validate_current().is_err());
+        let mut expanded = crate::LoadingInputs::default();
+        let source = resolver_module_source(temp.path(), &required, &mut expanded).unwrap();
+        assert!(source.contains("another_alias = rust_library"));
+        expanded.validate_current().unwrap();
+        std::fs::remove_file(added).unwrap();
+        assert!(expanded.validate_current().is_err());
+    }
+
+    #[test]
     fn analysis_module_selects_only_required_target_kind_sources() {
         let source =
             built_in_analysis_module_source(&BTreeSet::from(["apple_library".to_string()]));
@@ -564,6 +877,22 @@ demo_kind = target_kind(docs = "Demo")
         assert!(source.contains("apple_library = target_kind("));
         assert!(!source.contains("android_library = target_kind("));
         assert!(!source.contains("react_native_bundle = target_kind("));
+    }
+
+    #[test]
+    fn zig_compile_only_source_excludes_package_resolution() {
+        let source = built_in_analysis_module_source(&BTreeSet::from(["zig_binary".into()]));
+        assert!(source.contains("zig_binary = target_kind("));
+        assert!(!source.contains("zig_dependencies = target_kind("));
+        assert!(!source.contains("def _zig_zon_tokens("));
+        assert!(crate::analysis::AnalysisEngine::from_source(source)
+            .unwrap()
+            .target_kind_has_impl("zig_binary"));
+
+        let source = built_in_analysis_module_source(&BTreeSet::from(["zig_dependencies".into()]));
+        assert!(crate::analysis::AnalysisEngine::from_source(source)
+            .unwrap()
+            .target_kind_has_impl("zig_dependencies"));
     }
 
     #[test]
@@ -577,12 +906,123 @@ demo_kind = target_kind(docs = "Demo")
     }
 
     #[test]
+    #[allow(unexpected_cfgs)]
+    fn prelude_fallback_index_matches_parsed_exports_in_source_order() {
+        let mut expected = BTreeMap::new();
+        for path in &PRELUDE_INDEX.sources {
+            let source = prelude_source(path);
+            let names = builtin_exports::definitions(path, source);
+            if cfg!(struo_embedded_prelude_exports) {
+                let embedded = embedded_export_names(path, source).expect(path);
+                assert!(embedded
+                    .iter()
+                    .copied()
+                    .eq(names.iter().map(String::as_str)));
+                assert!(embedded_export_names(path, "changed = 1").is_none());
+            }
+            for name in names {
+                expected.insert(name, path.clone());
+            }
+        }
+        assert!(!expected.is_empty());
+        assert_eq!(*SOURCE_BY_EXPORT, expected);
+    }
+
+    #[test]
     fn custom_only_analysis_module_uses_common_prelude() {
         let source = built_in_analysis_module_source(&BTreeSet::from(["custom_kind".to_string()]));
 
         assert!(source.contains("def target_kind("));
         assert!(!source.contains("apple_library = target_kind("));
         assert!(!source.contains("rust_library = target_kind("));
+    }
+
+    #[test]
+    fn custom_only_analysis_loads_referenced_builtin_exports() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp.path().join(TOML_BUILD_FILE_NAME),
+            "[modules]\npaths = [\"defs.star\"]\n",
+        )
+        .unwrap();
+        std::fs::write(temp.path().join("defs.star"), "def _custom(ctx):\n    return isolated_test_coverage_plan(ctx)\ncustom_kind = target_kind(impl = _custom)\n").unwrap();
+        let engine = crate::analysis::AnalysisEngine::for_target_kinds(
+            temp.path(),
+            crate::analysis::AnalysisOptions::default(),
+            &BTreeSet::from(["custom_kind".into()]),
+        )
+        .unwrap();
+        assert!(engine
+            .module_source()
+            .contains("def isolated_test_coverage_plan("));
+        assert!(!engine
+            .module_source()
+            .contains("archive_download = target_kind("));
+        assert!(engine.target_kind_has_impl("custom_kind"));
+        let schemas = crate::target_kind_schemas_for_workspace(temp.path()).unwrap();
+        assert_eq!(
+            schemas
+                .iter()
+                .filter(|schema| schema.kind == "custom_kind")
+                .count(),
+            1
+        );
+        let source = std::fs::read_to_string(temp.path().join("defs.star")).unwrap();
+        let validated = crate::validate_module_source(temp.path(), "defs.star", &source).unwrap();
+        assert_eq!(
+            validated
+                .iter()
+                .map(|schema| schema.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["custom_kind"]
+        );
+    }
+
+    #[test]
+    fn edited_module_callbacks_reload_their_builtin_dependencies() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(
+            root.join(TOML_BUILD_FILE_NAME),
+            "[modules]\npaths = [\"defs.star\"]\n[[target]]\nname = \"demo\"\nkind = \"custom_kind\"\n",
+        )
+        .unwrap();
+        let module = root.join("defs.star");
+        let load = || {
+            crate::analysis::AnalysisEngine::for_target_kinds(
+                root,
+                crate::analysis::AnalysisOptions::default(),
+                &BTreeSet::from(["custom_kind".into()]),
+            )
+            .unwrap()
+        };
+        std::fs::write(
+            &module,
+            "def _custom(ctx):\n    return {\"value\": \"before\"}\ncustom_kind = target_kind(impl = _custom)\n",
+        )
+        .unwrap();
+        let target = crate::load_graph_workspace(root).unwrap().remove(0);
+        let before = load();
+        assert_eq!(
+            before.analyze_target(&target, root, &[]).unwrap().provider["value"],
+            "before"
+        );
+
+        std::fs::write(
+            &module,
+            "def _custom(ctx):\n    return {\"value\": shell_quote_for_action(\"after edit\")}\ncustom_kind = target_kind(impl = _custom)\n",
+        )
+        .unwrap();
+        let stale = before.load_graph_workspace(root).unwrap_err();
+        assert!(
+            stale.to_string().contains("inputs changed while loading"),
+            "{stale}"
+        );
+        let after = load();
+        assert_eq!(
+            after.analyze_target(&target, root, &[]).unwrap().provider["value"],
+            "'after edit'"
+        );
     }
 
     #[test]
@@ -688,7 +1128,11 @@ demo_kind = target_kind(docs = "Demo")
         )
         .unwrap();
 
-        let err = combined_module_source_for_workspace(tmp.path()).unwrap_err();
+        let err = combined_module_source_for_workspace_recorded(
+            tmp.path(),
+            &mut crate::LoadingInputs::default(),
+        )
+        .unwrap_err();
 
         assert!(err.to_string().contains("modules/bad.star"));
     }

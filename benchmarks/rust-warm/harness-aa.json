@@ -1,0 +1,380 @@
+{
+  "helix": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+  "tools": {
+    "before": [
+      "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
+      "cargo 1.99.0 (5f94df478 2026-08-27)"
+    ],
+    "after": [
+      "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
+      "cargo 1.99.0 (5f94df478 2026-08-27)"
+    ],
+    "cargo": [
+      "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
+      "cargo 1.99.0 (5f94df478 2026-08-27)"
+    ]
+  },
+  "host": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpu_count": 16,
+  "runs": 6,
+  "before_sha256": "027add44660ddde82f3be9ce0a4a5837660b90704343ffa044520f972b165335",
+  "after_sha256": "027add44660ddde82f3be9ce0a4a5837660b90704343ffa044520f972b165335",
+  "samples": [
+    {
+      "variant": "before",
+      "case": "seed",
+      "ns": 19550016750,
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "case": "seed",
+      "ns": 20973448068,
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "case": "seed",
+      "ns": 22580486930,
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 1,
+      "case": "no-op",
+      "ns": 64114604,
+      "source_sha256": "21d452357aaba18a662e4af2ad271089a3ac89585037e0e6103d34679c7d8785",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 1,
+      "case": "leaf",
+      "ns": 7003804596,
+      "source_sha256": "a860a0444b63b866a8d6b59099e5094f8b2e796d0316fe44e113f448b3bd239a",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 1,
+      "case": "no-op",
+      "ns": 68604176,
+      "source_sha256": "21d452357aaba18a662e4af2ad271089a3ac89585037e0e6103d34679c7d8785",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 1,
+      "case": "leaf",
+      "ns": 6450224697,
+      "source_sha256": "a860a0444b63b866a8d6b59099e5094f8b2e796d0316fe44e113f448b3bd239a",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 1,
+      "case": "no-op",
+      "ns": 81174323,
+      "source_sha256": "21d452357aaba18a662e4af2ad271089a3ac89585037e0e6103d34679c7d8785",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 1,
+      "case": "leaf",
+      "ns": 1963387067,
+      "source_sha256": "a860a0444b63b866a8d6b59099e5094f8b2e796d0316fe44e113f448b3bd239a",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 2,
+      "case": "no-op",
+      "ns": 69710349,
+      "source_sha256": "a860a0444b63b866a8d6b59099e5094f8b2e796d0316fe44e113f448b3bd239a",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 2,
+      "case": "leaf",
+      "ns": 6097296902,
+      "source_sha256": "47c2f65098d76beb109a076e5bc26782f39bdabaf27a2582b5b024e5414bc83c",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 2,
+      "case": "no-op",
+      "ns": 85988447,
+      "source_sha256": "a860a0444b63b866a8d6b59099e5094f8b2e796d0316fe44e113f448b3bd239a",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 2,
+      "case": "leaf",
+      "ns": 1942828930,
+      "source_sha256": "47c2f65098d76beb109a076e5bc26782f39bdabaf27a2582b5b024e5414bc83c",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 2,
+      "case": "no-op",
+      "ns": 69932357,
+      "source_sha256": "a860a0444b63b866a8d6b59099e5094f8b2e796d0316fe44e113f448b3bd239a",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 2,
+      "case": "leaf",
+      "ns": 6951197338,
+      "source_sha256": "47c2f65098d76beb109a076e5bc26782f39bdabaf27a2582b5b024e5414bc83c",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 3,
+      "case": "no-op",
+      "ns": 91170063,
+      "source_sha256": "47c2f65098d76beb109a076e5bc26782f39bdabaf27a2582b5b024e5414bc83c",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 3,
+      "case": "leaf",
+      "ns": 1882857487,
+      "source_sha256": "73768b11e261584bcdb231dc4f61171806fc67f2c455c4d52d709893e629b0bc",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 3,
+      "case": "no-op",
+      "ns": 80981991,
+      "source_sha256": "47c2f65098d76beb109a076e5bc26782f39bdabaf27a2582b5b024e5414bc83c",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 3,
+      "case": "leaf",
+      "ns": 6230964288,
+      "source_sha256": "73768b11e261584bcdb231dc4f61171806fc67f2c455c4d52d709893e629b0bc",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 3,
+      "case": "no-op",
+      "ns": 63032546,
+      "source_sha256": "47c2f65098d76beb109a076e5bc26782f39bdabaf27a2582b5b024e5414bc83c",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 3,
+      "case": "leaf",
+      "ns": 6162665696,
+      "source_sha256": "73768b11e261584bcdb231dc4f61171806fc67f2c455c4d52d709893e629b0bc",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 4,
+      "case": "no-op",
+      "ns": 76611864,
+      "source_sha256": "73768b11e261584bcdb231dc4f61171806fc67f2c455c4d52d709893e629b0bc",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 4,
+      "case": "leaf",
+      "ns": 1989313961,
+      "source_sha256": "fb684ca5628c622b3d263eb49e903bf5424d093add674ae93dcf54bc3ce9b811",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 4,
+      "case": "no-op",
+      "ns": 68741185,
+      "source_sha256": "73768b11e261584bcdb231dc4f61171806fc67f2c455c4d52d709893e629b0bc",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 4,
+      "case": "leaf",
+      "ns": 6405915222,
+      "source_sha256": "fb684ca5628c622b3d263eb49e903bf5424d093add674ae93dcf54bc3ce9b811",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 4,
+      "case": "no-op",
+      "ns": 62199548,
+      "source_sha256": "73768b11e261584bcdb231dc4f61171806fc67f2c455c4d52d709893e629b0bc",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 4,
+      "case": "leaf",
+      "ns": 6192388398,
+      "source_sha256": "fb684ca5628c622b3d263eb49e903bf5424d093add674ae93dcf54bc3ce9b811",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 5,
+      "case": "no-op",
+      "ns": 69994154,
+      "source_sha256": "fb684ca5628c622b3d263eb49e903bf5424d093add674ae93dcf54bc3ce9b811",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 5,
+      "case": "leaf",
+      "ns": 6818941560,
+      "source_sha256": "6c9b3ab2a2c4923bcc2198968cb28105b88386cf4e7a12683b01a26095c07750",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 5,
+      "case": "no-op",
+      "ns": 77656781,
+      "source_sha256": "fb684ca5628c622b3d263eb49e903bf5424d093add674ae93dcf54bc3ce9b811",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 5,
+      "case": "leaf",
+      "ns": 1854216122,
+      "source_sha256": "6c9b3ab2a2c4923bcc2198968cb28105b88386cf4e7a12683b01a26095c07750",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 5,
+      "case": "no-op",
+      "ns": 64076202,
+      "source_sha256": "fb684ca5628c622b3d263eb49e903bf5424d093add674ae93dcf54bc3ce9b811",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 5,
+      "case": "leaf",
+      "ns": 6915228177,
+      "source_sha256": "6c9b3ab2a2c4923bcc2198968cb28105b88386cf4e7a12683b01a26095c07750",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 6,
+      "case": "no-op",
+      "ns": 64479862,
+      "source_sha256": "6c9b3ab2a2c4923bcc2198968cb28105b88386cf4e7a12683b01a26095c07750",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "after",
+      "round": 6,
+      "case": "leaf",
+      "ns": 6320780994,
+      "source_sha256": "36cd2429a6a305c08cfd6f0ea0bf5e639cd23b494acb38e5f8929686c2cf5faa",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 6,
+      "case": "no-op",
+      "ns": 62056539,
+      "source_sha256": "6c9b3ab2a2c4923bcc2198968cb28105b88386cf4e7a12683b01a26095c07750",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "before",
+      "round": 6,
+      "case": "leaf",
+      "ns": 6556679317,
+      "source_sha256": "36cd2429a6a305c08cfd6f0ea0bf5e639cd23b494acb38e5f8929686c2cf5faa",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 6,
+      "case": "no-op",
+      "ns": 118663247,
+      "source_sha256": "6c9b3ab2a2c4923bcc2198968cb28105b88386cf4e7a12683b01a26095c07750",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    },
+    {
+      "variant": "cargo",
+      "round": 6,
+      "case": "leaf",
+      "ns": 2196288589,
+      "source_sha256": "36cd2429a6a305c08cfd6f0ea0bf5e639cd23b494acb38e5f8929686c2cf5faa",
+      "version": "helix 25.07.1 (1a3fdfda)"
+    }
+  ],
+  "summary": {
+    "no-op": {
+      "before": {
+        "median_ms": 64.095403,
+        "exploratory_p95_ms": 80.981991
+      },
+      "after": {
+        "median_ms": 68.6726805,
+        "exploratory_p95_ms": 69.994154
+      },
+      "cargo": {
+        "median_ms": 83.581385,
+        "exploratory_p95_ms": 118.663247
+      },
+      "after_vs_before": {
+        "median_paired_ratio": 1.0545372076286859,
+        "median_paired_delta_ms": 3.4564475,
+        "after_faster_pairs": 1
+      },
+      "after_vs_cargo": {
+        "median_paired_ratio": 0.8292112306897135,
+        "median_paired_delta_ms": -14.3131185,
+        "after_faster_pairs": 6
+      }
+    },
+    "leaf": {
+      "before": {
+        "median_ms": 6393.8218025,
+        "exploratory_p95_ms": 7003.804596
+      },
+      "after": {
+        "median_ms": 6428.0699595,
+        "exploratory_p95_ms": 6951.197338
+      },
+      "cargo": {
+        "median_ms": 1953.1079985,
+        "exploratory_p95_ms": 2196.288589
+      },
+      "after_vs_before": {
+        "median_paired_ratio": 0.9875574941224587,
+        "median_paired_delta_ms": -82.2926045,
+        "after_faster_pairs": 4
+      },
+      "after_vs_cargo": {
+        "median_paired_ratio": 3.2791462908657194,
+        "median_paired_delta_ms": 4451.7194455,
+        "after_faster_pairs": 0
+      }
+    }
+  }
+}

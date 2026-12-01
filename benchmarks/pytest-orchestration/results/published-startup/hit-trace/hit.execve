@@ -1,0 +1,47 @@
+18600 1795960235.329877 execve("/home/user/struo-pytest-release/1acf1903a3bf8775c3a5dcf4903a24586e94e6af", ["/home/user/struo-pytest-release/1acf1903a3bf8775c3a5dcf4903a24586e94e6af", "-C", "/tmp/tmp.ak1d0T6Ijo/w", "--memory-limit", "512MiB", "--format", "json", "test", "tests"], 0x7ffe50e3eb70 /* 7 vars */) = 0
+18610 1795960235.594848 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "--version"], 0x7ffe06249cd8 /* 7 vars */) = 0
+18610 1795960235.598373 +++ exited with 0 +++
+18600 1795960235.598383 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18610, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+18600 1795960235.607030 wait4(18610, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 18610
+18611 1795960235.608662 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "-c", "import pytest; print(pytest.__version__)"], 0x7ffe06249cd8 /* 7 vars */) = 0
+18611 1795960235.694505 +++ exited with 0 +++
+18600 1795960235.694538 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18611, si_uid=1000, si_status=0, si_utime=6 /* 0.06 s */, si_stime=1 /* 0.01 s */} ---
+18600 1795960235.700790 wait4(18611, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 18611
+18612 1795960235.712906 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "--version"], 0x7ffe06249cd8 /* 7 vars */) = 0
+18612 1795960235.715513 +++ exited with 0 +++
+18609 1795960235.715524 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18612, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+18609 1795960235.724594 wait4(18612, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 18612
+18613 1795960235.725605 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "-c", "import pytest; print(pytest.__version__)"], 0x7ffe06249cd8 /* 7 vars */) = 0
+18613 1795960235.825389 +++ exited with 0 +++
+18609 1795960235.825415 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18613, si_uid=1000, si_status=0, si_utime=7 /* 0.07 s */, si_stime=1 /* 0.01 s */} ---
+18609 1795960235.828390 wait4(18613, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 18613
+18618 1795960235.842602 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "--version"], 0x7ffe06249cd8 /* 7 vars */) = 0
+18618 1795960235.845775 +++ exited with 0 +++
+18600 1795960235.845784 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18618, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+18600 1795960235.854715 wait4(18618, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 18618
+18619 1795960235.855732 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "-c", "import pytest; print(pytest.__version__)"], 0x7ffe06249cd8 /* 7 vars */) = 0
+18619 1795960235.940682 +++ exited with 0 +++
+18600 1795960235.940714 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18619, si_uid=1000, si_status=0, si_utime=5 /* 0.05 s */, si_stime=1 /* 0.01 s */} ---
+18600 1795960235.947536 wait4(18619, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 18619
+18620 1795960235.972500 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "--version"], 0x7ffe06249cd8 /* 7 vars */) = 0
+18620 1795960235.975357 +++ exited with 0 +++
+18600 1795960235.975366 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18620, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+18600 1795960235.984371 wait4(18620, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 18620
+18621 1795960235.985527 execve("/home/user/workspace/repo/.amp/in/python/venv/bin/python", ["/home/user/workspace/repo/.amp/in/python/venv/bin/python", "-c", "import pytest; print(pytest.__version__)"], 0x7ffe06249cd8 /* 7 vars */) = 0
+18621 1795960236.072833 +++ exited with 0 +++
+18600 1795960236.072858 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18621, si_uid=1000, si_status=0, si_utime=6 /* 0.06 s */, si_stime=0} ---
+18600 1795960236.077288 wait4(18621, [{WIFEXITED(s) && WEXITSTATUS(s) == 0}], 0, NULL) = 18621
+18616 1795960236.079595 +++ exited with 0 +++
+18615 1795960236.079630 +++ exited with 0 +++
+18614 1795960236.079643 +++ exited with 0 +++
+18609 1795960236.079676 +++ exited with 0 +++
+18603 1795960236.079682 +++ exited with 0 +++
+18604 1795960236.079709 +++ exited with 0 +++
+18607 1795960236.079729 +++ exited with 0 +++
+18605 1795960236.079741 +++ exited with 0 +++
+18606 1795960236.079744 +++ exited with 0 +++
+18602 1795960236.079766 +++ exited with 0 +++
+18601 1795960236.079789 +++ exited with 0 +++
+18608 1795960236.079827 +++ exited with 0 +++
+18617 1795960236.079894 +++ exited with 0 +++
+18600 1795960236.086620 +++ exited with 0 +++

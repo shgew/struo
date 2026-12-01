@@ -5,8 +5,8 @@ use serde::Deserialize;
 
 use crate::{
     load_infrastructure_config, CacheProviderConfig, CacheProviderError, Error,
-    InfrastructureProviderConfig, NamedCacheProviderConfig, Result, TuistCacheProviderConfig,
-    DEFAULT_TUIST_URL,
+    HttpCacheProviderConfig, InfrastructureProviderConfig, NamedCacheProviderConfig,
+    ObjectStoreCacheProviderConfig, Result, TuistCacheProviderConfig, DEFAULT_TUIST_URL,
 };
 
 mod tuist_swift;
@@ -18,6 +18,21 @@ use user::{load_user_config, maybe_load_user_config, take_named_user_provider, U
 pub enum ResolvedCacheProviderConfig {
     Local,
     Tuist(ResolvedTuistCacheProviderConfig),
+    ObjectStore(ResolvedObjectStoreCacheProviderConfig),
+    HttpCache(ResolvedHttpCacheProviderConfig),
+    Sprites(crate::SpritesProviderConfig),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedHttpCacheProviderConfig {
+    pub provider_name: String,
+    pub cache: HttpCacheProviderConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedObjectStoreCacheProviderConfig {
+    pub provider_name: String,
+    pub store: ObjectStoreCacheProviderConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +53,7 @@ pub fn resolve_cache_provider(
     if let Some(config) = cache_provider_config_from_override(provider_override) {
         return resolve_provider_config(user_config_path, &workspace_config.providers, config);
     }
-    if let Some(config) = workspace_config.cache {
+    if let Some(config) = workspace_config.cache.clone() {
         return resolve_provider_config(user_config_path, &workspace_config.providers, config);
     }
 
@@ -71,6 +86,18 @@ fn resolve_provider_config(
         CacheProviderConfig::Local => Ok(ResolvedCacheProviderConfig::Local),
         CacheProviderConfig::Tuist(config) => Ok(ResolvedCacheProviderConfig::Tuist(
             direct_tuist_config(config),
+        )),
+        CacheProviderConfig::ObjectStore(store) => Ok(ResolvedCacheProviderConfig::ObjectStore(
+            ResolvedObjectStoreCacheProviderConfig {
+                provider_name: "object_store".to_string(),
+                store,
+            },
+        )),
+        CacheProviderConfig::HttpCache(cache) => Ok(ResolvedCacheProviderConfig::HttpCache(
+            ResolvedHttpCacheProviderConfig {
+                provider_name: "http_cache".to_string(),
+                cache,
+            },
         )),
         CacheProviderConfig::Named(binding) => {
             if let Some(provider) = workspace_providers.get(&binding.name) {
@@ -124,6 +151,7 @@ fn resolve_named_provider(
         project: binding_project,
     } = binding;
     match provider {
+        UserCacheProvider::Sprites(config) => ResolvedCacheProviderConfig::Sprites(config),
         UserCacheProvider::Tuist {
             url,
             oauth_client_id,
@@ -136,6 +164,18 @@ fn resolve_named_provider(
             project: binding_project.or(project),
             oauth_client_id,
         }),
+        UserCacheProvider::ObjectStore(store) => {
+            ResolvedCacheProviderConfig::ObjectStore(ResolvedObjectStoreCacheProviderConfig {
+                provider_name: name,
+                store,
+            })
+        }
+        UserCacheProvider::HttpCache(cache) => {
+            ResolvedCacheProviderConfig::HttpCache(ResolvedHttpCacheProviderConfig {
+                provider_name: name,
+                cache,
+            })
+        }
     }
 }
 
@@ -150,9 +190,22 @@ fn resolve_named_workspace_provider(
     } = binding;
     match provider {
         InfrastructureProviderConfig::Local => Ok(ResolvedCacheProviderConfig::Local),
+        InfrastructureProviderConfig::Sprites(config) => {
+            Ok(ResolvedCacheProviderConfig::Sprites(config))
+        }
         InfrastructureProviderConfig::Microsandbox(_)
+        | InfrastructureProviderConfig::Tensorlake { .. }
         | InfrastructureProviderConfig::E2b(_)
+        | InfrastructureProviderConfig::Boat(_)
+        | InfrastructureProviderConfig::LangSmith(_)
         | InfrastructureProviderConfig::Docker(_)
+        | InfrastructureProviderConfig::Together(_)
+        | InfrastructureProviderConfig::Northflank(_)
+        | InfrastructureProviderConfig::Cloudflare(_)
+        | InfrastructureProviderConfig::OpenSandbox(_)
+        | InfrastructureProviderConfig::Vercel(_)
+        | InfrastructureProviderConfig::Runloop(_)
+        | InfrastructureProviderConfig::Blaxel(_)
         | InfrastructureProviderConfig::Daytona(_) => Err(Error::CacheProvider {
             path: name.clone(),
             kind: CacheProviderError::ExecutionProviderNotCacheable { name: name.clone() },
@@ -166,6 +219,18 @@ fn resolve_named_workspace_provider(
                 oauth_client_id: config.oauth_client_id,
             },
         )),
+        InfrastructureProviderConfig::ObjectStore(store) => Ok(
+            ResolvedCacheProviderConfig::ObjectStore(ResolvedObjectStoreCacheProviderConfig {
+                provider_name: name,
+                store,
+            }),
+        ),
+        InfrastructureProviderConfig::HttpCache(cache) => Ok(
+            ResolvedCacheProviderConfig::HttpCache(ResolvedHttpCacheProviderConfig {
+                provider_name: name,
+                cache,
+            }),
+        ),
     }
 }
 

@@ -1,0 +1,17 @@
+{
+  "baseline": "04f309f4836a599325cc924bf2b306d97687a413",
+  "binaries": {
+    "before": "b3be06169016330a476fcede8f30871cd6ace974fd7117a0daef8e0154b6e4db"
+  },
+  "node": "v26.10.0",
+  "npm": "11.19.1",
+  "lockfileSha256": "c65a5e3a2d529abe16c0660e7bf7f3f9e6720836ae8dd9d09f48ca2b71383ed6",
+  "rounds": 20,
+  "platform": "linux",
+  "release": "6.1.155+",
+  "arch": "x64",
+  "cpu": "AMD EPYC",
+  "cpus": 16,
+  "memoryBytes": 8350429184,
+  "date": "2026-11-29T08:49:26.540Z"
+}

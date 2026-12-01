@@ -1,0 +1,24 @@
+{
+  "base": "d9fadb99fd04a68c234c87d8a3975cc7a93839f6",
+  "rounds": 20,
+  "host": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "utc": "2026-11-29T17:39:26.523654+00:00",
+  "visible_cpus": 16,
+  "visible_memory_bytes": 8350429184,
+  "ruby": "ruby 4.0.10 (2026-11-19 revision a704b7cd95) +PRISM [x86_64-linux]",
+  "rspec": "RSpec 3.13\n  - rspec-core 3.13.7\n  - rspec-expectations 3.13.6\n  - rspec-mocks 3.13.9\n  - rspec-support 3.13.8",
+  "minitest": "6.0.0",
+  "source_revisions": {
+    "struo": "203bb505ea0c394a6620692d34754ccf456c628a",
+    "candidate": "d9fadb99fd04a68c234c87d8a3975cc7a93839f6"
+  },
+  "build_command": "mise exec -- cargo build --release --locked -p struo-cli --bin struo -j 8",
+  "trace_filter": "strace -qq -f -ttt -T -s 170 -e trace=execve,wait4",
+  "shellspec_command": "mise exec -- shellspec --fail-no-examples spec/test_capability_spec.sh:792:1100:1115",
+  "sha256": {
+    "struo": "81dc048bb8c3cb4be989f5887b549328cdf61ef425604ac18a1cee138392e619",
+    "candidate": "75f5da866ef5e80bb04302953b5d66e4a0b37cae54a009eadbb05f7b66606d51",
+    "ruby": "cbc9d61469f8f9239b97ddca9866e2de62e6aa2b0be39fadae181b81b2d1393a",
+    "rspec": "ea0157a136f482652e586b7f9e7689179e3ae8f676515379a5bb05800a008f89"
+  }
+}

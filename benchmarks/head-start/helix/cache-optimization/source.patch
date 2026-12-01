@@ -1,0 +1,950 @@
+diff --git a/crates/struo-cas/src/provider.rs b/crates/struo-cas/src/provider.rs
+index d69af184..c5dcdc05 100644
+--- a/crates/struo-cas/src/provider.rs
++++ b/crates/struo-cas/src/provider.rs
+@@ -185,14 +185,12 @@ impl CacheProvider {
+                 small.push(*digest);
+             }
+         }
++        small.sort_unstable_by_key(|digest| *digest.as_bytes());
++        small.dedup();
+         match self {
+             Self::Local(_) => {}
+             Self::Tuist(cache) => cache.publish_local_blobs(&small).await,
+-            Self::Remote(cache) => {
+-                for digest in &small {
+-                    cache.publish_local_blob(digest).await;
+-                }
+-            }
++            Self::Remote(cache) => cache.publish_local_blobs(&small).await,
+         }
+         Ok(())
+     }
+diff --git a/crates/struo-cas/src/remote.rs b/crates/struo-cas/src/remote.rs
+index fa2a5772..9ef7bd41 100644
+--- a/crates/struo-cas/src/remote.rs
++++ b/crates/struo-cas/src/remote.rs
+@@ -36,6 +36,7 @@ const MAX_ACTION_RECORD_BYTES: u64 = 16 * 1024 * 1024;
+ /// the pipe to the encoder.
+ const DOWNLOAD_MEMORY_BYTES: u64 = crate::MIN_TRANSFER_MEMORY_BYTES;
+ const DEFAULT_MAX_CONCURRENT_TRANSFERS: usize = 8;
++pub(crate) const MAX_HEAD_BATCH_KEYS: usize = 64;
+ 
+ /// A streamed object body and the size the store declared for it.
+ pub struct RemoteBody {
+@@ -97,6 +98,12 @@ pub trait RemoteStore: Send + Sync + fmt::Debug + 'static {
+             .await
+     }
+ 
++    /// Keys that fit in one admitted metadata transfer. A store advertising
++    /// more than one must use one wire request or serialize its fallback.
++    fn max_head_batch_keys(&self) -> usize {
++        1
++    }
++
+     /// Stream the object at `key`, or `None` when it is absent.
+     async fn get(&self, key: &str) -> Result<Option<RemoteBody>>;
+ 
+@@ -245,6 +252,15 @@ impl RemoteCache {
+         }
+     }
+ 
++    pub(crate) async fn publish_local_blobs(&self, digests: &[Digest]) {
++        if self.access == RemoteAccess::ReadOnly {
++            return;
++        }
++        if let Err(error) = self.upload_local_blobs(digests).await {
++            tracing::warn!(provider = self.store.provider(), error = %error, "failed to upload blobs to remote cache");
++        }
++    }
++
+     pub(crate) async fn get_blob(&self, digest: &Digest) -> Result<Vec<u8>> {
+         match self.local.get_blob(digest).await {
+             Ok(bytes) => return Ok(bytes),
+@@ -511,28 +527,16 @@ impl RemoteCache {
+                 keys.push(blob_key(digest));
+             }
+         }
++        keys.sort_unstable();
++        keys.dedup();
+         if keys.is_empty() {
+             return Ok(true);
+         }
+-        for keys in keys.chunks(self.store.max_concurrent_transfers().max(1)) {
+-            let _permits = self
+-                .transfers
+-                .acquire_many(u32::try_from(keys.len()).expect("batch fits semaphore capacity"))
+-                .await
+-                .expect("transfer semaphore remains open");
+-            let sizes = self.store.head_many(keys).await?;
+-            if sizes.len() != keys.len() {
+-                return Err(self.error(
+-                    "head many",
+-                    ErrorKind::Protocol,
+-                    "availability response count does not match request".into(),
+-                ));
+-            }
+-            if sizes.iter().any(Option::is_none) {
+-                return Ok(false);
+-            }
+-        }
+-        Ok(true)
++        Ok(self
++            .head_remote_many(&keys)
++            .await?
++            .iter()
++            .all(Option::is_some))
+     }
+ 
+     /// Upload every referenced blob, then the record, so a reader never sees
+@@ -541,11 +545,7 @@ impl RemoteCache {
+         let mut digests: Vec<Digest> = referenced_blobs(result).copied().collect();
+         digests.sort_unstable_by_key(|digest| *digest.as_bytes());
+         digests.dedup();
+-        futures::stream::iter(digests)
+-            .map(|digest| async move { self.upload_local_blob(&digest).await })
+-            .buffer_unordered(self.store.max_concurrent_transfers().max(1))
+-            .try_collect::<()>()
+-            .await?;
++        self.upload_local_blobs(&digests).await?;
+         let mut size = RecordSize(0);
+         serde_json::to_writer(&mut size, result).expect("ActionResult is serializable");
+         if size.0 > MAX_ACTION_RECORD_BYTES {
+@@ -611,6 +611,43 @@ impl RemoteCache {
+         if self.head_remote(&key).await? == Some(size) {
+             return Ok(());
+         }
++        self.upload_missing_local_blob(digest, size).await
++    }
++
++    async fn upload_local_blobs(&self, digests: &[Digest]) -> Result<()> {
++        for digests in digests.chunks(self.store.max_concurrent_transfers().max(1)) {
++            let mut blobs = Vec::with_capacity(digests.len());
++            for digest in digests {
++                if !is_empty_blob(digest) {
++                    blobs.push((*digest, self.local.blob_size(digest).await?));
++                }
++            }
++            if blobs.is_empty() {
++                continue;
++            }
++            let keys = blobs
++                .iter()
++                .map(|(digest, _)| blob_key(digest))
++                .collect::<Vec<_>>();
++            let sizes = self.head_remote_many(&keys).await?;
++            let missing =
++                blobs
++                    .into_iter()
++                    .zip(sizes)
++                    .filter_map(|((digest, size), remote_size)| {
++                        (remote_size != Some(size)).then_some((digest, size))
++                    });
++            futures::stream::iter(missing)
++                .map(|(digest, size)| async move { self.upload_missing_local_blob(&digest, size).await })
++                .buffer_unordered(self.store.max_concurrent_transfers().max(1))
++                .try_collect::<()>()
++                .await?;
++        }
++        Ok(())
++    }
++
++    async fn upload_missing_local_blob(&self, digest: &Digest, size: u64) -> Result<()> {
++        let key = blob_key(digest);
+         let staging = self.budget.reserve_staging(size).await?;
+         let memory = self
+             .budget
+@@ -664,6 +701,39 @@ impl RemoteCache {
+         self.store.head(key).await
+     }
+ 
++    async fn head_remote_many(&self, keys: &[String]) -> Result<Vec<Option<u64>>> {
++        let batch_size = self.store.max_head_batch_keys().max(1);
++        futures::stream::iter((0..keys.len()).step_by(batch_size))
++            .map(|offset| {
++                let keys = keys[offset..keys.len().min(offset.saturating_add(batch_size))].to_vec();
++                async move {
++                    let _permit = self
++                        .transfers
++                        .acquire()
++                        .await
++                        .expect("transfer semaphore remains open");
++                    let sizes = self.store.head_many(&keys).await?;
++                    if sizes.len() != keys.len() {
++                        return Err(self.error(
++                            "head many",
++                            ErrorKind::Protocol,
++                            "availability response count does not match request".into(),
++                        ));
++                    }
++                    Ok((offset, sizes))
++                }
++            })
++            .buffer_unordered(self.store.max_concurrent_transfers().max(1))
++            .try_fold(
++                vec![None; keys.len()],
++                |mut sizes, (offset, batch)| async move {
++                    sizes[offset..offset + batch.len()].copy_from_slice(&batch);
++                    Ok(sizes)
++                },
++            )
++            .await
++    }
++
+     fn ingest_error(&self, digest: &Digest, error: Error) -> Error {
+         let Error::Io { source, .. } = &error else {
+             return error;
+diff --git a/crates/struo-cas/src/remote/admission_tests.rs b/crates/struo-cas/src/remote/admission_tests.rs
+index d33bebd4..ceefaf61 100644
+--- a/crates/struo-cas/src/remote/admission_tests.rs
++++ b/crates/struo-cas/src/remote/admission_tests.rs
+@@ -70,6 +70,125 @@ fn cache(root: &Path, store: &Arc<Store>, budget: TransferBudget) -> RemoteCache
+     cache
+ }
+ 
++#[derive(Debug)]
++struct SlowMetadata {
++    record: Bytes,
++    slow_key: String,
++    started: tokio::sync::Notify,
++    finished: tokio::sync::Notify,
++    release: tokio::sync::Notify,
++    puts: AtomicUsize,
++}
++
++#[async_trait::async_trait]
++impl RemoteStore for SlowMetadata {
++    fn provider(&self) -> &'static str {
++        "test"
++    }
++    async fn head(&self, key: &str) -> Result<Option<u64>> {
++        if key == self.slow_key {
++            self.started.notify_one();
++            self.release.notified().await;
++            Ok(Some(3))
++        } else {
++            self.finished.notify_one();
++            Ok(Some(7))
++        }
++    }
++    async fn get(&self, _: &str) -> Result<Option<RemoteBody>> {
++        Ok(Some(RemoteBody {
++            size: self.record.len() as u64,
++            reader: Box::pin(std::io::Cursor::new(self.record.clone())),
++        }))
++    }
++    async fn put_bytes(&self, _: &str, _: Bytes) -> Result<()> {
++        self.puts.fetch_add(1, Ordering::SeqCst);
++        Ok(())
++    }
++    async fn put_file(&self, _: &str, _: &Path, _: u64) -> Result<()> {
++        self.puts.fetch_add(1, Ordering::SeqCst);
++        Ok(())
++    }
++    fn upload_memory(&self, _: u64) -> u64 {
++        4096
++    }
++    fn max_concurrent_transfers(&self) -> usize {
++        2
++    }
++}
++
++#[tokio::test]
++async fn a_slow_availability_check_does_not_hold_completed_transfers() {
++    let root = tempfile::tempdir().unwrap();
++    let slow = Digest::of_bytes(b"slow");
++    let result = ActionResult {
++        exit_code: 0,
++        stdout: Some(slow),
++        stderr: Some(Digest::of_bytes(b"fast")),
++        outputs: BTreeMap::new(),
++    };
++    let store = Arc::new(SlowMetadata {
++        record: serde_json::to_vec(&result).unwrap().into(),
++        slow_key: blob_key(&slow),
++        started: tokio::sync::Notify::new(),
++        finished: tokio::sync::Notify::new(),
++        release: tokio::sync::Notify::new(),
++        puts: AtomicUsize::new(0),
++    });
++    let provider = crate::CacheProvider::remote(root.path(), store.clone(), RemoteAccess::ReadOnly);
++    let worker = provider.clone();
++    let lookup = tokio::spawn(async move {
++        worker
++            .lookup_action_result(&Digest::of_bytes(b"action"))
++            .await
++    });
++    tokio::time::timeout(Duration::from_secs(2), store.started.notified())
++        .await
++        .unwrap();
++    tokio::time::timeout(Duration::from_secs(2), store.finished.notified())
++        .await
++        .unwrap();
++    let unrelated = tokio::time::timeout(
++        Duration::from_secs(1),
++        provider.has_blob(&Digest::of_bytes(b"unrelated")),
++    )
++    .await;
++    store.release.notify_one();
++    assert!(lookup.await.unwrap().unwrap().is_some());
++    assert!(unrelated
++        .expect("a completed HEAD must release its admission")
++        .unwrap());
++}
++
++#[tokio::test]
++async fn out_of_order_availability_does_not_reupload_present_outputs() {
++    let root = tempfile::tempdir().unwrap();
++    let slow = Digest::of_bytes(b"abc");
++    let store = Arc::new(SlowMetadata {
++        record: Bytes::new(),
++        slow_key: blob_key(&slow),
++        started: tokio::sync::Notify::new(),
++        finished: tokio::sync::Notify::new(),
++        release: tokio::sync::Notify::new(),
++        puts: AtomicUsize::new(0),
++    });
++    let provider =
++        crate::CacheProvider::remote(root.path(), store.clone(), RemoteAccess::ReadWrite);
++    let local = provider.local_tier();
++    assert_eq!(local.put_blob(b"abc").await.unwrap(), slow);
++    let fast = local.put_blob(b"longer!").await.unwrap();
++    let upload = tokio::spawn(async move { provider.publish_blobs(&[slow, fast]).await });
++    tokio::time::timeout(Duration::from_secs(2), store.started.notified())
++        .await
++        .unwrap();
++    tokio::time::timeout(Duration::from_secs(2), store.finished.notified())
++        .await
++        .unwrap();
++    store.release.notify_one();
++    upload.await.unwrap().unwrap();
++    assert_eq!(store.puts.load(Ordering::SeqCst), 0);
++}
++
+ #[tokio::test]
+ async fn concurrent_reads_share_admission_including_metadata_and_batches() {
+     let root = tempfile::tempdir().unwrap();
+diff --git a/crates/struo-cas/src/remote/http.rs b/crates/struo-cas/src/remote/http.rs
+index d613e078..b89c3607 100644
+--- a/crates/struo-cas/src/remote/http.rs
++++ b/crates/struo-cas/src/remote/http.rs
+@@ -4,6 +4,8 @@
+ 
+ use std::fmt;
+ use std::path::Path;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::Arc;
+ use std::time::Duration;
+ 
+ use async_compression::codecs::zstd::params::DParameter;
+@@ -105,6 +107,7 @@ pub struct HttpCacheRemote {
+     base: Url,
+     key_prefix: String,
+     auth: HttpCacheAuth,
++    head_many_supported: Arc<AtomicBool>,
+ }
+ 
+ /// Private connection material for a trusted service performing cache transfers.
+@@ -159,6 +162,7 @@ impl HttpCacheRemote {
+             base,
+             key_prefix: key_prefix.to_string(),
+             auth,
++            head_many_supported: Arc::new(AtomicBool::new(false)),
+         })
+     }
+ 
+@@ -201,7 +205,7 @@ impl HttpCacheRemote {
+         operation: &'static str,
+         request: reqwest::RequestBuilder,
+     ) -> Result<reqwest::Response> {
+-        request.send().await.map_err(|error| {
++        let response = request.send().await.map_err(|error| {
+             Error::remote(
+                 PROVIDER,
+                 operation,
+@@ -210,7 +214,15 @@ impl HttpCacheRemote {
+                 // tenant names, out of logs.
+                 error.without_url().to_string(),
+             )
+-        })
++        })?;
++        if response
++            .headers()
++            .get("x-struo-head-many")
++            .is_some_and(|value| value == "1")
++        {
++            self.head_many_supported.store(true, Ordering::Relaxed);
++        }
++        Ok(response)
+     }
+ 
+     fn finish_put(response: &reqwest::Response) -> Result<()> {
+@@ -247,6 +259,76 @@ impl RemoteStore for HttpCacheRemote {
+         }
+     }
+ 
++    async fn head_many(&self, keys: &[String]) -> Result<Vec<Option<u64>>> {
++        let mut sizes = Vec::with_capacity(keys.len());
++        for keys in keys.chunks(super::MAX_HEAD_BATCH_KEYS) {
++            if keys.len() > 1 && self.head_many_supported.load(Ordering::Relaxed) {
++                let wire_keys = keys
++                    .iter()
++                    .map(|key| format!("{NAMESPACE}{}", key.replace('/', ".")))
++                    .collect::<Vec<_>>()
++                    .join(",");
++                let response = self
++                    .send(
++                        "head many",
++                        self.request(Method::HEAD, &keys[0])?
++                            .header("x-struo-head-keys", wire_keys),
++                    )
++                    .await?;
++                if !response.status().is_success() && response.status() != StatusCode::NOT_FOUND {
++                    return Err(status_error("head many", response.status()));
++                }
++                if let Some(header) = response.headers().get("x-struo-head-sizes") {
++                    if response.status() != StatusCode::OK {
++                        return Err(protocol_error("invalid batch response status"));
++                    }
++                    let values = header
++                        .to_str()
++                        .map_err(|_| protocol_error("invalid batch sizes"))?;
++                    let batch = values
++                        .split(',')
++                        .take(keys.len() + 1)
++                        .map(|value| {
++                            if value == "-" {
++                                Ok(None)
++                            } else if !value.is_empty()
++                                && value.bytes().all(|byte| byte.is_ascii_digit())
++                            {
++                                value
++                                    .parse::<u64>()
++                                    .map(Some)
++                                    .map_err(|_| protocol_error("invalid batch size"))
++                            } else {
++                                Err(protocol_error("invalid batch size"))
++                            }
++                        })
++                        .collect::<Result<Vec<_>>>()?;
++                    if batch.len() != keys.len() {
++                        return Err(protocol_error(
++                            "availability response count does not match request",
++                        ));
++                    }
++                    sizes.extend(batch);
++                    continue;
++                }
++                // A rolling downgrade may stop supporting the advertised extension.
++                self.head_many_supported.store(false, Ordering::Relaxed);
++            }
++            for key in keys {
++                sizes.push(self.head(key).await?);
++            }
++        }
++        Ok(sizes)
++    }
++
++    fn max_head_batch_keys(&self) -> usize {
++        if self.head_many_supported.load(Ordering::Relaxed) {
++            super::MAX_HEAD_BATCH_KEYS
++        } else {
++            1
++        }
++    }
++
+     async fn get(&self, key: &str) -> Result<Option<RemoteBody>> {
+         let blob = key.starts_with("cas/");
+         let response = self.send("get", self.request(Method::GET, key)?).await?;
+@@ -618,6 +700,55 @@ mod tests {
+             .unwrap();
+     }
+ 
++    #[tokio::test]
++    async fn batch_responses_are_validated_and_downgrades_fall_back() {
++        for (value, code, expected) in [
++            (Some("17,-,0"), 200, Ok(vec![Some(17), None, Some(0)])),
++            (Some("17,-"), 200, Err(ErrorKind::Protocol)),
++            (Some("17,invalid,0"), 200, Err(ErrorKind::Protocol)),
++            (Some("17,+1,0"), 200, Err(ErrorKind::Protocol)),
++            (Some("17,-,0"), 404, Err(ErrorKind::Protocol)),
++            (Some("17,-,0"), 401, Err(ErrorKind::Refused)),
++            (Some("17,-,0"), 503, Err(ErrorKind::Unavailable)),
++            (None, 200, Ok(vec![Some(9); 3])),
++        ] {
++            let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
++            let count = requests.clone();
++            let app = axum::Router::new().fallback(move |request: Request| {
++                let count = count.clone();
++                async move {
++                    count.fetch_add(1, Ordering::Relaxed);
++                    let mut response = Response::builder().header("content-length", "9");
++                    if request.headers().contains_key("x-struo-head-keys") {
++                        response = response.status(code);
++                        if let Some(value) = value {
++                            response = response.header("x-struo-head-sizes", value);
++                        }
++                    } else if count.load(Ordering::Relaxed) == 1 {
++                        response = response.header("x-struo-head-many", "1");
++                    }
++                    response.body(Body::empty()).unwrap()
++                }
++            });
++            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++            let url = format!("http://{}", listener.local_addr().unwrap());
++            let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
++            let store = remote(&url);
++            let keys = ["a", "b", "c"].map(|key| blob_key(&Digest::of_bytes(key.as_bytes())));
++            store.head(&keys[0]).await.unwrap();
++            let result = store.head_many(&keys).await.map_err(|error| error.kind());
++            assert_eq!(result, expected);
++            if value.is_none() {
++                assert_eq!(requests.load(Ordering::Relaxed), 5);
++                assert_eq!(store.head_many(&keys).await.unwrap(), vec![Some(9); 3]);
++                assert_eq!(requests.load(Ordering::Relaxed), 8);
++            } else {
++                assert_eq!(requests.load(Ordering::Relaxed), 2);
++            }
++            task.abort();
++        }
++    }
++
+     #[tokio::test]
+     async fn an_unreachable_server_is_unavailable_not_a_miss() {
+         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+diff --git a/crates/struo-cas/src/remote/sprites.rs b/crates/struo-cas/src/remote/sprites.rs
+index a257660f..8339dcfc 100644
+--- a/crates/struo-cas/src/remote/sprites.rs
++++ b/crates/struo-cas/src/remote/sprites.rs
+@@ -92,6 +92,16 @@ impl RemoteStore for SpritesCacheRemote {
+         self.remote().await?.head(key).await
+     }
+ 
++    async fn head_many(&self, keys: &[String]) -> Result<Vec<Option<u64>>> {
++        self.remote().await?.head_many(keys).await
++    }
++
++    fn max_head_batch_keys(&self) -> usize {
++        self.remote
++            .get()
++            .map_or(1, RemoteStore::max_head_batch_keys)
++    }
++
+     async fn get(&self, key: &str) -> Result<Option<RemoteBody>> {
+         self.remote().await?.get(key).await
+     }
+diff --git a/crates/struo-cas/src/remote/tests.rs b/crates/struo-cas/src/remote/tests.rs
+index 83a0fd9a..2bfe953a 100644
+--- a/crates/struo-cas/src/remote/tests.rs
++++ b/crates/struo-cas/src/remote/tests.rs
+@@ -205,6 +205,44 @@ async fn evicted_content_makes_a_remote_result_a_miss() {
+     assert!(!second.has_blob(&output).await.unwrap());
+ }
+ 
++#[tokio::test]
++async fn output_publication_preserves_deduplication_size_policy_and_read_only() {
++    let bucket = Bucket::new();
++    let root = TempDir::new().unwrap();
++    let writer = client(&root, &bucket, RemoteAccess::ReadWrite);
++    let local = writer.local_tier();
++    let first = local.put_blob(b"first output").await.unwrap();
++    let second = local.put_blob(b"second output").await.unwrap();
++    let large = local.put_blob(&vec![0; 8 * 1024 * 1024 + 1]).await.unwrap();
++    writer
++        .publish_blobs(&[first, second, first, large])
++        .await
++        .unwrap();
++    assert_eq!(bucket.puts().len(), 2);
++    let fresh = TempDir::new().unwrap();
++    let reader = client(&fresh, &bucket, RemoteAccess::ReadOnly);
++    assert_eq!(reader.get_blob(&first).await.unwrap(), b"first output");
++    assert_eq!(reader.get_blob(&second).await.unwrap(), b"second output");
++    assert!(!reader.has_blob(&large).await.unwrap());
++    let private = reader
++        .local_tier()
++        .put_blob(b"private output")
++        .await
++        .unwrap();
++    reader.publish_blobs(&[private]).await.unwrap();
++    assert_eq!(bucket.puts().len(), 2);
++    assert!(bucket.head(&blob_key(&private)).await.unwrap().is_none());
++    bucket
++        .inner
++        .store
++        .delete(&bucket.inner.location(&blob_key(&first)))
++        .await
++        .unwrap();
++    writer.publish_blobs(&[first, second]).await.unwrap();
++    assert_eq!(bucket.puts().len(), 3);
++    assert!(bucket.head(&blob_key(&first)).await.unwrap().is_some());
++}
++
+ #[tokio::test]
+ async fn content_that_does_not_match_its_key_is_rejected() {
+     let bucket = Bucket::new();
+diff --git a/crates/struo-cas/src/server/protocol.rs b/crates/struo-cas/src/server/protocol.rs
+index eaecf3a9..11399315 100644
+--- a/crates/struo-cas/src/server/protocol.rs
++++ b/crates/struo-cas/src/server/protocol.rs
+@@ -17,6 +17,7 @@ pub(super) enum Method {
+ pub(super) struct Request {
+     pub method: Method,
+     pub key: String,
++    pub head_keys: Option<Vec<String>>,
+     pub length: u64,
+     pub expect: bool,
+     pub keep_alive: bool,
+@@ -124,9 +125,30 @@ fn validate(
+     if method != Method::Put && length != 0 {
+         return Err(400);
+     }
++    let mut batches = values("x-struo-head-keys");
++    let head_keys = batches
++        .next()
++        .map(|value| {
++            if method != Method::Head || batches.next().is_some() {
++                return Err(400u16);
++            }
++            let value = std::str::from_utf8(value).map_err(|_| 400u16)?;
++            let keys: Vec<_> = value
++                .split(',')
++                .take(crate::remote::MAX_HEAD_BATCH_KEYS + 1)
++                .collect();
++            if keys.len() > crate::remote::MAX_HEAD_BATCH_KEYS
++                || !keys.iter().all(|key| valid_key(key))
++            {
++                return Err(400);
++            }
++            Ok(keys.into_iter().map(str::to_owned).collect())
++        })
++        .transpose()?;
+     Ok(Request {
+         method,
+         key: key.to_owned(),
++        head_keys,
+         length,
+         expect: values("expect").any(|value| value.eq_ignore_ascii_case(b"100-continue")),
+         keep_alive: parsed.version == Some(1)
+@@ -182,6 +204,16 @@ pub(super) async fn reply(
+     status: u16,
+     length: u64,
+     keep_alive: bool,
++) -> io::Result<()> {
++    reply_with_headers(socket, status, length, keep_alive, "").await
++}
++
++pub(super) async fn reply_with_headers(
++    socket: &mut TcpStream,
++    status: u16,
++    length: u64,
++    keep_alive: bool,
++    headers: &str,
+ ) -> io::Result<()> {
+     let reason = match status {
+         200 => "OK",
+@@ -198,6 +230,6 @@ pub(super) async fn reply(
+         _ => "Internal Server Error",
+     };
+     let connection = if keep_alive { "keep-alive" } else { "close" };
+-    let header = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {length}\r\nVary: Accept-Encoding\r\nConnection: {connection}\r\n\r\n");
++    let header = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {length}\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\n{headers}Connection: {connection}\r\n\r\n");
+     timeout(IDLE, socket.write_all(header.as_bytes())).await?
+ }
+diff --git a/crates/struo-cas/src/server/request.rs b/crates/struo-cas/src/server/request.rs
+index 44da4442..ac06e784 100644
+--- a/crates/struo-cas/src/server/request.rs
++++ b/crates/struo-cas/src/server/request.rs
+@@ -5,7 +5,7 @@ use tokio::net::TcpStream;
+ use tokio::sync::Mutex;
+ use tokio::time::timeout;
+ 
+-use super::protocol::{reply, Method, Request};
++use super::protocol::{reply, reply_with_headers, Method, Request};
+ use super::{storage, Storage, TransferBudget, CHUNK, IDLE};
+ 
+ pub(super) async fn serve(
+@@ -18,6 +18,7 @@ pub(super) async fn serve(
+     let Request {
+         method,
+         key,
++        head_keys,
+         length,
+         expect,
+         keep_alive,
+@@ -40,6 +41,17 @@ pub(super) async fn serve(
+         reply(socket, 503, 0, false).await?;
+         return Err(io::Error::other("cache storage busy"));
+     };
++    if let Some(keys) = head_keys {
++        let mut sizes = Vec::with_capacity(keys.len());
++        for key in keys {
++            sizes.push(match storage.reader(&key).await? {
++                Some((_, size)) => size.to_string(),
++                None => "-".to_owned(),
++            });
++        }
++        let headers = format!("X-Struo-Head-Sizes: {}\r\n", sizes.join(","));
++        return reply_with_headers(socket, 200, 0, keep_alive, &headers).await;
++    }
+     if method == Method::Put {
+         let mut buffer = vec![0; CHUNK];
+         if !storage.prepare(&key, length).await? {
+diff --git a/crates/struo-cas/src/server/tests.rs b/crates/struo-cas/src/server/tests.rs
+index b46f07e0..184da9fc 100644
+--- a/crates/struo-cas/src/server/tests.rs
++++ b/crates/struo-cas/src/server/tests.rs
+@@ -1,3 +1,4 @@
++mod batch;
+ mod compression;
+ mod limits;
+ mod protocol;
+diff --git a/crates/struo-cas/src/server/tests/compression.rs b/crates/struo-cas/src/server/tests/compression.rs
+index 591ac3ca..a7c8be92 100644
+--- a/crates/struo-cas/src/server/tests/compression.rs
++++ b/crates/struo-cas/src/server/tests/compression.rs
+@@ -197,7 +197,7 @@ async fn compressed_and_raw_responses_share_a_persistent_connection() {
+     let mut remaining = Vec::new();
+     socket.read_to_end(&mut remaining).await.unwrap();
+     let expected = format!(
+-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nVary: Accept-Encoding\r\nConnection: close\r\n\r\n",
++        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\nConnection: close\r\n\r\n",
+         raw.len()
+     );
+     assert_eq!(&remaining[..expected.len()], expected.as_bytes());
+diff --git a/crates/struo-cas/src/server/tests/limits.rs b/crates/struo-cas/src/server/tests/limits.rs
+index ffdbdcd0..77108caf 100644
+--- a/crates/struo-cas/src/server/tests/limits.rs
++++ b/crates/struo-cas/src/server/tests/limits.rs
+@@ -78,7 +78,7 @@ async fn idle_connections_timeout_and_release_reservations() {
+     let mut client = TcpStream::connect(server.address).await.unwrap();
+     let request = wire("HEAD", &key(1), AUTH, "").replace("Connection: close\r\n", "");
+     client.write_all(request.as_bytes()).await.unwrap();
+-    let expected = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\n\r\n";
++    let expected = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\nConnection: keep-alive\r\n\r\n";
+     let mut bytes = vec![0; expected.len()];
+     client.read_exact(&mut bytes).await.unwrap();
+     assert_eq!(bytes, expected);
+diff --git a/crates/struo-cas/src/server/tests/protocol.rs b/crates/struo-cas/src/server/tests/protocol.rs
+index 19385f77..8dfdb8af 100644
+--- a/crates/struo-cas/src/server/tests/protocol.rs
++++ b/crates/struo-cas/src/server/tests/protocol.rs
+@@ -181,11 +181,11 @@ async fn persistent_connections_frame_uploads_heads_misses_and_pipelined_request
+     );
+     socket.write_all(requests.as_bytes()).await.unwrap();
+     for expected in [
+-        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\n\r\n",
+-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\n\r\n",
+-        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\n\r\n",
+-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\n\r\nhello",
+-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\n\r\n",
++        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\nConnection: keep-alive\r\n\r\n",
++        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\nConnection: keep-alive\r\n\r\n",
++        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\nConnection: keep-alive\r\n\r\n",
++        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\nConnection: keep-alive\r\n\r\nhello",
++        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\nConnection: keep-alive\r\n\r\n",
+     ] {
+         let mut bytes = vec![0; expected.len()];
+         timeout(Duration::from_secs(5), socket.read_exact(&mut bytes))
+@@ -215,7 +215,7 @@ async fn persistent_requests_reauthenticate_and_reject_unconsumed_bodies() {
+             wire("HEAD", &key(1), AUTH, "").replace("Connection: close", "Connection: keep-alive");
+         socket.write_all(first.as_bytes()).await.unwrap();
+         let expected =
+-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nVary: Accept-Encoding\r\nConnection: keep-alive\r\n\r\n";
++            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nVary: Accept-Encoding\r\nCache-Control: no-store\r\nX-Struo-Head-Many: 1\r\nConnection: keep-alive\r\n\r\n";
+         let mut bytes = vec![0; expected.len()];
+         socket.read_exact(&mut bytes).await.unwrap();
+         assert_eq!(bytes, expected);
+diff --git a/web/priv/docs/guide/infrastructure/http-cache.md b/web/priv/docs/guide/infrastructure/http-cache.md
+index 0afa5d20..b3b379e3 100644
+--- a/web/priv/docs/guide/infrastructure/http-cache.md
++++ b/web/priv/docs/guide/infrastructure/http-cache.md
+@@ -202,9 +202,11 @@ outages, or insufficient worker transfer memory use coordinator transfers.
+   blob downloads with zstd when the client accepts it and the memory budget
+   admits the encoder. Old clients and servers continue to use raw transfers.
+ - Remote reads use `GET` directly and verify its declared length. Result
+-  lookup uses one `HEAD` per referenced blob not already held locally so
+-  records with evicted content are treated as misses. Uploads use `HEAD` to
+-  avoid resending content already stored remotely.
++  lookup checks referenced blobs not already held locally, so records with
++  evicted content are treated as misses. Struo servers advertise batched
++  availability checks; other servers use individual `HEAD` requests. Uploads
++  check availability too, then publish missing blobs concurrently within the
++  transfer, memory and staging budgets before publishing their result record.
+ - Isolation is whatever the server's access control provides. Use a separate
+   prefix with its own credentials for each trust boundary.
+ 
+diff --git a/web/priv/docs/reference/infrastructure/cache.md b/web/priv/docs/reference/infrastructure/cache.md
+index 8c91e28e..765b5025 100644
+--- a/web/priv/docs/reference/infrastructure/cache.md
++++ b/web/priv/docs/reference/infrastructure/cache.md
+@@ -113,6 +113,33 @@ request zstd continue to receive raw responses.
+ outages. Any other status is a protocol error. Ordering and verification match
+ the object storage layout above.
+ 
++### Optional batched availability
++
++A server can advertise `X-Struo-Head-Many: 1` on a normal response. Once
++advertised, clients may send a `HEAD` to the first key's ordinary URL with
++`X-Struo-Head-Keys` containing up to 64 comma-separated versioned keys, such as
++`v1.cas.<digest>,v1.cas.<digest>`. Keys are relative to the configured cache
++namespace, not arbitrary URLs. Each key must satisfy the ordinary key rules.
++
++The authenticated batch response is `200` with `Content-Length: 0`, no body,
++and `X-Struo-Head-Sizes` listing the corresponding uncompressed sizes in
++request order. A dash (`-`) denotes absence; `0` denotes a present empty
++object. Repeated keys retain their positions. Struo's server bounds and
++validates the entire batch before looking up any keys, and returns
++`Cache-Control: no-store` to prevent stale availability responses.
++
++Clients never assume availability from an earlier check. A malformed size or
++wrong result count is a protocol error, not a miss. If a server that previously
++advertised batching stops returning the sizes header on an otherwise ordinary
++successful or missing-key response, clients retry with individual `HEAD`s.
++Authentication failures and outages remain errors. Servers without the
++advertisement receive only ordinary requests, with no capability probe.
++
++Each wire batch reserves one transfer slot. Without batch support, individual
++checks acquire and release their own slots, so a slow response does not retain
++the slots of checks that already completed. A negotiated batch that falls back
++to ordinary requests runs those requests serially within its reserved slot.
++
+ ### Struo's HTTP server
+ 
+ `struo cache serve` implements these HTTP operations at the URL root with
+diff --git a/crates/struo-cas/src/server/tests/batch.rs b/crates/struo-cas/src/server/tests/batch.rs
+new file mode 100644
+index 00000000..eb3691bc
+--- /dev/null
++++ b/crates/struo-cas/src/server/tests/batch.rs
+@@ -0,0 +1,131 @@
++use super::*;
++use crate::{
++    ActionResult, CacheProvider, Digest, HttpCacheAuth, HttpCacheRemote, RemoteAccess, RemoteStore,
++};
++
++#[tokio::test]
++async fn batch_availability_preserves_order_and_rechecks_eviction() {
++    let root = tempfile::tempdir().unwrap();
++    let server = Server::start(root.path(), 1024 * 1024).await;
++    let remote = Arc::new(
++        HttpCacheRemote::new(
++            &format!("http://{}", server.address),
++            None,
++            HttpCacheAuth::Bearer("test-secret".into()),
++        )
++        .unwrap(),
++    );
++    let writer_root = tempfile::tempdir().unwrap();
++    let writer = CacheProvider::remote(writer_root.path(), remote.clone(), RemoteAccess::ReadWrite);
++    let short = writer.put_blob(b"short").await.unwrap();
++    let long = writer.put_blob(b"longer output").await.unwrap();
++    let missing = Digest::of_bytes(b"missing");
++    let keys = [missing, long, short, long].map(|digest| crate::remote::blob_key(&digest));
++    assert_eq!(
++        remote.head_many(&keys).await.unwrap(),
++        [None, Some(13), Some(5), Some(13)]
++    );
++    assert_eq!(
++        remote
++            .head_many(&keys.iter().cycle().take(80).cloned().collect::<Vec<_>>())
++            .await
++            .unwrap(),
++        [None, Some(13), Some(5), Some(13)].repeat(20)
++    );
++    let action = Digest::of_bytes(b"action");
++    let result = ActionResult {
++        exit_code: 0,
++        stdout: Some(short),
++        stderr: Some(short),
++        outputs: [("out".to_owned(), long)].into(),
++    };
++    writer.put_action_result(&action, &result).await.unwrap();
++    let fresh = tempfile::tempdir().unwrap();
++    let reader = CacheProvider::remote(fresh.path(), remote.clone(), RemoteAccess::ReadOnly);
++    assert!(reader
++        .lookup_action_result(&action)
++        .await
++        .unwrap()
++        .is_some());
++    // A successful earlier check must not become a positive existence memo.
++    std::fs::remove_file(root.path().join(format!("v1.cas.{}", long.to_hex()))).unwrap();
++    assert_eq!(
++        remote.head_many(&keys).await.unwrap(),
++        [None, None, Some(5), None]
++    );
++    let fresh = tempfile::tempdir().unwrap();
++    let reader = CacheProvider::remote(fresh.path(), remote, RemoteAccess::ReadOnly);
++    assert!(reader
++        .lookup_action_result(&action)
++        .await
++        .unwrap()
++        .is_none());
++}
++
++#[tokio::test]
++async fn batch_headers_are_bounded_authenticated_and_validated() {
++    let root = tempfile::tempdir().unwrap();
++    let server = Server::start(root.path(), 1024 * 1024).await;
++    let wire_key = &key(1)[1..];
++    let client = reqwest::Client::new();
++    let url = format!("http://{}{}", server.address, key(1));
++    for (keys, status) in [
++        (
++            vec![wire_key; crate::remote::MAX_HEAD_BATCH_KEYS].join(","),
++            200,
++        ),
++        (
++            vec![wire_key; crate::remote::MAX_HEAD_BATCH_KEYS + 1].join(","),
++            400,
++        ),
++        ("../secret".into(), 400),
++        (format!("{wire_key},"), 400),
++        (String::new(), 400),
++    ] {
++        let response = client
++            .head(&url)
++            .bearer_auth("test-secret")
++            .header("x-struo-head-keys", keys)
++            .send()
++            .await
++            .unwrap();
++        assert_eq!(response.status().as_u16(), status);
++        if status == 200 {
++            assert_eq!(
++                response.headers()["x-struo-head-sizes"]
++                    .to_str()
++                    .unwrap()
++                    .split(',')
++                    .count(),
++                crate::remote::MAX_HEAD_BATCH_KEYS
++            );
++            assert_eq!(response.headers()["cache-control"], "no-store");
++        }
++    }
++    for (method, auth, status) in [
++        ("HEAD", "Bearer wrong", 401),
++        ("GET", AUTH, 400),
++        ("PUT", AUTH, 400),
++    ] {
++        let response = server
++            .raw(
++                method,
++                &key(1),
++                auth,
++                &format!("Content-Length: 0\r\nX-Struo-Head-Keys: {wire_key}\r\n"),
++                b"",
++            )
++            .await;
++        assert_eq!(response.status, status);
++    }
++    let response = server
++        .raw(
++            "HEAD",
++            &key(1),
++            AUTH,
++            &format!("X-Struo-Head-Keys: {wire_key}\r\nX-Struo-Head-Keys: {wire_key}\r\n"),
++            b"",
++        )
++        .await;
++    assert_eq!(response.status, 400);
++}

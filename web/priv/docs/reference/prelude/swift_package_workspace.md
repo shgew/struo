@@ -24,7 +24,10 @@ are discovered for Swift tools 5.9 and later. These resources generate
 `Bundle.module` accessors and are processed into the package resource bundle.
 Explicit resource rules, source declarations, and exclusions take precedence.
 Asset catalogs under `process` rules compile into `Assets.car`; directories
-under `copy` rules retain their original contents.
+under `copy` rules retain their original contents. Relative resource paths are
+normalized before processing or copying and must stay inside the package. With
+Swift tools 6.0 or later, declarations can name resources outside the target's
+directory but inside the package.
 Ordinary files under `process` directories are flattened into the resource
 bundle, matching Swift Package Manager. Localized files retain their language
 directory and compiled resource bundles retain their own structure.
@@ -33,15 +36,20 @@ The resolved package name becomes the display label in generic run reporting.
 The reporting layer reads resolver metadata and does not identify this target
 kind by name.
 
-Executable products are linked into Apple application bundles, so their
-compiled executable is a declared build output alongside the bundle metadata.
+Swift executable products, including implicit products with Swift sources, are
+linked into Apple application bundles. The executable is a declared build
+output alongside the bundle metadata. C-only implicit executables are not
+build roots. Exported plugin products are not standalone build roots;
+build-tool plugins still run for the targets that use them.
 First-party package executables are also built and staged beside test bundles
 as runtime tools, matching SwiftPM tests that locate example commands there.
 
 Struo discovers a workspace automatically from `Package.swift`. A repository
 without `struo.toml` can therefore query and build its first-party package
 targets directly. Discovery skips generated package-manager state such as
-`.build` and `.swiftpm`.
+`.build` and `.swiftpm`. Versioned manifests such as `Package@swift-6.2.swift`
+are included in the graph fingerprint and tracked as package manifests for
+affected-test selection.
 
 Local path dependencies within the workspace are expanded transitively and
 shared package identities are deduplicated. A graph containing only local
@@ -51,13 +59,16 @@ local package still use the root package's resolved dependency versions.
 A product can group several targets. Depending on that product includes every
 target it exports, even when one target has the same name as the product.
 
-For source-control dependencies, the resolver uses `Package.resolved` or asks
-Swift Package Manager to create it when it is absent. It materializes the
-pinned sources and lowers their package targets into the same Apple target
-kinds. Struo compiles those targets directly with the selected Swift compiler.
-Swift Package Manager supplies manifest and lockfile metadata, but does not
-build the dependency products. Registry dependencies are not supported by
-native package lowering yet.
+For source-control and registry dependencies, the resolver uses
+`Package.resolved` or asks Swift Package Manager to create it when it is
+absent. It materializes the pinned sources and lowers their package targets
+into the same Apple target kinds. Source-control packages are checked out at
+the pinned revision. Registry packages are read from the archive Swift Package
+Manager downloaded for the pinned version; when it is missing, the resolver runs
+`swift package resolve` once to fetch it. Struo compiles those targets directly
+with the selected Swift compiler. Swift Package Manager supplies manifest and
+lockfile metadata, but does not build the dependency products. Any other pin
+kind fails analysis with an error naming the package.
 
 Library targets are force-loaded into whatever links them, matching how Swift
 Package Manager hands the linker every object file a target produced. A source
@@ -82,6 +93,7 @@ for native propagation, dependency errors, and current limitations.
 
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
+| `coverage_per_test` | bool | no | `false` | Instrument reachable product dependencies and measure complete test bundles as atomic LLVM coverage units |
 | `package_path` | string | no | `.` | Package-relative directory containing `Package.swift` |
 | `resolver_inputs` | list&lt;string&gt; | no | `srcs` | Package-relative source globs available while deriving the graph |
 | `platform` | string | no | `macos` | Apple platform used when lowering package targets |
@@ -127,9 +139,11 @@ resolver_inputs = [
 ]
 ```
 
-Use [`swift_package_dependencies`](/reference/prelude/swift_package_dependencies)
-when an explicit Apple target needs selected static products from a locked
-package graph rather than native first-party package lowering.
+The legacy
+[`swift_package_dependencies`](/reference/prelude/swift_package_dependencies)
+kind supports only read-only inspection of bound snapshots, not Apple linker
+products. Move package product relationships into `Package.swift` when
+migrating to this workspace kind.
 
 ## Sources
 

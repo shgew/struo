@@ -101,6 +101,8 @@ pub struct Service {
 pub struct Server {
     pub service: Service,
     pub url: String,
+    /// The REAPI endpoint, which a client may name in `TUIST_EXECUTION_ENDPOINT`.
+    pub grpc: String,
     _root: tempfile::TempDir,
 }
 
@@ -108,13 +110,14 @@ pub struct Server {
 const WORKER_ROOT: &str = "/workspace/action";
 
 pub async fn start() -> Server {
-    start_with(None, 4, false).await
+    start_with(None, 4, false, true).await
 }
 
 pub async fn start_with(
     worker: Option<String>,
     max_concurrency: usize,
     client_cas: bool,
+    executor_advertised: bool,
 ) -> Server {
     let root = tempfile::tempdir().unwrap();
     let service = Service {
@@ -150,12 +153,14 @@ pub async fn start_with(
     let url = format!("http://{}", http.local_addr().unwrap());
     let body = serde_json::json!({
         "image": IMAGE,
-        "endpoint": grpc,
+        "endpoint": if executor_advertised { &grpc } else { "http://127.0.0.1:1" },
         "cas_endpoint": if client_cas { "http://127.0.0.1:1" } else { &grpc },
         "client_cas_endpoint": client_cas.then_some(&grpc),
         "max_concurrency": max_concurrency,
         "leases": false,
         "execution_root": execution_root,
+        // The server lists up to 2,000 size keys meant for its gateway.
+        "sized_keys": (0..2_000).map(|key| format!("{key:064x}")).collect::<Vec<_>>(),
     })
     .to_string();
     let endpoints = serde_json::json!({ "endpoints": [grpc] }).to_string();
@@ -198,6 +203,7 @@ pub async fn start_with(
     Server {
         service,
         url,
+        grpc,
         _root: root,
     }
 }

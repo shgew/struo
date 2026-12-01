@@ -2,20 +2,7 @@ use super::*;
 
 #[test]
 fn cargo_legacy_lockfile_preserves_registry_checksums() {
-    let source =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("prelude/examples/rust-binary-with-crate");
-    let workspace = TempDir::new().unwrap();
-    for entry in walkdir::WalkDir::new(&source) {
-        let entry = entry.unwrap();
-        let destination = workspace
-            .path()
-            .join(entry.path().strip_prefix(&source).unwrap());
-        if entry.file_type().is_dir() {
-            std::fs::create_dir_all(destination).unwrap();
-        } else {
-            std::fs::copy(entry.path(), destination).unwrap();
-        }
-    }
+    let workspace = bound_cargo_example();
     let lock_path = workspace.path().join("Cargo.lock");
     std::fs::write(
         &lock_path,
@@ -34,8 +21,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 "#,
     )
     .unwrap();
+    bind_cargo_example_snapshot(workspace.path());
+    let lock_bytes = std::fs::read(&lock_path).unwrap();
 
     let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+    assert_eq!(std::fs::read(&lock_path).unwrap(), lock_bytes);
     for target in &graph {
         assert!(target.diagnostics.is_empty(), "{:?}", target.diagnostics);
     }
@@ -49,6 +39,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
             "d75a2a4b1b190afb6f5425f10f6a8f959d2ea0b9c2b1d79553551850539e4674".to_string()
         ))
     );
+}
+
+pub(super) fn bound_cargo_example() -> TempDir {
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("prelude/examples/rust-binary-with-crate");
+    let workspace = TempDir::new().unwrap();
+    for entry in walkdir::WalkDir::new(&source) {
+        let entry = entry.unwrap();
+        let destination = workspace
+            .path()
+            .join(entry.path().strip_prefix(&source).unwrap());
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(destination).unwrap();
+        } else {
+            std::fs::copy(entry.path(), destination).unwrap();
+        }
+    }
+    let manifest = workspace.path().join("struo.toml");
+    std::fs::write(
+        &manifest,
+        std::fs::read_to_string(&manifest).unwrap().replace(
+            "lockfile = \"Cargo.lock\"",
+            "lockfile = \"Cargo.lock\"\nmetadata_file = \"cargo-metadata.json\"",
+        ),
+    )
+    .unwrap();
+    bind_cargo_example_snapshot(workspace.path());
+    workspace
+}
+
+fn bind_cargo_example_snapshot(root: &Path) {
+    let path = root.join("cargo-metadata.json");
+    let mut metadata: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for (input, content) in metadata["struo_snapshot"]["inputs"]
+        .as_object_mut()
+        .unwrap()
+    {
+        *content = std::fs::read_to_string(root.join(input)).unwrap().into();
+    }
+    let output = Command::new("rustc").arg("-vV").output().unwrap();
+    assert!(output.status.success());
+    let version = String::from_utf8(output.stdout).unwrap();
+    let host = version
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap();
+    metadata["struo_snapshot"]["selection"]["host_triple"] = host.into();
+    std::fs::write(path, serde_json::to_vec_pretty(&metadata).unwrap()).unwrap();
 }
 
 fn fixture() -> String {

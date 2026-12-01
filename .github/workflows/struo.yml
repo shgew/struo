@@ -49,7 +49,7 @@ jobs:
           rust_ci=false
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/struo.yml|Cargo.toml|Cargo.lock|mise.toml|struo.toml|crates/*|spec/*|fixtures/*|mise/tasks/*|.cargo/*)
+              .github/workflows/struo.yml|Cargo.toml|Cargo.lock|mise.toml|struo.toml|crates/*|spec/*|fixtures/*|mise/tasks/*|packages/bazel/*|.cargo/*)
                 rust_ci=true
                 ;;
             esac
@@ -71,6 +71,26 @@ jobs:
             echo 'runners=["tuist-linux-large","tuist-macos"]' >> "$GITHUB_OUTPUT"
             echo "macos=true" >> "$GITHUB_OUTPUT"
           fi
+
+  browser-sdk:
+    name: browser SDK
+    runs-on: tuist-linux
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v4
+        with:
+          version: "2026.11.10"
+          install_args: "rust node"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: browser-sdk
+      - run: mise run sdk:build-browser
+      - run: npm ci
+        working-directory: packages/js
+      - run: npx playwright install chromium --with-deps
+        working-directory: packages/js
+      - run: npm run test:browser && npm run test:types
+        working-directory: packages/js
 
   fmt:
     name: fmt
@@ -156,7 +176,7 @@ jobs:
           # pipx tools link to interpreters that Tuist runners lack.
           cache_key_prefix: mise-v1-tuist-${{ env.MISE_CACHE_PYTHON }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev bubblewrap
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: tests-${{ matrix.os }}
@@ -171,6 +191,20 @@ jobs:
           STRUO_BOOTSTRAP_SOURCE: source
       - name: Materialize Rust graph dependencies
         run: ./mise/tasks/release/prepare-rust-graph-deps.sh
+      - name: Provision Gradle for graph discovery
+        run: |
+          mise use --global gradle@8.14.3
+          mise bin-paths gradle@8.14.3 >> "$GITHUB_PATH"
+          mise exec -- gradle --version
+      - name: Provision and verify Hex for graph discovery
+        run: |
+          mise exec -- mix local.hex --force
+          mise exec -- elixir -e '
+            Mix.start()
+            Mix.Local.append_archives()
+            IO.inspect(Mix.path_for(:archives), label: "Hex archive directory")
+            unless Code.ensure_loaded?(Hex.State), do: raise("Hex archive is not loadable")
+          '
       # Fork pull requests cannot mint an OpenID Connect token, so they
       # fall back to the local cache and skip run reporting.
       - name: Authenticate with Tuist
@@ -186,7 +220,13 @@ jobs:
         # which then reports the run as cancelled before the runner kills it.
         # SIGTERM because background jobs start with SIGINT ignored.
         run: |
-          "${{ steps.bootstrap.outputs.bin }}" test --changed-path crates --format json > struo-tests.json &
+          test_args=()
+          # Eight workers split this runner's 16 GiB budget into 2 GiB shares,
+          # leaving no room for cache/loading state beside a 2 GiB action.
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            test_args+=(--jobs 6)
+          fi
+          "${{ steps.bootstrap.outputs.bin }}" test --changed-path crates --format json "${test_args[@]}" > struo-tests.json &
           struo_pid=$!
           trap 'kill -s TERM "$struo_pid" 2>/dev/null || true' INT TERM
           status=0
@@ -257,7 +297,7 @@ jobs:
           # pipx tools link to interpreters that Tuist runners lack.
           cache_key_prefix: mise-v1-tuist-${{ env.MISE_CACHE_PYTHON }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev bubblewrap
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-build-${{ matrix.os }}
@@ -302,6 +342,64 @@ jobs:
         run: mise exec -- target/release/struo exec -e HOME="$HOME" -e PATH="$PATH" -e RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN" -e MISE_TRUSTED_CONFIG_PATHS="$MISE_TRUSTED_CONFIG_PATHS" -- cargo check --workspace
         env:
           STRUO_CACHE_PROVIDER: local
+
+  bazel-starter:
+    name: Bazel starter (${{ matrix.os }})
+    needs: [changes, release-build]
+    if: needs.changes.outputs.rust_ci == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.runners) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v4
+        with:
+          version: "2026.11.10"
+          install_args: "github:bazelbuild/bazelisk jq python@3.13.18"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v6
+        if: runner.os == 'Linux'
+        with:
+          python-version: "3.13.18"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev bubblewrap
+      - uses: actions/download-artifact@v8
+        with:
+          name: struo-${{ matrix.os }}
+          path: target/release
+      - run: chmod +x target/release/struo
+      - name: Build the pinned bridge and exercise the deferred starter
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          export STRUO_BAZEL_INSTALL_BASE="$scratch/install"
+          export STRUO_BAZEL_BRIDGE_CLASSPATH="$scratch/bridge.jar"
+          export STRUO_BAZEL_DRIVER="$PWD/packages/bazel/driver.py"
+          bridge_test_python=$(mise which --tool python@3.13.18 python3)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            STRUO_BAZEL_PYTHON="$pythonLocation/bin/python3"
+          else
+            STRUO_BAZEL_PYTHON="$bridge_test_python"
+          fi
+          export STRUO_BAZEL_PYTHON
+          USE_BAZEL_VERSION=9.3.3 mise exec github:bazelbuild/bazelisk -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
+          "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            mise exec jq -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo" "$pythonLocation/lib"
+          else
+            mise exec jq -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo"
+          fi
+          "$STRUO_BAZEL_PYTHON" packages/bazel/check_runfiles.py "$PWD/target/release/struo"
+          # Mock native processes use sys.executable without the launcher environment.
+          env -u LD_LIBRARY_PATH "$bridge_test_python" -m unittest discover -s packages/bazel/tests
 
   tuist-cache-smoke:
     name: tuist cache smoke
@@ -425,7 +523,7 @@ jobs:
           cache_key_prefix: mise-v1-tuist-${{ env.MISE_CACHE_PYTHON }}
       # Tuist's Linux image does not ship the ALSA runtime the binary loads.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev bubblewrap
       # Bazel test actions need GNU timeout, which Tuist's macOS image lacks.
       - if: runner.os == 'macOS'
         run: brew install coreutils
@@ -434,7 +532,27 @@ jobs:
           name: struo-${{ matrix.os }}
           path: target/release
       - run: chmod +x target/release/struo
-      - run: mise exec -- shellspec
+      - run: mise exec -- mix local.hex --force
+      # The Rebar compile-hook specs skip without Mix's local Rebar 3.
+      - run: mise exec -- mix local.rebar --force
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Run ShellSpec with the pinned Bazel bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          export STRUO_BAZEL_INSTALL_BASE="$scratch/install"
+          export STRUO_BAZEL_BRIDGE_CLASSPATH="$scratch/bridge.jar"
+          export STRUO_BAZEL_DRIVER="$PWD/packages/bazel/driver.py"
+          export STRUO_BAZEL_PYTHON="$(mise exec python@3.13.18 -- python3 -c 'import sys; print(sys.executable)')"
+          env -i "$STRUO_BAZEL_PYTHON" --version
+          USE_BAZEL_VERSION=9.3.3 mise exec -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
+          "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"
+          mise exec -- shellspec
 
   ios-sdk-check:
     name: iOS SDK check

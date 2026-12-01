@@ -1,0 +1,28 @@
+{
+  "zlib_commit": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf",
+  "paired_rounds": 20,
+  "host": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "logical_cpus": 16,
+  "date_utc": "2026-11-29T07:41:44Z",
+  "tracker_enabled": true,
+  "trace_perturbs_timing": true,
+  "binaries": {
+    "before": {
+      "sha256": "bb40299f8cf360fc065b258b3b9ab80daa32cef838330c3414b8df1688d0ed6c",
+      "revision": "1ebb59e1a8509fe82a8d579e8994cb0722eec5d3"
+    },
+    "after": {
+      "sha256": "b0e44633337f4513b388d8b641942d649b3b0a559381d5ec79053ce1755aac68",
+      "revision": "1ebb59e1a8509fe82a8d579e8994cb0722eec5d3 + deterministic archive opt-in and C++ probe patch"
+    },
+    "ninja": {
+      "sha256": "607e668f90dd6cd82e1a42ae572647ad1b1fd43063964295b9547836d8c15d99",
+      "revision": "1.13.2"
+    }
+  },
+  "toolchain": {
+    "/usr/bin/cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "/usr/bin/c++": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "/usr/bin/ar": "GNU ar (GNU Binutils for Ubuntu) 2.42\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) any later version.\nThis program has absolutely no warranty."
+  }
+}

@@ -20,6 +20,7 @@ Describe 'release SDK packaging scripts'
 
   setup_release_graph_workspace() {
     mkdir -p \
+      "$WORKSPACE/crates/struo-cache-core" \
       "$WORKSPACE/crates/struo-cas" \
       "$WORKSPACE/crates/struo-core" \
       "$WORKSPACE/crates/struo-frontend" \
@@ -27,11 +28,13 @@ Describe 'release SDK packaging scripts'
       "$WORKSPACE/crates/struo-presentation" \
       "$WORKSPACE/crates/struo" \
       "$WORKSPACE/crates/struo-cli" \
-      "$WORKSPACE/crates/struo-events-client"
+      "$WORKSPACE/crates/struo-events-client" \
+      "$WORKSPACE/third_party/libsqlite3-sys"
+    printf 'sqlite source' > "$WORKSPACE/third_party/libsqlite3-sys/sqlite3.c"
     touch \
       "$WORKSPACE/Cargo.toml" \
       "$WORKSPACE/crates/struo/Cargo.toml" \
-      "$WORKSPACE/struo.toml" \
+      "$WORKSPACE/crates/struo-cache-core/struo.toml" \
       "$WORKSPACE/crates/struo-cas/struo.toml" \
       "$WORKSPACE/crates/struo-core/struo.toml" \
       "$WORKSPACE/crates/struo-frontend/struo.toml" \
@@ -40,6 +43,16 @@ Describe 'release SDK packaging scripts'
       "$WORKSPACE/crates/struo/struo.toml" \
       "$WORKSPACE/crates/struo-cli/struo.toml" \
       "$WORKSPACE/crates/struo-events-client/struo.toml"
+
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "cargo_dependencies"
+kind = "cargo_dependencies"
+srcs = ["Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml", "third_party/rust/src/metadata.json", "third_party/rust/src/host-metadata.json"]
+[target.attrs]
+metadata_file = "third_party/rust/src/metadata.json"
+host_metadata_file = "third_party/rust/src/host-metadata.json"
+TOML
 
     # The release manifest generator reads the locked versions of the
     # protobuf build dependencies so a dependency bump cannot silently
@@ -83,6 +96,86 @@ LOCK
     "$REPO_ROOT/mise/tasks/release/prepare-rust-graph-deps.sh" "$@"
   }
 
+  It 'writes snapshots at the declared paths with Windows jq output'
+    setup_dependency_preparation
+    cat > struo.toml <<'TOML'
+[[target]]
+name = "cargo_dependencies"
+srcs = ["./Cargo.toml", "Cargo.toml", "./Cargo.lock", "crates/*/Cargo.toml", "./third_party/rust/src/metadata.json", "./third_party/rust/src/host-metadata.json"]
+[target.attrs]
+metadata_file = "third_party/rust/src/metadata.json"
+host_metadata_file = "third_party/rust/src/host-metadata.json"
+features = ["alpha", "beta"]
+all_features = true
+no_default_features = true
+TOML
+    printf '# root\r\n' > Cargo.toml
+    mkdir -p third_party/rust/src
+    printf '{}' > third_party/rust/src/metadata.json
+    printf '{}' > third_party/rust/src/host-metadata.json
+    REAL_JQ=$(command -v jq)
+    export REAL_JQ
+    write_stub jq \
+      '#!/usr/bin/env bash' \
+      'set -o pipefail' \
+      'binary=false' \
+      'for arg; do' \
+      '  case "$arg" in' \
+      '    --binary) binary=true ;;' \
+      '    --*) ;;' \
+      '    -*b*) binary=true ;;' \
+      '  esac' \
+      'done' \
+      'if ! "$binary"; then' \
+      '  "$REAL_JQ" "$@" | while IFS= read -r line; do printf "%s\r\n" "$line"; done' \
+      'else' \
+      '  exec "$REAL_JQ" "$@"' \
+      'fi'
+    mkdir -p native/crates/schlussel native/src/formulas
+    printf formula > native/src/formulas/example
+    cat > cargo-metadata.json <<JSON
+{"packages":[{"id":"micro","name":"microsandbox-filesystem","version":"0.7.6"},{"id":"key","name":"schlussel","version":"1.0.0","source":"git+https://example.invalid/key","manifest_path":"$WORKSPACE/native/crates/schlussel/Cargo.toml"}]}
+JSON
+    write_stub cargo \
+      '#!/usr/bin/env bash' \
+      'for arg; do [[ "$arg" != *"$(printf "\r")"* ]] || exit 64; done' \
+      'case "$1" in' \
+      '  vendor) mkdir -p third_party/rust/vendor ;;' \
+      '  metadata) printf "%s\n" "$@" >> cargo-args; cat cargo-metadata.json ;;' \
+      '  tree) printf "%s\n" "microsandbox-filesystem v0.7.6|" "schlussel v1.0.0|" ;;' \
+      'esac'
+    write_stub curl \
+      '#!/usr/bin/env bash' \
+      '[[ "${@: -1}" == https://github.com/superradcompany/microsandbox/releases/download/v0.7.6/agentd-x86_64 ]] || exit 64' \
+      'printf agentd > third_party/rust/vendor/build/agentd.tmp'
+
+    snapshot_inputs_match() {
+      for snapshot in \
+        third_party/rust/src/metadata.json \
+        third_party/rust/src/host-metadata.json \
+        third_party/rust/src/metadata-x86_64-pc-windows-msvc.json \
+        third_party/rust/src/host-metadata-x86_64-pc-windows-msvc.json; do
+        "$REAL_JQ" -be --rawfile lock Cargo.lock \
+          '.struo_snapshot.inputs == {"Cargo.lock": $lock, "Cargo.toml": "# root\r\n", "crates/struo/Cargo.toml": ""}' "$snapshot" > /dev/null || return 1
+      done
+      printf true
+    }
+
+    When call prepare_dependencies --target x86_64-pc-windows-msvc
+    The status should be success
+    The stderr should include 'prepare-rust-graph-deps: fetching'
+    The path third_party/rust/src/metadata.json should be file
+    The path third_party/rust/src/host-metadata.json should be file
+    The path third_party/rust/src/metadata-x86_64-pc-windows-msvc.json should be file
+    The path third_party/rust/src/host-metadata-x86_64-pc-windows-msvc.json should be file
+    The result of function snapshot_inputs_match should equal true
+    The contents of file cargo-args should include 'alpha,beta'
+    The contents of file cargo-args should include '--all-features'
+    The contents of file cargo-args should include '--no-default-features'
+    The contents of file third_party/rust/vendor/build/agentd should equal agentd
+    The contents of file third_party/rust/src/formulas/example should equal formula
+  End
+
   Describe 'platform checksum tools'
     Parameters
       sha256sum
@@ -92,7 +185,8 @@ LOCK
     It "prepares dependencies with only $1 available"
       Skip if "$1 is unavailable" test -z "$(command -v "$1")"
       setup_dependency_preparation
-      for tool in bash awk mkdir rm head jq "$1"; do
+      ln -s "$SPEC_PYTHON3" "$WORKSPACE/bin/python3"
+      for tool in bash awk mkdir rm head jq find sort cp rustc mktemp dirname mv cat "$1"; do
         ln -s "$(command -v "$tool")" "$WORKSPACE/bin/$tool"
       done
 
@@ -115,12 +209,14 @@ LOCK
     The status should be success
     The stderr should include 'reusing prepared dependencies'
     The contents of file third_party/rust/vendor/retained should equal retained
+    The contents of file third_party/rust/vendor/libsqlite3-sys-0.30.1/sqlite3.c should equal 'sqlite source'
   End
 
   Describe 'prepared dependency invalidation'
     Parameters
       lockfile
       manifest
+      sqlite
       target
       missing-vendor
     End
@@ -133,6 +229,7 @@ LOCK
       case "$1" in
         lockfile) printf '\n# changed\n' >> Cargo.lock ;;
         manifest) printf '\n# changed\n' >> crates/struo/Cargo.toml ;;
+        sqlite) printf '\n/* changed */\n' >> third_party/libsqlite3-sys/sqlite3.c ;;
         target) next_target=aarch64-unknown-linux-gnu ;;
         missing-vendor) rm -rf third_party/rust/vendor ;;
       esac
@@ -146,9 +243,13 @@ LOCK
 
   It 'does not reuse dependencies after an incomplete agentd download'
     setup_dependency_preparation
-    write_stub jq \
+    write_stub cargo \
       '#!/usr/bin/env bash' \
-      'if [[ "$*" == *microsandbox-filesystem* ]]; then echo 0.7.6; fi'
+      'case "$1" in' \
+      '  vendor) mkdir -p third_party/rust/vendor ;;' \
+      '  metadata) printf "%s\n" "{\"packages\":[{\"id\":\"micro\",\"name\":\"microsandbox-filesystem\",\"version\":\"0.7.6\"}]}" ;;' \
+      '  tree) printf "%s\n" "microsandbox-filesystem v0.7.6|" ;;' \
+      'esac'
     write_stub curl \
       '#!/usr/bin/env bash' \
       'printf partial > third_party/rust/vendor/build/agentd.tmp' \
@@ -163,27 +264,7 @@ LOCK
   End
 
   It 'copies a built shared library into each SDK prebuild directory'
-    setup_release_path
-    setup_release_graph_workspace
-    write_stub cargo \
-      '#!/usr/bin/env bash' \
-      'case "$1" in' \
-      '  vendor)' \
-      '    mkdir -p third_party/rust/vendor' \
-      '    ;;' \
-      '  metadata)' \
-      '    printf "%s\n" "{\"packages\":[]}"' \
-      '    ;;' \
-      'esac'
-    write_stub mise \
-      '#!/usr/bin/env bash' \
-      'if [ "$1" = exec ] && [ "$2" = -- ]; then' \
-      '  shift 2' \
-      '  exec "$@"' \
-      'fi' \
-      'exit 2'
-    write_stub jq \
-      '#!/usr/bin/env bash'
+    setup_dependency_preparation
     write_stub struo \
       '#!/usr/bin/env bash' \
       'target_id="$2"' \
@@ -282,10 +363,27 @@ LOCK
   setup_publishable_packages() {
     mkdir -p \
       "$WORKSPACE/packages/js/prebuilds" \
+      "$WORKSPACE/packages/js/lib/wasm" \
       "$WORKSPACE/packages/ruby/prebuilds"
+    touch \
+      "$WORKSPACE/packages/js/lib/wasm/struo_cache_core_bg.wasm" \
+      "$WORKSPACE/packages/js/lib/wasm/struo_cache_core.js"
     printf '{"name":"@tuist/struo","version":"0.0.0"}\n' > "$WORKSPACE/packages/js/package.json"
     printf 'Gem::Specification.new\n' > "$WORKSPACE/packages/ruby/struo.gemspec"
   }
+
+  It 'checks browser assets before publishing'
+    setup_release_path
+    setup_publishable_packages
+    write_stub gem '#!/usr/bin/env bash'
+    write_stub npm '#!/usr/bin/env bash'
+    rm "$WORKSPACE/packages/js/lib/wasm/struo_cache_core_bg.wasm"
+    cd "$WORKSPACE"
+
+    When call "$REPO_ROOT/mise/tasks/release/publish-sdks.sh" --version 0.1.0
+    The status should be failure
+    The stderr should include 'Browser SDK assets are missing; run sdk:build-browser first'
+  End
 
   It 'skips registries that already carry the version'
     setup_release_path

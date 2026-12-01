@@ -1,0 +1,168 @@
+{"scenario": "discovery", "round": 0, "mode": "before", "seed": true, "wall_ns": 2031521833, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-00.log"}
+{"scenario": "discovery", "round": 0, "mode": "swiftpm", "seed": true, "wall_ns": 317786708, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 1, "mode": "before", "seed": false, "wall_ns": 1129237292, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-01.log"}
+{"scenario": "discovery", "round": 1, "mode": "swiftpm", "seed": false, "wall_ns": 133924292, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 2, "mode": "swiftpm", "seed": false, "wall_ns": 129035750, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 2, "mode": "before", "seed": false, "wall_ns": 1147357792, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-02.log"}
+{"scenario": "discovery", "round": 3, "mode": "before", "seed": false, "wall_ns": 1129611917, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-03.log"}
+{"scenario": "discovery", "round": 3, "mode": "swiftpm", "seed": false, "wall_ns": 131360083, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 4, "mode": "swiftpm", "seed": false, "wall_ns": 128265708, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 4, "mode": "before", "seed": false, "wall_ns": 1127906625, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-04.log"}
+{"scenario": "discovery", "round": 5, "mode": "before", "seed": false, "wall_ns": 1128398459, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-05.log"}
+{"scenario": "discovery", "round": 5, "mode": "swiftpm", "seed": false, "wall_ns": 124014833, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 6, "mode": "swiftpm", "seed": false, "wall_ns": 127521625, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 6, "mode": "before", "seed": false, "wall_ns": 1131767458, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-06.log"}
+{"scenario": "discovery", "round": 7, "mode": "before", "seed": false, "wall_ns": 1133525833, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-07.log"}
+{"scenario": "discovery", "round": 7, "mode": "swiftpm", "seed": false, "wall_ns": 124884250, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 8, "mode": "swiftpm", "seed": false, "wall_ns": 130280333, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 8, "mode": "before", "seed": false, "wall_ns": 1124837417, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-08.log"}
+{"scenario": "discovery", "round": 9, "mode": "before", "seed": false, "wall_ns": 1139644458, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-09.log"}
+{"scenario": "discovery", "round": 9, "mode": "swiftpm", "seed": false, "wall_ns": 127959333, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 10, "mode": "swiftpm", "seed": false, "wall_ns": 129720000, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 10, "mode": "before", "seed": false, "wall_ns": 1132033666, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-10.log"}
+{"scenario": "discovery", "round": 11, "mode": "before", "seed": false, "wall_ns": 1134535541, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-11.log"}
+{"scenario": "discovery", "round": 11, "mode": "swiftpm", "seed": false, "wall_ns": 129073833, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 12, "mode": "swiftpm", "seed": false, "wall_ns": 133948500, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 12, "mode": "before", "seed": false, "wall_ns": 1132874042, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-12.log"}
+{"scenario": "discovery", "round": 13, "mode": "before", "seed": false, "wall_ns": 1137372208, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-13.log"}
+{"scenario": "discovery", "round": 13, "mode": "swiftpm", "seed": false, "wall_ns": 134861666, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 14, "mode": "swiftpm", "seed": false, "wall_ns": 123678625, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 14, "mode": "before", "seed": false, "wall_ns": 1130159166, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-14.log"}
+{"scenario": "discovery", "round": 15, "mode": "before", "seed": false, "wall_ns": 1142126333, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-15.log"}
+{"scenario": "discovery", "round": 15, "mode": "swiftpm", "seed": false, "wall_ns": 129849875, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 16, "mode": "swiftpm", "seed": false, "wall_ns": 127949375, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 16, "mode": "before", "seed": false, "wall_ns": 1136330750, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-16.log"}
+{"scenario": "discovery", "round": 17, "mode": "before", "seed": false, "wall_ns": 1135147917, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-17.log"}
+{"scenario": "discovery", "round": 17, "mode": "swiftpm", "seed": false, "wall_ns": 129400541, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 18, "mode": "swiftpm", "seed": false, "wall_ns": 130256834, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 18, "mode": "before", "seed": false, "wall_ns": 1131415792, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-18.log"}
+{"scenario": "discovery", "round": 19, "mode": "before", "seed": false, "wall_ns": 1136619875, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-19.log"}
+{"scenario": "discovery", "round": 19, "mode": "swiftpm", "seed": false, "wall_ns": 129319458, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 20, "mode": "swiftpm", "seed": false, "wall_ns": 126065167, "verified_value": ["Core", "Runner"], "log": null}
+{"scenario": "discovery", "round": 20, "mode": "before", "seed": false, "wall_ns": 1129945167, "verified_value": "9745182c7420b1c06f4e978e544a2fee18dd5d39657df26f22f992a061561400", "log": "logs/before-discovery-20.log"}
+{"scenario": "no-op", "round": 0, "mode": "before", "seed": true, "wall_ns": 2854371791, "verified_value": "12", "log": "logs/before-no-op-00.log"}
+{"scenario": "no-op", "round": 0, "mode": "swiftpm", "seed": true, "wall_ns": 1004322958, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 1, "mode": "before", "seed": false, "wall_ns": 893748750, "verified_value": "12", "log": "logs/before-no-op-01.log"}
+{"scenario": "no-op", "round": 1, "mode": "swiftpm", "seed": false, "wall_ns": 289080167, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 2, "mode": "swiftpm", "seed": false, "wall_ns": 290731541, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 2, "mode": "before", "seed": false, "wall_ns": 875530334, "verified_value": "12", "log": "logs/before-no-op-02.log"}
+{"scenario": "no-op", "round": 3, "mode": "before", "seed": false, "wall_ns": 880656209, "verified_value": "12", "log": "logs/before-no-op-03.log"}
+{"scenario": "no-op", "round": 3, "mode": "swiftpm", "seed": false, "wall_ns": 282316458, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 4, "mode": "swiftpm", "seed": false, "wall_ns": 284664541, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 4, "mode": "before", "seed": false, "wall_ns": 980090834, "verified_value": "12", "log": "logs/before-no-op-04.log"}
+{"scenario": "no-op", "round": 5, "mode": "before", "seed": false, "wall_ns": 901462250, "verified_value": "12", "log": "logs/before-no-op-05.log"}
+{"scenario": "no-op", "round": 5, "mode": "swiftpm", "seed": false, "wall_ns": 299090625, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 6, "mode": "swiftpm", "seed": false, "wall_ns": 274649167, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 6, "mode": "before", "seed": false, "wall_ns": 940353333, "verified_value": "12", "log": "logs/before-no-op-06.log"}
+{"scenario": "no-op", "round": 7, "mode": "before", "seed": false, "wall_ns": 964404041, "verified_value": "12", "log": "logs/before-no-op-07.log"}
+{"scenario": "no-op", "round": 7, "mode": "swiftpm", "seed": false, "wall_ns": 305996250, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 8, "mode": "swiftpm", "seed": false, "wall_ns": 283996375, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 8, "mode": "before", "seed": false, "wall_ns": 887951791, "verified_value": "12", "log": "logs/before-no-op-08.log"}
+{"scenario": "no-op", "round": 9, "mode": "before", "seed": false, "wall_ns": 885671417, "verified_value": "12", "log": "logs/before-no-op-09.log"}
+{"scenario": "no-op", "round": 9, "mode": "swiftpm", "seed": false, "wall_ns": 283430833, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 10, "mode": "swiftpm", "seed": false, "wall_ns": 310215625, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 10, "mode": "before", "seed": false, "wall_ns": 886905167, "verified_value": "12", "log": "logs/before-no-op-10.log"}
+{"scenario": "no-op", "round": 11, "mode": "before", "seed": false, "wall_ns": 879410625, "verified_value": "12", "log": "logs/before-no-op-11.log"}
+{"scenario": "no-op", "round": 11, "mode": "swiftpm", "seed": false, "wall_ns": 286071833, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 12, "mode": "swiftpm", "seed": false, "wall_ns": 284061042, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 12, "mode": "before", "seed": false, "wall_ns": 889824667, "verified_value": "12", "log": "logs/before-no-op-12.log"}
+{"scenario": "no-op", "round": 13, "mode": "before", "seed": false, "wall_ns": 891318709, "verified_value": "12", "log": "logs/before-no-op-13.log"}
+{"scenario": "no-op", "round": 13, "mode": "swiftpm", "seed": false, "wall_ns": 285912250, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 14, "mode": "swiftpm", "seed": false, "wall_ns": 287194875, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 14, "mode": "before", "seed": false, "wall_ns": 889385333, "verified_value": "12", "log": "logs/before-no-op-14.log"}
+{"scenario": "no-op", "round": 15, "mode": "before", "seed": false, "wall_ns": 884542000, "verified_value": "12", "log": "logs/before-no-op-15.log"}
+{"scenario": "no-op", "round": 15, "mode": "swiftpm", "seed": false, "wall_ns": 281542875, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 16, "mode": "swiftpm", "seed": false, "wall_ns": 279143334, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 16, "mode": "before", "seed": false, "wall_ns": 883070417, "verified_value": "12", "log": "logs/before-no-op-16.log"}
+{"scenario": "no-op", "round": 17, "mode": "before", "seed": false, "wall_ns": 899738166, "verified_value": "12", "log": "logs/before-no-op-17.log"}
+{"scenario": "no-op", "round": 17, "mode": "swiftpm", "seed": false, "wall_ns": 279986542, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 18, "mode": "swiftpm", "seed": false, "wall_ns": 282242042, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 18, "mode": "before", "seed": false, "wall_ns": 884558791, "verified_value": "12", "log": "logs/before-no-op-18.log"}
+{"scenario": "no-op", "round": 19, "mode": "before", "seed": false, "wall_ns": 888908958, "verified_value": "12", "log": "logs/before-no-op-19.log"}
+{"scenario": "no-op", "round": 19, "mode": "swiftpm", "seed": false, "wall_ns": 282208958, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 20, "mode": "swiftpm", "seed": false, "wall_ns": 279018959, "verified_value": "12", "log": null}
+{"scenario": "no-op", "round": 20, "mode": "before", "seed": false, "wall_ns": 897071833, "verified_value": "12", "log": "logs/before-no-op-20.log"}
+{"scenario": "leaf", "round": 0, "mode": "before", "seed": true, "wall_ns": 2866643917, "verified_value": "12", "log": "logs/before-leaf-00.log"}
+{"scenario": "leaf", "round": 0, "mode": "swiftpm", "seed": true, "wall_ns": 926105291, "verified_value": "12", "log": null}
+{"scenario": "leaf", "round": 1, "mode": "before", "seed": false, "wall_ns": 1701322292, "verified_value": "13", "log": "logs/before-leaf-01.log"}
+{"scenario": "leaf", "round": 1, "mode": "swiftpm", "seed": false, "wall_ns": 454782417, "verified_value": "13", "log": null}
+{"scenario": "leaf", "round": 2, "mode": "swiftpm", "seed": false, "wall_ns": 443866875, "verified_value": "14", "log": null}
+{"scenario": "leaf", "round": 2, "mode": "before", "seed": false, "wall_ns": 1682802917, "verified_value": "14", "log": "logs/before-leaf-02.log"}
+{"scenario": "leaf", "round": 3, "mode": "before", "seed": false, "wall_ns": 1705467792, "verified_value": "15", "log": "logs/before-leaf-03.log"}
+{"scenario": "leaf", "round": 3, "mode": "swiftpm", "seed": false, "wall_ns": 452351625, "verified_value": "15", "log": null}
+{"scenario": "leaf", "round": 4, "mode": "swiftpm", "seed": false, "wall_ns": 445577875, "verified_value": "16", "log": null}
+{"scenario": "leaf", "round": 4, "mode": "before", "seed": false, "wall_ns": 1670782708, "verified_value": "16", "log": "logs/before-leaf-04.log"}
+{"scenario": "leaf", "round": 5, "mode": "before", "seed": false, "wall_ns": 1656093666, "verified_value": "17", "log": "logs/before-leaf-05.log"}
+{"scenario": "leaf", "round": 5, "mode": "swiftpm", "seed": false, "wall_ns": 440261917, "verified_value": "17", "log": null}
+{"scenario": "leaf", "round": 6, "mode": "swiftpm", "seed": false, "wall_ns": 432900500, "verified_value": "18", "log": null}
+{"scenario": "leaf", "round": 6, "mode": "before", "seed": false, "wall_ns": 1669693625, "verified_value": "18", "log": "logs/before-leaf-06.log"}
+{"scenario": "leaf", "round": 7, "mode": "before", "seed": false, "wall_ns": 1668781583, "verified_value": "19", "log": "logs/before-leaf-07.log"}
+{"scenario": "leaf", "round": 7, "mode": "swiftpm", "seed": false, "wall_ns": 486381750, "verified_value": "19", "log": null}
+{"scenario": "leaf", "round": 8, "mode": "swiftpm", "seed": false, "wall_ns": 456758666, "verified_value": "20", "log": null}
+{"scenario": "leaf", "round": 8, "mode": "before", "seed": false, "wall_ns": 1675383292, "verified_value": "20", "log": "logs/before-leaf-08.log"}
+{"scenario": "leaf", "round": 9, "mode": "before", "seed": false, "wall_ns": 1679222208, "verified_value": "21", "log": "logs/before-leaf-09.log"}
+{"scenario": "leaf", "round": 9, "mode": "swiftpm", "seed": false, "wall_ns": 440014542, "verified_value": "21", "log": null}
+{"scenario": "leaf", "round": 10, "mode": "swiftpm", "seed": false, "wall_ns": 442817417, "verified_value": "22", "log": null}
+{"scenario": "leaf", "round": 10, "mode": "before", "seed": false, "wall_ns": 1679610416, "verified_value": "22", "log": "logs/before-leaf-10.log"}
+{"scenario": "leaf", "round": 11, "mode": "before", "seed": false, "wall_ns": 1695246125, "verified_value": "23", "log": "logs/before-leaf-11.log"}
+{"scenario": "leaf", "round": 11, "mode": "swiftpm", "seed": false, "wall_ns": 454292833, "verified_value": "23", "log": null}
+{"scenario": "leaf", "round": 12, "mode": "swiftpm", "seed": false, "wall_ns": 439173750, "verified_value": "24", "log": null}
+{"scenario": "leaf", "round": 12, "mode": "before", "seed": false, "wall_ns": 1679360125, "verified_value": "24", "log": "logs/before-leaf-12.log"}
+{"scenario": "leaf", "round": 13, "mode": "before", "seed": false, "wall_ns": 1680529458, "verified_value": "25", "log": "logs/before-leaf-13.log"}
+{"scenario": "leaf", "round": 13, "mode": "swiftpm", "seed": false, "wall_ns": 443840166, "verified_value": "25", "log": null}
+{"scenario": "leaf", "round": 14, "mode": "swiftpm", "seed": false, "wall_ns": 442472542, "verified_value": "26", "log": null}
+{"scenario": "leaf", "round": 14, "mode": "before", "seed": false, "wall_ns": 1688656750, "verified_value": "26", "log": "logs/before-leaf-14.log"}
+{"scenario": "leaf", "round": 15, "mode": "before", "seed": false, "wall_ns": 1693096125, "verified_value": "27", "log": "logs/before-leaf-15.log"}
+{"scenario": "leaf", "round": 15, "mode": "swiftpm", "seed": false, "wall_ns": 461062500, "verified_value": "27", "log": null}
+{"scenario": "leaf", "round": 16, "mode": "swiftpm", "seed": false, "wall_ns": 528878416, "verified_value": "28", "log": null}
+{"scenario": "leaf", "round": 16, "mode": "before", "seed": false, "wall_ns": 1918434417, "verified_value": "28", "log": "logs/before-leaf-16.log"}
+{"scenario": "leaf", "round": 17, "mode": "before", "seed": false, "wall_ns": 1765039500, "verified_value": "29", "log": "logs/before-leaf-17.log"}
+{"scenario": "leaf", "round": 17, "mode": "swiftpm", "seed": false, "wall_ns": 450451583, "verified_value": "29", "log": null}
+{"scenario": "leaf", "round": 18, "mode": "swiftpm", "seed": false, "wall_ns": 458793083, "verified_value": "30", "log": null}
+{"scenario": "leaf", "round": 18, "mode": "before", "seed": false, "wall_ns": 1696577541, "verified_value": "30", "log": "logs/before-leaf-18.log"}
+{"scenario": "leaf", "round": 19, "mode": "before", "seed": false, "wall_ns": 1668350042, "verified_value": "31", "log": "logs/before-leaf-19.log"}
+{"scenario": "leaf", "round": 19, "mode": "swiftpm", "seed": false, "wall_ns": 438379458, "verified_value": "31", "log": null}
+{"scenario": "leaf", "round": 20, "mode": "swiftpm", "seed": false, "wall_ns": 453933666, "verified_value": "32", "log": null}
+{"scenario": "leaf", "round": 20, "mode": "before", "seed": false, "wall_ns": 1711641834, "verified_value": "32", "log": "logs/before-leaf-20.log"}
+{"scenario": "core", "round": 0, "mode": "before", "seed": true, "wall_ns": 2878247208, "verified_value": "12", "log": "logs/before-core-00.log"}
+{"scenario": "core", "round": 0, "mode": "swiftpm", "seed": true, "wall_ns": 849361250, "verified_value": "12", "log": null}
+{"scenario": "core", "round": 1, "mode": "before", "seed": false, "wall_ns": 1841389167, "verified_value": "13", "log": "logs/before-core-01.log"}
+{"scenario": "core", "round": 1, "mode": "swiftpm", "seed": false, "wall_ns": 434233625, "verified_value": "13", "log": null}
+{"scenario": "core", "round": 2, "mode": "swiftpm", "seed": false, "wall_ns": 437655167, "verified_value": "14", "log": null}
+{"scenario": "core", "round": 2, "mode": "before", "seed": false, "wall_ns": 1868033958, "verified_value": "14", "log": "logs/before-core-02.log"}
+{"scenario": "core", "round": 3, "mode": "before", "seed": false, "wall_ns": 1815131417, "verified_value": "15", "log": "logs/before-core-03.log"}
+{"scenario": "core", "round": 3, "mode": "swiftpm", "seed": false, "wall_ns": 464035334, "verified_value": "15", "log": null}
+{"scenario": "core", "round": 4, "mode": "swiftpm", "seed": false, "wall_ns": 435426666, "verified_value": "16", "log": null}
+{"scenario": "core", "round": 4, "mode": "before", "seed": false, "wall_ns": 1839289791, "verified_value": "16", "log": "logs/before-core-04.log"}
+{"scenario": "core", "round": 5, "mode": "before", "seed": false, "wall_ns": 1819941208, "verified_value": "17", "log": "logs/before-core-05.log"}
+{"scenario": "core", "round": 5, "mode": "swiftpm", "seed": false, "wall_ns": 437184542, "verified_value": "17", "log": null}
+{"scenario": "core", "round": 6, "mode": "swiftpm", "seed": false, "wall_ns": 433300042, "verified_value": "18", "log": null}
+{"scenario": "core", "round": 6, "mode": "before", "seed": false, "wall_ns": 1868794959, "verified_value": "18", "log": "logs/before-core-06.log"}
+{"scenario": "core", "round": 7, "mode": "before", "seed": false, "wall_ns": 1840757208, "verified_value": "19", "log": "logs/before-core-07.log"}
+{"scenario": "core", "round": 7, "mode": "swiftpm", "seed": false, "wall_ns": 448828125, "verified_value": "19", "log": null}
+{"scenario": "core", "round": 8, "mode": "swiftpm", "seed": false, "wall_ns": 439931583, "verified_value": "20", "log": null}
+{"scenario": "core", "round": 8, "mode": "before", "seed": false, "wall_ns": 1841439959, "verified_value": "20", "log": "logs/before-core-08.log"}
+{"scenario": "core", "round": 9, "mode": "before", "seed": false, "wall_ns": 1827094834, "verified_value": "21", "log": "logs/before-core-09.log"}
+{"scenario": "core", "round": 9, "mode": "swiftpm", "seed": false, "wall_ns": 432763000, "verified_value": "21", "log": null}
+{"scenario": "core", "round": 10, "mode": "swiftpm", "seed": false, "wall_ns": 444162042, "verified_value": "22", "log": null}
+{"scenario": "core", "round": 10, "mode": "before", "seed": false, "wall_ns": 1826812292, "verified_value": "22", "log": "logs/before-core-10.log"}
+{"scenario": "core", "round": 11, "mode": "before", "seed": false, "wall_ns": 1827630458, "verified_value": "23", "log": "logs/before-core-11.log"}
+{"scenario": "core", "round": 11, "mode": "swiftpm", "seed": false, "wall_ns": 441946417, "verified_value": "23", "log": null}
+{"scenario": "core", "round": 12, "mode": "swiftpm", "seed": false, "wall_ns": 437909000, "verified_value": "24", "log": null}
+{"scenario": "core", "round": 12, "mode": "before", "seed": false, "wall_ns": 1839311084, "verified_value": "24", "log": "logs/before-core-12.log"}
+{"scenario": "core", "round": 13, "mode": "before", "seed": false, "wall_ns": 1814928250, "verified_value": "25", "log": "logs/before-core-13.log"}
+{"scenario": "core", "round": 13, "mode": "swiftpm", "seed": false, "wall_ns": 444460250, "verified_value": "25", "log": null}
+{"scenario": "core", "round": 14, "mode": "swiftpm", "seed": false, "wall_ns": 437204833, "verified_value": "26", "log": null}
+{"scenario": "core", "round": 14, "mode": "before", "seed": false, "wall_ns": 1835981667, "verified_value": "26", "log": "logs/before-core-14.log"}
+{"scenario": "core", "round": 15, "mode": "before", "seed": false, "wall_ns": 1833147250, "verified_value": "27", "log": "logs/before-core-15.log"}
+{"scenario": "core", "round": 15, "mode": "swiftpm", "seed": false, "wall_ns": 444046583, "verified_value": "27", "log": null}
+{"scenario": "core", "round": 16, "mode": "swiftpm", "seed": false, "wall_ns": 433565666, "verified_value": "28", "log": null}
+{"scenario": "core", "round": 16, "mode": "before", "seed": false, "wall_ns": 1840539208, "verified_value": "28", "log": "logs/before-core-16.log"}
+{"scenario": "core", "round": 17, "mode": "before", "seed": false, "wall_ns": 1832746000, "verified_value": "29", "log": "logs/before-core-17.log"}
+{"scenario": "core", "round": 17, "mode": "swiftpm", "seed": false, "wall_ns": 434084584, "verified_value": "29", "log": null}
+{"scenario": "core", "round": 18, "mode": "swiftpm", "seed": false, "wall_ns": 442339917, "verified_value": "30", "log": null}
+{"scenario": "core", "round": 18, "mode": "before", "seed": false, "wall_ns": 1827527875, "verified_value": "30", "log": "logs/before-core-18.log"}
+{"scenario": "core", "round": 19, "mode": "before", "seed": false, "wall_ns": 1842028500, "verified_value": "31", "log": "logs/before-core-19.log"}
+{"scenario": "core", "round": 19, "mode": "swiftpm", "seed": false, "wall_ns": 457884750, "verified_value": "31", "log": null}
+{"scenario": "core", "round": 20, "mode": "swiftpm", "seed": false, "wall_ns": 440206584, "verified_value": "32", "log": null}
+{"scenario": "core", "round": 20, "mode": "before", "seed": false, "wall_ns": 1830190291, "verified_value": "32", "log": "logs/before-core-20.log"}

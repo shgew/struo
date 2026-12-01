@@ -19,6 +19,8 @@ use super::{
     TargetKindExampleSource, TargetKindSchema, ToolRequirement,
 };
 
+mod cache;
+
 #[derive(Debug, Clone)]
 pub(super) struct TargetKindSchemaSource {
     example_root: TargetKindExampleRoot,
@@ -90,6 +92,7 @@ pub(super) fn parse_target_kind_schemas(path: &str, source: &str) -> Result<Vec<
 /// whose native project declarations are malformed still answers questions
 /// about target kinds, exactly as it did when the two were read separately.
 pub(crate) struct PreludeExports {
+    pub(crate) built_in_target_kinds: Option<std::result::Result<Vec<TargetKindSchema>, String>>,
     pub(crate) target_kinds: std::result::Result<Vec<TargetKindSchema>, String>,
     pub(crate) native_projects:
         std::result::Result<Vec<crate::native_project::NativeProjectSchema>, String>,
@@ -103,8 +106,9 @@ pub(crate) struct PreludeExports {
 /// answers are read out of the same module.
 ///
 /// Keyed by the source rather than by the path it was given, because the same
-/// text reaches this under two names. A failure is not remembered, so the
-/// caller that hit it reports it under its own path.
+/// text reaches this under two names. Successful evaluations are also cached
+/// on disk against the source and linked build identity, with a content-hash
+/// fallback when the binary has no usable linker identity.
 pub(crate) fn prelude_exports(source: &str) -> std::sync::Arc<PreludeExports> {
     use std::sync::{Arc, Mutex, OnceLock};
 
@@ -118,7 +122,7 @@ pub(crate) fn prelude_exports(source: &str) -> std::sync::Arc<PreludeExports> {
     {
         return Arc::clone(exports);
     }
-    let exports = Arc::new(evaluate_prelude_exports(source));
+    let exports = Arc::new(cache::load(source));
     evaluated
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -127,26 +131,49 @@ pub(crate) fn prelude_exports(source: &str) -> std::sync::Arc<PreludeExports> {
 }
 
 pub(super) fn evaluate_prelude_exports(source: &str) -> PreludeExports {
-    let path = crate::modules::BUILT_IN_MODULE_PATH;
     Module::with_temp_heap(|module| {
-        let ast = match AstModule::parse(path, source.to_string(), &Dialect::Standard) {
-            Ok(ast) => ast,
-            Err(error) => {
+        let globals = crate::analysis::globals_for_prelude();
+        let mut eval = Evaluator::new(&module);
+        let chunks = crate::modules::prelude_source_chunks(source);
+        let mut built_in_target_kinds = None;
+        // Built-in functions may reference helpers in a later source file.
+        // Register their slots without keeping every file's AST live at once.
+        if chunks.len() > 1 {
+            for (path, source) in &chunks {
+                if *path == crate::modules::COMBINED_MODULE_PATH {
+                    continue;
+                }
+                let ast = match AstModule::parse(path, (*source).to_string(), &Dialect::Standard) {
+                    Ok(ast) => ast,
+                    Err(error) => {
+                        let message = format!("{error:?}");
+                        return PreludeExports {
+                            built_in_target_kinds,
+                            target_kinds: Err(message.clone()),
+                            native_projects: Err(message),
+                        };
+                    }
+                };
+                register_function_names(ast.statement(), &module);
+            }
+        }
+        for (path, source) in chunks {
+            if path == crate::modules::COMBINED_MODULE_PATH {
+                built_in_target_kinds = Some(target_kind_schemas_from_exports(
+                    &crate::modules::exported_target_kind_values(&module),
+                    &TargetKindSchemaSource::built_in_prelude(),
+                ));
+            }
+            let result = AstModule::parse(path, source.to_string(), &Dialect::Standard)
+                .and_then(|ast| eval.eval_module(ast, &globals));
+            if let Err(error) = result {
                 let message = format!("{error:?}");
                 return PreludeExports {
+                    built_in_target_kinds,
                     target_kinds: Err(message.clone()),
                     native_projects: Err(message),
                 };
             }
-        };
-        let globals = crate::analysis::globals_for_prelude();
-        let mut eval = Evaluator::new(&module);
-        if let Err(error) = eval.eval_module(ast, &globals) {
-            let message = format!("{error:?}");
-            return PreludeExports {
-                target_kinds: Err(message.clone()),
-                native_projects: Err(message),
-            };
         }
         let exported = crate::modules::exported_target_kind_values(&module);
         let target_kinds = if exported.is_empty() {
@@ -156,10 +183,25 @@ pub(super) fn evaluate_prelude_exports(source: &str) -> PreludeExports {
         };
         let native_projects = crate::native_project::native_project_schemas_from_module(&module);
         PreludeExports {
+            built_in_target_kinds,
             target_kinds,
             native_projects,
         }
     })
+}
+
+fn register_function_names(statement: &starlark::syntax::ast::AstStmt, module: &Module<'_>) {
+    use starlark::syntax::ast::Stmt;
+
+    match &statement.node {
+        Stmt::Def(def) => module.set(&def.name.node.ident, Value::new_none()),
+        Stmt::Statements(statements) => {
+            for statement in statements {
+                register_function_names(statement, module);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn parse_target_kind_schemas_with_context(
@@ -167,14 +209,26 @@ pub(super) fn parse_target_kind_schemas_with_context(
     source: &str,
     source_context: &TargetKindSchemaSource,
 ) -> Result<Vec<TargetKindSchema>> {
+    let (builtins, exported_names) = crate::modules::module_schema_context(path, source)?;
     Module::with_temp_heap(|module| {
         let ast = AstModule::parse(path, source.to_string(), &Dialect::Standard)
             .map_err(|error| prelude_error(path, error))?;
         let globals = crate::analysis::globals_for_prelude();
         let mut eval = Evaluator::new(&module);
+        let prefix = AstModule::parse(
+            crate::modules::BUILT_IN_MODULE_PATH,
+            builtins,
+            &Dialect::Standard,
+        )
+        .map_err(|error| prelude_error(path, error))?;
+        eval.eval_module(prefix, &globals)
+            .map_err(|error| prelude_error(path, error))?;
         eval.eval_module(ast, &globals)
             .map_err(|error| prelude_error(path, error))?;
-        let target_kinds = crate::modules::exported_target_kind_values(&module);
+        let target_kinds = crate::modules::exported_target_kind_values(&module)
+            .into_iter()
+            .filter(|kind| exported_names.contains(kind.name))
+            .collect::<Vec<_>>();
         if target_kinds.is_empty() {
             return Err(prelude_message(path, "no target kind symbols exported"));
         }
@@ -265,6 +319,10 @@ pub(super) fn target_kind_schema_from_value(
         kind,
         docs: field_string(value, path, "docs")?,
         has_resolver,
+        accepts_ready_dependencies: DictRef::from_value(value)
+            .and_then(|dict| dict.get_str("accepts_ready_dependencies"))
+            .and_then(Value::unpack_bool)
+            .unwrap_or(false),
         attrs: field_list(value, path, "attrs")?
             .iter()
             .enumerate()
@@ -430,6 +488,7 @@ pub(super) fn example_from_value(
         slug,
         use_when,
         platforms,
+        entrypoint: optional_non_empty_field_string(value, path, "entrypoint")?,
         source,
     })
 }
@@ -597,6 +656,7 @@ pub(super) fn script_schema() -> TargetKindSchema {
         kind: "script".to_string(),
         docs: "Adapter target that wraps existing executable automation.".to_string(),
         has_resolver: false,
+        accepts_ready_dependencies: false,
         attrs: vec![
             attr(
                 "script_path",

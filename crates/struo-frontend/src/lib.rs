@@ -7,10 +7,14 @@
 pub mod analysis;
 mod cache_provider;
 mod cache_resolution;
+pub mod deferred_graph;
 mod error;
 mod examples;
 mod graph;
 mod infrastructure_editor;
+mod infrastructure_snapshot;
+mod loading;
+pub use loading::LoadingInputs;
 mod manifest;
 mod manifest_editor;
 mod module_contract;
@@ -37,28 +41,37 @@ pub const BUILD_FILE_NAME: &str = TOML_BUILD_FILE_NAME;
 
 pub use analysis::flush_host_tree_digest_caches;
 pub use cache_provider::{
-    CacheProviderConfig, DaytonaExecutionProviderConfig, DockerExecutionProviderConfig,
-    E2bExecutionProviderConfig, ExecutionProviderConfig, InfrastructureConfig,
-    InfrastructureProviderConfig, MicrosandboxExecutionProviderConfig, NamedCacheProviderConfig,
-    TuistCacheProviderConfig, DEFAULT_TUIST_URL,
+    BlaxelExecutionProviderConfig, BoatExecutionProviderConfig, CacheProviderConfig,
+    CloudflareExecutionProviderConfig, DaytonaExecutionProviderConfig,
+    DockerExecutionProviderConfig, E2bExecutionProviderConfig, ExecutionProviderConfig,
+    HttpCacheProviderConfig, InfrastructureConfig, InfrastructureProviderConfig,
+    LangSmithExecutionProviderConfig, MicrosandboxExecutionProviderConfig,
+    NamedCacheProviderConfig, NorthflankExecutionProviderConfig, ObjectStoreCacheProviderConfig,
+    OpenSandboxExecutionProviderConfig, RunloopExecutionProviderConfig, SpritesProviderConfig,
+    TogetherExecutionProviderConfig, TuistCacheProviderConfig, VercelExecutionProviderConfig,
+    DEFAULT_TUIST_URL,
 };
 pub use cache_resolution::{
-    resolve_cache_provider, ResolvedCacheProviderConfig, ResolvedTuistCacheProviderConfig,
+    resolve_cache_provider, ResolvedCacheProviderConfig, ResolvedHttpCacheProviderConfig,
+    ResolvedObjectStoreCacheProviderConfig, ResolvedTuistCacheProviderConfig,
 };
 pub use error::{CacheProviderError, Error, ManifestSchemaError, Result, ScriptHeaderError};
 pub use examples::{load_example_bundle, load_target_kind_example};
 pub use graph::{
     built_in_target_kind_schema, built_in_target_kind_schemas, built_in_target_kind_schemas_result,
     graph_from_targets, graph_from_targets_result, load_graph_workspace,
-    load_graph_workspace_with_configuration, target_kind_schemas_for_workspace,
-    validate_module_source, AttrSchema, Capability, DepSchema, Diagnostic, GraphTarget,
-    SourceReference, TargetKindExample, TargetKindExampleBundle, TargetKindExampleFile,
-    TargetKindExampleRoot, TargetKindExampleSource, TargetKindSchema, TargetLabel, ToolRequirement,
+    load_graph_workspace_with_configuration, load_graph_workspace_with_native_seeds,
+    target_kind_schemas_for_workspace, validate_module_source, AttrSchema, Capability, DepSchema,
+    Diagnostic, GraphTarget, SourceReference, TargetKindExample, TargetKindExampleBundle,
+    TargetKindExampleFile, TargetKindExampleRoot, TargetKindExampleSource, TargetKindSchema,
+    TargetLabel, ToolRequirement,
 };
 pub use infrastructure_editor::{apply_infrastructure_binding, InfrastructureBinding};
+pub use infrastructure_snapshot::InfrastructureSnapshot;
 pub use manifest::{
-    load_cache_provider_toml_str, load_infrastructure_toml_str, load_toml_str,
-    load_workspace_configuration, BuildConfiguration, ConfigurationOverrides,
+    load_cache_provider_toml_str, load_infrastructure_toml_str, load_local_execution_state,
+    load_toml_str, load_workspace_configuration, load_workspace_configuration_recorded, parse_size,
+    BuildConfiguration, ConfigurationOverrides, LocalExecutionStateConfig,
 };
 pub use manifest_editor::{
     apply_operations, apply_operations_with_schemas, EditOperation, TargetSpec, TargetUpdate,
@@ -77,6 +90,9 @@ pub use triggers::{
 };
 pub use workspace::{
     load_cache_provider, load_cache_provider_override, load_file, load_infrastructure_config,
-    load_workspace, load_workspace_with_configuration,
+    load_local_cache_max_size, load_workspace, load_workspace_with_configuration,
+    load_workspace_with_configuration_recorded,
 };
-pub use workspace_validator::{validate_workspace, validate_workspace_graph};
+pub use workspace_validator::{
+    missing_dependency_diagnostic, validate_workspace, validate_workspace_graph,
+};

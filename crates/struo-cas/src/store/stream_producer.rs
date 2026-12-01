@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use super::encoder::Mode;
 use super::{output, temporary, STREAM_CHUNK};
 use crate::{Cas, Digest, Error, Result};
 
@@ -16,14 +17,14 @@ impl Drop for Cancellation {
 struct Sink {
     output: output::Writer,
     cancelled: Arc<AtomicBool>,
-    pipelined: bool,
+    bounded_writes: bool,
 }
 
 impl Write for Sink {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         check(&self.cancelled)?;
-        let bytes = if self.pipelined {
-            &bytes[..bytes.len().min(super::hasher::PIPELINE_CHUNK)]
+        let bytes = if self.bounded_writes {
+            &bytes[..bytes.len().min(super::encoder::PIPELINE_CHUNK)]
         } else {
             bytes
         };
@@ -50,7 +51,8 @@ pub(in crate::store) async fn produce<W, G>(
     cas: &Cas,
     guard: G,
     produce: W,
-    pipelined: bool,
+    mode: Mode,
+    expected: Option<u64>,
 ) -> Result<Digest>
 where
     W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
@@ -68,13 +70,10 @@ where
     let worker = tokio::task::spawn_blocking(move || {
         let _guard = guard;
         let mut sink = Sink {
-            output: output::Writer::new(raw, encoded, None)?,
+            output: output::Writer::new(raw, encoded, expected, mode)?,
             cancelled,
-            pipelined,
+            bounded_writes: !matches!(mode, Mode::Inline),
         };
-        if pipelined {
-            sink.output.pipeline_hash()?;
-        }
         {
             let mut writer = io::BufWriter::with_capacity(STREAM_CHUNK, &mut sink);
             produce(&mut writer)?;
@@ -83,7 +82,9 @@ where
         check(&sink.cancelled)?;
         let (compressed, digest, file) = sink.output.prepare(None)?;
         let destination = owned.blob_path(&digest);
-        if !destination.try_exists().unwrap_or(false) {
+        if destination.try_exists().unwrap_or(false) {
+            crate::filesystem::mark_used_blocking(&destination);
+        } else {
             file.sync_all()?;
             drop(file);
             check(&sink.cancelled)?;

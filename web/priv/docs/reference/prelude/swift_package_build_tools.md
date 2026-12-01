@@ -21,7 +21,7 @@ compilation retains its content-addressed cache.
 
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `package_path` | string | yes | | Absolute path of the consuming package |
+| `package_path` | string | yes | | Workspace-relative path of the consuming package (`.` for the root); absolute paths are accepted for compatibility |
 | `target_name` | string | yes | | Package target that declares the plugin |
 | `dependencies` | map&lt;string,string&gt; | no | `{}` | Resolver-owned JSON records keyed by package identity, each containing its checkout `path`, authoritative `pin`, and manifest `locations` |
 | `per_language_clang_flags` | map&lt;string,string&gt; | no | `{}` | Resolver-owned JSON flag arrays keyed by `c` or `cxx`, applied to generated native sources |
@@ -50,7 +50,8 @@ The integration is tested against Apple Swift 6.3.3. It uses SwiftPM's unsupport
 multi-root and native planning interfaces, whose formats can change between
 toolchains. Only the consuming package becomes a planning root. Source-control
 dependencies use local mirrors and their authoritative locked versions and
-revisions, while dependency traits remain package-scoped. A trait-enabled package
+revisions. Mirrors preserve the repository-name spelling from each manifest URL
+for SwiftPM's by-name product lookup. Dependency traits remain package-scoped. A trait-enabled package
 does not impose its traits on unrelated dependencies, and empty selections keep
 default traits disabled. Host and destination consumers receive separate outputs.
 Planning can evaluate other targets in the consuming package, including tests.

@@ -19,19 +19,31 @@ use super::values::{json_to_value, unpack_byte_list, unpack_string_list};
 
 mod actions;
 mod codecs;
+mod command_files;
+mod deferred_graph;
+mod evaluation;
 mod expansion;
+mod extract;
+mod fetch_response;
 mod file_actions;
+mod git;
 mod host;
+mod ignore_files;
 mod observation;
 mod paths;
+mod test_actions;
+mod xml;
 
-pub use observation::{expansion_could_differ, UnchangedWorkspace};
-pub(super) use observation::{first_stale_observation, observations_hold};
+pub use observation::{
+    expansion_could_differ, receipt_observation_holds, StaleObservation, UnchangedWorkspace,
+};
 use observation::{observe_absent_link_target, observe_host_path, observed_which};
+pub(super) use observation::{observe_recorded_paths, validate_observations};
 
-pub use expansion::expand_globs_with_excludes;
 #[cfg(test)]
 pub(super) use expansion::{expand_globs, walk_package_files};
+pub use expansion::{expand_globs_reporting_external_links, expand_globs_with_excludes};
+pub use ignore_files::retain_unignored;
 
 const CMD_ARGS_MARKER: &str = "_struo_cmd_args";
 const EXECUTION_ROOT_MARKER: &str = "{{struo.execution_root}}";
@@ -50,8 +62,16 @@ pub fn globals_for_prelude() -> Globals {
         .with(host::host_globals)
         .with(paths::path_globals)
         .with(actions::action_globals)
+        .with(super::local_state::globals)
         .with(file_actions::file_action_globals)
+        .with(extract::extract_globals)
+        .with(fetch_response::fetch_response_globals)
+        .with(git::git_globals)
+        .with(test_actions::test_action_globals)
         .with(codecs::codec_globals)
+        .with(xml::xml_globals)
+        .with(deferred_graph::deferred_graph_globals)
+        .with(evaluation::evaluation_globals)
         .build()
 }
 
@@ -61,7 +81,7 @@ pub(super) fn selected_execution_context<'v>(eval: &Evaluator<'v, '_, '_>) -> Va
             .and_then(|store| store.execution.as_ref())
             .map_or(Value::new_none(), |execution| {
                 json_to_value(
-                    eval,
+                    eval.heap(),
                     &serde_json::to_value(execution).expect("execution is JSON"),
                 )
             })
@@ -118,7 +138,16 @@ fn unpack_resource_count(value: Value<'_>, field: &str) -> Result<u64> {
         })
 }
 
+fn ensure_host_process_allowed() -> Result<()> {
+    anyhow::ensure!(
+        !with_store(|store| store.is_some_and(|store| store.graph_expansion)),
+        "deferred callbacks must request a metadata-producing action instead of running host processes"
+    );
+    Ok(())
+}
+
 fn git_checkouts(repositories: &[super::repository::Checkout], cache_root: &str) -> Result<()> {
+    ensure_host_process_allowed()?;
     if repositories.is_empty() {
         return Ok(());
     }
@@ -146,6 +175,9 @@ fn git_checkouts(repositories: &[super::repository::Checkout], cache_root: &str)
     }
     let git = observed_which("git", "host_git_checkout")?
         .context("host_git_checkout requires git on PATH")?;
+    observe(Observation::EnvironmentDigest {
+        sha256: inherited_environment_sha256(),
+    });
     super::repository::checkout_many(&git, repositories, Path::new(cache_root), &resources)?;
     for repository in repositories {
         let head = repository.path.join(".git/HEAD");
@@ -158,16 +190,25 @@ fn git_checkouts(repositories: &[super::repository::Checkout], cache_root: &str)
 }
 
 fn read_bounded_host_file(path: &str) -> Result<Vec<u8>> {
-    let metadata =
-        std::fs::metadata(path).with_context(|| format!("reading host file `{path}`"))?;
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).with_context(|| format!("reading host file `{path}`"))?;
+    let metadata = file.metadata()?;
     if metadata.len() > MAX_HOST_FILE_READ_BYTES {
         anyhow::bail!("host file `{path}` exceeds the 16 mebibyte analysis limit");
     }
-    std::fs::read(path).with_context(|| format!("reading host file `{path}`"))
+    let mut bytes = Vec::new();
+    file.take(MAX_HOST_FILE_READ_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("reading host file `{path}`"))?;
+    if bytes.len() as u64 > MAX_HOST_FILE_READ_BYTES {
+        anyhow::bail!("host file `{path}` exceeds the 16 mebibyte analysis limit");
+    }
+    Ok(bytes)
 }
 
 struct ActionArgv {
-    args: Vec<String>,
+    args: super::DeclaredArgs,
     arg_files: Vec<DeclaredArgFile>,
 }
 
@@ -205,9 +246,10 @@ fn parse_copy_path_mode(
             "`strip_prefix` applies only to `copy_path` with kind `files`"
         )),
         ("file", None) => Ok(DeclaredCopyPathMode::File),
+        ("executable_file", None) => Ok(DeclaredCopyPathMode::ExecutableFile),
         ("tree", None) => Ok(DeclaredCopyPathMode::Tree),
         (other, None) => Err(anyhow!(
-            "expected `kind` to be `file`, `tree`, or `files`, got `{other}`"
+            "expected `kind` to be `file`, `executable_file`, `tree`, or `files`, got `{other}`"
         )),
     }
 }
@@ -243,12 +285,11 @@ fn unpack_copy_sources(source: Value<'_>, mode: &DeclaredCopyPathMode) -> Result
         unpack_string_list(source, "source")?
     };
     match mode {
-        DeclaredCopyPathMode::File if sources.len() != 1 => Err(anyhow!(
-            "`copy_path` with kind `file` requires exactly one source"
-        )),
-        DeclaredCopyPathMode::Tree if sources.is_empty() => Err(anyhow!(
-            "`copy_path` with kind `tree` requires at least one source"
-        )),
+        DeclaredCopyPathMode::File | DeclaredCopyPathMode::ExecutableFile if sources.len() != 1 => {
+            Err(anyhow!(
+                "`copy_path` with kind `file` or `executable_file` requires exactly one source"
+            ))
+        }
         DeclaredCopyPathMode::Files { .. } if sources.is_empty() => Err(anyhow!(
             "`copy_path` with kind `files` requires at least one source"
         )),
@@ -260,8 +301,9 @@ fn parse_prepare_path_mode(kind: &str) -> Result<DeclaredPreparePathMode> {
     match kind {
         "remove" => Ok(DeclaredPreparePathMode::Remove),
         "directory" => Ok(DeclaredPreparePathMode::Directory),
+        "unlink" => Ok(DeclaredPreparePathMode::Unlink),
         other => Err(anyhow!(
-            "expected `kind` to be `remove` or `directory`, got `{other}`"
+            "expected `kind` to be `remove`, `directory`, or `unlink`, got `{other}`"
         )),
     }
 }
@@ -382,18 +424,18 @@ fn optional_nonnegative_int_field(
 
 fn validate_sandbox(value: Option<&str>) -> Result<()> {
     match value {
-        None | Some("off" | "inputs" | "copied-inputs") => Ok(()),
+        None | Some("off" | "inputs" | "copied-inputs" | "read-only-workspace") => Ok(()),
         Some(other) => Err(anyhow!(
-            "expected `sandbox` to be `off`, `inputs`, or `copied-inputs`, got `{other}`"
+            "expected `sandbox` to be `off`, `inputs`, `copied-inputs`, or `read-only-workspace`, got `{other}`"
         )),
     }
 }
 
 fn validate_network(value: Option<&str>) -> Result<()> {
     match value {
-        None | Some("unrestricted" | "deny") => Ok(()),
+        None | Some("unrestricted" | "deny" | "bind-only") => Ok(()),
         Some(other) => Err(anyhow!(
-            "expected `network` to be `unrestricted` or `deny`, got `{other}`"
+            "expected `network` to be `unrestricted`, `deny`, or `bind-only`, got `{other}`"
         )),
     }
 }
@@ -427,7 +469,7 @@ fn unpack_action_argv(value: Value<'_>, field: &str) -> anyhow::Result<ActionArg
         )
     })?;
     let mut argv = ActionArgv {
-        args: Vec::new(),
+        args: super::DeclaredArgs::default(),
         arg_files: Vec::new(),
     };
     for (index, item) in list.iter().enumerate() {
@@ -470,9 +512,15 @@ fn unpack_cmd_args_value(
     let fragment_args = dict
         .get_str("args")
         .ok_or_else(|| anyhow!("expected `{field}` entry {index} cmd_args to contain `args`"))
-        .and_then(|value| unpack_string_list(value, "cmd_args.args"))?;
+        .and_then(|value| {
+            super::DeclaredArgs::unpack(
+                value,
+                optional_string_field(dict, "format")?,
+                optional_string_field(dict, "before_each")?,
+            )
+        })?;
     let Some(path) = optional_string_field(dict, "arg_file_path")? else {
-        argv.args.extend(fragment_args);
+        argv.args.append(fragment_args);
         return Ok(());
     };
     let format = parse_arg_file_format(
@@ -530,21 +578,11 @@ fn parse_arg_file_format(value: &str, field: &str) -> anyhow::Result<DeclaredArg
 
 fn validate_declared_arg_file_args(
     format: DeclaredArgFileFormat,
-    args: &[String],
+    args: &super::DeclaredArgs,
     path: &str,
 ) -> anyhow::Result<()> {
     match format {
-        DeclaredArgFileFormat::LineDelimited => {
-            for arg in args {
-                if arg.contains('\n') || arg.contains('\r') {
-                    return Err(anyhow!(
-                        "{} arg file `{path}` contains an argument with a newline",
-                        format.as_str()
-                    ));
-                }
-            }
-            Ok(())
-        }
+        DeclaredArgFileFormat::LineDelimited => args.validate_line_delimited(path),
     }
 }
 
@@ -693,52 +731,85 @@ mod observation_completeness_tests {
 
     /// Globals that cannot tell an implementation anything about the host.
     ///
-    /// Either they only declare work for later, or their result follows from
-    /// their arguments. Nothing about them needs recording, because replaying
-    /// the same call with the same arguments cannot produce a different answer.
+    /// They declare work for later, compute from their arguments, or coordinate
+    /// a callback whose own host reads are recorded independently.
     const PURE: &[&str] = &[
         "action_history_key",
         "analysis_warning",
         "cmd_args",
+        "content_digest",
         "content_sha256",
         "copy_path",
         "declare_output",
+        "defer_graph",
+        "download",
         "download_and_extract",
+        "evaluate_starlark",
+        "download_file",
         "execution_context",
         "execution_path",
         "expand_actions",
+        "extract_archive",
+        "fetch_response",
+        "form_urldecode",
+        "form_urlencode",
+        "git_acquire",
+        "glob_components",
+        "glob_matches",
+        "hcl_decode",
+        "host_with_lock",
         "json_decode",
         "link_path",
+        "local_execution_state",
+        "local_execution_state_enabled",
+        "merge_test_coverage",
+        "percent_decode",
         "plist_decode",
         "plist_encode",
         "prepare_path",
+        "private_empty_file",
+        "private_path",
         "run_action",
+        "starlark_loads",
         "toml_decode",
+        "unicode_is_xid",
+        "unicode_normalize",
+        "url_normalize",
+        "transitive_set",
         "workspace_root",
         "write_archive",
         "write_path",
         "write_tree_digest",
+        "xml_decode",
+        "yaml_decode",
     ];
 
     /// Globals whose answer comes from the host and is written into the
     /// observation ledger, so a replay can ask again and compare.
     const RECORDED: &[&str] = &[
+        "execution_tool",
+        "extract_zip",
         "host_arch",
         "host_cached_command",
         "host_command",
         "host_git_checkout",
         "host_git_checkouts",
         "host_env",
+        "host_env_snapshot",
         "host_environment_sha256",
         "host_file_cms_content",
         "host_file_contains",
         "host_file_exists",
+        "host_file_mode",
+        "host_path_mode",
         "host_file_read",
         "host_file_sha256",
         "host_file_size",
         "host_os",
         "host_symlink_target",
         "host_path_exists",
+        "host_path_executable",
+        "host_path_canonicalize",
         "host_path_is_within",
         "host_read_dir",
         "host_tree_sha256",

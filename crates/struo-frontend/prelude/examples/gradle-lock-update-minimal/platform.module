@@ -1,0 +1,1 @@
+{"formatVersion":"1.1","component":{"group":"dev.example","module":"platform","version":"1.0"},"variants":[{"name":"apiElements","attributes":{"org.gradle.usage":"java-api","org.gradle.category":"platform"},"files":[]}]}

@@ -1,0 +1,2660 @@
+{
+  "meta": {
+    "date": "2026-11-28T12:00:27.939Z",
+    "publication": "unpublished experiment",
+    "revision": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+    "root_target": "cargo_helix_term_bin_hx",
+    "runs": 20,
+    "setup": "Disables Helix's tree-sitter grammar download (HELIX_DISABLE_AUTO_GRAMMAR_BUILD) and sets debug = 0 in the dev profile, which Struo applies only when a profile names it. Both tools use the Rust toolchain mise selects for this repository.",
+    "edit_files": [
+      "helix-term/src/commands.rs",
+      "helix-core/src/lib.rs"
+    ],
+    "native_build": "cargo build --locked --quiet -p helix-term --bin hx",
+    "binaries": {
+      "patched": {
+        "sha256": "4c9d97a59f76318026d9da6cbab952ffb39084dc24a53c2c6a5c6feb9b661af0",
+        "version": "struo 0.0.0",
+        "source_revision": "d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7",
+        "build_origin": "local unpublished working tree; exact patch retained with results"
+      }
+    },
+    "evidence_sha256": {
+      "project.sh": "842bff59a6d6d99981ceef845679c31aafc0b8ed8eff35c775f8fa529dd587e7",
+      "setup.patch": "a8a9e3b6cc270fd67655a741eef3edf81f52444ef09f97e1ff5bf70eff44badf",
+      "harness-source.patch": "d3575b0513ddc79c9241faeeb43248e8d19ecf516d0ccb8b48a393c1e9b83669",
+      "warm-edit.sh": "3a26d6a83a46233b77fcc554c361158004dade70ac49b4931c32241c88c0a7ea",
+      "warm-edit-summary.mjs": "46e7ffa46b5b77c5bba87935049d84e866508b8daf8b27e020882a69de108f32",
+      "source-hashes.json": "6e674a30b3bb0506d16a2e1bc3d35cf6afb2d50fe9825572741924ae0a5269a1"
+    },
+    "stable_working_path": "/workspace/amp/repo/target/warm-edit-scratch/head-start-warm.IadnA0fd/work",
+    "machine": {
+      "hostname": "sbx-90ec6a9a",
+      "platform": "linux",
+      "release": "6.1.155+",
+      "arch": "x64",
+      "cpus": 16,
+      "cpu_model": "AMD EPYC",
+      "host_memory_bytes": 8350429184
+    },
+    "native_version": "cargo 1.99.0 (5f94df478 2026-08-27)",
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
+    "config": {
+      "local_execution_state": {
+        "enabled": true,
+        "max_size": "2GiB",
+        "applies_to": "patched only"
+      },
+      "shared_cache": false,
+      "change_tracker": false,
+      "comment_prefix": "//",
+      "cargo_incremental": "unset; native profile default",
+      "memory_limit": "CLI default for both Struo variants; native tool default",
+      "snapshot_method": "tar, preserving timestamps; same root inode and path; independent tool caches",
+      "setup_contract": "Input is already prepared. Copy pinned tracked tree plus recorded setup.patch; do not call setup() twice."
+    },
+    "limitations": [
+      "Descriptive statistics only. Twenty observations permit an exploratory build p95, not parity or equivalence.",
+      "OS page caches are not flushed; snapshot I/O can warm them. Snapshot/fetch/assertion time is excluded.",
+      "No network proxy profiles, shared-output restore, remote publication check, failure recovery, compatibility or disk-pressure matrix.",
+      "Compiler warmth is seeded, not asserted from elapsed time. Inspect raw compiler/state telemetry; no compile count or stage timing is fabricated.",
+      "Optional behavior hooks compare changed and reverted behavior only; no automatic clean-build semantic oracle.",
+      "Source file hashing and binary hashing are streaming. Full disk snapshots need space beyond the 2GiB runtime state budget."
+    ]
+  },
+  "fixtures": "behavioral_fixture=false\noutput_only_local_fixture=false\nshared_restore=false",
+  "cells": [
+    {
+      "scenario": "no-op",
+      "tools": {
+        "native": {
+          "n": 20,
+          "median": 0.0760104205,
+          "p95": 0.085659852,
+          "min": 0.071207674,
+          "max": 0.091871027,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        },
+        "patched": {
+          "n": 20,
+          "median": 0.7701554675,
+          "p95": 0.88853259,
+          "min": 0.72929162,
+          "max": 0.899508515,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        }
+      },
+      "paired_ratios": {
+        "patched/native": {
+          "n": 20,
+          "median": 10.111966625999756,
+          "p95": 11.346498892408727,
+          "min": 8.953247455476621,
+          "max": 11.420737758427368,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test",
+          "pairs": [
+            {
+              "round": 1,
+              "ratio": 9.67152125119925
+            },
+            {
+              "round": 2,
+              "ratio": 10.267509225504623
+            },
+            {
+              "round": 3,
+              "ratio": 10.500934731944202
+            },
+            {
+              "round": 4,
+              "ratio": 11.420737758427368
+            },
+            {
+              "round": 5,
+              "ratio": 8.992539424598476
+            },
+            {
+              "round": 6,
+              "ratio": 9.94259440068222
+            },
+            {
+              "round": 7,
+              "ratio": 10.143261613831262
+            },
+            {
+              "round": 8,
+              "ratio": 8.953247455476621
+            },
+            {
+              "round": 9,
+              "ratio": 10.466367492431473
+            },
+            {
+              "round": 10,
+              "ratio": 10.221396304423138
+            },
+            {
+              "round": 11,
+              "ratio": 10.50207954874314
+            },
+            {
+              "round": 12,
+              "ratio": 10.676360549102688
+            },
+            {
+              "round": 13,
+              "ratio": 11.346498892408727
+            },
+            {
+              "round": 14,
+              "ratio": 9.975301373347925
+            },
+            {
+              "round": 15,
+              "ratio": 9.991065944433103
+            },
+            {
+              "round": 16,
+              "ratio": 9.772771473821082
+            },
+            {
+              "round": 17,
+              "ratio": 10.080671638168248
+            },
+            {
+              "round": 18,
+              "ratio": 9.700121196871518
+            },
+            {
+              "round": 19,
+              "ratio": 9.865553472813788
+            },
+            {
+              "round": 20,
+              "ratio": 10.897629432468191
+            }
+          ],
+          "uncertainty": "No inferential interval: rounds share host and seed history. Range is descriptive, not a confidence interval. No equivalence/parity claim."
+        }
+      }
+    },
+    {
+      "scenario": "first-edit-0",
+      "tools": {
+        "native": {
+          "n": 20,
+          "median": 1.6016041699999999,
+          "p95": 1.746481323,
+          "min": 1.474638077,
+          "max": 1.756164211,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        },
+        "patched": {
+          "n": 20,
+          "median": 3.1821023275,
+          "p95": 3.878215271,
+          "min": 2.935027507,
+          "max": 4.836133898,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        }
+      },
+      "paired_ratios": {
+        "patched/native": {
+          "n": 20,
+          "median": 2.0093268153013093,
+          "p95": 2.2205878871571536,
+          "min": 1.6917736075112113,
+          "max": 2.753805064303295,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test",
+          "pairs": [
+            {
+              "round": 1,
+              "ratio": 2.753805064303295
+            },
+            {
+              "round": 2,
+              "ratio": 2.2205878871571536
+            },
+            {
+              "round": 3,
+              "ratio": 2.1405351474910206
+            },
+            {
+              "round": 4,
+              "ratio": 2.111898927985757
+            },
+            {
+              "round": 5,
+              "ratio": 1.89279147639127
+            },
+            {
+              "round": 6,
+              "ratio": 2.0112633380746816
+            },
+            {
+              "round": 7,
+              "ratio": 2.018573668843903
+            },
+            {
+              "round": 8,
+              "ratio": 2.0603882931994937
+            },
+            {
+              "round": 9,
+              "ratio": 2.0265597837306863
+            },
+            {
+              "round": 10,
+              "ratio": 2.0400374067510882
+            },
+            {
+              "round": 11,
+              "ratio": 1.931600268387576
+            },
+            {
+              "round": 12,
+              "ratio": 1.9708762083854132
+            },
+            {
+              "round": 13,
+              "ratio": 1.9956132361554366
+            },
+            {
+              "round": 14,
+              "ratio": 1.9437962300807574
+            },
+            {
+              "round": 15,
+              "ratio": 1.9616707146035843
+            },
+            {
+              "round": 16,
+              "ratio": 1.6917736075112113
+            },
+            {
+              "round": 17,
+              "ratio": 1.9644685327756746
+            },
+            {
+              "round": 18,
+              "ratio": 1.981248700079124
+            },
+            {
+              "round": 19,
+              "ratio": 2.007390292527937
+            },
+            {
+              "round": 20,
+              "ratio": 2.058633421127012
+            }
+          ],
+          "uncertainty": "No inferential interval: rounds share host and seed history. Range is descriptive, not a confidence interval. No equivalence/parity claim."
+        }
+      }
+    },
+    {
+      "scenario": "sequence-edit-0",
+      "tools": {
+        "native": {
+          "n": 20,
+          "median": 1.666722473,
+          "p95": 1.843499607,
+          "min": 1.533251439,
+          "max": 2.231199776,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        },
+        "patched": {
+          "n": 20,
+          "median": 3.144811485,
+          "p95": 3.378450255,
+          "min": 2.953387107,
+          "max": 4.303585595,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        }
+      },
+      "paired_ratios": {
+        "patched/native": {
+          "n": 20,
+          "median": 1.911670111132112,
+          "p95": 2.0012074822776915,
+          "min": 1.5141854581290528,
+          "max": 2.334465154567294,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test",
+          "pairs": [
+            {
+              "round": 1,
+              "ratio": 1.5141854581290528
+            },
+            {
+              "round": 2,
+              "ratio": 2.334465154567294
+            },
+            {
+              "round": 3,
+              "ratio": 1.9179550287654046
+            },
+            {
+              "round": 4,
+              "ratio": 1.8812431209796494
+            },
+            {
+              "round": 5,
+              "ratio": 1.8678226755882648
+            },
+            {
+              "round": 6,
+              "ratio": 1.9688540932944087
+            },
+            {
+              "round": 7,
+              "ratio": 1.886179029836273
+            },
+            {
+              "round": 8,
+              "ratio": 1.815023627488007
+            },
+            {
+              "round": 9,
+              "ratio": 1.937004415965266
+            },
+            {
+              "round": 10,
+              "ratio": 1.8140543873449568
+            },
+            {
+              "round": 11,
+              "ratio": 1.718029841367548
+            },
+            {
+              "round": 12,
+              "ratio": 1.9830059621421299
+            },
+            {
+              "round": 13,
+              "ratio": 1.7944969237337327
+            },
+            {
+              "round": 14,
+              "ratio": 1.9262814440512266
+            },
+            {
+              "round": 15,
+              "ratio": 1.9304333426161466
+            },
+            {
+              "round": 16,
+              "ratio": 1.932219660771711
+            },
+            {
+              "round": 17,
+              "ratio": 1.905385193498819
+            },
+            {
+              "round": 18,
+              "ratio": 2.0012074822776915
+            },
+            {
+              "round": 19,
+              "ratio": 1.8881384330279656
+            },
+            {
+              "round": 20,
+              "ratio": 1.9819143269852544
+            }
+          ],
+          "uncertainty": "No inferential interval: rounds share host and seed history. Range is descriptive, not a confidence interval. No equivalence/parity claim."
+        }
+      }
+    },
+    {
+      "scenario": "first-edit-1",
+      "tools": {
+        "native": {
+          "n": 20,
+          "median": 2.3351293695,
+          "p95": 2.503375897,
+          "min": 2.199736479,
+          "max": 2.624032076,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        },
+        "patched": {
+          "n": 20,
+          "median": 2.1014135615000002,
+          "p95": 2.328068821,
+          "min": 1.926462438,
+          "max": 2.975493317,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        }
+      },
+      "paired_ratios": {
+        "patched/native": {
+          "n": 20,
+          "median": 0.8908740938927684,
+          "p95": 0.9810943919576812,
+          "min": 0.8558106812433954,
+          "max": 1.2104521041359375,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test",
+          "pairs": [
+            {
+              "round": 1,
+              "ratio": 0.8872105041295234
+            },
+            {
+              "round": 2,
+              "ratio": 1.2104521041359375
+            },
+            {
+              "round": 3,
+              "ratio": 0.9006427173773066
+            },
+            {
+              "round": 4,
+              "ratio": 0.8786346772090143
+            },
+            {
+              "round": 5,
+              "ratio": 0.8795379361791423
+            },
+            {
+              "round": 6,
+              "ratio": 0.8915403783485385
+            },
+            {
+              "round": 7,
+              "ratio": 0.8902078094369984
+            },
+            {
+              "round": 8,
+              "ratio": 0.8865132870571693
+            },
+            {
+              "round": 9,
+              "ratio": 0.8922131132372125
+            },
+            {
+              "round": 10,
+              "ratio": 0.9810943919576812
+            },
+            {
+              "round": 11,
+              "ratio": 0.9227306045548007
+            },
+            {
+              "round": 12,
+              "ratio": 0.8586734972167198
+            },
+            {
+              "round": 13,
+              "ratio": 0.9052269692346181
+            },
+            {
+              "round": 14,
+              "ratio": 0.9054463221084715
+            },
+            {
+              "round": 15,
+              "ratio": 0.8966302383117132
+            },
+            {
+              "round": 16,
+              "ratio": 0.8870527832010473
+            },
+            {
+              "round": 17,
+              "ratio": 0.8923861489399589
+            },
+            {
+              "round": 18,
+              "ratio": 0.856093675172107
+            },
+            {
+              "round": 19,
+              "ratio": 0.8558106812433954
+            },
+            {
+              "round": 20,
+              "ratio": 0.88329800512648
+            }
+          ],
+          "uncertainty": "No inferential interval: rounds share host and seed history. Range is descriptive, not a confidence interval. No equivalence/parity claim."
+        }
+      }
+    },
+    {
+      "scenario": "sequence-edit-1",
+      "tools": {
+        "native": {
+          "n": 20,
+          "median": 2.4193164224999997,
+          "p95": 2.65472638,
+          "min": 2.323837342,
+          "max": 2.756276169,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        },
+        "patched": {
+          "n": 20,
+          "median": 2.1410208649999998,
+          "p95": 2.244853817,
+          "min": 2.060470571,
+          "max": 2.264355761,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test"
+        }
+      },
+      "paired_ratios": {
+        "patched/native": {
+          "n": 20,
+          "median": 0.87150500277459,
+          "p95": 0.9253741143878522,
+          "min": 0.8154893701917553,
+          "max": 0.9347532910606207,
+          "interpretation": "descriptive only; exploratory nearest-rank build p95, not a parity test",
+          "pairs": [
+            {
+              "round": 1,
+              "ratio": 0.8215271700518774
+            },
+            {
+              "round": 2,
+              "ratio": 0.8199664953794596
+            },
+            {
+              "round": 3,
+              "ratio": 0.9253741143878522
+            },
+            {
+              "round": 4,
+              "ratio": 0.8847079517840172
+            },
+            {
+              "round": 5,
+              "ratio": 0.8154893701917553
+            },
+            {
+              "round": 6,
+              "ratio": 0.9129365637479554
+            },
+            {
+              "round": 7,
+              "ratio": 0.8386203226119844
+            },
+            {
+              "round": 8,
+              "ratio": 0.8631879252898864
+            },
+            {
+              "round": 9,
+              "ratio": 0.8874176041441748
+            },
+            {
+              "round": 10,
+              "ratio": 0.8925133011575929
+            },
+            {
+              "round": 11,
+              "ratio": 0.8686209910012344
+            },
+            {
+              "round": 12,
+              "ratio": 0.8672661775247429
+            },
+            {
+              "round": 13,
+              "ratio": 0.8960937523833811
+            },
+            {
+              "round": 14,
+              "ratio": 0.9200439933372928
+            },
+            {
+              "round": 15,
+              "ratio": 0.8566354068950481
+            },
+            {
+              "round": 16,
+              "ratio": 0.8391955026727685
+            },
+            {
+              "round": 17,
+              "ratio": 0.9347532910606207
+            },
+            {
+              "round": 18,
+              "ratio": 0.8664801626812823
+            },
+            {
+              "round": 19,
+              "ratio": 0.9152760091631891
+            },
+            {
+              "round": 20,
+              "ratio": 0.8743890145479456
+            }
+          ],
+          "uncertainty": "No inferential interval: rounds share host and seed history. Range is descriptive, not a confidence interval. No equivalence/parity claim."
+        }
+      }
+    }
+  ],
+  "samples": [
+    {
+      "tool": "native",
+      "scenario": "seed",
+      "round": 0,
+      "started": "2026-11-28T12:00:29.971Z",
+      "seconds": 18.382136066,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "seed",
+      "round": 0,
+      "started": "2026-11-28T12:01:32.564Z",
+      "seconds": 23.974530308,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 1,
+      "started": "2026-11-28T12:02:53.697Z",
+      "seconds": 0.091871027,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 1,
+      "started": "2026-11-28T12:03:01.138Z",
+      "seconds": 0.88853259,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 1,
+      "started": "2026-11-28T12:03:08.315Z",
+      "seconds": 1.756164211,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 1,
+      "started": "2026-11-28T12:03:17.301Z",
+      "seconds": 4.836133898,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 1,
+      "started": "2026-11-28T12:03:29.427Z",
+      "seconds": 2.231199776,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 1,
+      "started": "2026-11-28T12:03:54.616Z",
+      "seconds": 3.378450255,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 1,
+      "started": "2026-11-28T12:04:26.252Z",
+      "seconds": 2.624032076,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 1,
+      "started": "2026-11-28T12:04:35.945Z",
+      "seconds": 2.328068821,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 1,
+      "started": "2026-11-28T12:04:45.106Z",
+      "seconds": 2.756276169,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 1,
+      "started": "2026-11-28T12:05:13.250Z",
+      "seconds": 2.264355761,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 2,
+      "started": "2026-11-28T12:05:40.994Z",
+      "seconds": 0.872829665,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 2,
+      "started": "2026-11-28T12:05:48.422Z",
+      "seconds": 0.0850089,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 2,
+      "started": "2026-11-28T12:05:55.867Z",
+      "seconds": 3.878215271,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 2,
+      "started": "2026-11-28T12:06:06.298Z",
+      "seconds": 1.746481323,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 2,
+      "started": "2026-11-28T12:06:16.655Z",
+      "seconds": 4.303585595,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 2,
+      "started": "2026-11-28T12:06:47.960Z",
+      "seconds": 1.843499607,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 2,
+      "started": "2026-11-28T12:07:11.977Z",
+      "seconds": 2.975493317,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 2,
+      "started": "2026-11-28T12:07:21.464Z",
+      "seconds": 2.458166917,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 2,
+      "started": "2026-11-28T12:07:31.146Z",
+      "seconds": 2.176786686,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 2,
+      "started": "2026-11-28T12:08:00.272Z",
+      "seconds": 2.65472638,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 3,
+      "started": "2026-11-28T12:08:26.573Z",
+      "seconds": 0.899508515,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 3,
+      "started": "2026-11-28T12:08:33.678Z",
+      "seconds": 0.085659852,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 3,
+      "started": "2026-11-28T12:08:40.870Z",
+      "seconds": 3.526713845,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 3,
+      "started": "2026-11-28T12:08:50.678Z",
+      "seconds": 1.647585114,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 3,
+      "started": "2026-11-28T12:09:00.163Z",
+      "seconds": 3.288278466,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 3,
+      "started": "2026-11-28T12:09:28.829Z",
+      "seconds": 1.714471099,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 3,
+      "started": "2026-11-28T12:09:52.080Z",
+      "seconds": 2.24737115,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 3,
+      "started": "2026-11-28T12:10:00.480Z",
+      "seconds": 2.495297088,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 3,
+      "started": "2026-11-28T12:10:10.386Z",
+      "seconds": 2.166168452,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 3,
+      "started": "2026-11-28T12:10:36.288Z",
+      "seconds": 2.340856977,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 4,
+      "started": "2026-11-28T12:10:59.544Z",
+      "seconds": 0.075448762,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 4,
+      "started": "2026-11-28T12:11:06.227Z",
+      "seconds": 0.861680525,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 4,
+      "started": "2026-11-28T12:11:12.860Z",
+      "seconds": 1.54542443,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 4,
+      "started": "2026-11-28T12:11:21.118Z",
+      "seconds": 3.263780197,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 4,
+      "started": "2026-11-28T12:11:31.203Z",
+      "seconds": 1.67502957,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 4,
+      "started": "2026-11-28T12:11:54.686Z",
+      "seconds": 3.151137856,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 4,
+      "started": "2026-11-28T12:12:22.302Z",
+      "seconds": 2.434321775,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 4,
+      "started": "2026-11-28T12:12:31.514Z",
+      "seconds": 2.138879527,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 4,
+      "started": "2026-11-28T12:12:41.073Z",
+      "seconds": 2.479395851,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 4,
+      "started": "2026-11-28T12:13:06.106Z",
+      "seconds": 2.193541225,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 5,
+      "started": "2026-11-28T12:13:30.855Z",
+      "seconds": 0.083306175,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 5,
+      "started": "2026-11-28T12:13:37.679Z",
+      "seconds": 0.749134063,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 5,
+      "started": "2026-11-28T12:13:44.201Z",
+      "seconds": 1.693916891,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 5,
+      "started": "2026-11-28T12:13:52.560Z",
+      "seconds": 3.206231453,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 5,
+      "started": "2026-11-28T12:14:02.468Z",
+      "seconds": 1.680290723,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 5,
+      "started": "2026-11-28T12:14:26.025Z",
+      "seconds": 3.138485114,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 5,
+      "started": "2026-11-28T12:14:53.330Z",
+      "seconds": 2.438775401,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 5,
+      "started": "2026-11-28T12:15:02.457Z",
+      "seconds": 2.144995483,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 5,
+      "started": "2026-11-28T12:15:11.721Z",
+      "seconds": 2.574315347,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 5,
+      "started": "2026-11-28T12:15:36.567Z",
+      "seconds": 2.099326801,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 6,
+      "started": "2026-11-28T12:16:01.729Z",
+      "seconds": 0.758600515,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 6,
+      "started": "2026-11-28T12:16:08.218Z",
+      "seconds": 0.076298045,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 6,
+      "started": "2026-11-28T12:16:14.889Z",
+      "seconds": 3.126728133,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 6,
+      "started": "2026-11-28T12:16:23.793Z",
+      "seconds": 1.554609023,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 6,
+      "started": "2026-11-28T12:16:32.859Z",
+      "seconds": 3.230570343,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 6,
+      "started": "2026-11-28T12:17:00.921Z",
+      "seconds": 1.640837863,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 6,
+      "started": "2026-11-28T12:17:22.912Z",
+      "seconds": 2.069461982,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 6,
+      "started": "2026-11-28T12:17:30.740Z",
+      "seconds": 2.321220701,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 6,
+      "started": "2026-11-28T12:17:40.009Z",
+      "seconds": 2.155974945,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 6,
+      "started": "2026-11-28T12:18:05.846Z",
+      "seconds": 2.361582426,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 7,
+      "started": "2026-11-28T12:18:30.149Z",
+      "seconds": 0.767876541,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 7,
+      "started": "2026-11-28T12:18:36.692Z",
+      "seconds": 0.075703119,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 7,
+      "started": "2026-11-28T12:18:43.389Z",
+      "seconds": 3.374720626,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 7,
+      "started": "2026-11-28T12:18:52.577Z",
+      "seconds": 1.671834265,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 7,
+      "started": "2026-11-28T12:19:01.942Z",
+      "seconds": 3.056232756,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 7,
+      "started": "2026-11-28T12:19:29.929Z",
+      "seconds": 1.620330153,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 7,
+      "started": "2026-11-28T12:19:51.972Z",
+      "seconds": 2.113511396,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 7,
+      "started": "2026-11-28T12:19:59.818Z",
+      "seconds": 2.37417755,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 7,
+      "started": "2026-11-28T12:20:09.130Z",
+      "seconds": 2.060470571,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 7,
+      "started": "2026-11-28T12:20:34.491Z",
+      "seconds": 2.456976674,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 8,
+      "started": "2026-11-28T12:20:58.004Z",
+      "seconds": 0.083796145,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 8,
+      "started": "2026-11-28T12:21:04.736Z",
+      "seconds": 0.750247622,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 8,
+      "started": "2026-11-28T12:21:11.283Z",
+      "seconds": 1.521229681,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 8,
+      "started": "2026-11-28T12:21:19.381Z",
+      "seconds": 3.134323826,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 8,
+      "started": "2026-11-28T12:21:28.977Z",
+      "seconds": 1.665769124,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 8,
+      "started": "2026-11-28T12:21:52.038Z",
+      "seconds": 3.023410318,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 8,
+      "started": "2026-11-28T12:22:19.293Z",
+      "seconds": 2.29176443,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 8,
+      "started": "2026-11-28T12:22:28.165Z",
+      "seconds": 2.031679618,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 8,
+      "started": "2026-11-28T12:22:37.282Z",
+      "seconds": 2.422623593,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 8,
+      "started": "2026-11-28T12:23:02.286Z",
+      "seconds": 2.091179433,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 9,
+      "started": "2026-11-28T12:23:26.569Z",
+      "seconds": 0.073229568,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 9,
+      "started": "2026-11-28T12:23:33.232Z",
+      "seconds": 0.76644757,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 9,
+      "started": "2026-11-28T12:23:39.743Z",
+      "seconds": 1.561146861,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 9,
+      "started": "2026-11-28T12:23:47.867Z",
+      "seconds": 3.163757445,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 9,
+      "started": "2026-11-28T12:23:57.533Z",
+      "seconds": 1.660523251,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 9,
+      "started": "2026-11-28T12:24:20.672Z",
+      "seconds": 3.21644087,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 9,
+      "started": "2026-11-28T12:24:48.667Z",
+      "seconds": 2.356261913,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 9,
+      "started": "2026-11-28T12:24:57.731Z",
+      "seconds": 2.102287777,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 9,
+      "started": "2026-11-28T12:25:07.290Z",
+      "seconds": 2.416009252,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 9,
+      "started": "2026-11-28T12:25:32.273Z",
+      "seconds": 2.144009142,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 10,
+      "started": "2026-11-28T12:25:58.093Z",
+      "seconds": 0.772434394,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 10,
+      "started": "2026-11-28T12:26:04.635Z",
+      "seconds": 0.07557034,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 10,
+      "started": "2026-11-28T12:26:11.276Z",
+      "seconds": 3.248296494,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 10,
+      "started": "2026-11-28T12:26:20.303Z",
+      "seconds": 1.592273006,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 10,
+      "started": "2026-11-28T12:26:30.222Z",
+      "seconds": 3.21011997,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 10,
+      "started": "2026-11-28T12:26:59.744Z",
+      "seconds": 1.769583091,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 10,
+      "started": "2026-11-28T12:27:21.565Z",
+      "seconds": 2.196888175,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 10,
+      "started": "2026-11-28T12:27:29.438Z",
+      "seconds": 2.239222029,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 10,
+      "started": "2026-11-28T12:27:38.944Z",
+      "seconds": 2.103324492,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 10,
+      "started": "2026-11-28T12:28:05.431Z",
+      "seconds": 2.356630976,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 11,
+      "started": "2026-11-28T12:28:30.134Z",
+      "seconds": 0.758742943,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 11,
+      "started": "2026-11-28T12:28:36.619Z",
+      "seconds": 0.072246924,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 11,
+      "started": "2026-11-28T12:28:43.165Z",
+      "seconds": 3.110198878,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 11,
+      "started": "2026-11-28T12:28:51.950Z",
+      "seconds": 1.610166932,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 11,
+      "started": "2026-11-28T12:29:01.712Z",
+      "seconds": 3.009103172,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 11,
+      "started": "2026-11-28T12:29:30.854Z",
+      "seconds": 1.751484811,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 11,
+      "started": "2026-11-28T12:29:52.863Z",
+      "seconds": 2.100539346,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 11,
+      "started": "2026-11-28T12:30:00.585Z",
+      "seconds": 2.276438362,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 11,
+      "started": "2026-11-28T12:30:10.272Z",
+      "seconds": 2.082884769,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 11,
+      "started": "2026-11-28T12:30:36.768Z",
+      "seconds": 2.397921292,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 12,
+      "started": "2026-11-28T12:31:00.513Z",
+      "seconds": 0.072970832,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 12,
+      "started": "2026-11-28T12:31:07.056Z",
+      "seconds": 0.779062912,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 12,
+      "started": "2026-11-28T12:31:13.489Z",
+      "seconds": 1.593041408,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 12,
+      "started": "2026-11-28T12:31:21.557Z",
+      "seconds": 3.13968741,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 12,
+      "started": "2026-11-28T12:31:31.409Z",
+      "seconds": 1.533251439,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 12,
+      "started": "2026-11-28T12:31:54.541Z",
+      "seconds": 3.040446745,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 12,
+      "started": "2026-11-28T12:32:23.045Z",
+      "seconds": 2.243533129,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 12,
+      "started": "2026-11-28T12:32:31.753Z",
+      "seconds": 1.926462438,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 12,
+      "started": "2026-11-28T12:32:40.904Z",
+      "seconds": 2.403666112,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 12,
+      "started": "2026-11-28T12:33:05.430Z",
+      "seconds": 2.084618321,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 13,
+      "started": "2026-11-28T12:33:29.467Z",
+      "seconds": 0.072027021,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 13,
+      "started": "2026-11-28T12:33:35.984Z",
+      "seconds": 0.817254514,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 13,
+      "started": "2026-11-28T12:33:42.490Z",
+      "seconds": 1.474638077,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 13,
+      "started": "2026-11-28T12:33:50.401Z",
+      "seconds": 2.942807265,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 13,
+      "started": "2026-11-28T12:33:59.872Z",
+      "seconds": 1.645802268,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 13,
+      "started": "2026-11-28T12:34:23.148Z",
+      "seconds": 2.953387107,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 13,
+      "started": "2026-11-28T12:34:50.890Z",
+      "seconds": 2.199736479,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 13,
+      "started": "2026-11-28T12:34:59.619Z",
+      "seconds": 1.991260786,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 13,
+      "started": "2026-11-28T12:35:08.547Z",
+      "seconds": 2.35681475,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 13,
+      "started": "2026-11-28T12:35:32.972Z",
+      "seconds": 2.111926973,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 14,
+      "started": "2026-11-28T12:35:58.149Z",
+      "seconds": 0.72929162,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 14,
+      "started": "2026-11-28T12:36:04.516Z",
+      "seconds": 0.073109733,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 14,
+      "started": "2026-11-28T12:36:11.069Z",
+      "seconds": 3.149691762,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 14,
+      "started": "2026-11-28T12:36:19.873Z",
+      "seconds": 1.62038166,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 14,
+      "started": "2026-11-28T12:36:29.328Z",
+      "seconds": 3.124523466,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 14,
+      "started": "2026-11-28T12:36:58.474Z",
+      "seconds": 1.622049299,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 14,
+      "started": "2026-11-28T12:37:20.581Z",
+      "seconds": 2.126927852,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 14,
+      "started": "2026-11-28T12:37:28.451Z",
+      "seconds": 2.349038038,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 14,
+      "started": "2026-11-28T12:37:37.863Z",
+      "seconds": 2.138032588,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 14,
+      "started": "2026-11-28T12:38:04.355Z",
+      "seconds": 2.323837342,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 15,
+      "started": "2026-11-28T12:38:28.787Z",
+      "seconds": 0.766169308,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 15,
+      "started": "2026-11-28T12:38:35.364Z",
+      "seconds": 0.076685442,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 15,
+      "started": "2026-11-28T12:38:42.001Z",
+      "seconds": 3.030602334,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 15,
+      "started": "2026-11-28T12:38:51.079Z",
+      "seconds": 1.544908792,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 15,
+      "started": "2026-11-28T12:39:00.796Z",
+      "seconds": 3.076527487,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 15,
+      "started": "2026-11-28T12:39:30.612Z",
+      "seconds": 1.59369786,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 15,
+      "started": "2026-11-28T12:39:52.565Z",
+      "seconds": 2.060957755,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 15,
+      "started": "2026-11-28T12:40:00.392Z",
+      "seconds": 2.29855928,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 15,
+      "started": "2026-11-28T12:40:10.032Z",
+      "seconds": 2.082506028,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 15,
+      "started": "2026-11-28T12:40:36.183Z",
+      "seconds": 2.431029597,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 16,
+      "started": "2026-11-28T12:40:59.454Z",
+      "seconds": 0.080626347,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 16,
+      "started": "2026-11-28T12:41:06.326Z",
+      "seconds": 0.787942864,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 16,
+      "started": "2026-11-28T12:41:12.989Z",
+      "seconds": 1.734881957,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 16,
+      "started": "2026-11-28T12:41:21.388Z",
+      "seconds": 2.935027507,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 16,
+      "started": "2026-11-28T12:41:31.013Z",
+      "seconds": 1.580377986,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 16,
+      "started": "2026-11-28T12:41:54.586Z",
+      "seconds": 3.053637416,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 16,
+      "started": "2026-11-28T12:42:23.367Z",
+      "seconds": 2.244925481,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 16,
+      "started": "2026-11-28T12:42:32.480Z",
+      "seconds": 1.991367396,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 16,
+      "started": "2026-11-28T12:42:41.648Z",
+      "seconds": 2.494226509,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 16,
+      "started": "2026-11-28T12:43:06.949Z",
+      "seconds": 2.093143669,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 17,
+      "started": "2026-11-28T12:43:31.820Z",
+      "seconds": 0.075722796,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 17,
+      "started": "2026-11-28T12:43:38.726Z",
+      "seconds": 0.763336642,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 17,
+      "started": "2026-11-28T12:43:45.243Z",
+      "seconds": 1.530551853,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 17,
+      "started": "2026-11-28T12:43:53.469Z",
+      "seconds": 3.006720953,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 17,
+      "started": "2026-11-28T12:44:03.219Z",
+      "seconds": 1.586873044,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 17,
+      "started": "2026-11-28T12:44:26.718Z",
+      "seconds": 3.023604402,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 17,
+      "started": "2026-11-28T12:44:55.539Z",
+      "seconds": 2.23716538,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 17,
+      "started": "2026-11-28T12:45:04.428Z",
+      "seconds": 1.996415398,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 17,
+      "started": "2026-11-28T12:45:13.568Z",
+      "seconds": 2.401546845,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 17,
+      "started": "2026-11-28T12:45:39.339Z",
+      "seconds": 2.244853817,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 18,
+      "started": "2026-11-28T12:46:06.063Z",
+      "seconds": 0.782424609,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 18,
+      "started": "2026-11-28T12:46:12.944Z",
+      "seconds": 0.080661323,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 18,
+      "started": "2026-11-28T12:46:20.042Z",
+      "seconds": 3.226621794,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 18,
+      "started": "2026-11-28T12:46:29.245Z",
+      "seconds": 1.628579892,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 18,
+      "started": "2026-11-28T12:46:39.874Z",
+      "seconds": 3.337365333,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 18,
+      "started": "2026-11-28T12:47:10.932Z",
+      "seconds": 1.667675822,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 18,
+      "started": "2026-11-28T12:47:33.453Z",
+      "seconds": 2.143124272,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 18,
+      "started": "2026-11-28T12:47:41.541Z",
+      "seconds": 2.503375897,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 18,
+      "started": "2026-11-28T12:47:51.798Z",
+      "seconds": 2.161073973,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 18,
+      "started": "2026-11-28T12:48:19.757Z",
+      "seconds": 2.494083611,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 19,
+      "started": "2026-11-28T12:48:45.600Z",
+      "seconds": 0.766968598,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 19,
+      "started": "2026-11-28T12:48:52.273Z",
+      "seconds": 0.077742075,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 19,
+      "started": "2026-11-28T12:48:59.113Z",
+      "seconds": 3.233102494,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 19,
+      "started": "2026-11-28T12:49:08.494Z",
+      "seconds": 1.610599845,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 19,
+      "started": "2026-11-28T12:49:18.872Z",
+      "seconds": 3.159100237,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 19,
+      "started": "2026-11-28T12:49:50.261Z",
+      "seconds": 1.673129566,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 19,
+      "started": "2026-11-28T12:50:12.544Z",
+      "seconds": 2.07976789,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 19,
+      "started": "2026-11-28T12:50:20.435Z",
+      "seconds": 2.430172859,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 19,
+      "started": "2026-11-28T12:50:30.478Z",
+      "seconds": 2.181090391,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 19,
+      "started": "2026-11-28T12:50:57.798Z",
+      "seconds": 2.382986519,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "no-op",
+      "round": 20,
+      "started": "2026-11-28T12:51:21.982Z",
+      "seconds": 0.071207674,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "no-op",
+      "round": 20,
+      "started": "2026-11-28T12:51:28.630Z",
+      "seconds": 0.775994844,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-0",
+      "round": 20,
+      "started": "2026-11-28T12:51:35.223Z",
+      "seconds": 1.554646484,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-0",
+      "round": 20,
+      "started": "2026-11-28T12:51:43.600Z",
+      "seconds": 3.20044721,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-0",
+      "round": 20,
+      "started": "2026-11-28T12:51:53.636Z",
+      "seconds": 1.676755959,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-0",
+      "round": 20,
+      "started": "2026-11-28T12:52:18.093Z",
+      "seconds": 3.323186658,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "first-edit-1",
+      "round": 20,
+      "started": "2026-11-28T12:52:48.660Z",
+      "seconds": 2.316598849,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "first-edit-1",
+      "round": 20,
+      "started": "2026-11-28T12:52:57.671Z",
+      "seconds": 2.046247142,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "native",
+      "scenario": "sequence-edit-1",
+      "round": 20,
+      "started": "2026-11-28T12:53:07.072Z",
+      "seconds": 2.487403947,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    },
+    {
+      "tool": "patched",
+      "scenario": "sequence-edit-1",
+      "round": 20,
+      "started": "2026-11-28T12:53:32.947Z",
+      "seconds": 2.174958686,
+      "exit_code": 0,
+      "signal": null,
+      "error": null
+    }
+  ]
+}

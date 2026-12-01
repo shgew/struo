@@ -11,11 +11,11 @@ use super::STREAM_CHUNK;
 #[cfg(test)]
 #[path = "stream_decode_tests.rs"]
 mod decode_tests;
+#[path = "stream_encoder.rs"]
+mod encoder;
 #[cfg(test)]
 #[path = "stream_guard_tests.rs"]
 mod guard_tests;
-#[path = "stream_hasher.rs"]
-mod hasher;
 #[path = "stream_input.rs"]
 mod input;
 #[path = "stream_writer.rs"]
@@ -24,6 +24,7 @@ mod output;
 mod producer;
 #[path = "stream_window.rs"]
 mod window;
+pub(super) use encoder::Mode;
 pub(super) use producer::produce;
 
 pub(super) fn window_limit_exceeded(error: &Error) -> bool {
@@ -42,8 +43,16 @@ pub(super) async fn ingest<R: AsyncRead + Unpin>(
 pub(super) async fn prepare<R: AsyncRead + Unpin>(
     scratch: &Path,
     reader: R,
+    expected: Option<u64>,
 ) -> Result<(tempfile::TempPath, Digest, std::fs::File)> {
-    ingest_impl(scratch, reader, None, (), true).await
+    ingest_impl(
+        scratch,
+        reader,
+        expected.map(|size| (size, false, None)),
+        (),
+        true,
+    )
+    .await
 }
 
 pub(super) async fn ingest_remote<R: AsyncRead + Unpin, G: Send + 'static>(
@@ -180,7 +189,8 @@ fn encode(
         let captured = decoder.finish().into_inner().finish()?;
         finish(output, Some(captured), deferred_sync)
     } else {
-        let mut output = output::Writer::new(raw, encoded, expected)?.with_sha256(sha256);
+        let mut output =
+            output::Writer::new(raw, encoded, expected, Mode::Inline)?.with_sha256(sha256);
         loop {
             let chunk = receiver.blocking_recv().ok_or_else(|| {
                 io::Error::new(io::ErrorKind::UnexpectedEof, "blob stream interrupted")

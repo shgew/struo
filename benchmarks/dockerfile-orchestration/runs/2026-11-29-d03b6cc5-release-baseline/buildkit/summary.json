@@ -1,0 +1,32 @@
+{
+  "edit": {
+    "baseline": {
+      "n": 20,
+      "median_s": 0.144756536,
+      "p95_s": 0.152726157
+    },
+    "buildx": {
+      "n": 20,
+      "median_s": 0.0585849935,
+      "p95_s": 0.062112583
+    },
+    "baseline_slower_count": {
+      "buildx": 20
+    }
+  },
+  "noop": {
+    "baseline": {
+      "n": 20,
+      "median_s": 0.086009553,
+      "p95_s": 0.091068158
+    },
+    "buildx": {
+      "n": 20,
+      "median_s": 0.0573606445,
+      "p95_s": 0.062226648
+    },
+    "baseline_slower_count": {
+      "buildx": 20
+    }
+  }
+}

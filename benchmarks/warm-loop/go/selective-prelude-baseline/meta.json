@@ -1,0 +1,27 @@
+{
+  "repository": "https://github.com/rakyll/hey.git",
+  "revision": "af177063f85bd935c55f1f2ee59c2898d9654f82",
+  "go": "go version go1.27.3 linux/amd64",
+  "go_path": "/home/user/.local/share/mise/installs/go/1.27.3/bin/go",
+  "go_sha256": "5f5eb6d0b2fb6aa0bb5d5f8c5f1c944e0de955c925f0111af92a9d8f79680b5b",
+  "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "cpus": 16,
+  "runs": 20,
+  "deferred_modes": [
+    "before",
+    "after"
+  ],
+  "fixture_overlay": "go-1.14-explicit-vendor",
+  "tracker": "default",
+  "log_level": "info",
+  "binaries": {
+    "before": {
+      "path": "/workspace/amp/repo/.amp/in/go-bins/go-telemetry-before",
+      "sha256": "da012ea35fb0152db396cc3482a133e1121dca4529ab7dec1da286ddbeae4790"
+    },
+    "after": {
+      "path": "/workspace/amp/repo/.amp/in/go-bins/1acf-startup",
+      "sha256": "ddb8c14c683fba08f033e3afce0fe2556f752b1c6c76a00d1562eb33335d4bcd"
+    }
+  }
+}

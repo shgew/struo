@@ -9,6 +9,12 @@ use crate::{dispatch, errors, logging, sound};
 
 pub(crate) fn run() -> ExitCode {
     let process_args = std::env::args_os().collect::<Vec<_>>();
+    if process_args
+        .get(1)
+        .is_some_and(|verb| verb == struo_core::ACCESS_TRACE_VERB)
+    {
+        return ExitCode::from(struo_core::run_access_trace_helper(&process_args[2..]));
+    }
     let argv = process_args
         .iter()
         .map(std::ffi::OsString::as_os_str)
@@ -20,8 +26,35 @@ pub(crate) fn run() -> ExitCode {
     if let Some(path) = cli.incomplete_command_help_path() {
         return handle_incomplete_command(path);
     }
+    if !cli.list
+        && matches!(
+            cli.command,
+            Some(cli::Cmd::Runtime {
+                cmd: Some(cli::RuntimeCmd::Worker {
+                    private_proc_mounts: true,
+                    ..
+                })
+            })
+        )
+    {
+        #[cfg(target_os = "linux")]
+        let result = crate::commands::runtime::worker::mounts::prepare();
+        #[cfg(not(target_os = "linux"))]
+        let result: anyhow::Result<()> =
+            Err(anyhow::anyhow!("private worker mounts require Linux"));
+        if let Err(error) = result {
+            errors::write_dispatch_error(cli.format, cli.verbose, &error);
+            return ExitCode::from(2);
+        }
+    }
     #[cfg(unix)]
-    if matches!(cli.command, Some(cli::Cmd::ChangeTracker)) && !cli.list {
+    // Detached helpers must not hold the launching command's pipes open, or a
+    // caller waiting for their end of file waits for the helper too.
+    if matches!(
+        cli.command,
+        Some(cli::Cmd::ChangeTracker | cli::Cmd::CacheRetention)
+    ) && !cli.list
+    {
         if let Err(error) = crate::commands::change_tracker::close_inherited_descriptors() {
             errors::write_dispatch_error(cli.format, cli.verbose, &error.into());
             return ExitCode::from(2);

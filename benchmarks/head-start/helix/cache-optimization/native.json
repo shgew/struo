@@ -1,0 +1,58 @@
+{
+  "date": "2026-11-28T09:51:17.763Z",
+  "version": "cargo 1.99.0 (5f94df478 2026-08-27)",
+  "controls": "Native phase follows the paired Struo matrix, not interleaved with it. Same prepared commit, working path, toolchain, dev profile and comment edits. Dependencies prefetched. Fresh builds have no native build artifacts; each edit restores the same native warm snapshot. Snapshot copies excluded from timing. Native incremental compilation remains enabled. Three runs do not establish build-time p95 or statistical equivalence.",
+  "summary": {
+    "fresh": 16.67,
+    "incremental-edit-helix-core": 2.247,
+    "incremental-edit-helix-term": 1.505
+  },
+  "samples": [
+    {
+      "scenario": "fresh",
+      "round": 1,
+      "seconds": 16.67
+    },
+    {
+      "scenario": "fresh",
+      "round": 2,
+      "seconds": 16.534
+    },
+    {
+      "scenario": "fresh",
+      "round": 3,
+      "seconds": 16.752
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "round": 1,
+      "seconds": 2.27
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "round": 2,
+      "seconds": 2.241
+    },
+    {
+      "scenario": "incremental-edit-helix-core",
+      "round": 3,
+      "seconds": 2.247
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "round": 1,
+      "seconds": 1.518
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "round": 2,
+      "seconds": 1.489
+    },
+    {
+      "scenario": "incremental-edit-helix-term",
+      "round": 3,
+      "seconds": 1.505
+    }
+  ],
+  "prepared_revision": "5b23f518c3e6f940df3e1f4ead1b0d8e7118f338"
+}

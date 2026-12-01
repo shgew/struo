@@ -25,7 +25,7 @@ async fn serve(bytes: Vec<u8>) -> (String, tokio::task::JoinHandle<()>) {
 fn download(url: &str, sha256: &str) -> AnalysisResult {
     AnalysisResult {
         actions: vec![action(serde_json::json!({
-            "operation": {"kind": "download_and_extract", "url": url, "sha256": sha256, "destination": "unpacked"},
+            "operation": {"kind": "download", "urls": [url], "integrity": {"algorithm": "sha256", "hex": sha256}, "extract": "zip", "destination": "unpacked"},
             "outputs": ["unpacked"], "cacheable": true,
         }))],
         provider: serde_json::json!({}),

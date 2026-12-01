@@ -22,19 +22,37 @@ Describe 'Swift package resource catalogs'
 
   exercise_package_resources() {
     cp -R "$REPO_ROOT/fixtures/swift_package_resources/." "$WORKSPACE/"
-    STRUO_CHANGE_TRACKER=0 struo build SwiftPackage_ResourceFixtures_ResourceProbe --format json > "$WORKSPACE/build.json" 2> "$WORKSPACE/build.err" || { cat "$WORKSPACE/build.err"; return 1; }
+    (close_shellspec_fds; STRUO_CHANGE_TRACKER=0 struo build SwiftPackage_ResourceFixtures_ResourceProbe --format json) > "$WORKSPACE/build.json" 2> "$WORKSPACE/build.err" || { cat "$WORKSPACE/build.err"; return 1; }
     app="$WORKSPACE/.struo/out/SwiftPackage_ResourceFixtures_ResourceProbe/ResourceProbe.app"
     check_package_resources || return 1
     [ "$(find "$app" -name Assets.car | wc -l | tr -d ' ')" = 2 ] || return 1
     mv "$WORKSPACE/.struo/out" "$SPEC_ROOT/saved-outputs"
-    STRUO_CHANGE_TRACKER=0 struo build SwiftPackage_ResourceFixtures_ResourceProbe --format json > "$WORKSPACE/restored.json" 2> "$WORKSPACE/build.err" || { cat "$WORKSPACE/build.err"; return 1; }
+    (close_shellspec_fds; STRUO_CHANGE_TRACKER=0 struo build SwiftPackage_ResourceFixtures_ResourceProbe --format json) > "$WORKSPACE/restored.json" 2> "$WORKSPACE/build.err" || { cat "$WORKSPACE/build.err"; return 1; }
     check_package_resources
   }
 
-  It 'loads compiled colors and copied resources through Bundle.module after a build and cache restore'
+  It 'loads compiled colors, implicit localized strings, Objective-C resources, and copied resources through the package resource accessors after a build and cache restore'
     Skip if 'requires Xcode' package_asset_toolchain_unavailable
     When call exercise_package_resources
     The status should be success
     The output should equal ''
+  End
+
+  legacy_resource_paths() {
+    cp -R "$REPO_ROOT/fixtures/swift_package_resources/." "$WORKSPACE/" || return
+    sed -i '' -e '1s/6\.0/5.9/' \
+      -e 's|\.process("Resources")|.process("../Shared/sibling.txt")|' "$WORKSPACE/Package.swift" || return
+    struo query target SwiftPackage_ResourceFixtures_DeclaredAssets --format json |
+      jq -cer '.attrs.resources | map(select(endswith("sibling.txt") or endswith("Declared.xcassets")))' || return
+    struo query target SwiftPackage_ResourceFixtures_ObjCResources --format json |
+      jq -cer '[.attrs.resources[]?, (.attrs.prebuild_actions[]? | fromjson | .name | select(contains("resource-accessor")))]'
+  }
+
+  It 'omits resources outside the target for Swift tools 5.9'
+    Skip if 'requires Xcode' package_asset_toolchain_unavailable
+    When call legacy_resource_paths
+    The status should be success
+    The output should equal '["Sources/DeclaredAssets/Resources/Declared.xcassets"]
+[]'
   End
 End

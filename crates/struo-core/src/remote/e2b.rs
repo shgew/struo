@@ -205,6 +205,17 @@ async fn run_in_sandbox(
     )
     .await?;
 
+    if let Some(cwd) = command.cwd.filter(|cwd| !cwd.as_str().is_empty()) {
+        run_setup(
+            client,
+            sandbox,
+            "sh",
+            &prepare_workdir_args(GUEST_ROOT, cwd),
+            command.timeout_ms,
+        )
+        .await?;
+    }
+
     let resolved_command = resolve_execution_argv(command.argv, Path::new(GUEST_ROOT));
     let env = resolve_execution_env(command.env, Path::new(GUEST_ROOT));
     let (program, command_args) = resolved_command.split_first().ok_or(Error::EmptyArgv)?;
@@ -302,9 +313,59 @@ fn workdir(cwd: Option<&WorkspacePath>) -> String {
     )
 }
 
+fn prepare_workdir_args(root: &str, cwd: &WorkspacePath) -> Vec<String> {
+    let mut args = vec![
+        "-c".into(),
+        r#"directory=$1
+shift
+[ ! -L "$directory" ] && [ -d "$directory" ] || exit 1
+for part do
+    directory="$directory/$part"
+    [ ! -L "$directory" ] || exit 1
+    [ -d "$directory" ] || mkdir -- "$directory" || exit 1
+done"#
+            .into(),
+        "prepare-workdir".into(),
+        root.into(),
+    ];
+    args.extend(cwd.as_str().split('/').map(String::from));
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn prepares_only_contained_action_working_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("alias")).unwrap();
+        std::fs::write(root.path().join("file"), b"untouched").unwrap();
+        for (cwd, succeeds) in [
+            ("out/with space/layout", true),
+            ("alias", false),
+            ("alias/layout", false),
+            ("file", false),
+            ("file/layout", false),
+        ] {
+            let output = std::process::Command::new("sh")
+                .args(prepare_workdir_args(
+                    root.path().to_str().unwrap(),
+                    &cwd.parse().unwrap(),
+                ))
+                .output()
+                .unwrap();
+            assert_eq!(output.status.success(), succeeds, "{cwd}: {output:?}");
+        }
+        assert!(root.path().join("out/with space/layout").is_dir());
+        assert!(!outside.path().join("layout").exists());
+        assert_eq!(
+            std::fs::read(root.path().join("file")).unwrap(),
+            b"untouched"
+        );
+    }
 
     #[test]
     fn output_paths_cannot_become_options() {
@@ -316,7 +377,6 @@ mod tests {
 #[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
 mod lifecycle_tests {
     use std::future::Future;
-    use std::task::Poll;
 
     use futures::poll;
 
@@ -326,13 +386,14 @@ mod lifecycle_tests {
     use crate::{ExecutionPermit, Executor, ResourceRequest};
 
     #[tokio::test]
-    async fn deletes_the_sandbox_after_success() {
+    async fn prepares_the_working_directory_then_deletes_the_sandbox_after_success() {
         let process = process_response(0);
         let (url, server) = test_server::spawn(vec![
             Response::json(
                 r#"{"sandboxID":"e2b-test","envdAccessToken":"access-token","envdVersion":"1.0.0"}"#,
             ),
             Response::empty(200),
+            process_response_spec(&process),
             process_response_spec(&process),
             process_response_spec(&process),
             process_response_spec(&process),
@@ -347,10 +408,11 @@ mod lifecycle_tests {
         let env = BTreeMap::new();
         let resources = ResourceRequest::default();
         let outputs = vec![WorkspacePath::try_from("reports").unwrap()];
+        let cwd = "reports/nested".parse().unwrap();
         let command = PreparedCommand {
             argv: &argv,
             env: &env,
-            cwd: None,
+            cwd: Some(&cwd),
             redirect: crate::local::Redirect::default(),
             inputs: &[],
             outputs: &outputs,
@@ -384,6 +446,22 @@ mod lifecycle_tests {
         let create: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(create["autoPause"], false);
         assert_eq!(create["autoResume"]["enabled"], false);
+        assert!(requests[2]
+            .body
+            .windows(b"mkdir".len())
+            .any(|window| window == b"mkdir"));
+        assert!(requests[3]
+            .body
+            .windows(b"-xf".len())
+            .any(|window| window == b"-xf"));
+        assert!(requests[4]
+            .body
+            .windows(b"prepare-workdir".len())
+            .any(|window| window == b"prepare-workdir"));
+        assert!(requests[5]
+            .body
+            .windows(b"/workspace/reports/nested".len())
+            .any(|window| window == b"/workspace/reports/nested"));
     }
 
     #[tokio::test]
@@ -719,14 +797,10 @@ mod lifecycle_tests {
 
         reach(&mut execution, &mut listing_hold).await;
         testing::spend_budget().await;
-        let first = poll!(&mut execution);
+        let result = test_server::assert_ready(execution).await;
         drop(listing_hold.release);
-        let result = match first {
-            Poll::Ready(result) => result,
-            Poll::Pending => test_server::assert_ready(execution).await,
-        };
 
-        assert!(matches!(result, Err(Error::Timeout(_))));
+        assert!(matches!(result, Err(Error::Timeout(_))), "{result:?}");
         let requests = test_server::assert_ready(server).await.unwrap();
         assert!(
             requests.iter().all(|request| request.method == "GET"),

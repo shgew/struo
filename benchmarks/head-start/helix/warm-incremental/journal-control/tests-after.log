@@ -1,0 +1,23 @@
+[1m[92m   Compiling[0m struo-cli v0.0.0 (/workspace/amp/repo/crates/struo-cli)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 25.07s
+[1m[33mwarning[0m: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+[1m[92mnote[0m: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+[1m[92m     Running[0m unittests src/main.rs (target/debug/deps/struo-43f3387627d3318f)
+
+running 13 tests
+test commands::change_tracker::client::tests::rejected_barrier_is_not_a_retryable_startup_error ... ok
+test commands::change_tracker::client::tests::response_timeout_is_not_a_retryable_startup_error ... ok
+test commands::change_tracker::server::tests::classifies_fence_paths_and_extracts_tokens ... ok
+test commands::change_tracker::server::tests::classifies_paths_by_tracked_area ... ok
+test commands::change_tracker::journal::tests::complete_ranges_reject_gaps_and_unknown_events ... ok
+test commands::change_tracker::server::tests::access_filter_preserves_mutations_unknown_events_and_rescans ... ok
+test commands::change_tracker::client::tests::snapshot_stops_polling_struo_the_daemon_answers ... ok
+test commands::change_tracker::journal::tests::repeated_build_events_preserve_earlier_source_changes ... ok
+test commands::change_tracker::journal::tests::distinct_path_limit_invalidates_only_windows_that_lost_history ... ok
+test commands::change_tracker::server::tests::symlinked_directories_do_not_hide_changes_to_their_targets ... ok
+test commands::change_tracker::server::tests::barriers_distinguish_source_and_final_output_changes ... ok
+test commands::change_tracker::server::tests::tracker_exits_after_its_workspace_is_removed ... ok
+test commands::change_tracker::client::tests::launcher_is_a_private_copy_under_the_runtime_directory ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 721 filtered out; finished in 0.18s
+

@@ -16,6 +16,8 @@ use tempfile::TempDir;
 mod action_history;
 #[path = "tests/expansion.rs"]
 mod expansion;
+#[path = "tests/local_state.rs"]
+mod local_state;
 #[path = "tests/metadata.rs"]
 mod metadata;
 #[cfg(unix)]
@@ -23,6 +25,10 @@ mod metadata;
 mod package_reuse;
 #[path = "tests/producer_history.rs"]
 mod producer_history;
+#[path = "tests/provider_materialization.rs"]
+mod provider_materialization;
+#[path = "tests/read_only_workspace.rs"]
+mod read_only_workspace;
 
 fn run(source: &str) -> starlark::Result<()> {
     Module::with_temp_heap(|module| {
@@ -102,6 +108,42 @@ fn execution_path_is_stable_and_rejects_workspace_escapes() {
 }
 
 #[test]
+fn execution_tools_bind_prepared_workers_without_changing_local_actions() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("compiler");
+    std::fs::write(&path, "compiler-one").unwrap();
+    let source = format!(
+        "value = execution_tool({}, resolve = ['compiler', '--root'], suffix = 'bin/compiler')",
+        serde_json::to_string(&path.to_string_lossy()).unwrap()
+    );
+    assert_eq!(eval_string(&source).unwrap(), path.to_string_lossy());
+    let mut store = store_for(tmp.path(), "");
+    store.execution = Some(struo_core::RemoteExecution {
+        provider: "workers".into(),
+        properties: BTreeMap::from([("worker_pool".into(), serde_json::json!({}))]),
+        ..struo_core::RemoteExecution::provider("workers")
+    });
+    let (_, first) = with_active_store(store, || eval_string(&source).unwrap());
+    let (_, tool) = struo_core::execution_tool::ExecutionTool::find(&first)
+        .unwrap()
+        .remove(0);
+    assert_eq!(tool.resolve, ["compiler", "--root"]);
+    assert_eq!(
+        struo_core::resolve_execution_value(&first, tmp.path()),
+        path.to_string_lossy()
+    );
+    std::fs::write(&path, "compiler-two").unwrap();
+    let mut store = store_for(tmp.path(), "");
+    store.execution = Some(struo_core::RemoteExecution {
+        provider: "workers".into(),
+        properties: BTreeMap::from([("worker_pool".into(), serde_json::json!({}))]),
+        ..struo_core::RemoteExecution::provider("workers")
+    });
+    let (_, second) = with_active_store(store, || eval_string(&source).unwrap());
+    assert_ne!(first, second);
+}
+
+#[test]
 fn host_env_reads_active_analysis_environment_only() {
     let name = "STRUO_HOST_ENV_TEST";
     let source = format!(
@@ -126,6 +168,426 @@ fn host_env_reads_active_analysis_environment_only() {
         observations.observed_environment(),
         BTreeMap::from([(name.to_string(), Some("present".to_string()))])
     );
+}
+
+#[test]
+fn host_env_can_preserve_absence_without_changing_empty_values() {
+    let name = "STRUO_HOST_ENV_PRESENCE_TEST";
+    assert!(eval_bool(&format!(
+        "value = host_env({name:?}) == '' and host_env({name:?}, preserve_absence = True) == None"
+    ))
+    .unwrap());
+    let tmp = TempDir::new().unwrap();
+    for value in [None, Some(""), Some("present")] {
+        let environment = value
+            .map(|value| (name.to_string(), value.to_string()))
+            .into_iter()
+            .collect();
+        let host_cache = HostCache::with_env(environment);
+        let observed = host_cache.clone();
+        let store = AnalysisStore::with_host_cache(
+            tmp.path().to_path_buf(),
+            String::new(),
+            ".struo/out".into(),
+            host_cache,
+        );
+        let exact = value.map_or_else(|| "None".to_string(), |value| format!("{value:?}"));
+        let regular = value.unwrap_or_default();
+        let source = format!(
+            "value = host_env({name:?}) == {regular:?} and host_env({name:?}, preserve_absence = True) == {exact}"
+        );
+        let (record, matches) = with_active_store(store, || eval_bool(&source).unwrap());
+        assert!(matches);
+        assert_eq!(
+            observed.observed_environment()[name],
+            value.map(ToOwned::to_owned)
+        );
+        assert_eq!(
+            record.observations.entries(),
+            &[Observation::Env {
+                name: name.into(),
+                value: value.map(ToOwned::to_owned),
+            }]
+        );
+        for current in [None, Some(""), Some("present")] {
+            let environment = current
+                .map(|value| (name.to_string(), value.to_string()))
+                .into_iter()
+                .collect();
+            assert_eq!(
+                super::globals::validate_observations(
+                    tmp.path(),
+                    &HostCache::with_env(environment),
+                    &record.observations,
+                    CommandPolicy::Rerun,
+                    &UnchangedWorkspace::Unknown,
+                )
+                .is_ok(),
+                current == value
+            );
+        }
+    }
+}
+
+#[test]
+fn named_environment_snapshot_preserves_state_and_optional_text() {
+    let name = "STRUO_NAMED_ENV_SNAPSHOT";
+    for (text, state) in [
+        (None, serde_json::json!({"kind": "absent"})),
+        (
+            Some(""),
+            serde_json::json!({"kind": "sha256", "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}),
+        ),
+        (
+            Some("hello"),
+            serde_json::json!({"kind": "sha256", "digest": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}),
+        ),
+    ] {
+        let root = TempDir::new().unwrap();
+        let host_cache = HostCache::with_env(
+            text.map(|text| (name.into(), text.into()))
+                .into_iter()
+                .collect(),
+        );
+        let store = AnalysisStore::with_host_cache(
+            root.path().into(),
+            String::new(),
+            ".struo/out".into(),
+            host_cache,
+        );
+        let expected = serde_json::json!({"state": state, "value": text});
+        let (record, matches) = with_active_store(store, || {
+            eval_bool(&format!(
+            "value = host_env_snapshot({name:?}, include_value = True) == json_decode({:?}) and host_env_snapshot({name:?})['value'] == None",
+            expected.to_string(),
+        )).unwrap()
+        });
+        assert!(matches);
+        assert!(!serde_json::to_string(&record.observations)
+            .unwrap()
+            .contains("hello"));
+        let observations: AnalysisObservations =
+            serde_json::from_str(&serde_json::to_string(&record.observations).unwrap()).unwrap();
+        for current in [None, Some(""), Some("hello"), Some("different")] {
+            let cache = HostCache::with_env(
+                current
+                    .map(|text| (name.into(), text.into()))
+                    .into_iter()
+                    .collect(),
+            );
+            assert_eq!(
+                super::globals::validate_observations(
+                    root.path(),
+                    &cache,
+                    &observations,
+                    CommandPolicy::Rerun,
+                    &UnchangedWorkspace::Unknown
+                )
+                .is_ok(),
+                current == text
+            );
+        }
+    }
+    assert!(eval_bool("value = host_env_snapshot('HOME', include_value = True) == {'state': {'kind': 'absent'}, 'value': None}").unwrap());
+    let count = std::sync::atomic::AtomicUsize::new(0);
+    let cache = HostCache::with_env_lookup(move |_| {
+        Ok(Some(
+            if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                "hello"
+            } else {
+                "different"
+            }
+            .into(),
+        ))
+    });
+    let root = TempDir::new().unwrap();
+    let store = AnalysisStore::with_host_cache(
+        root.path().into(),
+        String::new(),
+        ".struo/out".into(),
+        cache,
+    );
+    let (_, valid) = with_active_store(store, || {
+        eval_bool(&format!("value = host_env_snapshot({name:?}, include_value = True) == {{'state': {{'kind': 'sha256', 'digest': '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824'}}, 'value': 'hello'}}")).unwrap()
+    });
+    assert!(valid);
+}
+
+#[test]
+#[cfg(unix)]
+fn host_env_rejects_non_utf8_instead_of_recording_absence() {
+    use std::os::unix::ffi::OsStringExt as _;
+
+    const CHILD: &str = "STRUO_HOST_ENV_INVALID_CHILD";
+    const NAME: &str = "STRUO_HOST_ENV_INVALID_VALUE";
+    if std::env::var_os(CHILD).is_some() {
+        let root = TempDir::new().unwrap();
+        for suffix in ["", ", preserve_absence = True"] {
+            let (_, error) = with_active_store(store_for(root.path(), ""), || {
+                run(&format!("host_env({NAME:?}{suffix})")).unwrap_err()
+            });
+            assert!(error.to_string().contains("not UTF-8"), "{error}");
+            assert!(!error.to_string().contains("private-prefix"));
+        }
+        let mut observations = AnalysisObservations::default();
+        observations.push_for_test(Observation::Env {
+            name: NAME.into(),
+            value: None,
+        });
+        assert!(!AnalysisEngine::from_source("").unwrap().observations_hold(
+            root.path(),
+            &observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown
+        ));
+        let (record, valid) = with_active_store(store_for(root.path(), ""), || {
+            eval_bool(&format!("value = host_env_snapshot({NAME:?}, include_value = True) == {{'state': {{'kind': 'sha256', 'digest': '913d24332956d9d91df23b88c7939a6dc15158e753ec8ea41f34a037113a9d7c'}}, 'value': None}}")).unwrap()
+        });
+        assert!(valid);
+        let encoded = serde_json::to_string(&record.observations).unwrap();
+        assert!(!encoded.contains("private-prefix"));
+        assert!(AnalysisEngine::from_source("").unwrap().observations_hold(
+            root.path(),
+            &record.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown
+        ));
+        assert!(super::globals::validate_observations(
+            root.path(),
+            &HostCache::with_env(BTreeMap::new()),
+            &record.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown
+        )
+        .is_err());
+        let changed = HostCache::with_env_lookup(|_| {
+            Ok(Some(std::ffi::OsString::from_vec(
+                b"private-prefix-\xfe".to_vec(),
+            )))
+        });
+        assert!(super::globals::validate_observations(
+            root.path(),
+            &changed,
+            &record.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown
+        )
+        .is_err());
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "analysis::tests::host_env_rejects_non_utf8_instead_of_recording_absence",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env(
+            NAME,
+            std::ffi::OsString::from_vec(b"private-prefix-\xff".to_vec()),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn host_env_default_distinguishes_missing_empty_and_present_values() {
+    let source = r#"value = repr([
+    host_env("MISSING"), host_env("MISSING", default = None),
+    host_env("MISSING", default = "fallback"),
+    host_env("EMPTY", default = None), host_env("PRESENT", default = None),
+])"#;
+    assert_eq!(
+        eval_string(source).unwrap(),
+        r#"["", None, "fallback", None, None]"#
+    );
+    let tmp = TempDir::new().unwrap();
+    let host_cache = HostCache::with_env(BTreeMap::from([
+        ("EMPTY".to_string(), String::new()),
+        ("PRESENT".to_string(), "value".to_string()),
+    ]));
+    let observations = host_cache.clone();
+    let store = AnalysisStore::with_host_cache(
+        tmp.path().to_path_buf(),
+        String::new(),
+        ".struo/out".to_string(),
+        host_cache,
+    );
+    let (_, value) = with_active_store(store, || eval_string(source).unwrap());
+    assert_eq!(value, r#"["", None, "fallback", "", "value"]"#);
+    assert_eq!(
+        observations.observed_environment(),
+        BTreeMap::from([
+            ("MISSING".to_string(), None),
+            ("EMPTY".to_string(), Some(String::new())),
+            ("PRESENT".to_string(), Some("value".to_string())),
+        ])
+    );
+}
+
+#[test]
+fn replay_validation_retains_the_first_stale_answer_and_rejects_incomplete_ledgers() {
+    let workspace = TempDir::new().unwrap();
+    let engine = AnalysisEngine::from_source("").unwrap();
+    for policy in [CommandPolicy::Rerun, CommandPolicy::TrustDeclaredInputs] {
+        let root = workspace.path();
+        let path = root.join("answer");
+        std::fs::write(&path, b"valid").unwrap();
+        let path = path.to_str().unwrap().to_string();
+        let mut observations = AnalysisObservations::default();
+        assert!(engine
+            .validate_observations(root, &observations, policy, &UnchangedWorkspace::Unknown)
+            .is_ok());
+        observations.push_for_test(Observation::FileSize {
+            path: path.clone(),
+            bytes: 5,
+        });
+        assert!(engine
+            .validate_observations(root, &observations, policy, &UnchangedWorkspace::Unknown)
+            .is_ok());
+        observations.push_for_test(Observation::FileSize {
+            path: path.clone(),
+            bytes: 3,
+        });
+        observations.push_for_test(Observation::FileSize {
+            path: path.clone(),
+            bytes: 7,
+        });
+        let stale = engine
+            .validate_observations(root, &observations, policy, &UnchangedWorkspace::Unknown)
+            .unwrap_err();
+        assert!(matches!(
+            &stale,
+            StaleObservation::Changed(observation) if **observation == observations.entries()[1]
+        ));
+        std::fs::write(&path, b"new").unwrap();
+        assert_eq!(
+            stale.to_string(),
+            format!("{:?}", observations.entries()[1])
+        );
+        assert!(!engine.observations_hold(
+            root,
+            &observations,
+            policy,
+            &UnchangedWorkspace::Unknown
+        ));
+        assert_eq!(
+            engine.first_stale_observation(
+                root,
+                &observations,
+                policy,
+                &UnchangedWorkspace::Unknown
+            ),
+            Some(format!("{:?}", observations.entries()[0]))
+        );
+        observations.mark_incomplete_for_test();
+        let stale = engine
+            .validate_observations(root, &observations, policy, &UnchangedWorkspace::Unknown)
+            .unwrap_err();
+        assert!(matches!(stale, StaleObservation::Incomplete));
+        assert_eq!(
+            stale.to_string(),
+            "analysis read something the ledger cannot describe"
+        );
+        assert!(!engine.observations_hold(
+            root,
+            &observations,
+            policy,
+            &UnchangedWorkspace::Unknown
+        ));
+        assert_eq!(
+            engine.first_stale_observation(
+                root,
+                &observations,
+                policy,
+                &UnchangedWorkspace::Unknown
+            ),
+            Some(stale.to_string())
+        );
+    }
+}
+
+#[test]
+fn replayed_host_reads_remain_visible_to_build_receipts() {
+    let workspace = TempDir::new().unwrap();
+    let external = TempDir::new().unwrap();
+    let path = external.path().join("answer");
+    std::fs::write(&path, "present").unwrap();
+    for expression in [
+        "host_file_read({path})",
+        "host_file_size({path})",
+        "host_file_exists({path})",
+        "host_path_exists({path})",
+        "host_file_sha256({path})",
+        "host_file_contains({path}, 'sent')",
+        "host_path_is_within({path}, {root})",
+    ] {
+        let source = format!(
+            "value = repr({})",
+            expression
+                .replace(
+                    "{path}",
+                    &serde_json::to_string(path.to_str().unwrap()).unwrap()
+                )
+                .replace(
+                    "{root}",
+                    &serde_json::to_string(external.path().to_str().unwrap()).unwrap()
+                )
+        );
+        let (store, _) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_string(&source).unwrap()
+        });
+        let engine = AnalysisEngine::from_source("").unwrap();
+        assert!(engine.observed_host_paths().is_empty());
+        assert!(engine.observations_hold(
+            workspace.path(),
+            &store.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        ));
+        assert!(
+            engine.observed_host_paths().contains(path.as_os_str()),
+            "replay omitted host path for {expression}"
+        );
+        if expression.contains("is_within") {
+            assert!(engine
+                .observed_host_paths()
+                .contains(external.path().as_os_str()));
+        }
+    }
+}
+
+#[test]
+fn host_observations_keep_distinct_path_spellings() {
+    let workspace = TempDir::new().unwrap();
+    let file = workspace.path().join("entry");
+    std::fs::write(&file, "payload").unwrap();
+    let directory_probe = file.join(".");
+    let source = format!(
+        "exists = host_path_exists({})\ncontent = host_file_read({})",
+        serde_json::to_string(directory_probe.to_str().unwrap()).unwrap(),
+        serde_json::to_string(file.to_str().unwrap()).unwrap(),
+    );
+    let (store, ()) = with_active_store(store_for(workspace.path(), ""), || run(&source).unwrap());
+    let paths = store.host_cache.observed_paths();
+    assert!(paths.contains(directory_probe.as_os_str()));
+    assert!(paths.contains(file.as_os_str()));
+
+    let engine = AnalysisEngine::from_source("").unwrap();
+    assert!(engine.observations_hold(
+        workspace.path(),
+        &store.observations,
+        CommandPolicy::Rerun,
+        &UnchangedWorkspace::Unknown,
+    ));
+    let paths = engine.observed_host_paths();
+    assert!(paths.contains(directory_probe.as_os_str()));
+    assert!(paths.contains(file.as_os_str()));
 }
 
 #[test]
@@ -206,6 +668,77 @@ fn host_file_contains_matches_binary_host_files() {
 }
 
 #[test]
+#[cfg(unix)]
+fn host_file_mode_revalidates_permissions_without_a_content_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("metadata");
+    std::fs::write(&path, "unchanged").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let (store, value) = with_active_store(store_for(root.path(), ""), || {
+        eval_string(&format!(
+            "value = str(host_file_mode({:?}))",
+            path.to_str().unwrap()
+        ))
+    });
+    assert_eq!(value.unwrap(), "416");
+    let holds = || {
+        AnalysisEngine::from_source("").unwrap().observations_hold(
+            root.path(),
+            &store.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        )
+    };
+    assert!(holds());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(!holds());
+    assert_eq!(std::fs::read(path).unwrap(), b"unchanged");
+}
+
+#[test]
+#[cfg(unix)]
+fn host_path_mode_revalidates_directory_permissions_and_type() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("directory");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let (store, value) = with_active_store(store_for(root.path(), ""), || {
+        eval_string(&format!(
+            "value = str(host_path_mode({:?}))",
+            path.to_str().unwrap()
+        ))
+    });
+    assert_eq!(value.unwrap(), "488");
+    let holds = || {
+        AnalysisEngine::from_source("").unwrap().observations_hold(
+            root.path(),
+            &store.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        )
+    };
+    assert!(holds());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!holds());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, "file").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(
+        !holds(),
+        "replayed a directory mode after replacement by a file"
+    );
+    let (_, value) = with_active_store(store_for(root.path(), ""), || {
+        eval_string(&format!(
+            "value = str(host_path_mode({:?}))",
+            path.to_str().unwrap()
+        ))
+    });
+    assert_eq!(value.unwrap(), "488");
+}
+
+#[test]
 fn host_file_read_returns_host_file_text() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("metadata.tsv");
@@ -218,6 +751,55 @@ fn host_file_read_returns_host_file_text() {
     let store = store_for(tmp.path(), "pkg");
     let (_, content) = with_active_store(store, || eval_string(&source).unwrap());
     assert_eq!(content, "version\t1\n");
+}
+
+#[test]
+fn host_file_read_captures_only_utf8_errors_and_observes_raw_bytes() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("source");
+    std::fs::write(&path, [0xff, b'a']).unwrap();
+    let expression = format!("host_file_read({path:?}, capture_errors = True)");
+    let (store, content) = with_active_store(store_for(tmp.path(), ""), || {
+        eval_string(&format!(
+            "read = {expression}\nvalue = str(read['value'] == None and bool(read['error']))"
+        ))
+    });
+    assert_eq!(content.unwrap(), "True");
+    let engine = AnalysisEngine::from_source("").unwrap();
+    let holds = || {
+        engine.observations_hold(
+            tmp.path(),
+            &store.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        )
+    };
+    assert!(holds());
+    std::fs::write(&path, [0xff, b'b']).unwrap();
+    assert!(
+        !holds(),
+        "changing undecodable bytes must invalidate replay"
+    );
+    let (_, error) = with_active_store(store_for(tmp.path(), ""), || {
+        eval_string(&format!("value = host_file_read({path:?})"))
+    });
+    assert!(format!("{:#}", error.unwrap_err()).contains("not UTF-8"));
+    std::fs::write(&path, "valid").unwrap();
+    let (_, content) = with_active_store(store_for(tmp.path(), ""), || {
+        eval_bool(&format!(
+            "value = {expression} == {{'value': 'valid', 'error': None}}"
+        ))
+    });
+    assert!(content.unwrap());
+    std::fs::remove_file(&path).unwrap();
+    let (_, error) = with_active_store(store_for(tmp.path(), ""), || {
+        eval_string(&format!("value = str({expression})"))
+    });
+    assert!(error.is_err(), "I/O errors must remain fatal");
+    assert!(eval_bool(&format!(
+        "value = {expression} == {{'value': '', 'error': None}}"
+    ))
+    .unwrap());
 }
 
 #[test]
@@ -257,23 +839,145 @@ fn host_path_is_within_resolves_symbolic_links() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn host_path_canonicalize_uses_filesystem_order_and_revalidates_aliases() {
+    let workspace = TempDir::new().unwrap();
+    let external = TempDir::new().unwrap();
+    for branch in ["a", "b"] {
+        std::fs::create_dir_all(external.path().join(branch).join("nested")).unwrap();
+        std::fs::write(external.path().join(branch).join("manifest"), "same bytes").unwrap();
+    }
+    let link = workspace.path().join("alias");
+    std::os::unix::fs::symlink(external.path().join("a/nested"), &link).unwrap();
+    let path = link.join("../manifest");
+    let source = format!(
+        "value = host_path_canonicalize({:?})",
+        path.to_str().unwrap()
+    );
+    let (store, value) =
+        with_active_store(store_for(workspace.path(), ""), || eval_string(&source));
+    assert_eq!(
+        value.unwrap(),
+        external
+            .path()
+            .join("a/manifest")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    let observations = store.observations.clone();
+    let engine = AnalysisEngine::from_source("").unwrap();
+    assert!(engine.observations_hold(
+        workspace.path(),
+        &observations,
+        CommandPolicy::Rerun,
+        &UnchangedWorkspace::Unknown
+    ));
+    assert!(engine.observed_host_paths().contains(path.as_os_str()));
+    let (_, same) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_string(&format!(
+            "value = host_path_canonicalize({:?})",
+            external.path().join("a/manifest").to_str().unwrap()
+        ))
+    });
+    assert_eq!(
+        same.unwrap(),
+        external
+            .path()
+            .join("a/manifest")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    let (_, directory) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_string(&format!(
+            "value = host_path_canonicalize({:?})",
+            link.join("..").to_str().unwrap()
+        ))
+    });
+    assert_eq!(
+        directory.unwrap(),
+        external
+            .path()
+            .join("a")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(external.path().join("b/nested"), &link).unwrap();
+    assert!(!engine.observations_hold(
+        workspace.path(),
+        &observations,
+        CommandPolicy::Rerun,
+        &UnchangedWorkspace::Unknown
+    ));
+    for invalid in [
+        "relative",
+        workspace.path().join("missing").to_str().unwrap(),
+    ] {
+        let (_, result) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_string(&format!("value = host_path_canonicalize({invalid:?})"))
+        });
+        assert!(result.is_err());
+    }
+}
+
 #[test]
 fn host_file_read_rejects_files_above_the_analysis_limit() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("large.txt");
-    std::fs::File::create(&path)
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(16 * 1024 * 1024).unwrap();
+    for expression in [
+        format!("host_file_read({path:?})"),
+        format!("host_file_read({path:?}, capture_errors = True)['value']"),
+    ] {
+        let (_, length) = with_active_store(store_for(tmp.path(), "pkg"), || {
+            eval_string(&format!("value = str(len({expression}))"))
+        });
+        assert_eq!(length.unwrap(), "16777216");
+    }
+    file.set_len(16 * 1024 * 1024 + 1).unwrap();
+    for capture in ["False", "True"] {
+        let source = format!(
+            "value = str(host_file_read({}, capture_errors = {capture}))",
+            serde_json::to_string(path.to_str().unwrap()).unwrap()
+        );
+        let store = store_for(tmp.path(), "pkg");
+        let (_, error) = with_active_store(store, || eval_string(&source).unwrap_err());
+        assert!(format!("{error:#}").contains("exceeds the 16 mebibyte analysis limit"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn host_file_read_bounds_streams_even_when_metadata_reports_zero_length() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("stream");
+    assert!(std::process::Command::new("mkfifo")
+        .args(["-m", "600"])
+        .arg(&path)
+        .status()
         .unwrap()
-        .set_len(16 * 1024 * 1024 + 1)
-        .unwrap();
-    let source = format!(
-        "value = host_file_read({})",
-        serde_json::to_string(path.to_str().unwrap()).unwrap()
-    );
-
-    let store = store_for(tmp.path(), "pkg");
-    let (_, error) = with_active_store(store, || eval_string(&source).unwrap_err());
-
-    assert!(format!("{error:#}").contains("exceeds the 16 mebibyte analysis limit"));
+        .success());
+    let writer_path = path.clone();
+    let writer = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut file = std::fs::File::create(writer_path).unwrap();
+        let _ = std::io::copy(&mut std::io::repeat(b'x').take(17 * 1024 * 1024), &mut file);
+    });
+    let (_, result) = with_active_store(store_for(tmp.path(), ""), || {
+        eval_string(&format!(
+            "value = host_file_read({path:?}, capture_errors = True)['value']"
+        ))
+    });
+    writer.join().unwrap();
+    assert!(result.is_err(), "stream exceeded the host-file read budget");
 }
 
 #[test]
@@ -449,6 +1153,25 @@ fn action_source_files_reject_unsafe_and_nonportable_paths() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("source_files"));
+}
+
+#[test]
+fn run_action_rejects_nonpositive_deadlines_and_retains_positive_values() {
+    let tmp = TempDir::new().unwrap();
+    for value in ["0", "-1"] {
+        let (store, error) = with_active_store(store_for(tmp.path(), "p"), || {
+            run(&format!(
+                "run_action(argv = ['tool'], timeout_ms = {value})"
+            ))
+            .unwrap_err()
+        });
+        assert!(format!("{error:?}").contains("timeout_ms must be a positive integer"));
+        assert!(store.actions.is_empty());
+    }
+    let (store, ()) = with_active_store(store_for(tmp.path(), "p"), || {
+        run("run_action(argv = ['tool'], timeout_ms = 1)").unwrap();
+    });
+    assert_eq!(store.actions[0].timeout_ms, Some(1));
 }
 
 #[test]
@@ -815,7 +1538,10 @@ fn host_command_rejects_output_above_the_analysis_limit() {
         .command(&argv, &BTreeMap::new(), None, false)
         .unwrap_err();
 
-    assert!(format!("{error:#}").contains("exceeds the 16 mebibyte analysis limit"));
+    // Starlark diagnostics render the plain message, so the cause must be in it.
+    assert!(error
+        .to_string()
+        .contains("exceeds the 16 mebibyte analysis limit"));
 }
 
 #[cfg(unix)]
@@ -830,11 +1556,22 @@ fn tool_version_commands_can_seed_a_later_analysis_engine() {
     let paths = BTreeMap::from([("demo".to_string(), tool.display().to_string())]);
     let argv = vec!["demo".to_string(), "--version".to_string()];
     let env = BTreeMap::new();
-    let first = HostCache::with_tool_cache(paths.clone(), Vec::new());
+    let first = HostCache::with_tool_cache(
+        paths.clone(),
+        vec![CachedToolCommand {
+            argv: vec!["demo".to_string(), "discover".to_string()],
+            env: BTreeMap::new(),
+            cwd: None,
+            merge_stderr: false,
+            output: "discovery output".repeat(100_000),
+        }],
+    );
 
     assert_eq!(first.command(&argv, &env, None, false).unwrap(), "demo 1.0");
     let commands = first.cacheable_tool_commands();
     assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].argv, argv);
+    assert_eq!(commands[0].output, "demo 1.0");
 
     let seeded = HostCache::with_tool_cache(paths, commands);
     assert_eq!(
@@ -1456,13 +2193,72 @@ fn download_and_extract_records_a_checksum_pinned_operation() {
     assert!(!action.depends_on_prior_actions);
     assert_eq!(
         action.operation,
-        Some(DeclaredActionOperation::DownloadAndExtract {
-            url: "https://downloads.example.test/Vendor.zip".to_string(),
-            sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        Some(DeclaredActionOperation::Download {
+            urls: vec!["https://downloads.example.test/Vendor.zip".to_string()],
+            integrity: struo_core::Integrity::new(
+                "sha256",
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            )
+            .unwrap(),
+            extract: Some(struo_core::ExtractFormat::Zip),
+            strip_components: 0,
             destination: ".struo/out/p/archive".to_string(),
             authorization_env: Some("VENDOR_AUTHORIZATION".to_string()),
         })
     );
+}
+
+#[test]
+fn download_records_mirrors_and_an_sri_pin() {
+    let tmp = TempDir::new().unwrap();
+    let store = store_for(tmp.path(), "p");
+    let (store, ()) = with_active_store(store, || {
+        run(r#"download(
+    urls = ["file:///cache/left-pad-1.3.0.tgz", "https://registry.example.test/left-pad.tgz"],
+    destination = ".struo/out/p/left-pad",
+    integrity = "sha1-qUqP5cyxm6YcTAhz05Hph5gvu9M=",
+    extract = "tar.gz",
+    strip_components = 1,
+)"#)
+        .unwrap();
+    });
+    let action = &store.actions[0];
+    assert_eq!(action.outputs, vec![".struo/out/p/left-pad".to_string()]);
+    assert!(!action.depends_on_prior_actions);
+    assert_eq!(
+        action.operation,
+        Some(DeclaredActionOperation::Download {
+            urls: vec![
+                "file:///cache/left-pad-1.3.0.tgz".to_string(),
+                "https://registry.example.test/left-pad.tgz".to_string(),
+            ],
+            integrity: struo_core::Integrity::new(
+                "sha1",
+                "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"
+            )
+            .unwrap(),
+            extract: Some(struo_core::ExtractFormat::TarGz),
+            strip_components: 1,
+            destination: ".struo/out/p/left-pad".to_string(),
+            authorization_env: None,
+        })
+    );
+}
+
+#[test]
+fn download_rejects_ambiguous_pins_and_unknown_formats() {
+    let tmp = TempDir::new().unwrap();
+    for script in [
+        r#"download(urls = ["https://x.test/a"], destination = "a", integrity = {"sha256": "ab" * 32, "sha1": "ab" * 20})"#,
+        r#"download(urls = ["https://x.test/a"], destination = "a", integrity = {"md5": "ab" * 16})"#,
+        r#"download(urls = ["https://x.test/a"], destination = "a", integrity = {"sha256": "ab" * 32}, extract = "rar")"#,
+        r#"download(urls = ["https://x.test/a"], destination = "a", integrity = {"sha256": "ab" * 32}, strip_components = 1)"#,
+        r#"download(urls = [], destination = "a", integrity = {"sha256": "ab" * 32})"#,
+    ] {
+        let store = store_for(tmp.path(), "p");
+        let (_, result) = with_active_store(store, || run(script));
+        assert!(result.is_err(), "accepted {script}");
+    }
 }
 
 #[test]
@@ -1562,6 +2358,34 @@ fn write_bytes_rejects_out_of_range_integers() {
     });
     let message = format!("{err:?}");
     assert!(message.contains("0..=255"), "{message}");
+}
+
+#[test]
+fn glob_matches_preserves_expansion_separator_case_and_dot_rules() {
+    for (pattern, path, expected) in [
+        ("*.exs", "mix.exs", "True"),
+        ("*.exs", "tools/helper.exs", "False"),
+        ("apps/*/config/*.exs", "apps/foo/config/dev.exs", "True"),
+        (
+            "apps/*/config/*.exs",
+            "apps/foo/vendor/current/dev.exs",
+            "False",
+        ),
+        (
+            "apps/**/config/*.exs",
+            "apps/foo/nested/config/dev.exs",
+            "True",
+        ),
+        ("[ab]?.exs", "a1.exs", "True"),
+        ("*.exs", ".hidden.exs", "True"),
+        ("*.exs", "mix.EXS", "False"),
+    ] {
+        assert_eq!(
+            eval_string(&format!("value = str(glob_matches({pattern:?}, {path:?}))")).unwrap(),
+            expected,
+        );
+    }
+    assert!(run("glob_matches('[', 'x')").is_err());
 }
 
 #[test]
@@ -1956,7 +2780,7 @@ fn glob_observes_canonical_target_when_symlinked_ancestor_escapes_workspace() {
         store
             .host_cache
             .observed_paths()
-            .contains(&canonical_external),
+            .contains(canonical_external.as_os_str()),
         "canonical path outside the workspace should be observed for change tracking; observed = {:?}",
         store.host_cache.observed_paths()
     );
@@ -2032,6 +2856,8 @@ fn walk_files_preserves_symlinks_without_resolving_their_targets() {
 fn target(kind: &str) -> GraphTarget {
     use crate::graph::{Capability, TargetLabel};
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: TargetLabel {
             package: "apps/ios".to_string(),
             name: "Sample".to_string(),
@@ -2586,9 +3412,8 @@ fn host_symlink_target_rejects_non_utf8_targets_and_invalidates_replay() {
     let target = std::ffi::OsString::from_vec(b"file-\xff".to_vec());
     std::fs::remove_file(root.join("link")).unwrap();
     std::os::unix::fs::symlink(target, root.join("link")).unwrap();
-    assert!(!globals::observations_hold(
+    assert!(!AnalysisEngine::from_source("").unwrap().observations_hold(
         root,
-        &HostCache::default(),
         &observations,
         CommandPolicy::Rerun,
         &globals::UnchangedWorkspace::Unknown,
@@ -2717,4 +3542,96 @@ custom = {"_struo_target_kind": True, "kind": "custom", "impl": impl}
             .unwrap(),
     );
     assert_eq!(keys.len(), 3);
+}
+
+#[test]
+fn provider_keys_preserve_content_order_multiplicity_and_roles() {
+    let engine = AnalysisEngine::from_source("").unwrap();
+    let target = target("custom");
+    let root = TempDir::new().unwrap();
+    let a: SharedProvider = serde_json::json!({"items": ["a", "λ\n"], "n": 17}).into();
+    let b: SharedProvider = serde_json::json!({"items": ["b"], "n": 19}).into();
+    let key = |deps: &[SharedProvider], roles: &BTreeMap<String, Vec<SharedProvider>>| {
+        engine
+            .analysis_key(&target, root.path(), deps, roles, "build", "executable")
+            .unwrap()
+    };
+    let restored: SharedProvider =
+        serde_json::from_slice::<serde_json::Value>(&serde_json::to_vec(a.as_ref()).unwrap())
+            .unwrap()
+            .into();
+    let empty = BTreeMap::new();
+    let baseline = key(&[a.clone(), b.clone()], &empty);
+    assert_eq!(baseline, key(&[restored, b.clone()], &empty));
+    assert_eq!(baseline, key(&[a.clone(), b.clone()], &empty));
+    let variants = [
+        key(&[b.clone(), a.clone()], &empty),
+        key(&[a.clone(), a.clone()], &empty),
+        key(std::slice::from_ref(&a), &empty),
+        key(
+            &[],
+            &BTreeMap::from([("tools".into(), vec![a.clone(), b.clone()])]),
+        ),
+        key(
+            &[],
+            &BTreeMap::from([("plugins".into(), vec![a.clone(), b.clone()])]),
+        ),
+        key(
+            &[a.clone(), b.clone()],
+            &BTreeMap::from([("tools".into(), vec![])]),
+        ),
+        key(&[a, b], &BTreeMap::from([("plugins".into(), vec![])])),
+    ];
+    let unique: BTreeSet<_> = std::iter::once(baseline).chain(variants).collect();
+    assert_eq!(unique.len(), 8);
+}
+
+#[test]
+fn analysis_key_namespace_invalidates_v1_even_without_providers() {
+    use sha2::{Digest, Sha256};
+
+    let engine = AnalysisEngine::from_source("").unwrap();
+    let target = target("custom");
+    let root = TempDir::new().unwrap();
+    let fields = [
+        b"executable".to_vec(),
+        crate::modules::BUILT_IN_MODULE_PATH.as_bytes().to_vec(),
+        Vec::new(),
+        root.path()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .as_bytes()
+            .to_vec(),
+        b"build".to_vec(),
+        serde_json::to_vec(&target).unwrap(),
+        serde_json::to_vec(&AnalysisOptions::default()).unwrap(),
+        serde_json::to_vec(&crate::BuildConfiguration::default()).unwrap(),
+        Vec::new(),
+        0_u64.to_le_bytes().to_vec(),
+    ];
+    let expected = |schema: &[u8], roles: bool| {
+        let mut digest = Sha256::new();
+        for field in std::iter::once(schema).chain(fields.iter().map(Vec::as_slice)) {
+            digest.update((field.len() as u64).to_le_bytes());
+            digest.update(field);
+        }
+        if roles {
+            digest.update(8_u64.to_le_bytes());
+            digest.update(0_u64.to_le_bytes());
+        }
+        hex::encode(digest.finalize())
+    };
+    let key = engine
+        .analysis_key(
+            &target,
+            root.path(),
+            &[],
+            &BTreeMap::new(),
+            "build",
+            "executable",
+        )
+        .unwrap();
+    assert_eq!(key, expected(b"struo.analysis.v2", true));
+    assert_ne!(key, expected(b"struo.analysis.v1", false));
 }

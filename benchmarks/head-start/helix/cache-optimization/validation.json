@@ -1,0 +1,38 @@
+{
+  "passed": true,
+  "samples": 72,
+  "cells": 12,
+  "rounds": 3,
+  "compiled_targets": {
+    "fresh": 0,
+    "incremental-edit-helix-term": 2,
+    "incremental-edit-helix-core": 8
+  },
+  "http_5xx": 0,
+  "body_byte_differences": [
+    {
+      "scenario": "fresh",
+      "profile": "loopback",
+      "round": 1,
+      "field": "downloaded_bytes",
+      "baseline": 20561881,
+      "patched": 20561827
+    },
+    {
+      "scenario": "fresh",
+      "profile": "loopback",
+      "round": 2,
+      "field": "downloaded_bytes",
+      "baseline": 20561926,
+      "patched": 20561881
+    },
+    {
+      "scenario": "fresh",
+      "profile": "rtt-150ms",
+      "round": 3,
+      "field": "downloaded_bytes",
+      "baseline": 20561881,
+      "patched": 20561801
+    }
+  ]
+}

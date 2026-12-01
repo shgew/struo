@@ -74,15 +74,20 @@ kind = "rust_test"
 deps = [
   "crates/struo-frontend/struo_frontend",
   "crates/struo-host-tree/struo_host_tree",
+  "crates/struo-core/struo_core",
   "cargo_dependencies",
 ]
 srcs = ["tests/examples.rs", "../../fixtures/xcode_asset_symbols/**"]
+
+[target.dependencies]
+bin_deps = ["crates/struo-cli/struo"]
 
 [target.attrs]
 crate_name = "examples"
 crate_root = "tests/examples.rs"
 edition = "2021"
 cargo_package = "struo-frontend"
+use_libtest_harness = false
 # These tests load and build examples with the host toolchains on PATH,
 # which are not declared inputs, so their results are never replayed.
 env_inherit = ["PATH", "HOME"]

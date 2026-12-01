@@ -13,10 +13,20 @@ use crate::{ResourceRequest, WorkspacePath};
 /// that should invalidate the cache. Older action result JSON still
 /// deserializes through serde defaults; the domain only partitions new
 /// action lookups.
-pub(crate) const ACTION_DIGEST_DOMAIN: &[u8] = b"struo.action.v11\0";
+pub(crate) const ACTION_DIGEST_DOMAIN: &[u8] = b"struo.action.v12\0";
 
 static DEFAULT_RESOURCE_REQUEST: LazyLock<ResourceRequest> =
     LazyLock::new(ResourceRequest::default);
+
+/// Writing a file, linking a path, or preparing a directory does almost no
+/// computation, and most of the time such an action holds its reservation is
+/// spent on action cache round trips. Reserving a CPU slot for that idles a
+/// slot other local work could use, so these reserve buffer memory only.
+static FILESYSTEM_RESOURCE_REQUEST: LazyLock<ResourceRequest> = LazyLock::new(|| ResourceRequest {
+    cpu_slots: 0,
+    memory_bytes: 16 * 1024 * 1024,
+    slots: BTreeMap::new(),
+});
 
 fn default_success_exit_codes() -> Vec<i32> {
     vec![0]
@@ -65,6 +75,7 @@ pub enum SandboxMode {
     Off,
     Inputs,
     CopiedInputs,
+    ReadOnlyWorkspace,
 }
 
 impl SandboxMode {
@@ -91,8 +102,9 @@ impl FromStr for SandboxMode {
             "off" => Ok(Self::Off),
             "inputs" => Ok(Self::Inputs),
             "copied-inputs" => Ok(Self::CopiedInputs),
+            "read-only-workspace" => Ok(Self::ReadOnlyWorkspace),
             _ => Err(format!(
-                "expected `off`, `inputs`, or `copied-inputs`, got `{raw}`"
+                "expected `off`, `inputs`, `copied-inputs`, or `read-only-workspace`, got `{raw}`"
             )),
         }
     }
@@ -112,6 +124,7 @@ pub enum NetworkPolicy {
     #[default]
     Unrestricted,
     Deny,
+    BindOnly,
 }
 
 impl NetworkPolicy {
@@ -124,7 +137,7 @@ impl NetworkPolicy {
     /// True when the action declares it must not use the network.
     #[must_use]
     pub fn is_denied(&self) -> bool {
-        matches!(self, Self::Deny)
+        matches!(self, Self::Deny | Self::BindOnly)
     }
 }
 
@@ -135,7 +148,10 @@ impl FromStr for NetworkPolicy {
         match raw {
             "unrestricted" => Ok(Self::Unrestricted),
             "deny" => Ok(Self::Deny),
-            _ => Err(format!("expected `unrestricted` or `deny`, got `{raw}`")),
+            "bind-only" => Ok(Self::BindOnly),
+            _ => Err(format!(
+                "expected `unrestricted`, `deny`, or `bind-only`, got `{raw}`"
+            )),
         }
     }
 }
@@ -144,7 +160,8 @@ impl FromStr for NetworkPolicy {
 ///
 /// The wire format of this enum is part of the action digest (see
 /// `ACTION_DIGEST_DOMAIN`). Field additions, renames, or reorderings
-/// that affect the JSON encoding require a digest version bump.
+/// that affect the JSON encoding require a digest version bump. Host
+/// snapshots hash with their `source` path blanked.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
@@ -258,6 +275,15 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_digest: Option<Digest>,
     },
+    MergeTestCoverage {
+        target: String,
+        inventory: WorkspacePath,
+        results: Vec<WorkspacePath>,
+        output: WorkspacePath,
+        partial: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
     WriteArchive {
         entries: Vec<ArchiveEntry>,
         output: WorkspacePath,
@@ -271,12 +297,88 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_digest: Option<Digest>,
     },
-    /// Downloads a checksum-pinned ZIP archive and expands it into a directory.
+    ExtractArchive {
+        source: WorkspacePath,
+        destination: WorkspacePath,
+        format: ExtractFormat,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        strip_components: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
+    GitAcquire {
+        url: String,
+        revision: String,
+        destination: WorkspacePath,
+        submodules: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cache_only: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
+    /// Observe one source as bounded raw bytes or explicitly accepted HTTP404
+    /// absence. The source, trust, and refresh identities are keyed; the
+    /// authorization reference and cache-only execution policy are excluded.
+    FetchResponse {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git_revision: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        git_object_prefix: bool,
+        destination: WorkspacePath,
+        trust_identity: String,
+        refresh_identity: String,
+        max_bytes: u64,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        request_headers: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        response_headers: Vec<String>,
+        #[serde(default)]
+        allow_not_found: bool,
+        #[serde(default)]
+        cache_only: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        integrity: Option<Integrity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        authorization_env: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
+    /// Downloads a checksum-pinned file from the first of `urls` that serves
+    /// it, and keeps it as a file or expands it as an archive into a
+    /// directory.
     ///
-    /// Authentication is deliberately an environment variable name, never a
-    /// header value, so action declarations, cache keys, logs, and evidence do
-    /// not contain credentials.
-    DownloadAndExtract {
+    /// The cache key leaves out `urls` and `authorization_env`: `integrity`
+    /// pins the content, so mirrors can be added, reordered, or be host-local
+    /// `file://` paths without losing cache hits across machines.
+    /// Authentication is an environment variable name, never a header value,
+    /// so action declarations, cache keys, logs, and evidence do not contain
+    /// credentials.
+    Download {
+        urls: Vec<String>,
+        integrity: Integrity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extract: Option<ExtractFormat>,
+        /// Leading path components removed from every archive entry, like
+        /// `tar --strip-components`. Entries with no more components than
+        /// this are skipped.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        strip_components: u32,
+        destination: WorkspacePath,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        authorization_env: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
+    ExtractZip {
+        source: WorkspacePath,
+        destination: WorkspacePath,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_digest: Option<Digest>,
+    },
+    /// Downloads checksum-pinned bytes and atomically publishes them as a file.
+    /// Authentication names an environment variable, never a header value.
+    DownloadFile {
         url: String,
         sha256: String,
         destination: WorkspacePath,
@@ -285,6 +387,131 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_digest: Option<Digest>,
     },
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip predicates take a reference"
+)]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// Hash algorithm of a download's [`Integrity`].
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrityAlgorithm {
+    Sha1,
+    Sha256,
+    Sha384,
+    Sha512,
+    Blake3,
+}
+
+impl IntegrityAlgorithm {
+    fn hex_len(self) -> usize {
+        match self {
+            Self::Sha1 => 40,
+            Self::Sha256 | Self::Blake3 => 64,
+            Self::Sha384 => 96,
+            Self::Sha512 => 128,
+        }
+    }
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sha1 => "sha1",
+            Self::Sha256 => "sha256",
+            Self::Sha384 => "sha384",
+            Self::Sha512 => "sha512",
+            Self::Blake3 => "blake3",
+        }
+    }
+}
+
+/// The digest a downloaded file must have, as lowercase hex.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Integrity {
+    pub algorithm: IntegrityAlgorithm,
+    pub hex: String,
+}
+
+impl Integrity {
+    /// An integrity from an algorithm name and a hexadecimal digest.
+    pub fn new(algorithm: &str, hex: &str) -> std::result::Result<Self, String> {
+        let algorithm = match algorithm {
+            "sha1" => IntegrityAlgorithm::Sha1,
+            "sha256" => IntegrityAlgorithm::Sha256,
+            "sha384" => IntegrityAlgorithm::Sha384,
+            "sha512" => IntegrityAlgorithm::Sha512,
+            "blake3" => IntegrityAlgorithm::Blake3,
+            other => {
+                return Err(format!(
+                    "unsupported integrity algorithm `{other}`; expected sha1, sha256, sha384, sha512, or blake3"
+                ));
+            }
+        };
+        if hex.len() != algorithm.hex_len() || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(format!(
+                "{} integrity must be exactly {} hexadecimal characters",
+                algorithm.name(),
+                algorithm.hex_len()
+            ));
+        }
+        Ok(Self {
+            algorithm,
+            hex: hex.to_ascii_lowercase(),
+        })
+    }
+
+    /// An integrity from a Subresource Integrity string such as
+    /// `sha512-<base64>`. When it lists several hashes, the strongest one
+    /// Struo supports is used. Distinct alternatives for that algorithm
+    /// are rejected until the action can represent them.
+    pub fn from_sri(sri: &str) -> std::result::Result<Self, String> {
+        use base64::Engine as _;
+        let mut strongest: Option<Self> = None;
+        let mut candidates = Vec::new();
+        for token in sri.split_whitespace() {
+            let (algorithm, encoded) = token
+                .split_once('-')
+                .ok_or_else(|| format!("integrity `{sri}` is not `<algorithm>-<base64>`"))?;
+            if !matches!(algorithm, "sha1" | "sha256" | "sha384" | "sha512") {
+                continue;
+            }
+            let encoded = encoded.split('?').next().unwrap_or_default();
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|error| format!("integrity `{sri}` is not valid base64: {error}"))?;
+            let candidate = Self::new(algorithm, &hex::encode(bytes))?;
+            candidates.push(candidate.clone());
+            if strongest
+                .as_ref()
+                .is_none_or(|current| candidate.algorithm.hex_len() > current.algorithm.hex_len())
+            {
+                strongest = Some(candidate);
+            }
+        }
+        let strongest = strongest.ok_or_else(|| {
+            format!("integrity `{sri}` names no sha1, sha256, sha384, or sha512 hash")
+        })?;
+        if candidates.iter().any(|candidate| {
+            candidate.algorithm == strongest.algorithm && candidate.hex != strongest.hex
+        }) {
+            return Err("integrity alternatives for the strongest algorithm are not supported; use one content pin".into());
+        }
+        Ok(strongest)
+    }
+}
+
+/// Archive format a download expands.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtractFormat {
+    Zip,
+    Tar,
+    TarGz,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -348,6 +575,8 @@ pub enum ArchiveEntryKind {
 pub enum CopyPathMode {
     /// Copy a single file.
     File,
+    /// Copy a single file and mark the copy executable.
+    ExecutableFile,
     /// Copy a directory and everything beneath it.
     Tree,
     /// Copy each source to the destination directory, at its path relative
@@ -388,6 +617,8 @@ pub enum PreparePathMode {
     Remove,
     /// Ensure a directory exists there.
     Directory,
+    /// Unlink a non-directory entry without following symbolic links.
+    Unlink,
 }
 
 impl Action {
@@ -446,7 +677,45 @@ impl Action {
     /// domain partitions old and new cache entries cleanly instead of
     /// silently colliding.
     pub fn digest(&self) -> Digest {
+        if let Action::GitAcquire { submodules, .. } = self {
+            let mut keyed = self.clone();
+            if let Action::GitAcquire { cache_only, .. } = &mut keyed {
+                *cache_only = false;
+            }
+            return keyed.digest_in(if submodules == "recursive" {
+                b"struo.action.git_acquire.recursive.v3\0"
+            } else {
+                b"struo.action.git_acquire.v2\0"
+            });
+        }
+        if let Action::FetchResponse { .. } = self {
+            let mut keyed = self.clone();
+            if let Action::FetchResponse {
+                authorization_env,
+                cache_only,
+                ..
+            } = &mut keyed
+            {
+                *authorization_env = None;
+                *cache_only = false;
+            }
+            return keyed.digest_in(b"struo.action.fetch_response.v1\0");
+        }
+        if let Action::Download { .. } = self {
+            let mut keyed = self.clone();
+            if let Action::Download {
+                urls,
+                authorization_env,
+                ..
+            } = &mut keyed
+            {
+                urls.clear();
+                *authorization_env = None;
+            }
+            return keyed.digest_in(b"struo.action.download.v1\0");
+        }
         let domain = match self {
+            Action::GitAcquire { .. } => b"struo.action.git_acquire.v2\0".as_slice(),
             Action::CopyPath { .. } => b"struo.action.copy_path.v2\0".as_slice(),
             // Zip entries below 4 GiB no longer carry ZIP64 extras.
             Action::WriteArchive {
@@ -457,38 +726,160 @@ impl Action {
                 remote: Some(remote),
                 ..
             } if remote.provider == "tuist" => {
-                b"struo.action.run_command.tuist_snapshots.v1\0".as_slice()
+                b"struo.action.run_command.tuist_snapshots.v2\0".as_slice()
             }
             // Old normalized results cannot distinguish accepted exits from rejected zero.
             Action::RunCommand {
                 success_exit_codes, ..
             } if !success_exit_codes.contains(&0) => {
-                b"struo.action.run_command.exit_policy.v1\0".as_slice()
+                b"struo.action.run_command.exit_policy.v2\0".as_slice()
             }
             _ => ACTION_DIGEST_DOMAIN,
+        };
+        self.digest_in(domain)
+    }
+
+    fn digest_in(&self, domain: &[u8]) -> Digest {
+        // A host snapshot's output is fixed by its verified content digest
+        // and mode, so where the host keeps the file does not change the
+        // result. Leaving the location out lets checkouts whose toolchains or
+        // external repositories live at different paths share entries.
+        let keyed = match self {
+            Action::MaterializeHostFile { .. } | Action::MaterializeHostTree { .. } => {
+                let mut action = self.clone();
+                if let Action::MaterializeHostFile { source, .. }
+                | Action::MaterializeHostTree { source, .. } = &mut action
+                {
+                    *source = PathBuf::new();
+                }
+                std::borrow::Cow::Owned(action)
+            }
+            _ => std::borrow::Cow::Borrowed(self),
         };
         let mut hasher = blake3::Hasher::new();
         hasher.update(domain);
         {
             let mut writer = std::io::BufWriter::with_capacity(16 * 1024, &mut hasher);
-            serde_json::to_writer(&mut writer, self).expect("Action is serializable");
+            serde_json::to_writer(&mut writer, keyed.as_ref()).expect("Action is serializable");
             std::io::Write::flush(&mut writer).expect("hash writes cannot fail");
         }
         Digest::from_bytes(*hasher.finalize().as_bytes())
     }
 
+    /// Enforce execution-only policy after cache lookup and before miss setup.
+    pub fn validate_execution_policy(&self) -> crate::Result<()> {
+        if let Action::RunCommand {
+            argv,
+            env,
+            cwd,
+            sandbox,
+            ..
+        } = self
+        {
+            if *sandbox != SandboxMode::ReadOnlyWorkspace
+                && argv
+                    .iter()
+                    .chain(env.keys())
+                    .chain(env.values())
+                    .map(String::as_str)
+                    .chain(cwd.iter().map(WorkspacePath::as_str))
+                    .any(|value| value.contains("{{struo.private_root}}"))
+            {
+                return Err(
+                    crate::Executor::Local.unsupported("private paths require read-only-workspace")
+                );
+            }
+        }
+        if let Action::RunCommand {
+            network: NetworkPolicy::BindOnly,
+            sandbox,
+            ..
+        } = self
+        {
+            if *sandbox != SandboxMode::ReadOnlyWorkspace {
+                return Err(
+                    crate::Executor::Local.unsupported("bind-only requires read-only-workspace")
+                );
+            }
+        }
+        if let Action::RunCommand {
+            sandbox: SandboxMode::ReadOnlyWorkspace,
+            network,
+            remote,
+            outputs,
+            stdout_path,
+            stderr_path,
+            ..
+        } = self
+        {
+            if !network.is_denied()
+                || remote.is_some()
+                || outputs
+                    .iter()
+                    .any(|path| !path.as_str().starts_with(".struo/out/"))
+                || stdout_path
+                    .iter()
+                    .chain(stderr_path.iter())
+                    .any(|path| !outputs.contains(path.as_ref()))
+                || stdout_path.is_some() && stdout_path == stderr_path
+                || stdout_path.iter().chain(stderr_path.iter()).any(|pipe| {
+                    outputs.iter().any(|output| {
+                        output != pipe.as_ref()
+                            && (std::path::Path::new(output.as_str()).starts_with(pipe.as_str())
+                                || std::path::Path::new(pipe.as_str()).starts_with(output.as_str()))
+                    })
+                })
+            {
+                return Err(crate::Executor::Local.unsupported(
+                    "read-only-workspace requires local network-denied execution with outputs under .struo/out/ and non-overlapping pipe destinations",
+                ));
+            }
+        }
+        if matches!(
+            self,
+            Action::GitAcquire {
+                cache_only: true,
+                ..
+            }
+        ) {
+            return Err(crate::Error::FileAction {
+                action: "git_acquire",
+                path: self.digest().to_string(),
+                source: std::io::Error::other("cache_only source is unavailable; restore cached content or set cache_only = false to permit acquisition"),
+            });
+        }
+        if matches!(
+            self,
+            Action::FetchResponse {
+                cache_only: true,
+                ..
+            }
+        ) {
+            return Err(crate::Error::FetchResponseCacheOnlyMiss {
+                action: self.digest(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn resource_request(&self) -> &ResourceRequest {
         match self {
             Action::RunCommand { resources, .. } => resources,
-            Action::WriteFile { .. }
-            | Action::CopyPath { .. }
-            | Action::LinkPath { .. }
+            Action::WriteFile { .. } | Action::LinkPath { .. } | Action::PreparePath { .. } => {
+                &FILESYSTEM_RESOURCE_REQUEST
+            }
+            Action::CopyPath { .. }
             | Action::MaterializeHostFile { .. }
             | Action::MaterializeHostTree { .. }
-            | Action::PreparePath { .. }
             | Action::WriteTreeDigest { .. }
+            | Action::MergeTestCoverage { .. }
             | Action::WriteArchive { .. }
-            | Action::DownloadAndExtract { .. } => &DEFAULT_RESOURCE_REQUEST,
+            | Action::ExtractArchive { .. }
+            | Action::ExtractZip { .. }
+            | Action::GitAcquire { .. }
+            | Action::FetchResponse { .. }
+            | Action::Download { .. }
+            | Action::DownloadFile { .. } => &DEFAULT_RESOURCE_REQUEST,
         }
     }
 
@@ -502,8 +893,14 @@ impl Action {
             | Action::MaterializeHostTree { input_digest, .. }
             | Action::PreparePath { input_digest, .. }
             | Action::WriteTreeDigest { input_digest, .. }
+            | Action::MergeTestCoverage { input_digest, .. }
             | Action::WriteArchive { input_digest, .. }
-            | Action::DownloadAndExtract { input_digest, .. } => *input_digest,
+            | Action::ExtractArchive { input_digest, .. }
+            | Action::ExtractZip { input_digest, .. }
+            | Action::GitAcquire { input_digest, .. }
+            | Action::FetchResponse { input_digest, .. }
+            | Action::Download { input_digest, .. }
+            | Action::DownloadFile { input_digest, .. } => *input_digest,
         }
     }
 }
@@ -549,6 +946,80 @@ impl RemoteExecution {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn download(urls: &[&str], authorization_env: Option<&str>, strip_components: u32) -> Action {
+        Action::Download {
+            urls: urls.iter().map(ToString::to_string).collect(),
+            integrity: Integrity::new("sha256", &"ab".repeat(32)).unwrap(),
+            extract: Some(ExtractFormat::TarGz),
+            strip_components,
+            destination: WorkspacePath::try_from("out").unwrap(),
+            authorization_env: authorization_env.map(ToString::to_string),
+            input_digest: None,
+        }
+    }
+
+    #[test]
+    fn download_cache_key_follows_the_pin_not_the_mirrors() {
+        let base = download(&["https://a.example/x.tgz"], None, 1);
+        let mirrored = download(
+            &["file:///home/me/cache/x.tgz", "https://b.example/x.tgz"],
+            Some("TOKEN"),
+            1,
+        );
+        assert_eq!(base.digest(), mirrored.digest());
+        assert_ne!(
+            base.digest(),
+            download(&["https://a.example/x.tgz"], None, 0).digest()
+        );
+    }
+
+    #[test]
+    fn integrity_accepts_hex_and_sri_and_rejects_wrong_lengths() {
+        use base64::Engine as _;
+
+        let sri = Integrity::from_sri("sha1-qUqP5cyxm6YcTAhz05Hph5gvu9M=").unwrap();
+        assert_eq!(sri.algorithm, IntegrityAlgorithm::Sha1);
+        assert_eq!(sri.hex, "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3");
+        assert_eq!(
+            Integrity::new("sha256", &"AB".repeat(32)).unwrap().hex,
+            "ab".repeat(32)
+        );
+        assert!(Integrity::new("sha256", &"ab".repeat(20)).is_err());
+        assert!(Integrity::new("md5", &"ab".repeat(16)).is_err());
+        assert!(Integrity::from_sri("sha512").is_err());
+        let strongest = Integrity::from_sri(&format!(
+            "sha1-qUqP5cyxm6YcTAhz05Hph5gvu9M= sha512-{}",
+            "A".repeat(86) + "=="
+        ))
+        .unwrap();
+        assert_eq!(strongest.algorithm, IntegrityAlgorithm::Sha512);
+        let encode = |byte| base64::engine::general_purpose::STANDARD.encode([byte; 32]);
+        let a = encode(1);
+        let b = encode(2);
+        for sri in [
+            format!("sha256-{a} sha256-{b}"),
+            format!("sha256-{b} sha256-{a}"),
+        ] {
+            assert!(Integrity::from_sri(&sri)
+                .unwrap_err()
+                .contains("alternatives"));
+        }
+        assert!(Integrity::from_sri(&format!("sha256-{a} sha256-{a}")).is_ok());
+        let stronger = format!(
+            "sha512-{}",
+            base64::engine::general_purpose::STANDARD.encode([3; 64])
+        );
+        for sri in [
+            format!("sha256-{a} sha256-{b} {stronger}"),
+            format!("{stronger} sha256-{a} sha256-{b}"),
+        ] {
+            assert_eq!(
+                Integrity::from_sri(&sri).unwrap(),
+                Integrity::new("sha512", &"03".repeat(64)).unwrap()
+            );
+        }
+    }
 
     fn action(output_symlink_mode: OutputSymlinkMode) -> Action {
         Action::RunCommand {
@@ -653,6 +1124,7 @@ mod tests {
     fn network_policies_parse_from_their_public_names() {
         assert_eq!("unrestricted".parse(), Ok(NetworkPolicy::Unrestricted));
         assert_eq!("deny".parse(), Ok(NetworkPolicy::Deny));
+        assert_eq!("bind-only".parse(), Ok(NetworkPolicy::BindOnly));
         assert!("open".parse::<NetworkPolicy>().is_err());
     }
 
@@ -680,7 +1152,7 @@ mod tests {
         };
         // Snapshot taken before the network field landed on this digest
         // domain. Updating the domain above invalidates this value.
-        let expected = "a618b43e1c04c4c87439f88ce08b84e9ed83e0fc36bb984c364a2bfc56edf858";
+        let expected = "99a5b6997531aa51ecc6c2b32c98948766e73a7a2ad4c5b0e2af724f94773daf";
         assert_eq!(base.digest().to_string(), expected);
     }
 
@@ -692,6 +1164,92 @@ mod tests {
             *network = NetworkPolicy::Deny;
         }
         assert_ne!(base.digest(), denied.digest());
+    }
+
+    #[test]
+    fn bind_only_requires_original_path_confinement_and_owned_outputs() {
+        for sandbox in [
+            SandboxMode::Off,
+            SandboxMode::Inputs,
+            SandboxMode::CopiedInputs,
+            SandboxMode::ReadOnlyWorkspace,
+        ] {
+            for piped in [false, true] {
+                let mut requested = action(OutputSymlinkMode::default());
+                if let Action::RunCommand {
+                    network,
+                    sandbox: mode,
+                    stdout_path,
+                    outputs,
+                    ..
+                } = &mut requested
+                {
+                    *network = NetworkPolicy::BindOnly;
+                    *mode = sandbox;
+                    *outputs = vec![WorkspacePath::try_from(".struo/out/metadata").unwrap()];
+                    if piped {
+                        *stdout_path = Some(Box::new(
+                            WorkspacePath::try_from(".struo/out/metadata").unwrap(),
+                        ));
+                    }
+                }
+                assert_eq!(
+                    requested.validate_execution_policy().is_ok(),
+                    sandbox == SandboxMode::ReadOnlyWorkspace
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn confined_outputs_cannot_overlap_pipe_destinations() {
+        for (file, pipe) in [
+            (".struo/out/tree", ".struo/out/tree/log"),
+            (".struo/out/tree/log", ".struo/out/tree"),
+        ] {
+            let mut requested = action(OutputSymlinkMode::default());
+            if let Action::RunCommand {
+                network,
+                sandbox,
+                outputs,
+                stdout_path,
+                ..
+            } = &mut requested
+            {
+                *network = NetworkPolicy::Deny;
+                *sandbox = SandboxMode::ReadOnlyWorkspace;
+                *outputs = vec![
+                    WorkspacePath::try_from(file).unwrap(),
+                    WorkspacePath::try_from(pipe).unwrap(),
+                ];
+                *stdout_path = Some(Box::new(WorkspacePath::try_from(pipe).unwrap()));
+            }
+            assert!(
+                requested.validate_execution_policy().is_err(),
+                "accepted {file} and {pipe}"
+            );
+        }
+    }
+
+    #[test]
+    fn private_paths_require_confinement() {
+        for field in ["argv", "env", "cwd"] {
+            let mut requested = action(OutputSymlinkMode::default());
+            if let Action::RunCommand { argv, env, cwd, .. } = &mut requested {
+                let private = crate::private_path("work").unwrap();
+                match field {
+                    "argv" => argv.push(private),
+                    "env" => {
+                        env.insert("OUTPUT".into(), private);
+                    }
+                    _ => *cwd = Some(WorkspacePath::try_from(private.as_str()).unwrap()),
+                }
+            }
+            assert!(
+                requested.validate_execution_policy().is_err(),
+                "accepted private {field}"
+            );
+        }
     }
 
     #[test]
@@ -721,6 +1279,21 @@ mod tests {
             *success_exit_codes = vec![0, 1];
         }
         assert_ne!(base.digest(), accepts_findings.digest());
+    }
+
+    #[test]
+    fn declared_environment_value_changes_action_digest() {
+        let mut first = action(OutputSymlinkMode::default());
+        let Action::RunCommand { env, .. } = &mut first else {
+            unreachable!();
+        };
+        env.insert("TOOL_LIBRARY_PATH".into(), "/tools/v1/lib".into());
+        let mut second = first.clone();
+        let Action::RunCommand { env, .. } = &mut second else {
+            unreachable!();
+        };
+        env.insert("TOOL_LIBRARY_PATH".into(), "/tools/v2/lib".into());
+        assert_ne!(first.digest(), second.digest());
     }
 
     #[test]
@@ -778,5 +1351,43 @@ mod tests {
         let decoded: Action =
             serde_json::from_value(serde_json::to_value(&second).unwrap()).unwrap();
         assert_eq!(decoded.digest(), second.digest());
+    }
+
+    #[test]
+    fn host_snapshot_keys_ignore_source_location_but_not_content_or_mode() {
+        let file = |source: &str, sha: &str, mode: Option<u32>| Action::MaterializeHostFile {
+            source: PathBuf::from(source),
+            source_sha256: sha.to_string(),
+            source_mode: mode,
+            destination: WorkspacePath::try_from("out/tool").unwrap(),
+            input_digest: None,
+        };
+        let tree = |source: &str, sha: &str| Action::MaterializeHostTree {
+            source: PathBuf::from(source),
+            source_sha256: sha.to_string(),
+            destination: WorkspacePath::try_from("out/repo").unwrap(),
+            input_digest: None,
+        };
+        let base = file("/one/external/tool", "aa", Some(0o100_755)).digest();
+        assert_eq!(
+            base,
+            file("/two/deeper/external/tool", "aa", Some(0o100_755)).digest()
+        );
+        assert_ne!(
+            base,
+            file("/one/external/tool", "aa", Some(0o100_644)).digest()
+        );
+        assert_ne!(
+            base,
+            file("/one/external/tool", "bb", Some(0o100_755)).digest()
+        );
+        assert_eq!(
+            tree("/one/repo", "aa").digest(),
+            tree("/two/repo", "aa").digest()
+        );
+        assert_ne!(
+            tree("/one/repo", "aa").digest(),
+            tree("/one/repo", "bb").digest()
+        );
     }
 }

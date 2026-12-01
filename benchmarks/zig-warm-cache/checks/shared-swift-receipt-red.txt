@@ -1,0 +1,25 @@
+Randomized with seed 26982
+Running: /bin/bash [bash 3.2.57(1)-release] {--random examples}
+
+swift compatibility
+  reuses native Swift package root receipts and repairs missing child outputs (FAILED - 1)
+
+Examples:
+  1) swift compatibility reuses native Swift package root receipts and repairs missing child outputs
+     When call tracked_native_package_root
+
+     1.1) The line 1 of stdout should eq receipt: true
+
+            expected: "receipt: true"
+                 got: "receipt: false"
+
+          # spec/swift_compatibility_spec.sh:398
+
+Finished in 16.36 seconds (user 5.61 seconds, sys 3.44 seconds)
+1 example, 1 failure
+
+
+Failure examples / Errors: (Listed here affect your suite's status)
+
+shellspec spec/swift_compatibility_spec.sh:394 # 1) swift compatibility reuses native Swift package root receipts and repairs missing child outputs FAILED
+

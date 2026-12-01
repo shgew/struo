@@ -4,9 +4,9 @@
 #
 #   docker build -f web/Dockerfile -t struo-web .
 
-ARG ELIXIR_VERSION=1.20.0
-ARG OTP_VERSION=29.0
-ARG DEBIAN_VERSION=bookworm-20260518-slim
+ARG ELIXIR_VERSION=1.20.4
+ARG OTP_VERSION=29.1.1
+ARG DEBIAN_VERSION=bookworm-20261005-slim
 ARG RUST_VERSION=1.99.0
 
 ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
@@ -26,6 +26,7 @@ RUN apt-get update -y && apt-get install -y libcap-ng-dev libasound2-dev pkg-con
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
+COPY third_party/libsqlite3-sys third_party/libsqlite3-sys
 RUN cargo build --locked --release -p struo-cli
 
 # ---- Elixir builder ----

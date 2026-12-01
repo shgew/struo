@@ -1,0 +1,106 @@
+{
+  "small/edit": {
+    "before": {
+      "median_ms": 846.7248744999999,
+      "p95_ms": 973.957608
+    },
+    "after": {
+      "median_ms": 532.8318495000001,
+      "p95_ms": 612.376465
+    },
+    "native": {
+      "median_ms": 83.267435,
+      "p95_ms": 98.212246
+    },
+    "paired_after_over_before_median": 0.628378469504226,
+    "after_slower_pairs": 0,
+    "runner_ms_median": {
+      "before": 84.0,
+      "after": 84.5
+    }
+  },
+  "small/hit": {
+    "before": {
+      "median_ms": 767.380084,
+      "p95_ms": 837.216057
+    },
+    "after": {
+      "median_ms": 450.75606300000004,
+      "p95_ms": 499.015956
+    },
+    "native": {
+      "median_ms": 83.013453,
+      "p95_ms": 96.920429
+    },
+    "paired_after_over_before_median": 0.5805796211384395,
+    "after_slower_pairs": 0
+  },
+  "small/restore": {
+    "before": {
+      "median_ms": 750.5639925,
+      "p95_ms": 847.014077
+    },
+    "after": {
+      "median_ms": 444.154364,
+      "p95_ms": 494.58963
+    },
+    "native": {
+      "median_ms": 84.082026,
+      "p95_ms": 96.843665
+    },
+    "paired_after_over_before_median": 0.5840605363681519,
+    "after_slower_pairs": 0
+  },
+  "wide/edit": {
+    "before": {
+      "median_ms": 4216.186571,
+      "p95_ms": 4952.704947
+    },
+    "after": {
+      "median_ms": 3906.2617075,
+      "p95_ms": 4357.322663
+    },
+    "native": {
+      "median_ms": 4064.685888,
+      "p95_ms": 4534.822026
+    },
+    "paired_after_over_before_median": 0.9283117027351682,
+    "after_slower_pairs": 1,
+    "runner_ms_median": {
+      "before": 3047.0,
+      "after": 3039.0
+    }
+  },
+  "wide/hit": {
+    "before": {
+      "median_ms": 1202.9724055000001,
+      "p95_ms": 1394.887354
+    },
+    "after": {
+      "median_ms": 874.9375190000001,
+      "p95_ms": 1060.712116
+    },
+    "native": {
+      "median_ms": 4116.328702999999,
+      "p95_ms": 4747.968066
+    },
+    "paired_after_over_before_median": 0.7478502933280216,
+    "after_slower_pairs": 0
+  },
+  "wide/restore": {
+    "before": {
+      "median_ms": 1151.548237,
+      "p95_ms": 1372.982186
+    },
+    "after": {
+      "median_ms": 899.9415605,
+      "p95_ms": 1057.302589
+    },
+    "native": {
+      "median_ms": 4202.1171545,
+      "p95_ms": 4755.467327
+    },
+    "paired_after_over_before_median": 0.7474038263334011,
+    "after_slower_pairs": 0
+  }
+}

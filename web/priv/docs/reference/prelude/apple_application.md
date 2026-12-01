@@ -12,6 +12,9 @@ contain `sdk` configure the
 [Apple software development kit (SDK)](https://developer.apple.com/documentation/xcode)
 used for the build.
 
+Asset catalogs compile for the platform and the device families in `families`,
+with the `app_icon` and `accent_color` sets when they are named.
+
 Framework dependencies are transitive at runtime. Declare the framework the
 application imports directly. Struo links the direct dynamic boundary, embeds
 its complete framework closure, removes duplicate paths, signs every embedded
@@ -65,6 +68,10 @@ Application-extension dependencies are copied into the host application's
 `PlugIns` directory, or `Contents/PlugIns` on macOS, before host signing.
 The extension's `info_plist` supplies its `NSExtension` metadata.
 
+An iOS application can list direct watchOS app dependencies in
+`watch_applications` to copy their complete bundles into `Watch` before host
+signing. Declaring a watchOS app only in `deps` builds it without embedding it.
+
 Linux builds use Swift, xtool's Darwin SDK, and `rcodesign`. iOS device builds
 use ARM64 even on x86_64 Linux hosts. Ad-hoc signed output must be re-signed
 before installation on a physical device; use [development
@@ -90,7 +97,9 @@ import inference and should not be authored manually.
 | `target_sdk_version` | string | no | `minimum_os` | Software development kit version used in the target triple |
 | `sdk_variant` | string | no | `simulator` | `simulator` or `device`; ignored on macOS (not configurable) |
 | `xcode_developer_dir` | string | no | active Xcode on macOS; registered `darwin` SDK on Linux | Xcode Developer directory on macOS or xtool Darwin SDK Developer directory on Linux |
-| `families` | list&lt;string&gt; | no | `[]` | Supported device families (`iphone`, `ipad`); an empty list uses `iphone` |
+| `families` | list&lt;string&gt; | no | `[]` | Supported device families written to `UIDeviceFamily`: iphone, ipad, tv, watch, vision, or mac. Defaults to the platform's family, with iphone for iOS |
+| `device_type` | string | no |  | Simulator device type `struo run` uses, as listed by `xcrun simctl list devicetypes`, such as `iPad Air 11-inch (M2)`; see [Running](#running) |
+| `os_version` | string | no |  | Simulator runtime version `struo run` uses, as listed by `xcrun simctl list runtimes`, such as `18.2`; see [Running](#running) |
 | `product_name` | string | no | target name | Application product name (not configurable) |
 | `module_name` | string | no | product name | Swift module name (not configurable) |
 | `resources` | list&lt;string&gt; | no | `[]` | Resource files and directory roots placed in the application bundle |
@@ -98,6 +107,9 @@ import inference and should not be authored manually.
 | `asset_catalogs` | list&lt;string&gt; | no | `[]` | Asset catalog paths compiled into the application bundle |
 | `info_plist` | string | no |  | Info.plist template path |
 | `info_plist_substitutions` | map&lt;string,string&gt; | no | `{}` | Values substituted into the generated Info.plist |
+| `info_plist_entries` | map&lt;string,string&gt; | no | `{}` | Info.plist keys, each a JSON value: a string, boolean, number, array, or object. They are merged into the generated or `info_plist` property list: a scalar replaces the existing value, an array appends missing items, and an object merges one level deep |
+| `build_version` | string | no |  | `CFBundleVersion`. Replaces the `info_plist` value when set. A generated Info.plist uses `1` when unset and omits the key when empty |
+| `short_version_string` | string | no |  | `CFBundleShortVersionString`. Replaces the `info_plist` value when set. A generated Info.plist uses `1.0` when unset and omits the key when empty |
 | `entitlements` | string | no |  | Entitlements plist path |
 | `entitlements_substitutions` | map&lt;string,string&gt; | no | `{}` | Build-setting values substituted into `$(NAME)` or `${NAME}` placeholders before signing |
 | `development_team` | string | no |  | Apple development team identifier used to derive simulator application identity; with `signing = "development"` it must match the provisioning profile team |
@@ -109,9 +121,10 @@ import inference and should not be authored manually.
 | `weak_sdk_frameworks` | list&lt;string&gt; | no | `[]` | Apple software development kit frameworks linked weakly |
 | `sdk_dylibs` | list&lt;string&gt; | no | `[]` | Apple software development kit dynamic libraries linked by name |
 | `linkopts` | list&lt;string&gt; | no | `[]` | Extra linker flags |
-| `swift_flags` | list&lt;string&gt; | no | `[]` | Extra Swift compiler flags |
+| `swift_flags` | list&lt;string&gt; | no | `[]` | Extra Swift compiler flags. On macOS, use `-enable-batch-mode` to batch Swift compilation. `-disable-batch-mode` and whole-module optimization retain Swift's normal precedence. Struo does not generate a batch output map when you supply your own map, a response file, or `-save-temps`. |
 | `clang_flags` | list&lt;string&gt; | no | `[]` | Extra Clang compiler flags for C, C++, Objective-C, and Objective-C++ sources |
 | `per_source_clang_flags` | map&lt;string,string&gt; | no | `{}` | JSON-encoded Clang compiler flag lists keyed by source path |
+| `per_source_language` | map&lt;string,string&gt; | no | `{}` | Clang language (`c`, `objective-c`, `c++`, or `objective-c++`) keyed by source path, overriding the language the file extension implies. Xcode adapters use this for files whose explicit file type differs from their extension |
 | `defines` | list&lt;string&gt; | no | `[]` | Compatibility conditions passed to both Swift and Clang |
 | `swift_defines` | list&lt;string&gt; | no | `[]` | Swift conditional compilation conditions |
 | `clang_defines` | list&lt;string&gt; | no | `[]` | C-family preprocessor definitions |
@@ -122,7 +135,9 @@ import inference and should not be authored manually.
 | `prefix_header` | string | no |  | Prefix header included before every C-family source |
 | `prebuild_actions` | list&lt;string&gt; | no | `[]` | Adapter-owned serialized build preparation actions that run before compilation. Records may opt into caching when they declare complete inputs and outputs; always-run records remain uncached |
 | `application_extension` | bool | no | `false` | Build an `.appex` bundle entered through `NSExtensionMain` and compiled against the app-extension-safe interface |
+| `watch_applications` | list&lt;string&gt; | no | `[]` | Direct watchOS app dependencies to embed in the iOS application's `Watch` directory |
 | `app_icon` | string | no |  | Asset catalog app-icon set name compiled into the application icon |
+| `accent_color` | string | no |  | Asset catalog color set name used as the application's global accent color |
 | `asset_symbols` | bool | no | `true` | Generate Swift asset symbols for the application's asset catalogs |
 | `enable_testing` | bool | no | `false` | Compile Swift with testability enabled so hosted test bundles can use `@testable import` |
 
@@ -144,6 +159,7 @@ for mapped build settings and file-list variables.
 | Edge | Accepts | Description |
 | --- | --- | --- |
 | `deps` | `apple_linkable`, `apple_framework`, `apple_resource`, `apple_application`, `apple_swift_plugin`, `native_linkable`, `apple_generated_files` | Libraries, frameworks, resources, application extensions, native linkables, compiler plugins, or generated package files consumed by the app |
+| `build_tools` | `apple_executable` | Host executables built before the app without being linked into it |
 
 Transitive library resource bundles are embedded at the application root on
 iOS and in `Contents/Resources` on macOS.
@@ -175,6 +191,7 @@ can use it as the linker's bundle loader.
 | --- | --- |
 | Application bundle | `.struo/out/<target>/<product_name>.app` |
 | Executable | `.struo/out/<target>/<product_name>.app/<product_name>` |
+| Testable Swift module | `.struo/out/<target>/<module_name>.swiftmodule` when `enable_testing` is set |
 | Swift compatibility header | `.struo/out/<target>/<module_name>-Swift.h` for mixed Swift and Objective-C targets |
 | Property list | `.struo/out/<target>/<product_name>.app/Info.plist` |
 | Embedded frameworks | `.struo/out/<target>/<product_name>.app/Frameworks` when the target depends on frameworks |
@@ -198,6 +215,22 @@ catalogs also live in `Contents/Resources`.
 simulator apps with `simctl` boot, install, and launch. Pass
 `struo run --visible` to also open Simulator for the selected simulator
 before installing and launching the app.
+
+`struo run` picks a simulator the way the Apple Bazel rules' `bazel run`
+does. It uses the best simulator that already exists for the platform: its
+runtime must be at least `minimum_os`, a booted simulator beats a shut-down
+one, an iPhone beats an iPad, and a newer device type beats an older one.
+`device_type` and `os_version` narrow the choice to that device type and
+runtime. When no simulator fits, Struo creates one the way `struo test` does,
+named after its device type and runtime, such as `Struo iPhone 15 (iOS 26.5)`.
+Set `STRUO_APPLE_SIMULATOR_UDID` to run on a specific simulator instead.
+
+```toml
+[target.attrs]
+platform = "ios"
+device_type = "iPad Air 11-inch (M2)"
+os_version = "18.2"
+```
 
 Each run writes a run record and log under the target's output directory.
 Repeated runs launch the application again rather than replaying an

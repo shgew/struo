@@ -196,6 +196,72 @@ fn complete_xctest_results_override_conditional_source_declarations() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn mixed_native_inventory_requires_both_frameworks_and_preserves_suite_skips() {
+    let script = eval_prelude_string_function(
+        "_apple_test_report_script",
+        r#"(["Suite.swift"], "cases.jsonl", "tests/Bundle", "swift_testing")"#,
+    )
+    .unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("Suite.swift"),
+        "class Legacy: XCTestCase {\nfunc testLegacy() {}\n}\n@Test(\"Work skipped.\", .disabled()) func directSkip() {}\nstruct DisabledSuite {\n@Test func notObserved() {}\n}\n",
+    )
+    .unwrap();
+    for (xctest_count, suite_count, skipped_suite, expected) in [
+        (1, "", "", 2),
+        (1, " in 1 suite", "", 2),
+        (0, " in 1 suite", "", 3),
+        (1, " in 1 suite", "↷ Suite DisabledSuite skipped.\n", 3),
+    ] {
+        let direct_skip = if suite_count.is_empty() {
+            "↷ Test directSkip() skipped: \"Expected \" skipped: \" operation passed after 0.010 seconds.\non the second line\""
+        } else {
+            r#"↷ Test "Work skipped." skipped: "opted out""#
+        };
+        std::fs::write(
+            dir.path().join("run.log"),
+            format!("Test Case '-[Bundle.Legacy testLegacy]' passed (0.010 seconds).\nTest Suite 'All tests' passed at now.\n Executed {xctest_count} tests, with 0 failures\n{direct_skip}\n↷ Test `reads cached data`() skipped.\n↷ Test probe(`cache key`:) skipped.\n✘ Test \"Say \"go\" skipped. now\" failed after 0.010 seconds with 1 issue.\n{skipped_suite}✘ Test run with 4 tests{suite_count} failed after 0.020 seconds.\n"),
+        )
+        .unwrap();
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "status=1\nlog=run.log\nnative_results=native.txt\nresults=results.json\n{script}"
+            ))
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let results: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("results.json")).unwrap())
+                .unwrap();
+        assert_eq!(results["summary"]["total"], expected + 3, "{results}");
+        assert_eq!(results["summary"]["failed"], 1, "{results}");
+        assert_eq!(results["summary"]["skipped"], 3, "{results}");
+        assert_eq!(
+            results["cases"][1]["id"], "tests/Bundle::Suite/directSkip",
+            "{results}"
+        );
+        assert_eq!(results["cases"][1]["status"], "skipped", "{results}");
+        assert_eq!(
+            results["cases"][expected]["name"], "`reads cached data`",
+            "{results}"
+        );
+        assert_eq!(results["cases"][expected + 1]["name"], "probe", "{results}");
+        assert_eq!(
+            results["cases"][expected + 2]["name"],
+            "\"Say \"go\" skipped. now\"",
+            "{results}"
+        );
+        if expected == 3 {
+            assert_eq!(results["cases"][2]["status"], "unknown", "{results}");
+        }
+    }
+}
+
 /// Only the `XCTest` host runs `XCTest` cases, so a bundle that has any is left
 /// to it. A bundle without them is free to run through the testing library's own
 /// entry point, which reports every test and what became of it.
@@ -359,4 +425,136 @@ fn event_stream() -> String {
         event("testEnded", "hasKnownIssue", ""),
     ]
     .join("\n")
+}
+
+/// Swift Testing reports a test by its display name when `@Test` gives one,
+/// so the verdict must land on the function the sources declare rather than
+/// on an unknown extra case.
+#[cfg(unix)]
+#[test]
+fn swift_testing_display_names_resolve_to_declared_functions() {
+    let script = eval_prelude_string_function(
+        "_apple_test_report_script",
+        r#"(["Suite.swift"], "cases.jsonl", "tests/Bundle", "swift_testing")"#,
+    )
+    .unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("Suite.swift"),
+        r#"import Testing
+struct TitleSuite {
+  @Test("Title is returned for each supported type", arguments: [1, 2])
+  func titleIsReturned(value: Int) {}
+  @Test(.tags(.fast)) func tagged() {}
+  @Test func plain() {}
+  @Test("Login Suite works") func login() {}
+  @Test(arguments: [2, 3]) func primes(n: Int) {}
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("run.log"),
+        "◇ Suite TitleSuite started.\n✔ Test \"Title is returned for each supported type\" with 2 test cases passed after 0.020 seconds.\n✔ Test tagged() passed after 0.010 seconds.\n✘ Test plain() failed after 0.030 seconds.\n✔ Test \"Login Suite works\" passed after 0.010 seconds.\n✔ Test primes(n:) with 2 test cases passed after 0.010 seconds.\n✘ Suite TitleSuite failed after 0.080 seconds.\n✘ Test run with 5 tests failed after 0.080 seconds.\n",
+    )
+    .unwrap();
+    let output = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "status=1\nlog=run.log\nnative_results=native.txt\nresults=results.json\n{script}"
+        ))
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}\n{script}");
+    let results: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("results.json")).unwrap()).unwrap();
+    let cases = results["cases"].as_array().unwrap();
+    let named = |name: &str| cases.iter().find(|case| case["name"] == name).unwrap();
+    assert_eq!(named("titleIsReturned")["status"], "passed", "{results}");
+    assert_eq!(named("titleIsReturned")["suite"], "TitleSuite");
+    assert_eq!(named("tagged")["status"], "passed");
+    assert_eq!(named("plain")["status"], "failed");
+    assert_eq!(named("login")["status"], "passed", "{results}");
+    assert_eq!(named("primes")["status"], "passed", "{results}");
+    assert_eq!(results["summary"]["total"], 5, "{results}");
+    assert_eq!(results["summary"]["passed"], 4);
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_selectors_use_observed_titles_and_keep_failures() {
+    let script = eval_prelude_string_function(
+        "_apple_test_report_script",
+        r#"(["Suite.swift", "Strings.swift"], "cases.jsonl", "tests/Bundle", "swift_testing")"#,
+    )
+    .unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("Suite.swift"),
+        r#"import Testing
+struct Suite {
+  #if os(Other)
+  @Test("Inactive title") func conditional(value: Int) {}
+  #else
+  @Test func conditional(value: Int) {}
+  #endif
+  @Test func bare(integer: Int) {}
+  @Test("Shared title") func sameTitle() {}
+  @Test("Integer overload") func overload(value: Int) {}
+  @Test func uncompiled() {}
+}
+class Legacy: XCTestCase {
+  func testSame() {}
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("Strings.swift"),
+        "extension Suite {\n@Test func bare(string: String) {}\n@Test(\"Shared title\") func sameTitle() {}\n@Test(\"String overload\") func overload(value: String) {}\n}\nextension Legacy {\nfunc testSame() {}\n}\n",
+    )
+    .unwrap();
+    let failed = "✘ Test \"Integer overload\" failed after 0.020 seconds.\n";
+    let passed = "✔ Test \"String overload\" passed after 0.030 seconds.\n";
+    for (first, second) in [(failed, passed), (passed, failed)] {
+        std::fs::write(
+            dir.path().join("run.log"),
+            format!("Test Case '-[Bundle.Legacy testSame]' passed (0.010 seconds).\nTest Suite 'All tests' passed at now.\n Executed 1 test, with 0 failures\n◇ Suite Suite started.\n✔ Test conditional(value:) passed after 0.010 seconds.\n✔ Test \"Shared title\" passed after 0.010 seconds.\n✘ Test bare(integer:) failed after 0.040 seconds.\n✔ Test bare(string:) passed after 0.010 seconds.\n{first}{second}✘ Test run with 6 tests failed after 0.040 seconds.\n"),
+        )
+        .unwrap();
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "status=1\nlog=run.log\nnative_results=native.txt\nresults=results.json\n{script}"
+            ))
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let results: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("results.json")).unwrap())
+                .unwrap();
+        struo_core::validate_test_results(&results, "tests/Bundle").unwrap();
+        assert_eq!(results["summary"]["total"], 5, "{results}");
+        assert_eq!(results["summary"]["failed"], 2, "{results}");
+        let cases = results["cases"].as_array().unwrap();
+        let named = |name: &str| cases.iter().find(|case| case["name"] == name).unwrap();
+        for name in ["bare", "sameTitle", "testSame"] {
+            assert!(named(name).get("file").is_none(), "{}", named(name));
+        }
+        assert_eq!(
+            named("sameTitle")["runner_metadata"]["display_name"],
+            "Shared title"
+        );
+        assert_eq!(named("overload")["file"], "Suite.swift", "{results}");
+        assert_eq!(named("overload")["attempts"][0]["duration_ms"], 20);
+        for name in ["bare", "conditional", "overload"] {
+            let case = named(name);
+            assert!(
+                case["runner_metadata"].get("display_name").is_none(),
+                "{case}"
+            );
+        }
+    }
 }

@@ -5,12 +5,81 @@ defmodule StruoSiteWeb.PageControllerTest do
     conn = get(conn, ~p"/")
     response = html_response(conn, 200)
 
-    assert response =~ "Build once."
+    assert response =~ "<h1>Remote cache &amp; execution,<br>for the rest of us</h1>"
+
+    assert response =~
+             ~s(property="og:title" content="Remote cache &amp; execution, for the rest of us")
+
     assert response =~ "Natively supported"
     assert response =~ "Built with"
-    assert response =~ "Join Discord"
+    assert response =~ "Help us find the gaps"
+    assert response =~ "Build Struo from the latest sources"
     assert response =~ "https://discord.gg/fTpB5e3rRp"
     assert response =~ ~s(aria-label="GitHub")
     assert response =~ ~s(aria-label="Discord")
+  end
+
+  test "GET / includes resource, community, and social links in the footer", %{conn: conn} do
+    footer =
+      conn
+      |> get(~p"/")
+      |> html_response(200)
+      |> Floki.parse_document!()
+      |> Floki.find("footer[data-part=site-footer]")
+
+    assert footer |> Floki.find("h2") |> Enum.map(&Floki.text/1) ==
+             ["Resources", "Community", "Socials"]
+
+    for {label, href} <- [
+          {"Documentation", "/docs"},
+          {"Blog", "/blog"},
+          {"Changelog", "/changelog"},
+          {"Productivity guide", "/productivity"},
+          {"GitHub", "https://github.com/tuist/struo"},
+          {"Issues", "https://github.com/tuist/struo/issues"},
+          {"Discord", "https://discord.gg/fTpB5e3rRp"},
+          {"X", "https://x.com/runstruo"},
+          {"LinkedIn", "https://www.linkedin.com/company/runstruo"}
+        ] do
+      assert footer |> Floki.find(~s(a[href="#{href}"])) |> Floki.text() == label
+    end
+  end
+
+  test "GET / attributes Struo to Tuist in its structured data", %{conn: conn} do
+    response = conn |> get(~p"/") |> html_response(200)
+
+    [_, json] = Regex.run(~r{<script type="application/ld\+json">(.*?)</script>}s, response)
+    graph = Map.new(Jason.decode!(json)["@graph"], &{&1["@type"], &1})
+
+    assert %{"name" => "Tuist", "url" => "https://tuist.dev", "@id" => tuist} =
+             graph["Organization"]
+
+    assert graph["WebSite"]["publisher"] == %{"@id" => tuist}
+    assert graph["SoftwareApplication"]["author"] == %{"@id" => tuist}
+    refute graph["BlogPosting"]
+    assert response =~ ~s(<meta name="author" content="Tuist">)
+  end
+
+  test "GET /productivity describes the guide as an article for search and answer engines",
+       %{conn: conn} do
+    response = conn |> get(~p"/productivity") |> html_response(200)
+
+    assert response =~ ~r{property="og:image" content="[^"]+/images/og/productivity\.jpg"}
+
+    assert response =~ "The cache costs about 12s per job."
+
+    [_, json] = Regex.run(~r{<script type="application/ld\+json">(.*?)</script>}s, response)
+    article = Enum.find(Jason.decode!(json)["@graph"], &(&1["@type"] == "Article"))
+
+    assert article["headline"] == "You might not need more compute"
+    assert article["datePublished"] == "2026-11-30T00:00:00Z"
+    assert article["author"] == %{"@id" => "https://tuist.dev/#organization"}
+  end
+
+  test "permanently redirects the removed Connect a Project guide", %{conn: conn} do
+    conn = get(conn, "/docs/guide/infrastructure/connect")
+
+    assert redirected_to(conn, 301) ==
+             "/docs/guide/infrastructure/tuist#create-and-connect-a-project"
   end
 end

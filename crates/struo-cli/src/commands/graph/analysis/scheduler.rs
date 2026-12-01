@@ -10,9 +10,14 @@ use tokio::task::JoinSet;
 use super::{build_one, materialize_cached_outputs, AvailableInput, BuildContext, BuildOutcome};
 use state::BuildState;
 
+mod deferred;
+mod deferred_budget;
+mod deferred_cache;
+mod deferred_inputs;
 mod ranking;
 mod state;
 
+pub(super) use deferred_budget::ExpansionBudget;
 pub(super) use state::DependencyInputs;
 
 pub(super) struct BuildScheduler<'a> {
@@ -25,6 +30,8 @@ pub(super) struct BuildScheduler<'a> {
     /// Ready targets beyond this window wait without allocating task state.
     /// Action admission separately bounds processes, memory, and named slots.
     max_in_flight: usize,
+    resolve_only: bool,
+    completed: HashMap<String, BuildOutcome>,
 }
 
 impl<'a> BuildScheduler<'a> {
@@ -45,12 +52,57 @@ impl<'a> BuildScheduler<'a> {
             retained,
             uncached_work,
             max_in_flight,
+            resolve_only: false,
+            completed: HashMap::new(),
         }
     }
 
-    pub(super) async fn run(self) -> Result<HashMap<String, BuildOutcome>> {
+    pub(super) fn resolve_only(mut self) -> Self {
+        self.resolve_only = true;
+        self
+    }
+
+    pub(super) fn with_completed(mut self, outcomes: &HashMap<String, BuildOutcome>) -> Self {
+        self.completed = outcomes
+            .iter()
+            .filter(|(id, _)| self.reachable.contains(*id))
+            .map(|(id, outcome)| (id.clone(), outcome.clone()))
+            .collect();
+        self
+    }
+
+    pub(super) async fn run(mut self) -> Result<HashMap<String, BuildOutcome>> {
+        if self.reachable.iter().any(|id| {
+            self.targets
+                .get(id)
+                .is_some_and(|target| target.deferred.is_some())
+        }) {
+            return self.run_deferred().await;
+        }
         let mut state = BuildState::new(self.targets, self.reachable, self.retained)?;
+        for (id, outcome) in &self.completed {
+            state.record_completion(id, outcome.clone())?;
+        }
         let mut running = JoinSet::new();
+        let eligible = self
+            .targets
+            .iter()
+            .filter(|(_, target)| {
+                self.context
+                    .analyzer
+                    .target_kind_accepts_ready_dependencies(&target.kind)
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<HashSet<_>>();
+        let completed_producers = eligible
+            .iter()
+            .filter(|id| self.reachable.contains(*id))
+            .flat_map(|id| self.targets[id].dependency_ids())
+            .cloned()
+            .collect();
+        let (pipeline, mut ready_outputs) =
+            super::pipeline::Pipeline::new(self.reachable.len(), completed_producers);
+        self.context.pipeline = Some(Arc::new(pipeline));
 
         if let Some(bus) = &self.context.event_bus {
             let suppressed = &self.context.suppressed_target_lifecycle;
@@ -71,10 +123,15 @@ impl<'a> BuildScheduler<'a> {
                 );
             }
 
-            let joined = running
-                .join_next()
-                .await
-                .context("build task set ended unexpectedly")?;
+            let joined = tokio::select! {
+                event = ready_outputs.recv() => {
+                    let event = event.context("output readiness channel closed")?;
+                    state.record_early(event, &eligible)?;
+                    self.spawn_ready(&mut state, &mut running)?;
+                    continue;
+                }
+                joined = running.join_next() => joined.context("build task set ended unexpectedly")?,
+            };
             let (target_id, outcome) = joined.context("joining graph build task")??;
             tracing::trace!(
                 target = %target_id,
@@ -103,6 +160,9 @@ impl<'a> BuildScheduler<'a> {
             let Some((critical_depth, Reverse(target_id))) = state.ready.pop() else {
                 break;
             };
+            if state.outcomes.contains_key(&target_id) {
+                continue;
+            }
             let target = Arc::clone(
                 self.targets
                     .get(&target_id)
@@ -129,12 +189,24 @@ impl<'a> BuildScheduler<'a> {
 
             let context = self.context.clone();
             let build = build_one(self.context.clone(), target, inputs);
+            let materialize = self.retained.contains(&target_id);
             // Restoration stays in the task so unrelated completions can be joined.
             running.spawn(async move {
                 let bus = context.event_bus.clone();
                 let finish = Box::pin(async {
                     let (target_id, outcome) = build.await?;
-                    materialize_completed(&context, &target_id, &outcome).await?;
+                    let materialize = materialize
+                        || outcome
+                            .provider
+                            .get("materialize_before_dependent_analysis")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false);
+                    if materialize {
+                        materialize_completed(&context, &target_id, &outcome).await?;
+                    }
+                    if let Some(pipeline) = &context.pipeline {
+                        pipeline.complete(&target_id, &outcome, materialize)?;
+                    }
                     Ok((target_id, outcome))
                 });
                 crate::bus_events::observe_target_transfers(bus.as_ref(), &target_id, finish).await

@@ -1,0 +1,9 @@
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/warm-loop/go/run.py", line 444, in <module>
+    main()
+  File "/workspace/amp/repo/benchmarks/warm-loop/go/run.py", line 387, in main
+    row = measure(
+          ^^^^^^^^
+  File "/workspace/amp/repo/benchmarks/warm-loop/go/run.py", line 131, in measure
+    raise RuntimeError(
+RuntimeError: warm-edit-008-before: exit 2, 1 session logs; see /tmp/tmp.JziIefPVqc/run/evidence/warm-edit-008-before

@@ -301,6 +301,23 @@ pub enum Cmd {
         #[usage(long, conflicts = "target")]
         all: bool,
 
+        /// Include the complete, concrete graph from this build invocation
+        /// in its JSON result. Fails if any definitions remain deferred.
+        #[usage(long, requires = "target", conflicts = "verify_reproducible")]
+        graph_inventory: bool,
+
+        /// Include source paths in the graph inventory.
+        #[usage(long, requires = "graph_inventory")]
+        graph_inventory_srcs: bool,
+
+        /// Include a named attribute in the graph inventory. Repeat to select more.
+        #[usage(
+            long = "graph-inventory-attr",
+            value_name = "KEY",
+            requires = "graph_inventory"
+        )]
+        graph_inventory_attrs: Vec<String>,
+
         /// Target id, such as `services/api/Api` or `./Api`. Omit it to
         /// build every workspace-owned build target discovered in the graph.
         target: Option<String>,
@@ -426,6 +443,17 @@ pub enum Cmd {
         #[usage(long, default = "off")]
         sandbox: SandboxMode,
 
+        /// Execute test and build actions in the configured provider environment.
+        #[usage(long)]
+        remote: bool,
+
+        /// Compute provider used with --remote.
+        #[usage(long, value_name = "PROVIDER", requires = "remote")]
+        compute: Option<String>,
+
+        #[usage(long, hide = true, conflicts("remote", "compute", "config"))]
+        internal_test_configuration: Option<PathBuf>,
+
         /// Override the workspace build configuration. See `struo build --config`.
         #[usage(long, value_name = "KEY=VALUE")]
         config: Vec<String>,
@@ -434,6 +462,20 @@ pub enum Cmd {
         /// Defaults to the host's available parallelism for an affected plan.
         #[usage(short = 'j', long, value_name = "COUNT")]
         jobs: Option<usize>,
+
+        /// Publish complete attributed observations to the configured Tuist project.
+        #[usage(
+            long,
+            conflicts(
+                "plan",
+                "shard_plan",
+                "test_unit",
+                "test_batch",
+                "batch_test_units",
+                "config"
+            )
+        )]
+        coverage_report: bool,
 
         /// Download, execute, and report an exact hosted shard plan UUID.
         #[usage(
@@ -846,6 +888,9 @@ pub enum Cmd {
 
     #[usage(name = "__change-tracker", hide = true)]
     ChangeTracker,
+
+    #[usage(name = "__cache-gc", hide = true)]
+    CacheRetention,
 }
 
 /// A compatibility invocation that preserves an established build-tool
@@ -977,6 +1022,7 @@ impl Cmd {
             Self::Mcp { .. } => vec!["mcp"],
             Self::Reference { .. } => vec!["reference"],
             Self::ChangeTracker => vec!["__change-tracker"],
+            Self::CacheRetention => vec!["__cache-gc"],
         }
     }
 }
@@ -1020,6 +1066,54 @@ mod tests {
     fn parse(argv: &[&str]) -> Cli {
         let argv = argv.iter().map(OsStr::new).collect::<Vec<_>>();
         Cli::try_parse_from(&argv).unwrap()
+    }
+
+    #[test]
+    fn test_remote_options_accept_direct_scheduled_and_portable_execution() {
+        for selection in [
+            vec!["tests"],
+            vec!["--all", "--jobs", "2"],
+            vec!["--plan", "plan.json", "--batch", "batch-id", "--jobs", "2"],
+            vec!["--shard-plan", "hosted-plan", "--shard-index", "0"],
+        ] {
+            let mut arguments = vec!["struo", "test", "--remote", "--compute", "workers"];
+            arguments.extend(selection);
+            let Some(Cmd::Test {
+                remote, compute, ..
+            }) = parse(&arguments).command
+            else {
+                panic!("expected test command");
+            };
+            assert!(remote);
+            assert_eq!(compute.as_deref(), Some("workers"));
+        }
+        let Some(Cmd::Test {
+            remote, compute, ..
+        }) = parse(&["struo", "test", "--remote", "tests"]).command
+        else {
+            panic!("expected test command");
+        };
+        assert!(remote);
+        assert!(compute.is_none());
+    }
+
+    #[test]
+    fn test_compute_requires_remote_and_internal_configuration_cannot_be_overridden() {
+        for options in [
+            vec!["--compute", "workers"],
+            vec!["--internal-test-configuration", "config.json", "--remote"],
+            vec![
+                "--internal-test-configuration",
+                "config.json",
+                "--config",
+                "os=linux",
+            ],
+        ] {
+            let mut arguments = vec!["struo", "test", "tests"];
+            arguments.extend(options);
+            let argv = arguments.iter().map(OsStr::new).collect::<Vec<_>>();
+            assert!(Cli::try_parse_from(&argv).is_err(), "{arguments:?}");
+        }
     }
 
     #[test]

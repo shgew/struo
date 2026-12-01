@@ -1,0 +1,23 @@
+{
+  "status": "unpublished diagnostic; Cargo configuration mismatch discovered; not a parity comparison",
+  "date": "2026-11-28T15:36:20Z",
+  "finished": "2026-11-28T15:42:17Z",
+  "project_revision": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+  "source_base": "d60d86f9b32b8663c81ba9e0dc943dcdc5c5baa7",
+  "binary_checksums": [
+    "1f915783c8f37be7b1d4053dcba8abf978f5ffb34efc4350bc1a5acb409749ea  /tmp/struo-wired-readiness",
+    "30a3d6de2783b1e9272c8f70b618aa9a810f356a87f063842d502699159af7c8  /workspace/amp/repo/target/release/struo"
+  ],
+  "method": "seeded baseline-before, patched, baseline-after blocks; separate Cargo and Struo compiler state; Struo versions share state; alternating tool order within each edit pair",
+  "rounds": 20,
+  "network": "local only",
+  "p95": "descriptive nearest-rank build latency",
+  "limits": [
+    "Cargo applies config flags --cfg tokio_unstable -C target-feature=-crt-static that Struo omits; do not claim apples-to-apples parity",
+    "accumulating comment edits, not semantic edits",
+    "shared compiler history, sequential blocks and visible host drift",
+    "candidate core control only",
+    "no high-latency or other-toolchain measurement",
+    "earlier aborted run excluded and retained separately"
+  ]
+}

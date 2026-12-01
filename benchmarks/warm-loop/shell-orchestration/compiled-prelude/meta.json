@@ -1,0 +1,13 @@
+{
+  "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+  "samples_per_cell": 20,
+  "before_rev": "e84417df1e048c61c70fbbe1fa73551ab85c71fe",
+  "after_rev": "cdd2e1f2ea80333c245143738bac56ecf5b7f1ac",
+  "cpu_count": 16,
+  "binaries_sha256": {
+    "before": "54f144c16f3163128947a9f82dc23f640e8e84a6e330ac770f3f5c7016a7b483",
+    "after": "5c08f2f22d34de1e265bf351570ac78809d98fe6e48a1bcaedc58dfe6038c754"
+  },
+  "shellspec_sha256": "0edc487db9b277d55ce591c016742fe72bce7332fbb2a95dfdea09012cdaae86",
+  "shellspec_version": "0.28.1"
+}

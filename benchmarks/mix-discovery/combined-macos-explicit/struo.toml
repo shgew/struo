@@ -1,0 +1,8 @@
+[[target]]
+name = "decimal"
+kind = "mix_project"
+srcs = ["lib/**/*.ex"]
+
+[target.attrs]
+app_name = "decimal"
+mix_env = "prod"

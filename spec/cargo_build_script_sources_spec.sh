@@ -4,10 +4,19 @@ Describe 'Cargo build-script sibling source inputs'
   BeforeEach 'setup_workspace'
   AfterEach 'cleanup_workspace'
 
+  build_backend() {
+    struo --format json build backend-0.1.0 --quiet > "$SPEC_ROOT/backend-build.json"
+  }
+
   script_cache_is() {
+    if jq -e '.cache == "hit"' "$SPEC_ROOT/backend-build.json" >/dev/null; then
+      test "$1" = hit
+      return
+    fi
     struo --format json query evidence backend-0.1.0:build --limit 100 |
       jq -e --arg expected "$1" '
-        map(select(any(.outputs | keys[]; endswith("/build-script.stdout")))) |
+        map(select(any(.outputs | keys[]; endswith("/build-script.stdout"))) |
+          select(any(.input_fingerprint.components[]; .category == "action" and .label == "identifier"))) |
         max_by(.created_at_unix_ms).cache == $expected' >/dev/null
   }
 
@@ -70,6 +79,12 @@ TOML
       cp -R "$SPEC_ROOT/packages/backend" "$WORKSPACE/vendor/backend-0.1.0"
       cp -R "$SPEC_ROOT/packages/graphics" "$WORKSPACE/vendor/graphics-0.2.2"
       source_root="$WORKSPACE/vendor"
+      mkdir -p "$SPEC_ROOT/tools"
+      printf '#!/bin/sh\nprintf invoked >> "%s"\nexit 87\n' "$SPEC_ROOT/cargo-invocations.log" > "$SPEC_ROOT/tools/cargo"
+      chmod +x "$SPEC_ROOT/tools/cargo"
+      PATH="$SPEC_ROOT/tools:$PATH"
+      CARGO="$SPEC_ROOT/tools/cargo"
+      export PATH CARGO
       cat > "$WORKSPACE/struo.toml" <<'TOML'
 [[target]]
 name = "deps"
@@ -95,36 +110,38 @@ TOML
       scene="$source_root/graphics/src/scene.rs"
       renderer="$source_root/backend/src/renderer.txt"
     fi
-    struo build backend-0.1.0 --quiet >/dev/null || return
+    build_backend || return
     script_cache_is miss || return
     struo build --quiet >/dev/null || return
     "$binary" || return
-    struo build backend-0.1.0 --quiet >/dev/null || return
+    build_backend || return
     script_cache_is hit || return
     struo build --quiet >/dev/null || return
     "$binary" || return
     printf 'two' > "$scene"
-    struo build backend-0.1.0 --quiet >/dev/null || return
+    build_backend || return
     script_cache_is miss || return
     struo build --quiet >/dev/null || return
     "$binary" || return
     printf 'changed' > "$renderer"
-    struo build backend-0.1.0 --quiet >/dev/null || return
+    build_backend || return
     script_cache_is miss || return
     struo build --quiet >/dev/null || return
     "$binary" || return
-    struo build backend-0.1.0 --quiet >/dev/null || return
+    build_backend || return
     script_cache_is hit || return
     struo build --quiet >/dev/null || return
     "$binary" || return
     printf 'pub fn unrelated() {}\n' >> "$(dirname "$scene")/lib.rs"
-    struo build backend-0.1.0 --quiet >/dev/null || return
+    build_backend || return
     script_cache_is hit || return
     if [ "$kind" = cargo_dependencies ]; then
       test ! -e "$WORKSPACE/vendor/graphics" || return
       test "$(cat "$SPEC_ROOT/packages/graphics/src/scene.rs")" = one || return
       test "$(cat "$SPEC_ROOT/packages/backend/src/renderer.txt")" = own || return
+      test ! -e "$SPEC_ROOT/cargo-invocations.log" || return
     fi
+    test ! -e "$WORKSPACE/Cargo.lock" || return
     test "$(cat "$SPEC_ROOT/packages/backend/src/shaders.metal")" = shader
   }
 

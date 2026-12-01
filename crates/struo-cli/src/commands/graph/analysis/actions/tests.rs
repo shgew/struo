@@ -4,7 +4,7 @@ use struo_core::{NetworkPolicy, OutputSymlinkMode, WorkspacePath};
 use struo_frontend::analysis::{DeclaredArgFileFormat, DeclaredCopyPathMode};
 
 use super::lowering::{
-    compose_input_digest, compose_input_digest_with_available,
+    canonical_action_value, compose_input_digest, compose_input_digest_with_available,
     compose_input_fingerprint_with_available,
 };
 use super::*;
@@ -41,7 +41,9 @@ fn tool_execution_wraps_command_actions_only() {
         "outputs": ["out.txt"]
     }))
     .unwrap();
-    let mut actions = vec![command, portable];
+    let mut confined = command.clone();
+    confined.sandbox = Some("read-only-workspace".into());
+    let mut actions = vec![command, portable, confined];
 
     apply_tool_execution(
         &[
@@ -70,6 +72,16 @@ fn tool_execution_wraps_command_actions_only() {
     );
     assert!(actions[1].argv.is_empty());
     assert!(actions[1].env.is_empty());
+    assert!(!actions[0].env.contains_key("MISE_STATE_DIR"));
+    for (key, directory) in [
+        ("MISE_STATE_DIR", "mise-state"),
+        ("MISE_CACHE_DIR", "mise-cache"),
+    ] {
+        assert_eq!(
+            actions[2].env.get(key),
+            Some(&struo_core::private_path(directory).unwrap())
+        );
+    }
 }
 
 #[test]
@@ -168,16 +180,20 @@ fn missing_declared_inputs_reports_only_absent_paths() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("present.rs"), b"fn main() {}").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         history: None,
         presentation: None,
         operation: None,
-        argv: vec!["tool".to_string()],
+        argv: vec!["tool".to_string()].into(),
         arg_files: Vec::new(),
         inputs: vec![
             "present.rs".to_string(),
             ".struo/out/x/generated.rlib".to_string(),
-        ],
+        ]
+        .into(),
         outputs: Vec::new(),
         stdout: None,
         stderr: None,
@@ -187,11 +203,13 @@ fn missing_declared_inputs_reports_only_absent_paths() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -240,13 +258,16 @@ async fn same_target_outputs_materialize_before_a_later_miss() {
 fn declared_action_uses_direct_argv_without_creating_output_parents() {
     let workspace = tempfile::tempdir().unwrap();
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
         history: None,
         presentation: None,
-        argv: vec!["tool".to_string(), "--version".to_string()],
+        argv: vec!["tool".to_string(), "--version".to_string()].into(),
         arg_files: Vec::new(),
-        inputs: Vec::new(),
+        inputs: Vec::new().into(),
         outputs: vec![
             ".struo/out/x/A.out".to_string(),
             ".struo/out/x/sub/B.meta".to_string(),
@@ -259,11 +280,13 @@ fn declared_action_uses_direct_argv_without_creating_output_parents() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -285,7 +308,7 @@ fn declared_action_uses_direct_argv_without_creating_output_parents() {
         panic!("command declaration should lower to RunCommand");
     };
     assert_eq!(argv, vec!["tool".to_string(), "--version".to_string()]);
-    assert!(inputs
+    assert!(!inputs
         .iter()
         .any(|input| input.as_str() == ".struo/tmp/work"));
 }
@@ -344,11 +367,14 @@ async fn declared_command_setup_cleans_paths_and_creates_dirs() {
     .unwrap();
     std::fs::write(workspace.path().join(".struo/out/stale-file.txt"), b"stale").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
-        argv: vec!["tool".to_string()],
+        argv: vec!["tool".to_string()].into(),
         arg_files: Vec::new(),
-        inputs: Vec::new(),
+        inputs: Vec::new().into(),
         history: None,
         presentation: None,
         outputs: vec![".struo/out/tree".to_string()],
@@ -363,11 +389,13 @@ async fn declared_command_setup_cleans_paths_and_creates_dirs() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -390,7 +418,7 @@ fn materialize_declared_arg_files_writes_line_delimited_args() {
     let arg_files = vec![DeclaredArgFile {
         path: ".struo/out/tool/args.txt".to_string(),
         format: DeclaredArgFileFormat::LineDelimited,
-        args: vec!["--flag".to_string(), "value with spaces".to_string()],
+        args: vec!["--flag".to_string(), "value with spaces".to_string()].into(),
     }];
 
     materialize_declared_arg_files(workspace.path(), &arg_files).unwrap();
@@ -407,7 +435,7 @@ fn materialize_declared_arg_files_rejects_newline_args() {
     let arg_files = vec![DeclaredArgFile {
         path: ".struo/out/tool/args.txt".to_string(),
         format: DeclaredArgFileFormat::LineDelimited,
-        args: vec!["value\n--flag".to_string()],
+        args: vec!["value\n--flag".to_string()].into(),
     }];
 
     let err = materialize_declared_arg_files(workspace.path(), &arg_files)
@@ -439,6 +467,7 @@ async fn declared_action_failure_message_appends_captured_output() {
         argv: &[],
         arg_files: &[],
         result: &result,
+        ready_outputs: &[],
     })
     .await;
 
@@ -470,6 +499,7 @@ async fn declared_action_failure_message_truncates_large_output() {
         argv: &[],
         arg_files: &[],
         result: &result,
+        ready_outputs: &[],
     })
     .await;
 
@@ -501,7 +531,7 @@ async fn declared_action_failure_message_appends_arg_file_context() {
     let arg_files = vec![DeclaredArgFile {
         path: ".struo/tmp/analysis/app/tool.args".to_string(),
         format: DeclaredArgFileFormat::LineDelimited,
-        args: response_args,
+        args: response_args.into(),
     }];
 
     let command_argv = vec![
@@ -519,6 +549,7 @@ async fn declared_action_failure_message_appends_arg_file_context() {
         argv: &command_argv,
         arg_files: &arg_files,
         result: &result,
+        ready_outputs: &[],
     })
     .await;
 
@@ -541,10 +572,54 @@ async fn append_captured_output_ignores_missing_digest_and_missing_blob() {
     let missing = Digest::of_bytes(b"missing");
     let mut message = "base".to_string();
 
-    append_captured_output(&cache, &mut message, "stdout", None).await;
-    append_captured_output(&cache, &mut message, "stdout", Some(&missing)).await;
+    append_captured_output(&cache, &mut message, "stdout", None, None).await;
+    append_captured_output(&cache, &mut message, "stdout", Some(&missing), None).await;
 
     assert_eq!(message, "base");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn uncached_capture_rejects_a_fifo_without_waiting_for_a_writer() {
+    const CHILD: &str = "STRUO_TEST_FIFO_CAPTURE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                concat!(
+                    module_path!(),
+                    "::uncached_capture_rejects_a_fifo_without_waiting_for_a_writer"
+                )
+                .split_once("::")
+                .unwrap()
+                .1,
+            ])
+            .env(CHILD, "1")
+            .kill_on_drop(true);
+        let mut child = command.spawn().unwrap();
+        let Ok(status) =
+            tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await
+        else {
+            child.kill().await.unwrap();
+            panic!("capture waited for a FIFO writer");
+        };
+        assert!(status.unwrap().success());
+        return;
+    }
+    let workspace = tempfile::tempdir().unwrap();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+    let fifo = workspace.path().join("report");
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+    let outputs = [WorkspacePath::try_from("report").unwrap()];
+    let error = capture_uncached_outputs(&outputs, workspace.path(), &cache)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("not a regular file"));
 }
 
 #[cfg(unix)]
@@ -886,6 +961,8 @@ async fn single_action_outcome_preserves_streams_for_capability_evidence() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let target = GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "single".to_string(),
@@ -904,6 +981,9 @@ async fn single_action_outcome_preserves_streams_for_capability_evidence() {
     };
     let analysis = AnalysisResult {
         actions: vec![DeclaredAction {
+            local_state: None,
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             resources: ResourceRequest::default(),
             operation: None,
             argv: vec![
@@ -911,9 +991,10 @@ async fn single_action_outcome_preserves_streams_for_capability_evidence() {
                 "-c".to_string(),
                 "printf visible-stdout; printf visible-stderr >&2; printf ok > .struo/out/one.txt"
                     .to_string(),
-            ],
+            ]
+            .into(),
             arg_files: Vec::new(),
-            inputs: Vec::new(),
+            inputs: Vec::new().into(),
             outputs: vec![".struo/out/one.txt".to_string()],
             stdout: None,
             stderr: None,
@@ -923,11 +1004,13 @@ async fn single_action_outcome_preserves_streams_for_capability_evidence() {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
             depends_on_prior_actions: true,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some("one".to_string()),
             history: None,
@@ -999,6 +1082,8 @@ fn uncacheable_action_makes_whole_target_bypass() {
 
 fn cached_test_target() -> GraphTarget {
     GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "cached".to_string(),
@@ -1066,18 +1151,1024 @@ demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
     }
 }
 
+#[cfg(unix)]
+async fn run_deferred_artifact_test(
+    workspace: &Path,
+    producer: &str,
+    after_producer: &str,
+    limit: u32,
+) -> anyhow::Result<super::BuildOutcome> {
+    run_nested_deferred_artifact_test(
+        workspace,
+        producer,
+        after_producer,
+        limit,
+        "scan.txt",
+        "cacheable = False",
+    )
+    .await
+}
+
+#[cfg(unix)]
+async fn run_nested_deferred_artifact_test(
+    workspace: &Path,
+    producer: &str,
+    after_producer: &str,
+    limit: u32,
+    path: &str,
+    options: &str,
+) -> anyhow::Result<super::BuildOutcome> {
+    run_deferred_artifact_with(
+        workspace,
+        producer,
+        after_producer,
+        limit,
+        path,
+        options,
+        &[],
+        test_resources(),
+    )
+    .await
+}
+
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+async fn run_deferred_artifact_with(
+    workspace: &Path,
+    producer: &str,
+    after_producer: &str,
+    limit: u32,
+    path: &str,
+    options: &str,
+    co_outputs: &[&str],
+    resources: &Arc<ResourcePool>,
+) -> anyhow::Result<super::BuildOutcome> {
+    let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.join("cache")));
+    let outputs = co_outputs.iter().copied().chain([path]).collect::<Vec<_>>();
+    let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(
+        r#"
+def finish(ctx):
+    artifact = ctx["artifacts"][{path:?}]
+    write_path("result.txt", artifact["digest"] + "\n" + artifact["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", {producer:?}], outputs = {outputs:?}, {options})
+    run_action(argv = ["/bin/sh", "-c", {after_producer:?}], cacheable = False)
+    expand_actions(implementation = "finish", inputs = [{path:?}], outputs = ["result.txt"], args = {{}}, read_artifacts = {{{path:?}: {limit}}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#
+    ))?;
+    run_deferred_artifact_engine(workspace, &cache, &engine, resources).await
+}
+
+#[cfg(unix)]
+async fn run_deferred_artifact_engine(
+    workspace: &Path,
+    cache: &CacheProvider,
+    engine: &struo_frontend::analysis::AnalysisEngine,
+    resources: &Arc<ResourcePool>,
+) -> anyhow::Result<super::BuildOutcome> {
+    run_deferred_artifact_engine_with_producers(
+        workspace,
+        cache,
+        engine,
+        resources,
+        &super::Producers::default(),
+    )
+    .await
+}
+
+#[cfg(unix)]
+async fn run_deferred_artifact_engine_with_producers(
+    workspace: &Path,
+    cache: &CacheProvider,
+    engine: &struo_frontend::analysis::AnalysisEngine,
+    resources: &Arc<ResourcePool>,
+    producers: &super::Producers,
+) -> anyhow::Result<super::BuildOutcome> {
+    let target = cached_test_target();
+    let analysis = engine.analyze_target(&target, workspace, &[])?;
+    super::runner::run_declared_actions_with(
+        Some(engine),
+        workspace,
+        cache,
+        module_digest(),
+        &target,
+        "build",
+        analysis,
+        &[],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+        SandboxMode::Off,
+        resources,
+        None,
+        None,
+        test_workers(),
+        producers,
+        None,
+    )
+    .await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_retained_memory_before_running_the_producer() {
+    use crate::commands::test_schedule::DiscoveryHandoff;
+
+    for (default_mib, retained_mib, limit, expected_mib) in [
+        (None, 16, 32, 250),
+        (Some(48), 224, 32, 48),
+        (Some(16), 196, 8 << 20, 72),
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        let marker = workspace.path().join("started");
+        let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cache")));
+        let mut limits = struo_core::ResourceLimits::new(2, 256 << 20);
+        if let Some(default_mib) = default_mib {
+            limits = limits.with_default_action_memory_bytes(default_mib << 20);
+        }
+        let resources = Arc::new(ResourcePool::new(limits));
+        let _retained = resources.try_reserve_memory(retained_mib << 20).unwrap();
+        let producers = super::Producers::default();
+        producers.set_discovery_admission(
+            DiscoveryHandoff::default()
+                .admission(&resources, &struo_frontend::LoadingInputs::default())
+                .unwrap(),
+        );
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", "touch '{}'; printf x > scan.txt"], outputs = ["scan.txt"], cacheable = False)
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"scan.txt": {limit}}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#, marker.display())).unwrap();
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            run_deferred_artifact_engine_with_producers(
+                workspace.path(),
+                &cache,
+                &engine,
+                &resources,
+                &producers,
+            ),
+        )
+        .await
+        .expect("retained state must not deadlock")
+        .expect_err("request exceeds retained capacity");
+        assert!(
+            format!("{error:#}").contains(&format!(
+                "required memory estimate of {} bytes cannot fit beside retained",
+                expected_mib << 20
+            )),
+            "{error:#}"
+        );
+        assert!(!marker.exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_waits_for_transient_memory_and_charges_the_command_default() {
+    use crate::commands::test_schedule::DiscoveryHandoff;
+    use std::time::Duration;
+
+    for (custom_default, expected_mib) in [(None, 250_u64), (Some(48), 48)] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(root.join("cache")));
+        let mut limits = struo_core::ResourceLimits::new(2, 256 << 20);
+        if let Some(mib) = custom_default {
+            limits = limits.with_default_action_memory_bytes(mib << 20);
+        }
+        let resources = Arc::new(ResourcePool::new(limits));
+        let producers = super::Producers::default();
+        producers.set_discovery_admission(
+            DiscoveryHandoff::default()
+                .admission(&resources, &struo_frontend::LoadingInputs::default())
+                .unwrap(),
+        );
+        let held = resources
+            .try_reserve_memory((257 - expected_mib) << 20)
+            .unwrap();
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", "touch '{0}/started'; while [ ! -f '{0}/ready' ]; do sleep 0.01; done; printf x > scan.txt"], outputs = ["scan.txt"], cacheable = False, timeout_ms = 5000)
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"scan.txt": 32}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#, root.display())).unwrap();
+        let run = run_deferred_artifact_engine_with_producers(
+            root, &cache, &engine, &resources, &producers,
+        );
+        tokio::pin!(run);
+        assert!(tokio::time::timeout(Duration::from_millis(50), &mut run)
+            .await
+            .is_err());
+        assert!(!root.join("started").exists());
+        drop(held);
+        let probe = async {
+            while !root.join("started").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let remaining = (256 - expected_mib) << 20;
+            assert!(tokio::time::timeout(
+                Duration::from_millis(20),
+                resources.acquire_required(struo_core::ResourceRequest::new(1, remaining + 1))
+            )
+            .await
+            .is_err());
+            drop(
+                tokio::time::timeout(
+                    Duration::from_secs(1),
+                    resources.acquire_required(struo_core::ResourceRequest::new(1, remaining)),
+                )
+                .await
+                .unwrap()
+                .unwrap(),
+            );
+            std::fs::write(root.join("ready"), b"").unwrap();
+        };
+        let (result, ()) =
+            tokio::time::timeout(Duration::from_secs(6), async { tokio::join!(run, probe) })
+                .await
+                .unwrap();
+        result.unwrap();
+        assert_eq!(std::fs::read(root.join("result.txt")).unwrap(), b"x");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_waits_for_transient_planner_memory_after_capture() {
+    use std::time::Duration;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(root.join("cache")));
+    let resources = Arc::new(ResourcePool::new(
+        struo_core::ResourceLimits::new(2, 256 << 20).with_default_action_memory_bytes(16 << 20),
+    ));
+    let held = resources.try_reserve_memory(200 << 20).unwrap();
+    let engine = struo_frontend::analysis::AnalysisEngine::from_source(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", "printf x > scan.txt"], outputs = ["scan.txt"], cacheable = False)
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {}, read_artifacts = {"scan.txt": 8388608})
+    return {}
+demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
+"#).unwrap();
+    let run = run_deferred_artifact_engine(root, &cache, &engine, &resources);
+    tokio::pin!(run);
+    tokio::select! {
+        result = &mut run => panic!("run completed with only 56 MiB free: {:?}", result.err()),
+        result = tokio::time::timeout(Duration::from_secs(5), async {
+            while !root.join("scan.txt").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }) => result.expect("producer must fit while the planner is blocked"),
+    }
+    assert_eq!(std::fs::read(root.join("scan.txt")).unwrap(), b"x");
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut run)
+        .await
+        .is_err());
+    assert!(!root.join("result.txt").exists());
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(root.join("result.txt")).unwrap(), b"x");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_preserves_workspace_reads_and_failure_diagnostics() {
+    for (body, report, succeeds) in [
+        (
+            "umask 077; cat ../.hidden sibling > \"$1\"; printf log",
+            "scan.txt",
+            true,
+        ),
+        (
+            "cat ../.hidden sibling > \"$1\"; printf log",
+            "{{struo.execution_root}}/scan.txt",
+            true,
+        ),
+        (
+            "cat ../.hidden sibling > \"$1\"; printf diagnostic; exit 17",
+            "scan.txt",
+            false,
+        ),
+        ("printf log", "scan.txt", false),
+        ("printf '%033d' 0 > \"$1\"; printf log", "scan.txt", false),
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::create_dir(root.join("suite")).unwrap();
+        std::fs::write(root.join(".hidden"), b"root:").unwrap();
+        std::fs::write(root.join("suite/sibling"), b"suite").unwrap();
+        std::fs::create_dir_all(root.join(report).parent().unwrap()).unwrap();
+        std::fs::write(root.join(report), b"stale").unwrap();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(root.join("cache")));
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"][{report:?}]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", {body:?}, "report", private_path({report:?})], cwd = "suite", outputs = [{report:?}, "run.log"], stdout = "run.log", cacheable = False, private_artifact_outputs = True)
+    expand_actions(implementation = "finish", inputs = [{report:?}], outputs = ["result.txt"], args = {{}}, read_artifacts = {{{report:?}: 32}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#)).unwrap();
+        let result = run_deferred_artifact_engine(root, &cache, &engine, test_resources()).await;
+        if succeeds {
+            result.unwrap();
+            assert_eq!(
+                std::fs::read(root.join("result.txt")).unwrap(),
+                b"root:suite"
+            );
+            assert_eq!(std::fs::read(root.join(report)).unwrap(), b"root:suite");
+            if report != "scan.txt" {
+                assert!(!root.join("scan.txt").exists());
+            }
+        } else {
+            let error = result.expect_err("failure or missing private report must stop planning");
+            let expected = if body.contains("exit 17") {
+                "17"
+            } else {
+                "scan.txt"
+            };
+            assert!(format!("{error:#}").contains(expected), "{error:#}");
+            assert_eq!(std::fs::read(root.join(report)).unwrap(), b"stale");
+            assert!(!root.join("result.txt").exists());
+        }
+        let log = if body.contains("exit 17") {
+            b"diagnostic".as_slice()
+        } else {
+            b"log"
+        };
+        assert_eq!(std::fs::read(root.join("run.log")).unwrap(), log);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_never_publishes_partial_reports() {
+    for invalid in ["oversize", "symlink", "hardlink"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::write(root.join("a"), b"old a").unwrap();
+        std::fs::write(root.join("b"), b"old b").unwrap();
+        std::fs::write(root.join("outside"), b"outside").unwrap();
+        let cache = CacheProvider::open_local(root.join("cache"));
+        let write_b = match invalid {
+            "oversize" => "printf '%017d' 0 > \"$2\"",
+            "symlink" => "ln -s \"$PWD/outside\" \"$2\"",
+            _ => "ln \"$PWD/outside\" \"$2\"",
+        };
+        let command = format!("printf 'fresh a' > \"$1\"; {write_b}");
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["a"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", {command:?}, "report", private_path("a"), private_path("b")], outputs = ["a", "b"], cacheable = False, private_artifact_outputs = True)
+    expand_actions(implementation = "finish", inputs = ["a", "b"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"a": 16, "b": 16}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#)).unwrap();
+        let error = run_deferred_artifact_engine(root, &cache, &engine, test_resources())
+            .await
+            .expect_err("a bad second report must reject the whole set");
+        assert!(
+            format!("{error:#}").contains("copy_private_outputs"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(root.join("a")).unwrap(), b"old a");
+        assert_eq!(std::fs::read(root.join("b")).unwrap(), b"old b");
+        assert_eq!(std::fs::read(root.join("outside")).unwrap(), b"outside");
+        assert!(!cache.has_blob(&Digest::of_bytes(b"fresh a")).await.unwrap());
+        assert!(!root.join("result.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_rejects_memo_policy_before_restoring_prerequisites() {
+    for defect in ["unselected", "serialized-cacheable", "lowered-marker"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::write(root.join("sentinel"), b"preserve").unwrap();
+        let cache = CacheProvider::open_local(root.join("cache"));
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", "printf seed > prerequisite"], outputs = ["prerequisite"], intermediate = True)
+    run_action(argv = ["/bin/sh", "-ec", "touch spawned", "report", private_path("scan.txt")], inputs = ["prerequisite"], outputs = ["scan.txt"], cacheable = False, private_artifact_outputs = True, clean_paths = ["sentinel"])
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {}, read_artifacts = {"scan.txt": 16})
+    return {}
+demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
+"#.to_owned()).unwrap();
+        let analysis = engine
+            .analyze_target(&cached_test_target(), root, &[])
+            .unwrap();
+        let mut seed = analysis.clone();
+        seed.actions.truncate(1);
+        run_chain(root, &cache, seed.clone()).await;
+        std::fs::remove_file(root.join("prerequisite")).unwrap();
+        assert_eq!(run_chain(root, &cache, seed).await.cache_tag, "hit");
+        assert!(!root.join("prerequisite").exists());
+
+        let mut memo = serde_json::to_value(&analysis).unwrap();
+        let actions = memo["actions"].as_array_mut().unwrap();
+        let expected = match defect {
+            "unselected" => {
+                actions.pop();
+                "requires selection"
+            }
+            "serialized-cacheable" => {
+                actions[1]["cacheable"] = serde_json::json!(true);
+                "eligible uncached local command"
+            }
+            _ => {
+                actions[1]["argv"][4] = serde_json::json!("--out={{struo.private_root}}/scan.txt");
+                "whole declared report arguments"
+            }
+        };
+        let invalid = AnalysisResult {
+            actions: serde_json::from_value(memo["actions"].take()).unwrap(),
+            ..analysis
+        };
+        let result = super::runner::run_declared_actions(
+            Some(&engine),
+            root,
+            &cache,
+            module_digest(),
+            &cached_test_target(),
+            "build",
+            invalid,
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+            SandboxMode::Off,
+            test_resources(),
+            None,
+            None,
+            test_workers(),
+        )
+        .await
+        .expect_err("invalid private policy must stop execution");
+        assert!(format!("{result:#}").contains(expected), "{result:#}");
+        assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"preserve");
+        assert!(!root.join("prerequisite").exists());
+        assert!(!root.join("spawned").exists());
+        assert!(!root.join("result.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_rejects_redirect_aliases_before_cleanup() {
+    for hardlink in [false, true] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::write(root.join("scan.txt"), b"stale").unwrap();
+        std::fs::write(root.join("sentinel"), b"preserve").unwrap();
+        if hardlink {
+            std::fs::hard_link(root.join("scan.txt"), root.join("run.log")).unwrap();
+        } else {
+            std::os::unix::fs::symlink("scan.txt", root.join("run.log")).unwrap();
+        }
+        let cache = CacheProvider::open_local(root.join("cache"));
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", "exit 17", "report", private_path("scan.txt")], outputs = ["scan.txt", "run.log"], stdout = "run.log", cacheable = False, private_artifact_outputs = True, clean_paths = ["sentinel"])
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {}, read_artifacts = {"scan.txt": 32})
+    return {}
+demo_kind = {"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}
+"#.to_owned()).unwrap();
+        let error = run_deferred_artifact_engine(root, &cache, &engine, test_resources())
+            .await
+            .expect_err("redirect alias must be rejected");
+        assert!(format!("{error:#}").contains("run.log"), "{error:#}");
+        assert_eq!(std::fs::read(root.join("scan.txt")).unwrap(), b"stale");
+        assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"preserve");
+        assert!(!root.join("result.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_private_report_rejects_invalid_policy_before_setup() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(root.join("cache")));
+    for (extra_arg, options, expected) in [
+        (
+            r#"private_path("report/scan.txt")"#,
+            "success_exit_codes = [0, 17]",
+            "success_exit_codes",
+        ),
+        (
+            r#""--report=" + private_path("report/scan.txt")"#,
+            "",
+            "private path",
+        ),
+        (
+            r#"private_path("report/scan.txt")"#,
+            r#"env = {"REPORT": private_path("report/scan.txt")}"#,
+            "private path",
+        ),
+        (
+            r#"private_path("report/scan.txt")"#,
+            r#"stdout = "report""#,
+            "overlap",
+        ),
+        (
+            r#"private_path("report/scan.txt")"#,
+            r#"stderr = "report/scan.txt""#,
+            "overlap",
+        ),
+    ] {
+        std::fs::write(root.join("sentinel"), b"preserve").unwrap();
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["report/scan.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-ec", "touch spawned", "report", {extra_arg}], outputs = ["report/scan.txt", "report"], cacheable = False, private_artifact_outputs = True, clean_paths = ["sentinel"], {options})
+    expand_actions(implementation = "finish", inputs = ["report/scan.txt"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"report/scan.txt": 32}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#)).unwrap();
+        let error = run_deferred_artifact_engine(root, &cache, &engine, test_resources())
+            .await
+            .expect_err("invalid private report policy must fail before setup");
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"preserve");
+        assert!(!root.join("spawned").exists());
+        assert!(!root.join("report").exists());
+        assert!(!root.join("result.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_uses_a_static_producer_only_if_it_is_the_last_writer() {
+    for child_first in [true, false] {
+        let workspace = tempfile::tempdir().unwrap();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cache")));
+        let child = r#"    expand_actions(implementation = "child", inputs = [], outputs = ["child.txt"], args = {})"#;
+        let producer = r#"    run_action(argv = ["/bin/sh", "-c", "printf static > scan.txt"], outputs = ["scan.txt"], cacheable = False)"#;
+        let (first, second) = if child_first {
+            (child, producer)
+        } else {
+            (producer, child)
+        };
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def child(ctx):
+    write_path("child.txt", "child ran")
+    write_path("scan.txt", "child")
+def finish(ctx):
+    write_path("result.txt", ctx["artifacts"]["scan.txt"]["text"])
+def impl(ctx):
+{first}
+{second}
+    expand_actions(implementation = "finish", inputs = ["scan.txt"], outputs = ["result.txt"], args = {{}}, read_artifacts = {{"scan.txt": 32}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#)).unwrap();
+        let result =
+            run_deferred_artifact_engine(workspace.path(), &cache, &engine, test_resources()).await;
+        let output = workspace.path().join("result.txt");
+        if child_first {
+            result.unwrap();
+            assert_eq!(std::fs::read(output).unwrap(), b"static");
+        } else {
+            let error = result.expect_err("the child superseded the captured output");
+            assert!(
+                format!("{error:#}").contains("no successful local regular file capture"),
+                "{error:#}"
+            );
+            assert!(!output.exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_uses_each_barriers_limit_after_shared_capture() {
+    for first_body in ["x", "xy"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cache")));
+        let engine = struo_frontend::analysis::AnalysisEngine::from_source(format!(r#"
+def finish(ctx):
+    write_path(ctx["outputs"][0], ctx["artifacts"]["a.txt"]["text"] + ctx["artifacts"]["b.txt"]["text"])
+def impl(ctx):
+    run_action(argv = ["/bin/sh", "-c", "printf {first_body} > a.txt; printf z > b.txt"], outputs = ["a.txt", "b.txt"], cacheable = False)
+    expand_actions(implementation = "finish", inputs = ["a.txt", "b.txt"], outputs = ["first.txt"], args = {{}}, read_artifacts = {{"a.txt": 7340032, "b.txt": 1048576}})
+    expand_actions(implementation = "finish", inputs = ["a.txt", "b.txt"], outputs = ["second.txt"], args = {{}}, read_artifacts = {{"a.txt": {second_limit}, "b.txt": 7340032}})
+    return {{}}
+demo_kind = {{"_struo_target_kind": True, "kind": "demo_kind", "impl": impl}}
+"#, second_limit = if first_body == "x" { 1_048_576 } else { 1 })).unwrap();
+        let result =
+            run_deferred_artifact_engine(workspace.path(), &cache, &engine, test_resources()).await;
+        if first_body == "x" {
+            result.unwrap();
+            assert_eq!(
+                std::fs::read(workspace.path().join("second.txt")).unwrap(),
+                b"xz"
+            );
+        } else {
+            let error = result.expect_err("second barrier must enforce its own limit");
+            assert!(
+                format!("{error:#}").contains("exceeds its 1 byte limit"),
+                "{error:#}"
+            );
+            assert!(!workspace.path().join("second.txt").exists());
+        }
+        assert_eq!(
+            std::fs::read_to_string(workspace.path().join("first.txt")).unwrap(),
+            format!("{first_body}z")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_uses_the_producers_bytes_not_the_workspace_copy() {
+    let workspace = tempfile::TempDir::new().unwrap();
+    run_deferred_artifact_test(
+        workspace.path(),
+        "printf 'producer bytes' > scan.txt",
+        "rm scan.txt; printf replacement > scan.txt",
+        14,
+    )
+    .await
+    .unwrap();
+    let digest = Digest::of_bytes(b"producer bytes");
+    assert_eq!(
+        std::fs::read(workspace.path().join("scan.txt")).unwrap(),
+        b"replacement"
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("result.txt")).unwrap(),
+        format!("{digest}\nproducer bytes")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_a_valid_blob_under_the_wrong_digest() {
+    let workspace = tempfile::TempDir::new().unwrap();
+    let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cache")));
+    let replacement = cache.put_blob(b"tampered bytes").await.unwrap().to_hex();
+    let expected = Digest::of_bytes(b"producer bytes").to_hex();
+    let replace = format!(
+        "cp cache/cas/{}/{} cache/cas/{}/{}",
+        &replacement[..2],
+        &replacement[2..],
+        &expected[..2],
+        &expected[2..],
+    );
+    let error = run_deferred_artifact_test(
+        workspace.path(),
+        "printf 'producer bytes' > scan.txt",
+        &replace,
+        14,
+    )
+    .await
+    .expect_err("a well-formed blob under the wrong digest must stop expansion");
+    assert!(
+        format!("{error:#}").contains("content hashes to"),
+        "{error:#}"
+    );
+    assert!(!workspace.path().join("result.txt").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_nonregular_oversized_or_non_utf8_output() {
+    for (producer, limit, message) in [
+        ("mkdir scan.txt", 32, "regular file"),
+        ("ln -s elsewhere scan.txt", 32, "regular file"),
+        ("printf 'producer bytes' > scan.txt", 13, "limit"),
+        ("printf '%b' '\\0377' > scan.txt", 32, "UTF-8"),
+    ] {
+        let workspace = tempfile::TempDir::new().unwrap();
+        let error = run_deferred_artifact_test(workspace.path(), producer, ":", limit)
+            .await
+            .expect_err("invalid artifact should not reach the planner");
+        assert!(
+            format!("{error:#}").contains(message),
+            "{producer}: {error:#}"
+        );
+        assert!(!workspace.path().join("result.txt").exists());
+        if limit == 13 {
+            let cache = struo_cas::Cas::open(workspace.path().join("cache"));
+            assert!(!cache
+                .has_blob(&Digest::of_bytes(b"producer bytes"))
+                .await
+                .unwrap());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_does_not_consume_output_left_by_a_failed_producer() {
+    let workspace = tempfile::TempDir::new().unwrap();
+    let error = run_deferred_artifact_test(
+        workspace.path(),
+        "printf 'producer bytes' > scan.txt; exit 17",
+        ":",
+        14,
+    )
+    .await
+    .expect_err("a failed producer must stop expansion");
+    assert!(format!("{error:#}").contains("17"), "{error:#}");
+    assert!(!workspace.path().join("scan.txt").exists());
+    assert!(!workspace.path().join("result.txt").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_a_preexisting_file_left_by_a_noop_producer() {
+    let workspace = tempfile::TempDir::new().unwrap();
+    std::fs::write(workspace.path().join("scan.txt"), b"stale bytes").unwrap();
+    let error = run_deferred_artifact_test(workspace.path(), ":", ":", 32)
+        .await
+        .expect_err("successful exit does not make a preexisting file a fresh output");
+    assert!(format!("{error:#}").contains("scan.txt"), "{error:#}");
+    assert_eq!(
+        std::fs::read(workspace.path().join("scan.txt")).unwrap(),
+        b"stale bytes"
+    );
+    assert!(!workspace.path().join("result.txt").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_symlinked_parents_before_spawn_and_capture() {
+    for existing in [true, false] {
+        let workspace = tempfile::TempDir::new().unwrap();
+        let external = tempfile::TempDir::new().unwrap();
+        let producer = if existing {
+            std::os::unix::fs::symlink(external.path(), workspace.path().join("report")).unwrap();
+            "printf redirected > report/scan.txt".to_owned()
+        } else {
+            std::fs::write(
+                external.path().join("scan.txt"),
+                "preexisting external bytes",
+            )
+            .unwrap();
+            format!(
+                "rmdir report && ln -s '{}' report",
+                external.path().display()
+            )
+        };
+        let error = run_nested_deferred_artifact_test(
+            workspace.path(),
+            &producer,
+            ":",
+            32,
+            "report/scan.txt",
+            "cacheable = False",
+        )
+        .await
+        .expect_err("a symlinked parent must not establish producer provenance");
+        assert!(format!("{error:#}").contains("symlink"), "{error:#}");
+        assert_eq!(external.path().join("scan.txt").exists(), !existing);
+        assert!(!workspace.path().join("result.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_ineligible_producers_before_side_effects() {
+    for options in [
+        "cacheable = True",
+        "cacheable = False, sandbox = 'inputs'",
+        "cacheable = False, stdout = 'log'",
+        "cacheable = False, inherit_parent_env = True",
+        "cacheable = False, intermediate = True",
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("scan.txt", workspace.path().join("log")).unwrap();
+        let producer = format!("touch '{}'; :", workspace.path().join("started").display());
+        let error = run_nested_deferred_artifact_test(
+            workspace.path(),
+            &producer,
+            ":",
+            32,
+            "scan.txt",
+            options,
+        )
+        .await
+        .expect_err("unsupported producer must fail");
+        assert!(
+            format!("{error:#}").contains("eligible"),
+            "{options}: {error:#}"
+        );
+        assert!(!workspace.path().join("started").exists(), "{options}");
+        assert!(!workspace.path().join("scan.txt").exists(), "{options}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_validates_all_setup_paths_before_cleanup() {
+    let workspace = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(external.path(), workspace.path().join("alias")).unwrap();
+    std::fs::write(external.path().join("sentinel"), "external").unwrap();
+    std::fs::write(workspace.path().join("early"), "local").unwrap();
+    let error = run_nested_deferred_artifact_test(
+        workspace.path(),
+        ":",
+        ":",
+        32,
+        "scan.txt",
+        "cacheable = False, clean_paths = ['early', 'alias/sentinel']",
+    )
+    .await
+    .expect_err("setup through an alias must fail");
+    assert!(format!("{error:#}").contains("parent"), "{error:#}");
+    assert!(workspace.path().join("early").exists());
+    assert_eq!(
+        std::fs::read(external.path().join("sentinel")).unwrap(),
+        b"external"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_nonregular_co_outputs_before_storing_or_publishing() {
+    for co_output in ["mkdir ordinary", "ln -s scan.txt ordinary"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let error = run_deferred_artifact_with(
+            root,
+            &format!("printf 'producer bytes' > scan.txt; {co_output}"),
+            ":",
+            32,
+            "scan.txt",
+            "cacheable = False",
+            &["ordinary"],
+            test_resources(),
+        )
+        .await
+        .expect_err("all declared outputs must be regular files");
+        assert!(
+            format!("{error:#}").contains("co-output is not a regular file"),
+            "{error:#}"
+        );
+        for path in ["scan.txt", "ordinary", "result.txt"] {
+            assert_eq!(
+                root.join(path).symlink_metadata().unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
+        let cache = struo_cas::Cas::open(root.join("cache"));
+        assert!(!cache
+            .has_blob(&Digest::of_bytes(b"producer bytes"))
+            .await
+            .unwrap());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_checks_limit_before_capturing_hardlinked_co_output() {
+    let workspace = tempfile::tempdir().unwrap();
+    let error = run_deferred_artifact_with(
+        workspace.path(),
+        "printf 'producer bytes' > scan.txt; ln scan.txt ordinary.txt",
+        ":",
+        13,
+        "scan.txt",
+        "cacheable = False",
+        &["ordinary.txt"],
+        test_resources(),
+    )
+    .await
+    .expect_err("oversized artifact must fail");
+    assert!(format!("{error:#}").contains("limit"), "{error:#}");
+    let cache = struo_cas::Cas::open(workspace.path().join("cache"));
+    assert!(!cache
+        .has_blob(&Digest::of_bytes(b"producer bytes"))
+        .await
+        .unwrap());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_rejects_a_buffer_larger_than_the_memory_budget_before_spawn() {
+    let workspace = tempfile::tempdir().unwrap();
+    let resources = Arc::new(ResourcePool::new(struo_core::ResourceLimits::new(
+        2,
+        1024 * 1024,
+    )));
+    let marker = workspace.path().join("started");
+    let command = format!("touch '{}'; printf x > scan.txt", marker.display());
+    let error = run_deferred_artifact_with(
+        workspace.path(),
+        &command,
+        ":",
+        8 * 1024 * 1024,
+        "scan.txt",
+        "cacheable = False",
+        &[],
+        &resources,
+    )
+    .await
+    .expect_err("request must not be clamped below artifact overhead");
+    assert!(format!("{error:#}").contains("memory"), "{error:#}");
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deferred_artifact_does_not_attribute_a_concurrent_workspace_write_to_the_producer() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    std::fs::write(root.join("CASE-CHECK"), b"").unwrap();
+    let other_spelling = if root.join("case-check").exists() {
+        "SCAN.TXT"
+    } else {
+        "scan.txt"
+    };
+    let producer = format!(
+        "touch '{0}/started'; while [ ! -f '{0}/ready' ]; do sleep 0.01; done",
+        root.display()
+    );
+    let (result, writer) = tokio::join!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            run_deferred_artifact_test(root, &producer, ":", 32)
+        ),
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !root.join("started").exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            std::fs::write(root.join(other_spelling), b"other producer").unwrap();
+            std::fs::write(root.join("ready"), b"").unwrap();
+        }),
+    );
+    writer.unwrap();
+    assert!(
+        result.unwrap().is_err(),
+        "the selected producer never produced an artifact"
+    );
+    assert!(!root.join("result.txt").exists());
+}
+
+#[test]
+fn deferred_artifact_rejects_invalid_limits_from_serialized_analysis() {
+    for limits in [
+        serde_json::json!({"scan.txt": 0}),
+        serde_json::json!({"a.txt": 4_194_305, "b.txt": 4_194_304}),
+        serde_json::json!({"./scan.txt": 10}),
+    ] {
+        let operation = serde_json::json!({
+            "kind": "expand_actions",
+            "implementation": "finish",
+            "args": {},
+            "build_dir": ".struo/out",
+            "read_artifacts": limits,
+        });
+        let error =
+            serde_json::from_value::<struo_frontend::analysis::DeclaredActionOperation>(operation)
+                .expect_err(
+                    "invalid declarations must not reach the runner through the analysis memo",
+                );
+        assert!(error.to_string().contains("read_artifacts"), "{error}");
+    }
+}
+
 fn cached_test_analysis(dependency_path: &str) -> AnalysisResult {
     AnalysisResult {
         actions: vec![DeclaredAction {
+            local_state: None,
+            input_discovery: None,
+            ready_outputs: Vec::new(),
             resources: ResourceRequest::default(),
             operation: None,
             argv: vec![
                 "/bin/sh".to_string(),
                 "-c".to_string(),
                 "printf ok > .struo/out/out.txt".to_string(),
-            ],
+            ]
+            .into(),
             arg_files: Vec::new(),
-            inputs: vec![dependency_path.to_string()],
+            inputs: vec![dependency_path.to_string()].into(),
             outputs: vec![".struo/out/out.txt".to_string()],
             stdout: None,
             stderr: None,
@@ -1087,11 +2178,13 @@ fn cached_test_analysis(dependency_path: &str) -> AnalysisResult {
             env: BTreeMap::new(),
             sandbox: None,
             network: None,
+            timeout_ms: None,
             success_exit_codes: vec![0],
             cacheable: true,
             inherit_parent_env: false,
             depends_on_prior_actions: true,
             intermediate: false,
+            private_artifact_outputs: false,
             toolchain_identity: None,
             identifier: Some("cached".to_string()),
             history: None,
@@ -1235,7 +2328,8 @@ async fn uncacheable_action_materializes_dependency_inputs() {
         "/bin/sh".to_string(),
         "-c".to_string(),
         format!("cat {dependency_path} > .struo/out/out.txt"),
-    ];
+    ]
+    .into();
 
     let outcome = run_declared_actions(
         None,
@@ -1290,7 +2384,8 @@ async fn materialized_dependency_inputs_are_not_restored_again() {
         "/bin/sh".to_string(),
         "-c".to_string(),
         format!("cat {dependency_path} > .struo/out/out.txt"),
-    ];
+    ]
+    .into();
 
     run_declared_actions(
         None,
@@ -1328,7 +2423,7 @@ async fn incomplete_direct_cache_hit_falls_back_to_execution() {
     let target = cached_test_target();
     let analysis = || {
         let mut analysis = cached_test_analysis("unused");
-        analysis.actions[0].inputs.clear();
+        analysis.actions[0].inputs = Vec::new().into();
         analysis
     };
 
@@ -1510,10 +2605,13 @@ fn assert_declared_action_fingerprints(
 
 #[cfg(unix)]
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn declared_actions_record_success_evidence_per_action() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let target = GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "demo".to_string(),
@@ -1531,6 +2629,9 @@ async fn declared_actions_record_success_evidence_per_action() {
         diagnostics: Vec::new(),
     };
     let action = |name: &str| DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         history: None,
         presentation: None,
@@ -1539,9 +2640,10 @@ async fn declared_actions_record_success_evidence_per_action() {
             "/bin/sh".to_string(),
             "-c".to_string(),
             format!("printf {name} > .struo/out/{name}.txt"),
-        ],
+        ]
+        .into(),
         arg_files: Vec::new(),
-        inputs: Vec::new(),
+        inputs: Vec::new().into(),
         outputs: vec![format!(".struo/out/{name}.txt")],
         stdout: None,
         stderr: None,
@@ -1551,11 +2653,13 @@ async fn declared_actions_record_success_evidence_per_action() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: false,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: Some(name.to_string()),
         display_name: None,
@@ -1619,6 +2723,8 @@ async fn declared_action_can_skip_prior_same_target_digests() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let target = GraphTarget {
+        deferred: None,
+        definition_deps: Vec::new(),
         label: struo_frontend::TargetLabel {
             package: "tools".to_string(),
             name: "split".to_string(),
@@ -1639,15 +2745,19 @@ async fn declared_action_can_skip_prior_same_target_digests() {
     let analysis = |first_value: &str| AnalysisResult {
         actions: vec![
             DeclaredAction {
+                local_state: None,
+                input_discovery: None,
+                ready_outputs: Vec::new(),
                 resources: ResourceRequest::default(),
                 operation: None,
                 argv: vec![
                     "/bin/sh".to_string(),
                     "-c".to_string(),
                     format!("printf {first_value} > .struo/out/first.txt"),
-                ],
+                ]
+                .into(),
                 arg_files: Vec::new(),
-                inputs: Vec::new(),
+                inputs: Vec::new().into(),
                 outputs: vec![".struo/out/first.txt".to_string()],
                 stdout: None,
                 stderr: None,
@@ -1657,11 +2767,13 @@ async fn declared_action_can_skip_prior_same_target_digests() {
                 env: BTreeMap::new(),
                 sandbox: None,
                 network: None,
+                timeout_ms: None,
                 success_exit_codes: vec![0],
                 cacheable: true,
                 inherit_parent_env: false,
                 depends_on_prior_actions: true,
                 intermediate: false,
+                private_artifact_outputs: false,
                 toolchain_identity: None,
                 identifier: Some("first".to_string()),
                 history: None,
@@ -1670,15 +2782,19 @@ async fn declared_action_can_skip_prior_same_target_digests() {
                 source_files: Vec::new(),
             },
             DeclaredAction {
+                local_state: None,
+                input_discovery: None,
+                ready_outputs: Vec::new(),
                 resources: ResourceRequest::default(),
                 operation: None,
                 argv: vec![
                     "/bin/sh".to_string(),
                     "-c".to_string(),
                     "printf second > .struo/out/second.txt; printf run >> second_runs".to_string(),
-                ],
+                ]
+                .into(),
                 arg_files: Vec::new(),
-                inputs: Vec::new(),
+                inputs: Vec::new().into(),
                 outputs: vec![".struo/out/second.txt".to_string()],
                 stdout: None,
                 stderr: None,
@@ -1688,11 +2804,13 @@ async fn declared_action_can_skip_prior_same_target_digests() {
                 env: BTreeMap::new(),
                 sandbox: None,
                 network: None,
+                timeout_ms: None,
                 success_exit_codes: vec![0],
                 cacheable: true,
                 inherit_parent_env: false,
                 depends_on_prior_actions: false,
                 intermediate: false,
+                private_artifact_outputs: false,
                 toolchain_identity: None,
                 identifier: Some("second".to_string()),
                 history: None,
@@ -1803,11 +2921,14 @@ fn input_digest_changes_with_toolchain_identity() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
-        argv: vec!["tool".to_string()],
+        argv: vec!["tool".to_string()].into(),
         arg_files: Vec::new(),
-        inputs: vec!["input.txt".to_string()],
+        inputs: vec!["input.txt".to_string()].into(),
         outputs: vec![".struo/out/A.a".to_string()],
         stdout: None,
         stderr: None,
@@ -1817,11 +2938,13 @@ fn input_digest_changes_with_toolchain_identity() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         history: None,
         presentation: None,
         toolchain_identity: Some("id-1".to_string()),
@@ -1831,6 +2954,7 @@ fn input_digest_changes_with_toolchain_identity() {
     };
     let one = compose_input_digest(workspace.path(), &declared, module_digest(), &[]).unwrap();
     let declared2 = DeclaredAction {
+        input_discovery: None,
         toolchain_identity: Some("id-2".to_string()),
         ..declared
     };
@@ -1874,13 +2998,16 @@ fn input_fingerprint_explains_inputs_without_exposing_values() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
         history: None,
         presentation: None,
-        argv: vec!["tool".to_string(), "--token=command-secret".to_string()],
+        argv: vec!["tool".to_string(), "--token=command-secret".to_string()].into(),
         arg_files: Vec::new(),
-        inputs: vec!["input.txt".to_string()],
+        inputs: vec!["input.txt".to_string()].into(),
         outputs: vec![".struo/out/A.a".to_string()],
         stdout: None,
         stderr: None,
@@ -1890,11 +3017,13 @@ fn input_fingerprint_explains_inputs_without_exposing_values() {
         env: BTreeMap::from([("TOKEN".to_string(), "environment-secret".to_string())]),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: Some("toolchain-secret".to_string()),
         identifier: Some("compile".to_string()),
         display_name: None,
@@ -2002,11 +3131,14 @@ fn presentation_and_history_do_not_change_action_cache_identity() {
 fn input_digest_changes_with_command_setup_paths() {
     let workspace = tempfile::tempdir().unwrap();
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
-        argv: vec!["tool".to_string()],
+        argv: vec!["tool".to_string()].into(),
         arg_files: Vec::new(),
-        inputs: Vec::new(),
+        inputs: Vec::new().into(),
         outputs: vec![".struo/out/A.a".to_string()],
         stdout: None,
         stderr: None,
@@ -2016,11 +3148,13 @@ fn input_digest_changes_with_command_setup_paths() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -2030,6 +3164,7 @@ fn input_digest_changes_with_command_setup_paths() {
     };
     let one = compose_input_digest(workspace.path(), &declared, module_digest(), &[]).unwrap();
     let declared2 = DeclaredAction {
+        input_discovery: None,
         stdout: None,
         stderr: None,
         clean_paths: vec![".struo/out/B.a".to_string()],
@@ -2045,17 +3180,20 @@ fn input_digest_changes_with_declared_arg_files() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
         history: None,
         presentation: None,
-        argv: vec!["tool".to_string(), "@.struo/out/args.rsp".to_string()],
+        argv: vec!["tool".to_string(), "@.struo/out/args.rsp".to_string()].into(),
         arg_files: vec![DeclaredArgFile {
             path: ".struo/out/args.rsp".to_string(),
             format: DeclaredArgFileFormat::LineDelimited,
-            args: vec!["--cfg".to_string(), "feature=\"alloc\"".to_string()],
+            args: vec!["--cfg".to_string(), "feature=\"alloc\"".to_string()].into(),
         }],
-        inputs: vec!["input.txt".to_string()],
+        inputs: vec!["input.txt".to_string()].into(),
         outputs: vec![".struo/out/A.a".to_string()],
         stdout: None,
         stderr: None,
@@ -2065,11 +3203,13 @@ fn input_digest_changes_with_declared_arg_files() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -2077,10 +3217,11 @@ fn input_digest_changes_with_declared_arg_files() {
     };
     let one = compose_input_digest(workspace.path(), &declared, module_digest(), &[]).unwrap();
     let declared2 = DeclaredAction {
+        input_discovery: None,
         arg_files: vec![DeclaredArgFile {
             path: ".struo/out/args.rsp".to_string(),
             format: DeclaredArgFileFormat::LineDelimited,
-            args: vec!["--cfg".to_string(), "feature=\"std\"".to_string()],
+            args: vec!["--cfg".to_string(), "feature=\"std\"".to_string()].into(),
         }],
         ..declared
     };
@@ -2094,11 +3235,14 @@ fn input_digest_ignores_unrelated_module_source_changes() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
-        argv: vec!["tool".to_string()],
+        argv: vec!["tool".to_string()].into(),
         arg_files: Vec::new(),
-        inputs: vec!["input.txt".to_string()],
+        inputs: vec!["input.txt".to_string()].into(),
         outputs: vec![".struo/out/A.a".to_string()],
         stdout: None,
         stderr: None,
@@ -2108,11 +3252,13 @@ fn input_digest_ignores_unrelated_module_source_changes() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -2143,11 +3289,14 @@ fn same_target_generated_input_uses_its_content_digest() {
     let workspace = tempfile::tempdir().unwrap();
     let input = ".struo/out/fingerprint.txt";
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
-        argv: vec!["tool".to_string()],
+        argv: vec!["tool".to_string()].into(),
         arg_files: Vec::new(),
-        inputs: vec![input.to_string()],
+        inputs: vec![input.to_string()].into(),
         outputs: vec![".struo/out/result.txt".to_string()],
         stdout: None,
         stderr: None,
@@ -2157,11 +3306,13 @@ fn same_target_generated_input_uses_its_content_digest() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -2207,11 +3358,14 @@ fn dependency_generated_input_uses_its_content_digest() {
     let workspace = tempfile::tempdir().unwrap();
     let input = ".struo/out/dependency.txt";
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
-        argv: vec!["tool".to_string()],
+        argv: vec!["tool".to_string()].into(),
         arg_files: Vec::new(),
-        inputs: vec![input.to_string()],
+        inputs: vec![input.to_string()].into(),
         outputs: vec![".struo/out/result.txt".to_string()],
         stdout: None,
         stderr: None,
@@ -2221,11 +3375,13 @@ fn dependency_generated_input_uses_its_content_digest() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -2282,11 +3438,14 @@ fn input_digest_ignores_unconsumed_dependency_digests() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("input.txt"), b"content").unwrap();
     let declared = DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
-        argv: vec!["tool".to_string()],
+        argv: vec!["tool".to_string()].into(),
         arg_files: Vec::new(),
-        inputs: vec!["input.txt".to_string()],
+        inputs: vec!["input.txt".to_string()].into(),
         outputs: vec![".struo/out/A.a".to_string()],
         stdout: None,
         stderr: None,
@@ -2296,11 +3455,13 @@ fn input_digest_ignores_unconsumed_dependency_digests() {
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: true,
         intermediate: false,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: None,
         display_name: None,
@@ -2392,7 +3553,8 @@ async fn emits_each_action_before_a_later_action_fails() {
         "/bin/sh".to_string(),
         "-c".to_string(),
         "exit 7".to_string(),
-    ];
+    ]
+    .into();
     analysis.actions.push(failure);
     let bus = struo_core::RunEventBus::new(8);
     let mut rx = bus.subscribe();
@@ -2476,8 +3638,8 @@ async fn file_plumbing_runs_without_being_reported_as_an_action() {
         path: ".struo/out/recipe.txt".to_string(),
         bytes: b"recipe".to_vec(),
     });
-    write.argv = Vec::new();
-    write.inputs = Vec::new();
+    write.argv = Vec::new().into();
+    write.inputs = Vec::new().into();
     write.outputs = vec![".struo/out/recipe.txt".to_string()];
     write.identifier = Some("write_path:.struo/out/recipe.txt".to_string());
     analysis.actions.insert(0, write);
@@ -2550,8 +3712,8 @@ async fn failing_file_plumbing_is_still_reported() {
         destination: ".struo/out/copied.txt".to_string(),
         mode: DeclaredCopyPathMode::File,
     });
-    copy.argv = Vec::new();
-    copy.inputs = vec!["missing.txt".to_string()];
+    copy.argv = Vec::new().into();
+    copy.inputs = vec!["missing.txt".to_string()].into();
     copy.outputs = vec![".struo/out/copied.txt".to_string()];
     copy.identifier = Some("copy_path:.struo/out/copied.txt".to_string());
     analysis.actions = vec![copy];
@@ -2608,9 +3770,12 @@ fn shell_action(
     intermediate: bool,
 ) -> DeclaredAction {
     DeclaredAction {
+        local_state: None,
+        input_discovery: None,
+        ready_outputs: Vec::new(),
         resources: ResourceRequest::default(),
         operation: None,
-        argv: vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()],
+        argv: vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()].into(),
         arg_files: Vec::new(),
         inputs: inputs.iter().map(ToString::to_string).collect(),
         outputs: outputs.iter().map(ToString::to_string).collect(),
@@ -2622,11 +3787,13 @@ fn shell_action(
         env: BTreeMap::new(),
         sandbox: None,
         network: None,
+        timeout_ms: None,
         success_exit_codes: vec![0],
         cacheable: true,
         inherit_parent_env: false,
         depends_on_prior_actions: false,
         intermediate,
+        private_artifact_outputs: false,
         toolchain_identity: None,
         identifier: Some(identifier.to_string()),
         history: None,
@@ -2838,7 +4005,7 @@ async fn a_cached_output_a_later_action_removes_stays_removed() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let mut remove = shell_action("remove", "", &[], &[], false);
-    remove.argv = Vec::new();
+    remove.argv = Vec::new().into();
     remove.cacheable = false;
     remove.operation = Some(DeclaredActionOperation::PreparePath {
         path: ".struo/out/file.txt".to_string(),
@@ -2925,7 +4092,9 @@ async fn a_batch_writing_into_a_cached_directory_keeps_it_for_later_readers() {
     std::fs::remove_dir_all(workspace.path().join(".struo/out")).unwrap();
 
     let mut changed = analysis("second");
-    changed.actions[3].argv[2].push_str(" && true");
+    let mut argv = changed.actions[3].argv.to_vec();
+    argv[2].push_str(" && true");
+    changed.actions[3].argv = argv.into();
     run_chain(workspace.path(), &cache, changed).await;
 
     let tree = workspace.path().join(".struo/out/tree");
@@ -2950,7 +4119,7 @@ async fn an_ordered_action_finds_the_cached_intermediate_outputs_it_reads_undecl
     let cache = CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let analysis = |suffix: &str| {
         let mut analysis = intermediate_chain_analysis(suffix);
-        analysis.actions[1].inputs = Vec::new();
+        analysis.actions[1].inputs = Vec::new().into();
         analysis.actions[1].depends_on_prior_actions = true;
         analysis
     };
@@ -2995,5 +4164,81 @@ async fn a_cached_output_a_later_action_redirects_into_is_not_restored_over_it()
     assert_eq!(
         std::fs::read_to_string(workspace.path().join(".struo/out/shared.log")).unwrap(),
         "changed"
+    );
+}
+
+#[test]
+fn remote_actions_are_labelled_by_the_identifier_kind() {
+    use super::action_mnemonic;
+    assert_eq!(
+        action_mnemonic("atlas/app", "atlas/app:elixir-compile", "build"),
+        "elixir-compile"
+    );
+    assert_eq!(
+        action_mnemonic("atlas/app", "atlas/app:elixir-stage-apps:noora", "build"),
+        "elixir-stage-apps"
+    );
+    // A target whose label is a prefix of another's falls back to the capability.
+    assert_eq!(
+        action_mnemonic("atlas/app", "atlas/application:x", "build"),
+        "build"
+    );
+    assert_eq!(action_mnemonic("atlas/app", "atlas/app:", "test"), "test");
+}
+
+#[test]
+fn download_input_digest_follows_the_pin_not_the_mirrors_or_credentials() {
+    let workspace = tempfile::tempdir().unwrap();
+    let declared = |urls: &[&str], authorization_env: Option<&str>, hex: &str| -> DeclaredAction {
+        serde_json::from_value(serde_json::json!({
+            "operation": {
+                "kind": "download",
+                "urls": urls,
+                "integrity": {"algorithm": "sha256", "hex": hex},
+                "extract": "tar_gz",
+                "strip_components": 1,
+                "destination": ".struo/out/pkg",
+                "authorization_env": authorization_env,
+            },
+            "outputs": [".struo/out/pkg"],
+        }))
+        .unwrap()
+    };
+    let digest = |action: &DeclaredAction| {
+        compose_input_digest(workspace.path(), action, module_digest(), &[]).unwrap()
+    };
+    let pin = "ab".repeat(32);
+    let base = digest(&declared(&["https://a.test/pkg.tgz"], None, &pin));
+    assert_eq!(
+        base,
+        digest(&declared(
+            &["file:///home/me/.cache/pkg.tgz", "https://b.test/pkg.tgz"],
+            Some("REGISTRY_AUTH"),
+            &pin,
+        ))
+    );
+    assert_ne!(
+        base,
+        digest(&declared(
+            &["https://a.test/pkg.tgz"],
+            None,
+            &"cd".repeat(32)
+        ))
+    );
+}
+
+#[test]
+fn canonical_action_values_replace_only_the_whole_workspace_path() {
+    let workspace = std::path::Path::new("/src/app");
+    assert_eq!(
+        canonical_action_value(
+            "/src/app -L/src/app/out --x=/src/app:/src/apps/tool /src/app-cache /src/app.d",
+            workspace
+        ),
+        "{{struo.execution_root}} -L{{struo.execution_root}}/out --x={{struo.execution_root}}:/src/apps/tool /src/app-cache /src/app.d"
+    );
+    assert_eq!(
+        canonical_action_value("/usr/bin", std::path::Path::new("/")),
+        "/usr/bin"
     );
 }

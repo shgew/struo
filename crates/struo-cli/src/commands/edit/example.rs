@@ -56,6 +56,7 @@ struct PendingFile {
 
 struct ExamplePreparation {
     destination_label: String,
+    entrypoint: Option<String>,
     pending: Vec<PendingFile>,
     conflicts: Vec<FileConflict>,
     unchanged_files: Vec<String>,
@@ -83,6 +84,7 @@ pub(super) fn materialize_example_value(
 ) -> Result<MaterializeExampleResult> {
     let ExamplePreparation {
         destination_label,
+        entrypoint,
         pending,
         conflicts,
         mut unchanged_files,
@@ -146,7 +148,7 @@ pub(super) fn materialize_example_value(
         "target_count": graph.len(),
         "diagnostics": diagnostics,
     });
-    let suggested_calls = suggested_calls(kind, &targets);
+    let suggested_calls = suggested_calls(entrypoint.as_deref().unwrap_or(kind), &targets);
 
     Ok(MaterializeExampleResult {
         materialized: true,
@@ -173,6 +175,11 @@ fn prepare_example(
         .find(|schema| schema.kind == kind)
         .with_context(|| format!("no target kind schema matches `{kind}`"))?;
     let bundle = struo_frontend::load_target_kind_example(&schema, slug)?;
+    let entrypoint = schema
+        .examples
+        .into_iter()
+        .find(|example| example.slug == slug)
+        .and_then(|example| example.entrypoint);
     let destination_dir = super::resolve_package_dir(workspace, destination)?;
     let destination_label = normalize_relative_path(destination);
     let mut files = bundle.files;
@@ -219,6 +226,7 @@ fn prepare_example(
 
     Ok(ExamplePreparation {
         destination_label,
+        entrypoint,
         pending,
         conflicts,
         unchanged_files,

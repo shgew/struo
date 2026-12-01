@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use glob::Pattern;
 use walkdir::WalkDir;
@@ -10,7 +11,7 @@ use walkdir::WalkDir;
 use crate::cache_provider::{CacheProviderConfig, InfrastructureConfig};
 use crate::error::{Error, Result};
 use crate::manifest::{
-    load_cache_provider_toml_str, load_infrastructure_toml_str, load_toml_with,
+    load_infrastructure_toml_str, load_local_cache_max_size_toml_str, load_toml_with,
     load_toml_with_configuration, load_workspace_toml_str, BuildConfiguration,
 };
 use crate::target::Target;
@@ -32,8 +33,9 @@ pub fn load_file(path: &Path) -> Result<Vec<Target>> {
 /// Recursively scan `root` for `struo.toml` files and return every
 /// script-like target they declare.
 pub fn load_workspace(root: &Path) -> Result<Vec<Target>> {
-    let configuration = crate::manifest::load_workspace_configuration(root)?;
-    load_workspace_with_configuration(root, &configuration)
+    let mut loading = crate::LoadingInputs::default();
+    let configuration = crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
+    load_workspace_with_configuration_recorded(root, &configuration, &mut loading)
 }
 
 /// Load the workspace using an explicit configuration rather than the
@@ -44,15 +46,43 @@ pub fn load_workspace_with_configuration(
     root: &Path,
     configuration: &BuildConfiguration,
 ) -> Result<Vec<Target>> {
-    let scan = load_workspace_scan_with_configuration(root, configuration)?;
+    load_workspace_with_configuration_recorded(
+        root,
+        configuration,
+        &mut crate::LoadingInputs::default(),
+    )
+}
+
+pub fn load_workspace_with_configuration_recorded(
+    root: &Path,
+    configuration: &BuildConfiguration,
+    loading: &mut crate::LoadingInputs,
+) -> Result<Vec<Target>> {
+    Ok(load_workspace_with_native_seeds(root, configuration, loading)?.0)
+}
+
+pub(crate) fn load_workspace_with_native_seeds(
+    root: &Path,
+    configuration: &BuildConfiguration,
+    loading: &mut crate::LoadingInputs,
+) -> Result<(Vec<Target>, BTreeSet<String>)> {
+    let mut scan = load_workspace_scan_recorded(root, loading)?;
+    scan.configuration = configuration.clone();
     let entries = manifest_entries(root, &scan)?;
+    loading.record_manifests(root, &scan, &entries)?;
 
     let mut all = Vec::new();
     for (pkg, path) in entries {
-        let src = std::fs::read_to_string(&path).map_err(|source| Error::Read {
-            path: path.display().to_string(),
-            source,
-        })?;
+        loading.record_configuration_ancestors(root, &pkg)?;
+        let src = loading
+            .read_configuration(&path)?
+            .ok_or_else(|| Error::Read {
+                path: path.display().to_string(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "manifest vanished during loading",
+                ),
+            })?;
         let filename = path.file_name().unwrap().to_string_lossy();
         let display = if pkg.is_empty() {
             filename.to_string()
@@ -63,35 +93,142 @@ pub fn load_workspace_with_configuration(
             load_toml_with_configuration(&display, &src, root, &pkg, &scan.configuration)?;
         all.extend(targets);
     }
-    let target_kind_schemas = crate::graph::target_kind_schemas_for_workspace(root)?;
+    let target_kind_schemas =
+        crate::graph::target_kind_schemas_for_workspace_recorded(root, loading)?;
     let resolver_kinds = target_kind_schemas
         .iter()
         .filter(|schema| schema.has_resolver)
         .map(|schema| schema.kind.clone())
         .collect::<BTreeSet<_>>();
     let native_project_schemas =
-        crate::native_project::native_project_schemas_for_workspace_with_target_kinds(
+        crate::native_project::native_project_schemas_for_workspace_with_target_kinds_recorded(
             root,
             &target_kind_schemas,
+            loading,
         )?;
-    for (matched, target) in
-        crate::native_project::synthesized_workspace_seeds(root, &native_project_schemas, &scan)?
-    {
+    let seeds = crate::native_project::synthesized_workspace_seeds_recorded(
+        root,
+        &native_project_schemas,
+        &scan,
+        loading,
+    )?;
+    let mut candidates = Vec::new();
+    for (matched, target) in seeds {
+        let schema = native_project_schemas
+            .iter()
+            .find(|schema| schema.name == matched.native_project)
+            .unwrap();
         let marker_path = if matched.package.is_empty() {
             matched.markers[0].clone()
         } else {
             format!("{}/{}", matched.package, matched.markers[0])
         };
         if !all.iter().any(|explicit| {
-            explicit.package == target.package
-                && (explicit.kind == target.kind || explicit.name == target.name)
-        }) && !all.iter().any(|explicit| {
-            resolver_kinds.contains(&explicit.kind) && target_covers_path(explicit, &marker_path)
+            (explicit.package == target.package
+                && (explicit.kind == target.kind
+                    || explicit.name == target.name
+                    || schema.package_claimed_by.contains(&explicit.kind)))
+                || ((resolver_kinds.contains(&explicit.kind)
+                    || schema.claimed_by.contains(&explicit.kind))
+                    && target_covers_path(explicit, &marker_path))
         }) {
-            all.push(target);
+            candidates.push((target, schema, marker_path));
         }
     }
-    Ok(all)
+    let authored = all.len();
+    let mut native_seeds = BTreeSet::new();
+    for package in candidates.chunk_by(|left, right| left.0.package == right.0.package) {
+        let local = package
+            .iter()
+            .filter(|(_, schema, marker)| {
+                !all[authored..].iter().any(|owner| {
+                    (resolver_kinds.contains(&owner.kind)
+                        || schema.claimed_by.contains(&owner.kind))
+                        && target_covers_path(owner, marker)
+                })
+            })
+            .collect::<Vec<_>>();
+        let selected = select_native_package_seeds(&local, &resolver_kinds)?;
+        for id in selected {
+            let target = &local[id].0;
+            native_seeds.insert(target.id());
+            all.push(target.clone());
+        }
+    }
+    loading.validate_current()?;
+    Ok((all, native_seeds))
+}
+
+fn select_native_package_seeds(
+    candidates: &[&(Target, &crate::native_project::NativeProjectSchema, String)],
+    resolver_kinds: &BTreeSet<String>,
+) -> Result<BTreeSet<usize>> {
+    let claims = |owner_id: usize, id: usize| {
+        let (_, schema, marker) = candidates[id];
+        let (owner, _, _) = candidates[owner_id];
+        owner_id != id
+            && (schema.claimed_by.contains(&owner.kind)
+                || (owner_id < id && resolver_kinds.contains(&owner.kind)))
+            && target_covers_path(owner, marker)
+    };
+    let mut selected = BTreeSet::new();
+    let mut pending = (0..candidates.len()).collect::<BTreeSet<_>>();
+    for (id, (_, schema, _)) in candidates.iter().enumerate() {
+        if selected.iter().any(|&owner| claims(owner, id)) {
+            pending.remove(&id);
+            continue;
+        }
+        if pending.range(..id).any(|&owner| claims(owner, id))
+            || (!schema.claimed_by.is_empty()
+                && pending.range(id + 1..).any(|&owner| claims(owner, id)))
+        {
+            continue;
+        }
+        pending.remove(&id);
+        selected.insert(id);
+    }
+    if pending.is_empty() {
+        return Ok(selected);
+    }
+
+    pending.retain(|&id| !selected.iter().any(|&owner| claims(owner, id)));
+    let mut incoming = vec![0; candidates.len()];
+    let mut ready = BTreeSet::new();
+    for &id in &pending {
+        incoming[id] = pending.iter().filter(|&&owner| claims(owner, id)).count();
+        if incoming[id] == 0 {
+            ready.insert(id);
+        }
+    }
+    while let Some(owner) = ready.pop_first() {
+        pending.remove(&owner);
+        selected.insert(owner);
+        let suppressed = pending
+            .iter()
+            .copied()
+            .filter(|&id| claims(owner, id))
+            .collect::<Vec<_>>();
+        for id in suppressed {
+            pending.remove(&id);
+            ready.remove(&id);
+            for &dependent in &pending {
+                if claims(id, dependent) {
+                    incoming[dependent] -= 1;
+                    if incoming[dependent] == 0 {
+                        ready.insert(dependent);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(&id) = pending.first() {
+        return Err(Error::Eval {
+            path: candidates[id].2.clone(),
+            message: "cyclic native project ownership; remove a conflicting claimed_by declaration"
+                .to_owned(),
+        });
+    }
+    Ok(selected)
 }
 
 fn target_covers_path(target: &Target, path: &str) -> bool {
@@ -104,13 +241,30 @@ fn target_covers_path(target: &Target, path: &str) -> bool {
         };
         relative
     };
+    let matches = |pattern: &str| {
+        Pattern::new(pattern.trim_start_matches("./")).is_ok_and(|pattern| {
+            pattern.matches_with(
+                relative,
+                glob::MatchOptions {
+                    case_sensitive: true,
+                    require_literal_separator: true,
+                    require_literal_leading_dot: false,
+                },
+            )
+        })
+    };
+    if crate::resolution::resolver_exclude_patterns(target)
+        .iter()
+        .any(|pattern| matches(pattern))
+    {
+        return false;
+    }
     let resolver_inputs = resolver_input_patterns(target);
     target
         .srcs
         .iter()
         .chain(resolver_inputs.iter())
-        .filter_map(|pattern| Pattern::new(pattern.trim_start_matches("./")).ok())
-        .any(|pattern| pattern.matches(relative))
+        .any(|pattern| matches(pattern))
 }
 
 fn resolver_input_patterns(target: &Target) -> Vec<String> {
@@ -133,6 +287,28 @@ pub(crate) struct WorkspaceScan {
 }
 
 impl WorkspaceScan {
+    pub(crate) fn patterns(&self) -> (Vec<String>, Vec<String>) {
+        (
+            self.include
+                .iter()
+                .map(|pattern| pattern.as_str().to_string())
+                .collect(),
+            self.exclude
+                .iter()
+                .map(|pattern| pattern.as_str().to_string())
+                .collect(),
+        )
+    }
+
+    pub(crate) fn from_patterns(include: &[String], exclude: &[String]) -> Result<Self> {
+        Ok(Self {
+            include_roots: literal_include_roots(include),
+            include: compile_patterns(TOML_BUILD_FILE_NAME, "workspace.include", include)?,
+            exclude: compile_patterns(TOML_BUILD_FILE_NAME, "workspace.exclude", exclude)?,
+            ..Self::default()
+        })
+    }
+
     fn excludes(&self, path: &str) -> bool {
         Path::new(path)
             .ancestors()
@@ -173,31 +349,17 @@ impl WorkspaceScan {
     }
 }
 
-pub(crate) fn load_workspace_scan_with_configuration(
-    root: &Path,
-    configuration: &BuildConfiguration,
-) -> Result<WorkspaceScan> {
-    let mut scan = load_workspace_scan(root)?;
-    scan.configuration = configuration.clone();
-    Ok(scan)
+pub(crate) fn load_workspace_scan(root: &Path) -> Result<WorkspaceScan> {
+    load_workspace_scan_recorded(root, &mut crate::LoadingInputs::default())
 }
 
-pub(crate) fn load_workspace_scan(root: &Path) -> Result<WorkspaceScan> {
+pub(crate) fn load_workspace_scan_recorded(
+    root: &Path,
+    loading: &mut crate::LoadingInputs,
+) -> Result<WorkspaceScan> {
     let path = root.join(TOML_BUILD_FILE_NAME);
-    let src = match std::fs::read_to_string(&path) {
-        Ok(src) => src,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(WorkspaceScan {
-                configuration: crate::manifest::load_workspace_configuration(root)?,
-                ..WorkspaceScan::default()
-            });
-        }
-        Err(source) => {
-            return Err(Error::Read {
-                path: path.display().to_string(),
-                source,
-            });
-        }
+    let Some(src) = loading.read_configuration(&path)? else {
+        return Ok(WorkspaceScan::default());
     };
     let raw = load_workspace_toml_str(TOML_BUILD_FILE_NAME, &src)?;
     Ok(WorkspaceScan {
@@ -252,25 +414,19 @@ fn compile_patterns(path: &str, field: &str, values: &[String]) -> Result<Vec<Pa
 /// Load the workspace-level cache provider config from the root
 /// `struo.toml`.
 pub fn load_cache_provider_override(root: &Path) -> Result<Option<CacheProviderConfig>> {
-    let path = root.join(TOML_BUILD_FILE_NAME);
-    let src = match std::fs::read_to_string(&path) {
-        Ok(src) => src,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(None);
-        }
-        Err(source) => {
-            return Err(Error::Read {
-                path: path.display().to_string(),
-                source,
-            });
-        }
-    };
-    load_cache_provider_toml_str(TOML_BUILD_FILE_NAME, &src)
+    Ok(load_infrastructure_config(root)?.cache.clone())
 }
 
 /// Load the workspace-level infrastructure config from the root
-/// `struo.toml`.
-pub fn load_infrastructure_config(root: &Path) -> Result<InfrastructureConfig> {
+/// `struo.toml`, borrowing the command's immutable snapshot when scoped.
+pub fn load_infrastructure_config(root: &Path) -> Result<Arc<InfrastructureConfig>> {
+    match crate::infrastructure_snapshot::current(root) {
+        Some(config) => Ok(config),
+        None => read_infrastructure_config(root).map(Arc::new),
+    }
+}
+
+pub(crate) fn read_infrastructure_config(root: &Path) -> Result<InfrastructureConfig> {
     let path = root.join(TOML_BUILD_FILE_NAME);
     let src = match std::fs::read_to_string(&path) {
         Ok(src) => src,
@@ -285,6 +441,20 @@ pub fn load_infrastructure_config(root: &Path) -> Result<InfrastructureConfig> {
         }
     };
     load_infrastructure_toml_str(TOML_BUILD_FILE_NAME, &src)
+}
+
+/// `[local_cache] max_size` from the root `struo.toml` in bytes, or `None`
+/// when the file or setting is absent.
+pub fn load_local_cache_max_size(root: &Path) -> Result<Option<u64>> {
+    let path = root.join(TOML_BUILD_FILE_NAME);
+    match std::fs::read_to_string(&path) {
+        Ok(src) => load_local_cache_max_size_toml_str(TOML_BUILD_FILE_NAME, &src),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(Error::Read {
+            path: path.display().to_string(),
+            source,
+        }),
+    }
 }
 
 /// Load the workspace-level cache provider config from the root
@@ -599,6 +769,184 @@ srcs = ["apps/**/mix.exs"]
             .collect::<Vec<_>>();
 
         assert_eq!(ids, vec!["sources", "apps/api/mix"]);
+    }
+
+    #[test]
+    fn package_claims_only_suppress_same_package_seeds_for_authored_owner_kinds() {
+        for (owner_package, expected) in [
+            (
+                Some(""),
+                vec![
+                    "locked",
+                    "ordinary",
+                    "child/native",
+                    "child/ordinary",
+                    "sibling/native",
+                    "sibling/ordinary",
+                    "unrelated",
+                ],
+            ),
+            (
+                Some("child"),
+                vec![
+                    "native",
+                    "ordinary",
+                    "generated",
+                    "child/locked",
+                    "child/ordinary",
+                    "sibling/native",
+                    "sibling/ordinary",
+                    "unrelated",
+                ],
+            ),
+            (
+                Some("sibling"),
+                vec![
+                    "native",
+                    "ordinary",
+                    "generated",
+                    "child/native",
+                    "child/ordinary",
+                    "sibling/locked",
+                    "sibling/ordinary",
+                    "unrelated",
+                ],
+            ),
+            (
+                None,
+                vec![
+                    "native",
+                    "ordinary",
+                    "generated",
+                    "child/native",
+                    "child/ordinary",
+                    "sibling/native",
+                    "sibling/ordinary",
+                    "unrelated",
+                ],
+            ),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            write(
+                &tmp.path().join("defs.star"),
+                r#"owner = target_kind(attrs = [])
+seed = target_kind(attrs = [])
+project = native_project("seed", ["native.project"], target_name = "native", package_claimed_by = ["owner"])
+ordinary = native_project("seed", ["other.project"], name = "ordinary", target_name = "ordinary", claimed_by = ["owner"])
+generated = native_project("owner", ["generated.project"], target_name = "generated")
+"#,
+            );
+            write(
+            &tmp.path().join("struo.toml"),
+            "[modules]\npaths = [\"defs.star\"]\n[[target]]\nname = \"unrelated\"\nkind = \"custom_library\"\n",
+        );
+            for package in ["", "child", "sibling"] {
+                write(&tmp.path().join(package).join("native.project"), "marker");
+                write(&tmp.path().join(package).join("other.project"), "marker");
+            }
+            write(&tmp.path().join("generated.project"), "marker");
+            if let Some(package) = owner_package {
+                use std::io::Write;
+                let path = tmp.path().join(package).join("struo.toml");
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .unwrap();
+                writeln!(
+                    file,
+                    "\n[[target]]\nname = \"locked\"\nkind = \"owner\"\nsrcs = [\"native.lock\"]"
+                )
+                .unwrap();
+            }
+
+            let targets = load_workspace(tmp.path()).unwrap();
+            let ids = targets.iter().map(Target::id).collect::<BTreeSet<_>>();
+            assert_eq!(
+                ids,
+                expected.into_iter().map(str::to_owned).collect(),
+                "owner package: {owner_package:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_seed_claims_require_a_surviving_owner_and_matching_inputs() {
+        for (owner_input, owner_excludes, authored, mutual, expected) in [
+            ("sub/a.marker", "[]", "", false, vec!["b"]),
+            ("*.marker", "[]", "", false, vec!["a", "b"]),
+            ("sub/a.marker", "['sub']", "", false, vec!["a", "b"]),
+            (
+                "sub/a.marker",
+                "[]",
+                "[[target]]\nname = 'b'\nkind = 'custom_library'",
+                false,
+                vec!["a", "b"],
+            ),
+            ("sub/a.marker", "[]", "", true, vec![]),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let owner_claims = if mutual { "['a_kind']" } else { "[]" };
+            write(
+                &root.join("defs.star"),
+                &format!(
+                    "a_kind = target_kind(attrs = [])\nb_kind = target_kind(attrs = [])\n\
+                     a = native_project('a_kind', ['sub/a.marker'], target_name = 'a', inputs = ['b.marker'], claimed_by = ['b_kind'], on_match = 'stop')\n\
+                     b = native_project('b_kind', ['b.marker'], target_name = 'b', inputs = ['{owner_input}'], input_exclude = {owner_excludes}, claimed_by = {owner_claims})\n"
+                ),
+            );
+            write(
+                &root.join("struo.toml"),
+                &format!("[modules]\npaths = ['defs.star']\n{authored}\n"),
+            );
+            write(&root.join("sub/a.marker"), "a");
+            write(&root.join("b.marker"), "b");
+
+            let result = load_workspace(root);
+            if mutual {
+                assert!(result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("cyclic native project ownership"));
+                continue;
+            }
+            let mut ids = result
+                .unwrap()
+                .into_iter()
+                .map(|target| target.id())
+                .collect::<Vec<_>>();
+            ids.sort();
+            assert_eq!(ids, expected, "input: {owner_input}, excludes: {owner_excludes}, authored: {authored}, mutual: {mutual}");
+        }
+    }
+
+    #[test]
+    fn seed_suppressed_by_later_owner_cannot_claim_an_earlier_seed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(
+            &root.join("struo.toml"),
+            "[modules]\npaths = ['defs.star']\n",
+        );
+        write(
+            &root.join("defs.star"),
+            r"project_kind = target_kind(attrs = [])
+a = native_project('project_kind', ['a.marker'], target_name = 'a', claimed_by = ['project_kind'])
+b = native_project('project_kind', ['b.marker'], target_name = 'b', inputs = ['a.marker'], claimed_by = ['project_kind'])
+c = native_project('project_kind', ['c.marker'], target_name = 'c', inputs = ['b.marker'], claimed_by = ['project_kind'])
+d = native_project('project_kind', ['d.marker'], target_name = 'd', inputs = ['c.marker'], claimed_by = ['project_kind'])
+",
+        );
+        for marker in ["a.marker", "b.marker", "c.marker", "d.marker"] {
+            write(&root.join(marker), "");
+        }
+        let ids = load_workspace(root)
+            .unwrap()
+            .iter()
+            .map(Target::id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["b", "d"]);
     }
 
     #[test]

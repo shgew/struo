@@ -9,14 +9,14 @@ pub(crate) fn query_graph(directory: &Path) -> Result<(PathBuf, Vec<struo_fronte
     if let Some(invocation) = struo_frontend::native_invocation(directory)? {
         let mut resolved =
             crate::commands::graph::resolve_invocation_configuration(&invocation.workspace, &[])?;
+        resolved.loading.merge(&invocation.loading)?;
         resolved.native_targets = Some(invocation.targets);
+        resolved.native_deferred_targets = invocation.deferred_targets;
         let graph = resolved.load_graph(&invocation.workspace)?;
         Ok((invocation.workspace, graph))
     } else {
-        Ok((
-            directory.to_path_buf(),
-            struo_frontend::load_graph_workspace(directory)?,
-        ))
+        let resolved = crate::commands::graph::resolve_invocation_configuration(directory, &[])?;
+        Ok((directory.to_path_buf(), resolved.load_graph(directory)?))
     }
 }
 

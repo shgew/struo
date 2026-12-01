@@ -1,0 +1,64 @@
+{
+  "binaries": {
+    "baseline": {
+      "sha256": "824c65d907c2e28b07b6a4a11e90a390ed9d61a1693a8d491228e184749da8b2",
+      "version": "struo 0.0.0"
+    },
+    "candidate": {
+      "sha256": "824c65d907c2e28b07b6a4a11e90a390ed9d61a1693a8d491228e184749da8b2",
+      "version": "struo 0.0.0"
+    }
+  },
+  "fixture_projects": 41,
+  "node": "v26.10.0",
+  "npm": "11.19.1",
+  "nx": "22.6.5",
+  "pairs": 20,
+  "cpu_count": 16,
+  "system": [
+    "Linux",
+    "sbx-b72d5193",
+    "6.1.155+",
+    "#1 SMP PREEMPT_DYNAMIC Thu Dec 18 15:17:16 UTC 2025",
+    "x86_64"
+  ],
+  "environments": {
+    "baseline": {
+      "CI": "1",
+      "NX_NO_CLOUD": "true",
+      "NX_TUI": "false",
+      "NO_COLOR": "1",
+      "STRUO_CACHE_PROVIDER": "local",
+      "STRUO_ANALYSIS_MEMO": "1",
+      "STRUO_TARGET_OUTCOMES": "1",
+      "STRUO_LOG": "debug",
+      "NX_DAEMON": "false",
+      "STRUO_CHANGE_TRACKER": "0"
+    },
+    "candidate": {
+      "CI": "1",
+      "NX_NO_CLOUD": "true",
+      "NX_TUI": "false",
+      "NO_COLOR": "1",
+      "STRUO_CACHE_PROVIDER": "local",
+      "STRUO_ANALYSIS_MEMO": "1",
+      "STRUO_TARGET_OUTCOMES": "1",
+      "STRUO_LOG": "debug",
+      "NX_DAEMON": "false",
+      "STRUO_CHANGE_TRACKER": "0",
+      "NODE_COMPILE_CACHE": "/workspace/amp/repo/.amp/in/nx-00c5acba-compile-paired/candidate-node-compile-cache"
+    },
+    "native": {
+      "CI": "1",
+      "NX_NO_CLOUD": "true",
+      "NX_TUI": "false",
+      "NO_COLOR": "1",
+      "STRUO_CACHE_PROVIDER": "local",
+      "STRUO_ANALYSIS_MEMO": "1",
+      "STRUO_TARGET_OUTCOMES": "1",
+      "STRUO_LOG": "debug",
+      "NX_DAEMON": "false",
+      "STRUO_CHANGE_TRACKER": "0"
+    }
+  }
+}

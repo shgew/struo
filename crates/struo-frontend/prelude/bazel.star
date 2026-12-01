@@ -60,27 +60,6 @@ def _bazel_env(ctx):
         environment[name] = value
     return environment
 
-def _bazel_parse_query_output(text):
-    entries = []
-    for raw in text.split("\n"):
-        line = raw.strip()
-        if not line:
-            continue
-        parts = line.split(" ")
-        if len(parts) < 3:
-            continue
-        rule_kind = parts[0]
-        # `--output=label_kind` prints "<rule_kind> rule <label>". Anything else
-        # (source files, package groups, environments) is skipped: those are
-        # graph metadata, not buildable targets.
-        if parts[1] != "rule":
-            continue
-        label = parts[2]
-        if not label.startswith("//"):
-            continue
-        entries.append({"kind": rule_kind, "label": label})
-    return entries
-
 def _bazel_query_expression(ctx):
     expression = ctx["attr"].get("query") or "kind(\"rule\", //...)"
     excludes = ctx["attr"].get("exclude_packages") or []
@@ -101,70 +80,14 @@ def _bazel_kind_for_rule(rule_kind):
     return "bazel_target"
 
 def _bazel_workspace_resolver(ctx):
-    bazel = _bazel_resolve_executable(ctx)
-    workspace_dir = _bazel_workspace_absolute_dir(ctx)
-    version = host_command([bazel, "--version"], cwd = workspace_dir, env = _bazel_env(ctx)).strip()
-    expression = _bazel_query_expression(ctx)
-    raw = host_command(
-        [bazel, "query", expression, "--output=label_kind", "--noshow_progress"],
-        cwd = workspace_dir,
-        env = _bazel_env(ctx),
+    if "MODULE.bazel" in ctx["files"]:
+        return _bazel_graph_resolver(ctx)
+    markers = [marker for marker in ["WORKSPACE", "WORKSPACE.bazel"] if marker in ctx["files"]]
+    _diagnostic_fail(
+        "bazel_workspace_resolution_unsupported", "resolver_inputs",
+        "Graph-owned WORKSPACE repository declaration and macro evaluation is not implemented: " + (", ".join(markers) if markers else "no supplied MODULE.bazel"),
+        "Migrate dependency declarations to MODULE.bazel and include it in resolver_inputs; native WORKSPACE resolution is not a fallback",
     )
-    rules = _bazel_parse_query_output(raw)
-    test_labels = None
-    test_query = ctx["attr"].get("test_query")
-    if test_query:
-        test_rules = host_command(
-            [bazel, "query", test_query, "--output=label_kind", "--noshow_progress"],
-            cwd = workspace_dir,
-            env = _bazel_env(ctx),
-        )
-        test_labels = {entry["label"]: True for entry in _bazel_parse_query_output(test_rules)}
-    targets = []
-    roots = []
-    test_roots = []
-    seen = {}
-    for entry in rules:
-        name = _bazel_target_name(entry["label"])
-        prior = seen.get(name)
-        if prior != None:
-            # Two distinct Bazel labels sanitise to the same Struo name. Fail
-            # loudly rather than silently drop one so a user with such a
-            # workspace sees the conflict and can rename or exclude.
-            fail(ctx["label"]["id"] + ": Bazel labels `" + prior + "` and `" + entry["label"] + "` both map to Struo target name `" + name + "`. Use `exclude_packages` on the seed to drop one, or rename the Bazel target.")
-        seen[name] = entry["label"]
-        kind = _bazel_kind_for_rule(entry["kind"])
-        targets.append({
-            "name": name,
-            "kind": kind,
-            "deps": [],
-            "srcs": [],
-            "attrs": {
-                "bazel_label": entry["label"],
-                "bazel_rule_kind": entry["kind"],
-                "bazel": ctx["attr"].get("bazel") or "bazel",
-                "env": ctx["attr"].get("env") or {},
-                "toolchain_inputs": ctx["attr"].get("toolchain_inputs") or [],
-                "test_env": ctx["attr"].get("test_env") or {},
-                "_bazel_resolved": True,
-            },
-        })
-        # Every buildable rule is a root: users can build any of them
-        # directly. Tests remain reachable through the `test` capability but do
-        # not become build roots automatically, matching cargo_workspace.
-        if kind != "bazel_test":
-            roots.append(name)
-        elif test_labels == None or entry["label"] in test_labels:
-            test_roots.append(name)
-    return {
-        "targets": targets,
-        "roots": roots,
-        "attrs": {
-            "_bazel_resolved": True,
-            "_bazel_version": version,
-            "_default_test_roots": test_roots,
-        },
-    }
 
 def _bazel_workspace_impl(ctx):
     return {
@@ -198,10 +121,15 @@ def _bazel_path_of_pf(pf_by_id, pf_id):
     return "/".join(segments)
 
 def _bazel_path_of_artifact(pf_by_id, art_by_id, art_id):
-    art = art_by_id.get(art_id)
-    if art == None:
+    fragment_or_path = art_by_id.get(art_id)
+    if fragment_or_path == None:
         return ""
-    return _bazel_path_of_pf(pf_by_id, art.get("pathFragmentId") or 0)
+    if type(fragment_or_path) == "tuple":
+        return fragment_or_path[0]
+    path = _bazel_path_of_pf(pf_by_id, fragment_or_path)
+    # JSON cannot supply a tuple; tag resolved paths without a second index.
+    art_by_id[art_id] = (path,)
+    return path
 
 def _bazel_expand_depset(depset_by_id, ds_id, seen, out):
     if seen.get(ds_id):
@@ -222,7 +150,7 @@ def _bazel_parse_aquery(text):
         pf_by_id[pf.get("id")] = pf
     art_by_id = {}
     for art in doc.get("artifacts") or []:
-        art_by_id[art.get("id")] = art
+        art_by_id[art.get("id")] = art.get("pathFragmentId") or 0
     depset_by_id = {}
     for ds in doc.get("depSetOfFiles") or []:
         depset_by_id[ds.get("id")] = ds
@@ -253,6 +181,7 @@ def _bazel_parse_aquery(text):
             "outputs": sorted(outputs),
             "env": env,
             "file_contents": action.get("fileContents"),
+            "is_executable": action.get("isExecutable") or False,
             "no_cache": any([entry.get("key") == "no-cache" for entry in action.get("executionInfo") or []]),
         })
     return actions
@@ -291,15 +220,16 @@ def _bazel_classify_action(action):
 def _bazel_shadow_dir(ctx):
     return (ctx["label"]["package"] + "/" if ctx["label"]["package"] else "") + ".struo/bazel-actions"
 
-def _bazel_prepare_shadow(ctx, bazel, workspace_abs):
-    execution_root = host_command(
-        [bazel, "info", "execution_root"],
-        cwd = workspace_abs,
-        env = _bazel_env(ctx),
-    ).strip()
+def _bazel_prepare_shadow(ctx, bazel, workspace_abs, actions):
+    env = _bazel_env(ctx)
+    execution_root = None
+    for action in actions:
+        if action["mnemonic"] == "SourceSymlinkManifest" and action["file_contents"] != None:
+            execution_root = host_command([bazel, "info", "execution_root"], cwd = workspace_abs, env = env).strip()
+            break
     return {
         "execution_root": execution_root,
-        "output_base": host_command([bazel, "info", "output_base"], cwd = workspace_abs, env = _bazel_env(ctx)).strip(),
+        "output_base": host_command([bazel, "info", "output_base"], cwd = workspace_abs, env = env).strip(),
         "shadow_abs": workspace_root() + "/" + _bazel_shadow_dir(ctx),
     }
 
@@ -328,6 +258,9 @@ def _bazel_stage_inputs(ctx, actions, shadow_rel, prep):
         else:
             copy_path(_package_relative(ctx, path), shadow_rel + "/" + path)
 
+# Analysis must not rewrite the user's native output convenience links.
+_BAZEL_NATIVE_FLAGS = ["--experimental_convenience_symlinks=ignore"]
+
 def _bazel_bazel_flags():
     # `-module_maps` disables the CppModuleMap actions that Bazel's C++ rules
     # emit for every target: they generate a Clang modulemap file whose
@@ -338,13 +271,10 @@ def _bazel_bazel_flags():
     # target and host configurations need the toggle for it to cover
     # transitive `-sys`-style crates whose module maps are otherwise
     # generated in the exec configuration.
-    #
-    # Analysis must not rewrite the user's native output convenience links.
     return [
         "--features=-module_maps",
         "--host_features=-module_maps",
-        "--experimental_convenience_symlinks=ignore",
-    ]
+    ] + _BAZEL_NATIVE_FLAGS
 
 # A `deps()` aquery for a real workspace carries one record per transitive
 # action with its full argv, so its JSON is routinely tens of mebibytes and
@@ -362,14 +292,15 @@ def _bazel_input_producer(path, producers):
             return None
     return None
 
-def _bazel_required_actions(actions, outputs):
+def _bazel_required_actions(actions, outputs, selected_outputs_only = False):
     producers = {output: index for index in range(len(actions)) for output in actions[index]["outputs"]}
     needed = {}
     pending = list(outputs)
-    for index in range(len(actions)):
-        if actions[index]["mnemonic"] == "TestRunner" or not actions[index]["outputs"]:
-            needed[index] = True
-            pending.extend(actions[index]["inputs"])
+    if not selected_outputs_only:
+        for index in range(len(actions)):
+            if actions[index]["mnemonic"] == "TestRunner" or not actions[index]["outputs"]:
+                needed[index] = True
+                pending.extend(actions[index]["inputs"])
     for _ in range(len(actions) + 1):
         if not pending:
             break
@@ -383,7 +314,7 @@ def _bazel_required_actions(actions, outputs):
         pending = following
     return [actions[index] for index in range(len(actions)) if index in needed]
 
-def _bazel_aquery(ctx, bazel, workspace_abs):
+def _bazel_aquery(ctx, bazel, workspace_abs, payload = True):
     label = ctx["attr"]["bazel_label"]
     # `--include_file_write_contents` is what lets Struo own the FileWrite,
     # RepoMappingManifest, and SourceSymlinkManifest actions; without it the
@@ -394,7 +325,10 @@ def _bazel_aquery(ctx, bazel, workspace_abs):
     # cargo_build_script_runner pass their real arguments through param
     # files, so without this flag Struo would run them with a truncated
     # argv and the runner would panic on the missing arguments.
-    argv = [bazel, "aquery", "deps(" + label + ")", "--output=jsonproto", "--include_file_write_contents", "--include_param_files", "--noshow_progress"] + _bazel_bazel_flags()
+    # Without `payload` the graph omits both, which keeps it small enough to
+    # classify a large workspace before asking for the payload.
+    payload_flags = ["--include_file_write_contents", "--include_param_files"] if payload else []
+    argv = [bazel, "aquery", "deps(" + label + ")", "--output=jsonproto", "--noshow_progress"] + payload_flags + _bazel_bazel_flags()
     text = host_command(
         argv,
         cwd = workspace_abs,
@@ -421,7 +355,11 @@ def _bazel_aquery(ctx, bazel, workspace_abs):
 
 def _bazel_delegate_action(ctx, bazel, capability):
     label = ctx["attr"]["bazel_label"]
-    flags = _bazel_bazel_flags()
+    # A delegated build keeps the native configuration so Bazel's own caches
+    # and earlier native builds apply. Struo's feature toggles change C++
+    # command lines that write to the same output paths, so native and
+    # delegated builds would keep rebuilding each other's actions.
+    flags = _BAZEL_NATIVE_FLAGS
     if capability == "build":
         argv = [bazel, "build", label, "--noshow_progress"] + flags
     elif capability == "test":
@@ -482,9 +420,13 @@ def _bazel_emit_symlink_action(ctx, action, index, shadow_rel):
     destination = action["outputs"][0]
     # Materialize aliases by value so their bytes, executable mode and restore
     # are owned by Struo rather than a link into Bazel's mutable output tree.
+    # Bazel marks every generated file executable, so an ExecutableSymlink
+    # always yields an executable output, even when its target came from a
+    # genrule that never set the mode.
     copy_path(
         shadow_rel + "/" + source,
         shadow_rel + "/" + destination,
+        kind = "executable_file" if action["mnemonic"] == "ExecutableSymlink" else "file",
         source_files = _action_source_files([_package_relative(ctx, source)]),
     )
 
@@ -506,6 +448,10 @@ def _bazel_manifest_entries(content, prep, workspace_abs):
             source = source[len(prep["output_base"]) + 1:]
         elif source.startswith(workspace_abs + "/"):
             source = source[len(workspace_abs) + 1:]
+            if source.startswith("repos/"):
+                repository, _, path = source[len("repos/"):].partition("/")
+                if repository in prep.get("staged_repositories", {}) and path.startswith("external/" + repository + "/"):
+                    source = path
         elif source.startswith("/"):
             fail("Bazel runfiles source is outside the declared execution root: " + source)
         entries.append([name, source])
@@ -523,10 +469,18 @@ def _bazel_manifest_content(entries, shadow_abs):
             lines.append(name + " " + target)
     return "\n".join(lines) + "\n"
 
-def _bazel_emit_symlink_tree_action(ctx, action, index, shadow_rel, manifests):
+def _bazel_runfiles_tree(action):
+    # Bazel 9 names a runfiles tree directly; Bazel 8's SymlinkTree names the
+    # MANIFEST inside the tree it creates.
     destination = action["outputs"][0]
     if action["mnemonic"] == "SymlinkTree":
-        copy_path(shadow_rel + "/" + action["inputs"][0], shadow_rel + "/" + destination)
+        return _parent_dir(destination) if destination.endswith(".runfiles/MANIFEST") else None
+    return destination
+
+def _bazel_emit_symlink_tree_action(ctx, action, index, shadow_rel, manifests):
+    destination = _bazel_runfiles_tree(action)
+    if action["mnemonic"] == "SymlinkTree" and (destination == None or manifests.get(destination + "_manifest") == None):
+        copy_path(shadow_rel + "/" + action["inputs"][0], shadow_rel + "/" + action["outputs"][0])
         return
     entries = manifests.get(destination + "_manifest")
     if entries == None:
@@ -546,13 +500,18 @@ def _bazel_emit_write_action(ctx, action, index, shadow_rel):
     # FileWrite, RepoMappingManifest, and SourceSymlinkManifest emit a fixed
     # payload aquery exposes via `--include_file_write_contents`.
     destination = action["outputs"][0]
-    write_path(shadow_rel + "/" + destination, action["file_contents"] or "")
+    if not action.get("is_executable"):
+        write_path(shadow_rel + "/" + destination, action["file_contents"] or "")
+        return
+    staging = shadow_rel + "/.writes/" + content_sha256(destination)
+    write_path(staging, action["file_contents"] or "")
+    copy_path(staging, shadow_rel + "/" + destination, kind = "executable_file")
 
 def _bazel_emit_empty_write_action(ctx, action, index, shadow_rel):
     destination = action["outputs"][0]
     write_path(shadow_rel + "/" + destination, "")
 
-def _bazel_emit_test_action(ctx, bazel, action, shadow_rel, manifests):
+def _bazel_emit_test_action(ctx, bazel, action, shadow_rel, manifests, actions):
     label = ctx["attr"]["bazel_label"]
     rule = json_decode(host_command(
         [bazel, "query", label, "--output=streamed_jsonproto", "--noshow_progress"],
@@ -568,7 +527,15 @@ def _bazel_emit_test_action(ctx, bazel, action, shadow_rel, manifests):
     timeout_tool = host_which_optional("timeout") or host_which_optional("gtimeout")
     if not timeout_tool:
         fail("Struo Bazel tests require GNU timeout (timeout or gtimeout) on PATH")
-    trees = [path for path in action["inputs"] if path.endswith(".runfiles")]
+    # Bazel 8 hands a test its runfiles tree through a middleman.
+    middlemen = {output: candidate for candidate in actions if candidate["mnemonic"] == "Middleman" for output in candidate["outputs"]}
+    trees = [path for path in action["inputs"] if path.endswith(".runfiles")] + [
+        _parent_dir(path)
+        for input in action["inputs"]
+        if input in middlemen
+        for path in middlemen[input]["inputs"]
+        if path.endswith(".runfiles/MANIFEST")
+    ]
     if len(trees) != 1:
         fail("Bazel test needs exactly one exposed runfiles tree: " + label)
     runfiles = trees[0]
@@ -581,9 +548,25 @@ def _bazel_emit_test_action(ctx, bazel, action, shadow_rel, manifests):
             workspace = name.split("/")[0]
     native_env = dict(ctx["attr"].get("env") or {})
     native_env.update(action["env"])
-    for pair in attrs.get("env", {}).get("stringDictValue") or []:
-        native_env[pair["key"]] = pair["value"]
-    for name in attrs.get("env_inherit", {}).get("stringListValue") or []:
+    # The rule's `env` attribute is raw text; Bazel runs the test with the
+    # analyzed RunEnvironmentInfo, whose make variables and locations are
+    # already expanded.
+    run_environment = json_decode(host_command(
+        [bazel, "cquery", label, "--output=starlark", "--starlark:expr=" +
+         "json.encode({'environment': providers(target)['RunEnvironmentInfo'].environment, " +
+         "'inherited': providers(target)['RunEnvironmentInfo'].inherited_environment} " +
+         "if 'RunEnvironmentInfo' in providers(target) else {})", "--noshow_progress"] + _bazel_bazel_flags(),
+        cwd = _bazel_workspace_absolute_dir(ctx),
+        env = _bazel_env(ctx),
+    ))
+    if not run_environment:
+        # Rules without the provider run with their raw attributes.
+        run_environment = {
+            "environment": {pair["key"]: pair["value"] for pair in attrs.get("env", {}).get("stringDictValue") or []},
+            "inherited": attrs.get("env_inherit", {}).get("stringListValue") or [],
+        }
+    native_env.update(run_environment.get("environment") or {})
+    for name in run_environment.get("inherited") or []:
         native_env[name] = host_env(name) or ""
     native_env.update(ctx["attr"].get("test_env") or {})
     for shard in range(shards):
@@ -681,7 +664,24 @@ def _bazel_topological_sort(actions):
                 order.append(index)
     return order
 
+# A required action that cannot be owned without its payload still cannot be
+# owned with it, except a write whose contents only the payload carries. A
+# large workspace's payload can reach hundreds of mebibytes, mostly inlined
+# C++ parameter files, so delegation is settled before asking for it.
+def _bazel_unsupported_without_payload(actions):
+    unsupported = {}
+    for action in actions:
+        if _bazel_classify_action(action) != "unsupported" or action["mnemonic"] in _BAZEL_WRITE_MNEMONICS:
+            continue
+        key = action["mnemonic"] or "unknown"
+        unsupported[key] = (unsupported.get(key) or 0) + 1
+    return unsupported
+
 def _bazel_own_execution_or_fallback(ctx, bazel, workspace_abs, capability):
+    unsupported = _bazel_unsupported_without_payload(_bazel_aquery(ctx, bazel, workspace_abs, payload = False))
+    if unsupported:
+        _bazel_delegate_action(ctx, bazel, capability)
+        return {"mode": "delegated", "unsupported": unsupported}
     actions = _bazel_aquery(ctx, bazel, workspace_abs)
     unsupported = {}
     classes = []
@@ -694,7 +694,7 @@ def _bazel_own_execution_or_fallback(ctx, bazel, workspace_abs, capability):
     if unsupported:
         _bazel_delegate_action(ctx, bazel, capability)
         return {"mode": "delegated", "unsupported": unsupported, "action_count": len(actions)}
-    prep = _bazel_prepare_shadow(ctx, bazel, workspace_abs)
+    prep = _bazel_prepare_shadow(ctx, bazel, workspace_abs, actions)
     shadow_rel = _bazel_shadow_dir(ctx)
     toolchain_identity = _bazel_toolchain_identity(ctx)
     manifests = {}
@@ -703,6 +703,14 @@ def _bazel_own_execution_or_fallback(ctx, bazel, workspace_abs, capability):
             entries = _bazel_manifest_entries(action["file_contents"], prep, workspace_abs)
             manifests[action["outputs"][0]] = entries
             action["file_contents"] = _bazel_manifest_content(entries, prep["shadow_abs"])
+    # A Bazel 8 SymlinkTree names only its manifest as input, yet the tree it
+    # stands for copies every runfile, so those runfiles' producers must run
+    # first.
+    for action in actions:
+        tree = _bazel_runfiles_tree(action) if action["mnemonic"] == "SymlinkTree" else None
+        entries = manifests.get(tree + "_manifest") if tree else None
+        if entries:
+            action["inputs"] = sorted(_unique(action["inputs"] + [source for name, source in entries if source]))
     _bazel_stage_inputs(ctx, actions, shadow_rel, prep)
     order = _bazel_topological_sort(actions)
     for index in order:
@@ -730,12 +738,14 @@ def _bazel_own_execution_or_fallback(ctx, bazel, workspace_abs, capability):
                 if key in emitted_tests:
                     continue
                 emitted_tests[key] = True
-                _bazel_emit_test_action(ctx, bazel, action, shadow_rel, manifests)
+                _bazel_emit_test_action(ctx, bazel, action, shadow_rel, manifests, actions)
     return {"mode": "own", "action_count": len(actions)}
 
 def _bazel_common_impl(ctx, providers):
     if not ctx["attr"].get("_bazel_resolved"):
         fail(ctx["label"]["id"] + ": " + providers[0] + " must be materialized by a bazel_workspace resolver")
+    if "_graph_actions" in ctx["attr"]:
+        return _bazel_graph_actions_impl(ctx, providers)
     capability = ctx["capability"]
     if capability == "metadata":
         return {
@@ -761,6 +771,10 @@ def _bazel_target_impl(ctx):
     return _bazel_common_impl(ctx, ["bazel_target"])
 
 def _bazel_test_impl(ctx):
+    if "_graph_actions" in ctx["attr"]:
+        return _bazel_common_impl(ctx, ["bazel_test", "bazel_target"])
+    if ctx["attr"].get("coverage_per_test"):
+        return _bazel_coverage_impl(ctx)
     return _bazel_common_impl(ctx, ["bazel_test", "bazel_target"])
 
 def _bazel_binary_impl(ctx):
@@ -770,26 +784,29 @@ def _bazel_binary_impl(ctx):
     return result
 
 _BAZEL_TARGET_ATTRS = [
+    attr("_graph_actions", "string", docs = "Resolver-owned native JSON action graph from selected-graph analysis.", configurable = False),
+    attr("_graph_outputs", "list<string>", default = "[]", docs = "Resolver-owned default, hidden and validation outputs selecting the required action closure.", configurable = False),
+    attr("_graph_repositories", "map<string,string>", default = "{}", docs = "Resolver-owned immutable repository producer trees.", configurable = False),
+    attr("_graph_analysis_paths", "map<string,string>", default = "{}", docs = "Resolver-owned native analysis paths used to normalize runfiles manifests.", configurable = False),
     attr("bazel_label", "string", required = True, docs = "Fully qualified Bazel label of the underlying rule, for example `//src:kura`.", configurable = False),
     attr("bazel_rule_kind", "string", required = True, docs = "Bazel rule class reported by `bazel query --output=label_kind`, for example `rust_binary`.", configurable = False),
     attr("bazel", "string", default = "\"bazel\"", docs = "Bazel executable name or workspace-relative executable path forwarded from bazel_workspace.", configurable = False),
     attr("env", "map<string,string>", default = "{}", docs = "Declared environment forwarded from bazel_workspace. Empty values override inherited host variables.", configurable = False),
     attr("toolchain_inputs", "list<string>", default = "[]", docs = "Absolute host toolchain files and trees whose contents complete the native action input contract. Without this declaration spawn actions are uncached.", configurable = False),
     attr("test_env", "map<string,string>", default = "{}", docs = "Test runtime environment, including native test command options not reported by aquery. Rule environment is applied first.", configurable = False),
+    attr("coverage_per_test", "bool", default = "false", docs = "Legacy atomic native coverage setting. Graph-owned test and coverage execution is unsupported and never delegates to native selection.", configurable = False),
+    attr("coverage_sources", "list<string>", default = "[]", docs = "Product source globs that must appear in the native instrumentation universe.", configurable = False),
     attr("_bazel_resolved", "bool", default = "false", docs = "Resolver-owned marker preventing direct manifest authoring.", configurable = False),
 ]
 
-_BAZEL_EXAMPLES = [
-    example(
-        "bazel-workspace-native-project",
-        name = "Bazel native integration seed",
-        use_when = "Use this when a Bazel workspace should expose its rules as Struo targets while Bazel remains the executor.",
-    ),
-]
-
 bazel_workspace = target_kind(
-    docs = "Native Bazel workspace seed. Discovers rules with bazel query and executes their selected action closures in Struo. Complete toolchain_inputs enable owned spawn caching; test execution remains uncached. Unsupported required action contracts delegate to Bazel and are reported on the provider.",
+    docs = "Bazel workspace seed. Supplied MODULE.bazel uses experimental Starlark-owned selection and demand-driven native analysis with explicit native_tool configuration. WORKSPACE-only seeds return a structured unsupported diagnostic before native discovery or resolution. Complete toolchain_inputs enable owned spawn caching; native evaluation remains uncached.",
     attrs = [
+        attr("native_tool", "map<string,string>", default = "{}", docs = "Pinned Bazel 9.3.3 graph-analysis installation: install_base, bridge, driver and python. Missing tools never fall back to native module selection.", configurable = False),
+        attr("native_tool_env", "map<string,string>", default = "{}", docs = "Explicit native bridge launcher environment. Overrides `env` for the launcher only and is not sent to the Bazel client.", configurable = False),
+        attr("native_flags", "list<string>", default = "[]", docs = "Explicit allowlisted native analysis configuration for graph-owned MODULE workspaces.", configurable = False),
+        attr("coverage_per_test", "bool", default = "false", docs = "Forward the legacy coverage setting to generated rules. Graph-owned test and coverage execution is unsupported and never invokes native selection.", configurable = False),
+        attr("coverage_sources", "list<string>", default = "[]", docs = "Product source globs expected in each generated test rule's coverage universe.", configurable = False),
         attr("bazel", "string", default = "\"bazel\"", docs = "Bazel executable name or workspace-relative executable path. Defaults to `bazel`, which resolves through `bazelisk` when installed.", configurable = False),
         attr("env", "map<string,string>", default = "{}", docs = "Environment for Bazel discovery, analysis, and execution. Empty values override inherited host variables. Native action environments reported by aquery take precedence.", configurable = False),
         attr("toolchain_inputs", "list<string>", default = "[]", docs = "Absolute host toolchain files and trees omitted by aquery, including system headers, compiler subprocesses and link libraries. Contents participate in every spawn action key. Without a complete declaration spawn actions remain uncached. These host inputs do not enable remote execution.", configurable = False),
@@ -807,7 +824,7 @@ bazel_workspace = target_kind(
     providers = ["bazel_workspace"],
     capabilities = [capability("build", [])],
     tools = [_BAZEL_TOOL],
-    examples = _BAZEL_EXAMPLES,
+    examples = [_bazel_workspace_example()],
     source_references = [
         source_reference(
             "Bazel",
@@ -834,40 +851,43 @@ bazel_workspace = target_kind(
 bazel_target = target_kind(
     docs = "Resolver-generated Bazel rule materialized as a Struo graph target. Exposes only the `build` capability; use bazel_test for test rules and bazel_binary for binary rules.",
     attrs = _BAZEL_TARGET_ATTRS,
+    deps = [dep("deps", ["bazel_module_metadata"])],
     providers = ["bazel_target"],
     capabilities = [capability("build", [])],
     tools = [_BAZEL_TOOL],
-    examples = _BAZEL_EXAMPLES,
+    examples = _BAZEL_GENERATED_EXAMPLES,
     impl = _bazel_target_impl,
 )
 
 bazel_test = target_kind(
     docs = "Resolver-generated Bazel test rule (rule class ending in `_test`) materialized as a Struo graph target. Exposes `build` and `test` capabilities.",
     attrs = _BAZEL_TARGET_ATTRS,
-    providers = ["bazel_test", "bazel_target"],
-    capabilities = [capability("build", []), capability("test", [])],
+    deps = [dep("deps", ["bazel_module_metadata"])],
+    providers = ["bazel_test", "bazel_target", "struo_test_info"],
+    capabilities = [capability("build", []), capability("test", []), capability("test-discovery", ["test_inventory"])],
     tools = [_BAZEL_TOOL],
-    examples = _BAZEL_EXAMPLES,
+    examples = _BAZEL_GENERATED_EXAMPLES,
     impl = _bazel_test_impl,
 )
 
 bazel_binary = target_kind(
     docs = "Resolver-generated Bazel binary rule (rule class ending in `_binary`) materialized as a Struo graph target. Exposes `build` and `run` capabilities.",
     attrs = _BAZEL_TARGET_ATTRS,
+    deps = [dep("deps", ["bazel_module_metadata"])],
     providers = ["bazel_binary", "bazel_target"],
     capabilities = [capability("build", []), capability("run", [])],
     tools = [_BAZEL_TOOL],
-    examples = _BAZEL_EXAMPLES,
+    examples = _BAZEL_GENERATED_EXAMPLES,
     impl = _bazel_binary_impl,
 )
 
 bazel = native_project(
     target_kind = "bazel_workspace",
-    docs = "Recognizes MODULE.bazel and exposes rules as Struo targets. Struo owns supported action closures; unsupported required contracts delegate to Bazel.",
+    docs = "Recognizes MODULE.bazel and exposes supported selected-graph action closures as Struo targets. Unsupported MODULE contracts fail without native dependency selection.",
     markers = ["MODULE.bazel"],
     target_name = "bazel",
-    inputs = ["WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel.lock", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
-    manifests = ["MODULE.bazel", "MODULE.bazel.lock", "WORKSPACE", "WORKSPACE.bazel", ".bazelrc", ".bazelversion", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
+    inputs = ["WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel.lock", "**/MODULE.bazel", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
+    manifests = ["MODULE.bazel", "MODULE.bazel.lock", "**/MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", ".bazelrc", ".bazelversion", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
     exclude = _native_project_generated_dirs() + ["bazel-bin", "bazel-out", "bazel-testlogs", "node_modules"],
     input_exclude = ["bazel-bin", "bazel-out", "bazel-testlogs", ".git", ".struo"],
     on_match = "stop",
@@ -877,7 +897,7 @@ bazel = native_project(
 
 bazel_workspace_file = native_project(
     target_kind = "bazel_workspace",
-    docs = "Recognizes WORKSPACE and exposes rules as Struo targets. Struo owns supported action closures; unsupported required contracts delegate to Bazel.",
+    docs = "Recognizes WORKSPACE so unsupported graph-owned repository declaration and macro evaluation fails explicitly, before native dependency resolution. Migrate dependencies to MODULE.bazel.",
     markers = ["WORKSPACE"],
     target_name = "bazel",
     inputs = ["WORKSPACE.bazel", "MODULE.bazel.lock", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
@@ -891,7 +911,7 @@ bazel_workspace_file = native_project(
 
 bazel_workspace_bazel_file = native_project(
     target_kind = "bazel_workspace",
-    docs = "Recognizes WORKSPACE.bazel and exposes rules as Struo targets. Struo owns supported action closures; unsupported required contracts delegate to Bazel.",
+    docs = "Recognizes WORKSPACE.bazel so unsupported graph-owned repository declaration and macro evaluation fails explicitly, before native dependency resolution. Migrate dependencies to MODULE.bazel.",
     markers = ["WORKSPACE.bazel"],
     target_name = "bazel",
     inputs = ["WORKSPACE", "MODULE.bazel.lock", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
