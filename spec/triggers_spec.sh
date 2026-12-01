@@ -66,7 +66,7 @@ EOF
   }
 
   run_and_inspect_trigger() {
-    STRUO_CACHE_PROVIDER=unavailable struo --format json --memory-limit 64MiB run --trigger verify-main --event "$SPEC_ROOT/event.json" > "$SPEC_ROOT/run.json" || {
+    STRUO_CACHE_PROVIDER=unavailable struo --format json --memory-limit 512MiB run --trigger verify-main --event "$SPEC_ROOT/event.json" > "$SPEC_ROOT/run.json" || {
       cat "$SPEC_ROOT/run.json" >&2
       return 1
     }
@@ -74,7 +74,7 @@ EOF
 import json, pathlib, sys
 run = json.load(open(sys.argv[1]))
 assert run['mode'] == 'simulation' and run['status'] == 'passed', run
-assert run['memory_limit'] == 64 * 1024 * 1024, run
+assert run['memory_limit'] == 512 * 1024 * 1024, run
 assert run['selection']['definition_revision'] == sys.argv[3], run
 assert run['selection']['observation']['revision'] == sys.argv[4], run
 assert [o['result']['capability'] for o in run['outcomes']] == ['build', 'test'], run
@@ -95,6 +95,46 @@ PY
     When call run_and_inspect_trigger
     The status should be success
     The stdout should equal 'activated obligations and explicit configuration preserved'
+  End
+
+  check_trigger_budgets() {
+    python3 - <<'PY'
+import json, os, pathlib, subprocess
+root = pathlib.Path(os.environ['WORKSPACE'])
+event_path = pathlib.Path(os.environ['SPEC_ROOT']) / 'event.json'
+command = [os.environ['STRUO_BIN'], '-C', str(root)]
+cli = subprocess.run(command + ['--format', 'json', '--memory-limit', '64MiB', 'run', '--trigger', 'verify-main', '--event', str(event_path)], capture_output=True, text=True, timeout=30)
+assert cli.returncode == 1, (cli.stdout, cli.stderr)
+record = json.loads(cli.stdout)
+assert record['status'] == 'failed' and record['memory_limit'] == 64 * 1024 * 1024, record
+assert record['diagnostics'][0]['code'] == 'trigger_preparation_failed', record
+assert not (root / '.struo/out').exists()
+request = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'struo_run_trigger', 'arguments': {'id': 'verify-main', 'event': json.loads(event_path.read_text())}}}
+for budget, status in [(64, 'failed'), (512, 'passed')]:
+    process = subprocess.run(command + ['--memory-limit', f'{budget}MiB', 'mcp', '--allow-run'], input=json.dumps(request) + '\n', capture_output=True, text=True, timeout=30)
+    assert process.returncode == 0, process.stderr
+    result = json.loads(process.stdout)['result']
+    record = result['structuredContent']['result']
+    assert record['status'] == status and 0 < record['memory_limit'] < budget * 1024 * 1024, record
+    if status == 'failed':
+        assert result['isError'] and record['diagnostics'][0]['code'] == 'trigger_preparation_failed', result
+        assert not (root / '.struo/out').exists()
+    else:
+        assert not result.get('isError') and len(record['outcomes']) == 2, result
+        for outcome in record['outcomes']:
+            assert outcome['status'] == 'passed' and outcome['result']['outputs'], outcome
+            for output in outcome['result']['outputs']:
+                assert (root / output).read_text() == 'expected:linux', output
+print('CLI and MCP enforce the configured trigger budget')
+PY
+  }
+
+  It 'enforces loading budgets through CLI and MCP worker threads'
+    create_trigger_workspace
+
+    When call check_trigger_budgets
+    The status should be success
+    The stdout should equal 'CLI and MCP enforce the configured trigger budget'
   End
 
   It 'does not use a candidate narrowed ref or invocation selection'

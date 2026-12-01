@@ -173,7 +173,7 @@ struct ProducersInner {
     limits: RepairLimits,
     reporting: OnceLock<Reporting>,
     executors: OnceLock<struo_core::ExecutorResources>,
-    discovery_admission: OnceLock<crate::commands::test_schedule::DiscoveryAdmission>,
+    discovery_admission: Mutex<Option<crate::commands::test_schedule::DiscoveryAdmission>>,
     execution: OnceLock<struo_core::RemoteExecution>,
     remote_concurrency: OnceLock<usize>,
     /// Uncached producers that succeeded in this invocation, by action
@@ -194,8 +194,9 @@ impl Producers {
     pub(in crate::commands::graph::analysis) fn copy_fingerprints_from(&self, other: &Self) {
         let fingerprints = lock(&other.inner.fingerprints).clone();
         lock(&self.inner.fingerprints).extend(fingerprints);
-        if let Some(admission) = other.inner.discovery_admission.get() {
-            self.set_discovery_admission(admission.clone());
+        let admission = lock(&other.inner.discovery_admission).clone();
+        if let Some(admission) = admission {
+            self.set_discovery_admission(admission);
         }
     }
 
@@ -203,7 +204,7 @@ impl Producers {
         &self,
         admission: crate::commands::test_schedule::DiscoveryAdmission,
     ) {
-        let _ = self.inner.discovery_admission.set(admission);
+        *lock(&self.inner.discovery_admission) = Some(admission);
     }
 
     pub(in crate::commands::graph::analysis) fn ensure_memory_admission(
@@ -211,7 +212,7 @@ impl Producers {
         host: &Arc<ResourcePool>,
         request: &ResourceRequest,
     ) -> Result<()> {
-        if let Some(admission) = self.inner.discovery_admission.get() {
+        if let Some(admission) = lock(&self.inner.discovery_admission).as_ref() {
             admission.ensure_fits(host, request)?;
         }
         Ok(())
@@ -235,7 +236,7 @@ impl Producers {
                 limits,
                 reporting: OnceLock::new(),
                 executors: OnceLock::new(),
-                discovery_admission: OnceLock::new(),
+                discovery_admission: Mutex::new(None),
                 execution: OnceLock::new(),
                 remote_concurrency: OnceLock::new(),
                 uncached: Mutex::new(HashMap::new()),

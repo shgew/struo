@@ -1,10 +1,9 @@
 use std::path::Path;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use struo_cas::CacheProvider;
-use struo_core::{ResourceLimits, ResourcePool, ResourceRequest};
+use struo_core::ResourceLimits;
 use struo_frontend::Diagnostic;
 
 use super::registration::{failure, select};
@@ -21,10 +20,6 @@ pub(crate) async fn run(
     let _guard = lock
         .try_write()
         .context("another trigger operation owns this workspace")?;
-    let resources = Arc::new(ResourcePool::new(limits.clone()));
-    let preparation = resources
-        .acquire(ResourceRequest::new(limits.cpu_slots, limits.memory_bytes))
-        .await;
     let selection = select(workspace, id, event)?;
     verify_checkout(workspace, &selection.observation.revision)?;
     let run_id = uuid::Uuid::now_v7().to_string();
@@ -42,8 +37,7 @@ pub(crate) async fn run(
     });
     storage::atomic_write(&path, &serde_json::to_vec(&record)?)?;
     let cache = CacheProvider::open_local(workspace.join(".struo/triggers/cache"));
-    let prepared =
-        TriggerBatch::prepare(workspace, &cache, &selection.trigger.invoke, resources).await;
+    let prepared = TriggerBatch::prepare(workspace, &cache, &selection.trigger.invoke).await;
     let batch = match prepared.and_then(|batch| {
         verify_checkout(workspace, &selection.observation.revision)?;
         Ok(batch)
@@ -62,7 +56,6 @@ pub(crate) async fn run(
     record["resolution"] = batch.resolution.clone();
     record["status"] = json!("running");
     storage::atomic_write(&path, &serde_json::to_vec(&record)?)?;
-    drop(preparation);
     let outcomes = batch.execute(workspace).await;
     record["status"] = json!(
         if outcomes.iter().all(|entry| entry["status"] == "passed") {

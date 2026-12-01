@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use struo_cas::{CacheProvider, Digest};
-use struo_core::{ResourcePool, SandboxMode};
+use struo_core::SandboxMode;
 use struo_frontend::{Diagnostic, TriggerInvocation};
 
 use super::analysis::{BuildSession, KnownChanges};
@@ -23,7 +22,6 @@ impl TriggerBatch {
         workspace: &Path,
         cache: &CacheProvider,
         invocations: &[TriggerInvocation],
-        resources: Arc<ResourcePool>,
     ) -> Result<Self> {
         let mut sessions = Vec::new();
         let mut configurations = BTreeMap::new();
@@ -53,8 +51,7 @@ impl TriggerBatch {
                     &resolved,
                     &KnownChanges::Unknown,
                 )
-                .await?
-                .with_resource_pool(Arc::clone(&resources));
+                .await?;
                 let index = sessions.len();
                 configurations.insert(digest.to_string(), index);
                 sessions.push(session);
@@ -76,6 +73,9 @@ impl TriggerBatch {
                 "resolution": session.trigger_resolution()?,
             }));
             members.push((index, invocation.clone()));
+        }
+        for session in &mut sessions {
+            session.refresh_loading_admission()?;
         }
         Ok(Self {
             sessions,
@@ -164,4 +164,101 @@ fn record_from_outcome(
         cache_state: outcome.cache_state,
         result: outcome.result,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use futures::FutureExt;
+    use struo_core::{ResourceLimits, ResourcePool, ResourceRequest};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn configurations_admit_actions_against_all_retained_loading() {
+        let workspace = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let memory = external.path().join("memory.txt");
+        std::fs::write(&memory, "1").unwrap();
+        std::fs::create_dir(workspace.path().join("modules")).unwrap();
+        std::fs::write(
+            workspace.path().join("struo.toml"),
+            format!(
+                "[modules]\npaths = [\"modules/*.star\"]\n[[target]]\nname = \"check\"\nkind = \"check\"\n[target.attrs]\nmemory = {}\nrunner = {}\n",
+                json!(memory.to_str().unwrap()),
+                json!(std::env::current_exe().unwrap().to_str().unwrap()),
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.path().join("modules/check.star"),
+            r#"
+def _impl(ctx):
+    run_action(
+        argv = [ctx["attr"]["runner"], "--list"],
+        outputs = [],
+        resources = {"memory_bytes": int(host_file_read(ctx["attr"]["memory"]))},
+    )
+    return {}
+
+check = target_kind(
+    attrs = [attr("memory", "string", required = True), attr("runner", "string", required = True)],
+    capabilities = [capability("build", ["default"])],
+    impl = _impl,
+)
+"#,
+        )
+        .unwrap();
+        let pool = Arc::new(ResourcePool::new(ResourceLimits::new(1, 1024 << 20)));
+        struo_frontend::analysis::with_analysis_resources(pool.clone(), async {
+            let invocations: Vec<TriggerInvocation> = ["first", "second"]
+                .into_iter()
+                .map(|token| {
+                    serde_json::from_value(json!({
+                        "target": "check", "capability": "build",
+                        "configuration": {"os": "linux", "arch": "x86_64", "tokens": [token]},
+                    }))
+                    .unwrap()
+                })
+                .collect();
+            let cache = CacheProvider::open_local(external.path().join("cache"));
+            let batch = TriggerBatch::prepare(workspace.path(), &cache, &invocations)
+                .await
+                .unwrap();
+            let (mut available, mut high) = (0, pool.limits().memory_bytes);
+            while available < high {
+                let request = available + (high - available).div_ceil(2);
+                if pool
+                    .acquire_required(ResourceRequest::new(1, request))
+                    .now_or_never()
+                    .transpose()
+                    .unwrap()
+                    .is_some()
+                {
+                    available = request;
+                } else {
+                    high = request - 1;
+                }
+            }
+            std::fs::write(&memory, (available + 1).to_string()).unwrap();
+            let outcomes =
+                tokio::time::timeout(Duration::from_secs(5), batch.execute(workspace.path()))
+                    .await
+                    .expect("an impossible action must fail instead of waiting for retained state");
+            assert_eq!(outcomes.len(), 2);
+            for outcome in outcomes {
+                assert_eq!(outcome["status"], "failed", "{outcome}");
+                assert!(
+                    outcome["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("cannot fit beside retained loading/discovery state"),
+                    "{outcome}"
+                );
+            }
+        })
+        .await;
+    }
 }

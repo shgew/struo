@@ -339,9 +339,13 @@ impl Server {
         let args: TriggerEventArgs = parse_args(args)?;
         let workspace = self.workspace.clone();
         let limits = self.resource_limits.clone();
-        run_async_result(async move {
-            crate::commands::triggers::run(&workspace, &args.id, args.event, limits).await
-        })
+        run_async_result(crate::dispatch::with_command_resources(
+            self.resources.clone(),
+            limits.clone(),
+            async move {
+                crate::commands::triggers::run(&workspace, &args.id, args.event, limits).await
+            },
+        ))
     }
 
     fn tool_query_targets(&self, args: &Value) -> Result<Value> {

@@ -711,6 +711,17 @@ impl BuildSession {
         self.loading = Some(loading);
     }
 
+    pub(super) fn refresh_loading_admission(&mut self) -> Result<()> {
+        let loading = self
+            .loading
+            .as_ref()
+            .context("missing invocation loading evidence")?;
+        let admission = crate::commands::test_schedule::DiscoveryHandoff::default()
+            .admission(&self.resources, loading)?;
+        self.producers.set_discovery_admission(admission);
+        Ok(())
+    }
+
     pub(super) fn trigger_resolution(&self) -> Result<JsonValue> {
         let targets: BTreeMap<_, _> = self
             .targets
