@@ -223,6 +223,8 @@ fn scan_fixture() -> serde_json::Value {
                 "details": {"clang": {
                     "moduleMapPath": "include/module.modulemap",
                     "commandLine": ["-frontend", "-emit-pcm", "include/module.modulemap",
+                        "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers/project.hmap",
+                        "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers",
                         "-o", ".struo/out/modules/test/Native.pcm"]
                 }}
             }
@@ -249,7 +251,7 @@ result = apple_explicit_module_plan({{
         "scan": "scan.json", "compiler": "swiftc", "identity": "toolchain",
         "cache_path": ".struo/out/modules/shared", "scan_cache": ".struo/out/modules/test", "dependency_check": "{mode}", "host_roots": ["/DevelopmentKit"],
         "direct_modules": {direct}, "module_name": "Main",
-        "action": {{"argv": ["swiftc", "Main.swift"], "inputs": ["Main.swift"],
+        "action": {{"argv": ["swiftc", "Main.swift"], "inputs": ["Main.swift", "project-headers/project.hmap"],
                    "outputs": ["Main.o"], "identifier": "main"}},
     }},
 }})
@@ -268,6 +270,16 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     assert!(native.outputs[0].ends_with("/Native.pcm"));
     assert!(native.inputs.contains(&"include/Native.h".into()));
     assert!(native.inputs.contains(&"include/module.modulemap".into()));
+    assert!(native.inputs.contains(&"project-headers/project.hmap".into()));
+    let quote_paths: Vec<_> = native
+        .argv
+        .windows(3)
+        .filter_map(|flags| (flags[0] == "-iquote").then_some(flags[2].as_str()))
+        .collect();
+    assert_eq!(
+        quote_paths,
+        ["project-headers/project.hmap", "project-headers"]
+    );
     assert!(!native.depends_on_prior_actions);
     let wrapper = &store.actions[1];
     assert!(wrapper.inputs.contains(&native.outputs[0]));

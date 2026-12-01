@@ -19782,10 +19782,15 @@ fn prelude_xcode_synced_group_honors_membership_exceptions() {
         r#"{prelude}
 objects = json_decode({objects:?})
 
-def glob(patterns):
+def workspace_root():
+    return "/workspace"
+
+def glob(patterns, workspace_relative = False):
+    if not workspace_relative or patterns != ["App/**"]:
+        fail("synchronized group paths are workspace-relative")
     return ["App/Main.swift", "App/Widget/WidgetData.swift", "App/Info.plist", "App/Assets.xcassets", "App/Localizable.xcstrings", "App/mul.lproj/Main.xcstrings", "App/Guide.help/Contents/Info.plist", "App/Guide.help/Contents/Resources/fr.lproj/InfoPlist.strings", "App/Data.bundle/Resource.swift", "App/core.css", "App/template.html", "App/main.js", "App/Templates/Helper.swift", "App/Templates/theme.custom", "App/Excluded/image.png"]
 
-path_maps = {{"files": {{}}, "groups": {{"G": "App"}}, "additive": {{}}}}
+path_maps = {{"files": {{}}, "groups": {{"G": "/workspace/App"}}, "additive": {{}}}}
 files = _xcode_synced_group_files({{}}, objects, objects["APPTGT"], "", path_maps)
 result = repr([files["sources"], files["asset_catalogs"], files["resources"], files["structured_resources"]])
 "#

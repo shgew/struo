@@ -806,11 +806,26 @@ def _u16_le(value):
         (value >> 8) & 0xFF,
     ]
 
+def _hmap_utf8(text):
+    result = []
+    for point in text.codepoints():
+        if point < 0x80:
+            result.append(point)
+        elif point < 0x800:
+            result.extend([0xc0 | (point >> 6), 0x80 | (point & 0x3f)])
+        elif point < 0x10000:
+            result.extend([0xe0 | (point >> 12), 0x80 | ((point >> 6) & 0x3f), 0x80 | (point & 0x3f)])
+        else:
+            result.extend([0xf0 | (point >> 18), 0x80 | ((point >> 12) & 0x3f), 0x80 | ((point >> 6) & 0x3f), 0x80 | (point & 0x3f)])
+    return result
+
+def _hmap_key(name):
+    return "".join([ch.lower() if "A" <= ch and ch <= "Z" else ch for ch in name.elems()])
+
 def _hmap_hash(key):
-    lowered = key.lower()
     result = 0
-    for ch in lowered.elems():
-        result = (result + ord(ch) * 13) & 0xFFFFFFFF
+    for byte in _hmap_utf8(_hmap_key(key)):
+        result = (result + byte * 13) & 0xFFFFFFFF
     return result
 
 def _next_power_of_two(value):
@@ -831,11 +846,11 @@ def _serialize_hmap(entries):
         if string in offset_for:
             return offset_for[string]
         offset = len(strings)
-        for ch in string.elems():
-            strings.append(ord(ch))
+        bytes = _hmap_utf8(string)
+        strings.extend(bytes)
         strings.append(0)
-        offset_for[string] = offset
-        return offset
+        offset_for[string] = (offset, len(bytes))
+        return offset_for[string]
 
     entry_count = len(entries)
     raw_capacity = entry_count * 2
@@ -849,11 +864,11 @@ def _serialize_hmap(entries):
     max_value_len = 0
 
     for key, value in entries.items():
-        key_off = intern(key)
-        prefix_off = intern(value)
-        suffix_off = intern("")
-        if len(value) > max_value_len:
-            max_value_len = len(value)
+        key_off, _ = intern(key)
+        prefix_off, value_len = intern(value)
+        suffix_off, _ = intern("")
+        if value_len > max_value_len:
+            max_value_len = value_len
         idx = _hmap_hash(key) & (num_buckets - 1)
         placed = False
         for _ in range(num_buckets):
@@ -887,14 +902,37 @@ def _serialize_hmap(entries):
 def _write_hmap(path, entries):
     write_path(path, _serialize_hmap(entries))
 
-def _apple_header_search_flags(directories, hmaps, swift = False):
+def _apple_project_quote_map(ctx, attrs, swift_only = False):
+    headers = attrs.get("project_quote_headers") or []
+    if not headers or (swift_only and attrs.get("project_quote_headers_clang_only")):
+        return "", []
+    path = declare_output("project-headers/project.hmap")
+    # Resolve relative map values through the map's dedicated directory, not
+    # a source directory that would also expose files not listed in the map.
+    back_to_root = "../" * len(_parent_dir(path).split("/"))
+    entries = {}
+    seen = {}
+    inputs = []
+    for header in headers:
+        header = _apple_external_input(ctx, header)
+        inputs.append(header)
+        name = _basename(header)
+        key = _hmap_key(name)
+        if key not in seen:
+            seen[key] = True
+            entries[name] = back_to_root + header
+    _write_hmap(path, entries)
+    companion_headers = _apple_header_inputs(ctx, _unique([_parent_dir(header) or "." for header in headers]))
+    return path, _unique([path] + inputs + companion_headers)
+
+def _apple_header_search_flags(directories, hmaps, swift = False, quote_map = ""):
     # Clang resolves relative hmap values through subsequent search directories.
     # Defer an existing root entry too, since Clang deduplicates include paths.
     paths = [directory for directory in directories if not hmaps or directory not in [".", "./"]]
     paths.extend(hmaps)
     if hmaps:
         paths.append(".")
-    flags = []
+    flags = ["-iquote", quote_map, "-iquote", _parent_dir(quote_map)] if quote_map else []
     for path in paths:
         flags.extend(["-I", path])
     return [token for flag in flags for token in ["-Xcc", flag]] if swift else flags
@@ -2330,6 +2368,9 @@ def _apple_library_impl(ctx):
             hmap_entries[module_name + "/" + module_name + "-Swift.h"] = generated_swift_header
         _write_hmap(hmap_path, hmap_entries)
 
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
+    swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
+
     exported_deps_records = [deps[i] for i in exported_dep_indices]
     transitive_swiftmodule_dirs = _collect_transitive(
         exported_deps_records,
@@ -2456,6 +2497,7 @@ def _apple_library_impl(ctx):
                 compile_header_dirs + own_private_header_dirs,
                 ([hmap_path] if hmap_path and not generated_framework_module else []) + dep_hmaps,
                 swift = True,
+                quote_map = swift_quote_map,
             ))
             # Feed each dep's modulemap to swiftc's underlying Clang so
             # `import` of a clang-module dep resolves without manual
@@ -2486,7 +2528,7 @@ def _apple_library_impl(ctx):
             for h in own_exported_headers:
                 if h not in swift_inputs:
                     swift_inputs.append(h)
-            for h in own_private_header_files:
+            for h in own_private_header_files + (project_header_inputs if swift_quote_map else []):
                 if h not in swift_inputs:
                     swift_inputs.append(h)
             if compile_modulemap_path:
@@ -2656,6 +2698,7 @@ def _apple_library_impl(ctx):
                 argv.extend(_apple_header_search_flags(
                     compile_header_dirs + own_exported_header_dirs + own_private_header_dirs,
                     ([hmap_path] if hmap_path else []) + dep_hmaps,
+                    quote_map = project_quote_map,
                 ))
                 for framework_dir in compile_framework_search_dirs:
                     argv.extend(["-F", framework_dir])
@@ -2691,7 +2734,7 @@ def _apple_library_impl(ctx):
                 for h in own_exported_headers:
                     if h not in inputs:
                         inputs.append(h)
-                for h in own_private_header_files:
+                for h in own_private_header_files + project_header_inputs:
                     if h not in inputs:
                         inputs.append(h)
                 if modulemap_path:
@@ -4644,6 +4687,8 @@ def _apple_framework_impl(ctx):
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in private_header_dirs:
             private_header_dirs.append(resolved_header_dir)
     private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, private_header_dirs))
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs, swift_only = True)
+    private_header_files = _unique(private_header_files + project_header_inputs)
     private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in private_header_dirs]
 
     generated_srcs = _apple_run_prebuild_actions(ctx, attrs)
@@ -4740,7 +4785,7 @@ def _apple_framework_impl(ctx):
         swift_argv.append("-enable-testing")
     for d in compile_swiftmodule_dirs:
         swift_argv.extend(["-I", d])
-    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True))
+    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = project_quote_map))
     for mmap in dep_modulemaps:
         swift_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
     for overlay in dep_vfs_overlays:
@@ -5379,6 +5424,8 @@ def _apple_application_impl(ctx):
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in private_header_dirs:
             private_header_dirs.append(resolved_header_dir)
     private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, private_header_dirs))
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
+    swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
     private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in private_header_dirs]
     application_extension = attrs.get("application_extension") or False
     enable_testing = attrs.get("enable_testing") or False
@@ -5640,7 +5687,7 @@ def _apple_application_impl(ctx):
         swift_argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
     for d in compile_swiftmodule_dirs:
         swift_argv.extend(["-I", d])
-    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True))
+    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
     for mmap in dep_modulemaps:
         swift_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
     for overlay in dep_vfs_overlays:
@@ -5691,7 +5738,7 @@ def _apple_application_impl(ctx):
     for hmap in dep_hmaps:
         if hmap not in swift_inputs:
             swift_inputs.append(hmap)
-    for header in private_header_files:
+    for header in private_header_files + (project_header_inputs if swift_quote_map else []):
         if header not in swift_inputs:
             swift_inputs.append(header)
     for ar in dep_archives:
@@ -5749,7 +5796,7 @@ def _apple_application_impl(ctx):
             module_argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
         for d in compile_swiftmodule_dirs:
             module_argv.extend(["-I", d])
-        module_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True))
+        module_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
         for mmap in dep_modulemaps:
             module_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
         for overlay in dep_vfs_overlays:
@@ -5785,7 +5832,7 @@ def _apple_application_impl(ctx):
         for swiftmodule_input in _apple_swiftmodule_inputs_for_arch(compile_swiftmodule_inputs, arch):
             if swiftmodule_input not in module_inputs:
                 module_inputs.append(swiftmodule_input)
-        for header in private_header_files:
+        for header in private_header_files + (project_header_inputs if swift_quote_map else []):
             if header not in module_inputs:
                 module_inputs.append(header)
         for overlay in dep_vfs_overlays:
@@ -5839,7 +5886,7 @@ def _apple_application_impl(ctx):
                 argv.extend(["-fmodules", "-fmodule-name=" + module_name])
             if language == "objective-c" or language == "objective-c++":
                 argv.append("-fobjc-arc")
-            argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps))
+            argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, quote_map = project_quote_map))
             if swift_objc_header:
                 argv.extend(["-I", ctx["build_dir"]])
             if not is_assembly:
@@ -5876,7 +5923,7 @@ def _apple_application_impl(ctx):
                 inputs.append(swift_objc_header)
             if prefix_header and not is_assembly:
                 inputs.append(_apple_external_input(ctx, _package_relative(ctx, prefix_header)))
-            for header in private_header_files:
+            for header in private_header_files + project_header_inputs:
                 if header not in inputs:
                     inputs.append(header)
             for mmap in dep_modulemaps:
@@ -6403,6 +6450,8 @@ def _apple_test_bundle_impl(ctx):
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in private_header_dirs:
             private_header_dirs.append(resolved_header_dir)
     private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, private_header_dirs))
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
+    swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
     private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in private_header_dirs]
     swift_testing = attrs.get("swift_testing") or False
     ui_testing = attrs.get("ui_testing") or False
@@ -6649,7 +6698,7 @@ def _apple_test_bundle_impl(ctx):
     for d in compile_swiftmodule_dirs:
         swift_argv.extend(["-I", d])
     if swift_srcs:
-        swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True))
+        swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
         for mmap in dep_modulemaps:
             swift_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
         for overlay in dep_vfs_overlays:
@@ -6694,7 +6743,7 @@ def _apple_test_bundle_impl(ctx):
         swift_inputs.append(host_executable)
     if bridging_header and len(swift_srcs) > 0:
         swift_inputs.append(_apple_external_input(ctx, _package_relative(ctx, bridging_header)))
-    for header in private_header_files:
+    for header in private_header_files + (project_header_inputs if swift_quote_map else []):
         if header not in swift_inputs:
             swift_inputs.append(header)
     for mmap in dep_modulemaps:
@@ -6754,7 +6803,7 @@ def _apple_test_bundle_impl(ctx):
                 argv.append("-fobjc-arc")
             if prefix_header:
                 argv.extend(["-include", _apple_external_input(ctx, _package_relative(ctx, prefix_header))])
-            argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps))
+            argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, quote_map = project_quote_map))
             if not is_assembly:
                 for mmap in dep_modulemaps:
                     argv.append("-fmodule-map-file=" + mmap)
@@ -6785,7 +6834,7 @@ def _apple_test_bundle_impl(ctx):
                 inputs.append(_apple_external_input(ctx, _package_relative(ctx, bridging_header)))
             if prefix_header:
                 inputs.append(_apple_external_input(ctx, _package_relative(ctx, prefix_header)))
-            for header in private_header_files:
+            for header in private_header_files + project_header_inputs:
                 if header not in inputs:
                     inputs.append(header)
             for mmap in dep_modulemaps:
@@ -7932,6 +7981,8 @@ apple_library = target_kind(
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories made available to dependent targets"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Header search directories used only while compiling this target"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling this target"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Files and directory roots placed in this library's propagated resource bundle"),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the propagated bundle"),
         attr("resource_bundle_name", "string", docs = "Name of the propagated resource bundle. The `.bundle` suffix is added when omitted", configurable = False),
@@ -8077,6 +8128,8 @@ apple_framework = target_kind(
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories made available to dependent targets"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Header search directories used only while compiling this target"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling this target"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("resources", "list<string>", default = "[]", docs = "Resource glob patterns bundled into the framework"),
         attr("structured_resources", "list<string>", default = "[]", docs = "Resource directory roots whose own basename is preserved inside the framework"),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalog paths compiled into the framework bundle"),
@@ -8172,6 +8225,8 @@ def _apple_executable_impl(ctx):
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in own_header_dirs:
             own_header_dirs.append(resolved_header_dir)
     own_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, own_header_dirs))
+    project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs, swift_only = True)
+    own_header_files = _unique(own_header_files + project_header_inputs)
     own_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in own_header_dirs]
 
     generated_srcs = _apple_run_prebuild_actions(ctx, attrs)
@@ -8277,7 +8332,7 @@ def _apple_executable_impl(ctx):
         swift_argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
     for d in compile_swiftmodule_dirs:
         swift_argv.extend(["-I", d])
-    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + own_header_dirs, dep_hmaps, swift = True))
+    swift_argv.extend(_apple_header_search_flags(compile_header_dirs + own_header_dirs, dep_hmaps, swift = True, quote_map = project_quote_map))
     for mmap in dep_modulemaps:
         swift_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
     for overlay in dep_vfs_overlays:
@@ -8456,6 +8511,8 @@ apple_executable = target_kind(
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories exported by the executable target"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Private header search directories used while compiling the executable"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling the executable"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("enable_testing", "bool", default = "false", docs = "Compile Swift with testability enabled"),
         attr("prebuild_actions", "list<string>", default = "[]", docs = "Ordered serialized build preparation actions that run before compilation.", configurable = False),
     ],
@@ -8525,6 +8582,8 @@ apple_application = target_kind(
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories exported by the application target"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Private header search directories used while compiling the application"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling the application"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("bridging_header", "string", docs = "ObjC bridging header imported into every Swift source (`-import-objc-header`), letting them see ObjC symbols and any frameworks the header imports"),
         attr("prefix_header", "string", docs = "Prefix header included before every C-family source"),
         attr("entitlements_substitutions", "map<string,string>", default = "{}", docs = "Build-setting values substituted into `$(NAME)` or `${NAME}` placeholders before signing", configurable = False),
@@ -8668,6 +8727,8 @@ apple_test_bundle = target_kind(
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories exported by the test target"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Private header search directories used while compiling tests"),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling tests"),
+        attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
+        attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
         attr("bridging_header", "string", docs = "Objective-C bridging header imported into Swift test sources"),
         attr("prefix_header", "string", docs = "Prefix header included before every C-family test source"),
         attr("prebuild_actions", "list<string>", default = "[]", docs = "Ordered serialized build preparation actions that run before compilation.", configurable = False),

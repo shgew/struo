@@ -1637,10 +1637,11 @@ def _xcode_group_file_paths(objects, root_project, project_dir):
     # form) can be resolved.
     files = {}
     groups = {}
+    header_nodes = []
     main_group = root_project.get("mainGroup")
     if main_group:
-        _xcode_walk_group(objects, main_group, project_dir, project_dir, files, groups, {})
-    return {"files": files, "groups": groups, "additive": _xcode_additive_membership(objects, groups)}
+        _xcode_walk_group(objects, main_group, project_dir, project_dir, files, groups, header_nodes, {})
+    return {"files": files, "groups": groups, "header_nodes": header_nodes, "additive": _xcode_additive_membership(objects, groups)}
 
 def _xcode_additive_membership(objects, group_dirs):
     # Precompute, once for the whole project, which synchronized groups add
@@ -1668,7 +1669,7 @@ def _xcode_additive_membership(objects, group_dirs):
                 additive[target_name] = [entry]
     return additive
 
-def _xcode_walk_group(objects, group_id, prefix, project_dir, files, groups, seen):
+def _xcode_walk_group(objects, group_id, prefix, project_dir, files, groups, header_nodes, seen):
     if group_id == None or group_id in seen:
         return
     seen[group_id] = True
@@ -1679,15 +1680,19 @@ def _xcode_walk_group(objects, group_id, prefix, project_dir, files, groups, see
     groups[group_id] = base
     if group.get("isa") == "XCVersionGroup":
         files[group_id] = base
+    elif group.get("isa") == "PBXFileSystemSynchronizedRootGroup":
+        header_nodes.append((group_id, base))
     for child_id in group.get("children") or []:
         child = objects.get(child_id) or {}
         isa = child.get("isa") or ""
         if isa in ["PBXGroup", "PBXVariantGroup", "XCVersionGroup", "PBXFileSystemSynchronizedRootGroup"]:
-            _xcode_walk_group(objects, child_id, base, project_dir, files, groups, seen)
+            _xcode_walk_group(objects, child_id, base, project_dir, files, groups, header_nodes, seen)
         elif isa == "PBXFileReference":
             resolved = _xcode_node_dir(base, project_dir, child)
             if resolved:
                 files[child_id] = resolved
+                if _xcode_is_header(resolved):
+                    header_nodes.append((None, resolved))
 
 def _xcode_glob_match(pattern, text):
     # fnmatch-style match where `*` matches any run of characters (including
@@ -1886,6 +1891,7 @@ def _xcode_synced_group_files(ctx, objects, target, project_dir, path_maps, grou
         base = group_dirs.get(group_id)
         if base == None:
             continue
+        base = _xcode_workspace_relative(base)
         excluded = _xcode_synced_exceptions(objects, group, target_name, base)
         explicit_folders = [_xcode_join(base, relative) for relative in group.get("explicitFolders") or []]
         for path in explicit_folders + _xcode_synced_group_walk(base, group_walk_cache):
@@ -1899,10 +1905,11 @@ def _xcode_synced_group_files(ctx, objects, target, project_dir, path_maps, grou
         if entry["group_id"] in owned:
             continue
         group = objects.get(entry["group_id"]) or {}
-        explicit_folders = [_xcode_join(entry["base"], relative) for relative in group.get("explicitFolders") or []]
+        base = _xcode_workspace_relative(entry["base"])
+        explicit_folders = [_xcode_join(base, relative) for relative in group.get("explicitFolders") or []]
         for relative in entry["relatives"]:
             trimmed = relative[1:] if relative.startswith("/") else relative
-            candidate = _xcode_join(entry["base"], trimmed)
+            candidate = _xcode_join(base, trimmed)
             if host_path_exists(_xcode_abs(candidate)):
                 _xcode_classify_synced_path(candidate, buckets, explicit_folders)
 
@@ -1916,14 +1923,39 @@ def _xcode_synced_group_files(ctx, objects, target, project_dir, path_maps, grou
     }
 
 def _xcode_synced_group_walk(base, cache):
-    if cache == None:
-        return glob([base + "/**"])
-    cached = cache.get(base)
-    if cached != None:
-        return cached
-    files = glob([base + "/**"])
-    cache[base] = files
+    if base.startswith("/") or base == ".." or base.startswith("../"):
+        return []
+    if cache != None and base in cache:
+        return cache[base]
+    escaped = "".join(["[" + ch + "]" if ch in "[]*?" else ch for ch in base.elems()])
+    files = glob([escaped + "/**" if escaped else "**"], workspace_relative = True)
+    if cache != None:
+        cache[base] = files
     return files
+
+def _xcode_synced_project_headers(objects, path_maps, group_walk_cache):
+    ordered = []
+    synced_names = {}
+    for group_id, base in path_maps["header_nodes"]:
+        if group_id == None:
+            header = _xcode_workspace_input_path(base)
+            if header and not header.startswith("../") and host_path_exists(_xcode_abs(header)):
+                ordered.append((_hmap_key(_basename(header)), header))
+            continue
+        base = _xcode_workspace_relative(base)
+        group = objects.get(group_id) or {}
+        explicit_folders = [_xcode_join(base, relative) for relative in group.get("explicitFolders") or []]
+        buckets = {"headers": [], "resources": [], "structured_resources": [], "asset_catalogs": []}
+        for path in _xcode_synced_group_walk(base, group_walk_cache):
+            if _xcode_is_header(path):
+                _xcode_classify_synced_path(path, buckets, explicit_folders)
+        for header in buckets["headers"]:
+            key = _hmap_key(_basename(header))
+            synced_names[key] = True
+            ordered.append((key, header))
+    # Classic lookup stays unchanged except where it competes with a
+    # synchronized header. The first matching file in project order wins.
+    return _unique([path for key, path in ordered if key in synced_names])
 
 def _xcode_build_file_matches_platform(build_file, platform):
     # A PBXBuildFile can be scoped to platforms (for example an AppKit link
@@ -2111,6 +2143,8 @@ def _xcode_target_files(ctx, objects, target, file_paths, project_dir, path_maps
 
 def _xcode_workspace_relative(path):
     root = _xcode_workspace_root()
+    if root and path == root[:-1]:
+        return ""
     if root and path.startswith(root):
         return path[len(root):]
     return path
@@ -5007,6 +5041,10 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files):
         attrs["prefix_header"] = prefix_header
     if files["headers"]:
         attrs["private_headers"] = files["headers"]
+    if files.get("project_quote_headers"):
+        attrs["project_quote_headers"] = files["project_quote_headers"]
+        if _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_DISABLE_HEADERMAPS")), subs).upper() in ["YES", "1", "TRUE"]:
+            attrs["project_quote_headers_clang_only"] = True
     private_header_dirs = []
     for header_dir in [_parent_dir(path) for path in files["sources"] + files["headers"] if _parent_dir(path)] + files["project_header_dirs"] + _xcode_header_search_dirs(settings, subs):
         header_dir = _xcode_workspace_input_path(header_dir)
@@ -5619,6 +5657,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
         # picks up files from an additive membership set. Keeping the raw
         # walk result per base collapses N walks per group down to one.
         group_walk_cache = {}
+        path_maps["synced_project_headers"] = _xcode_synced_project_headers(objects, path_maps, group_walk_cache)
         project_bundle = _parent_dir(project_path) if _ends_with(project_path, "/project.pbxproj") or _ends_with(project_path, "/project.xcproj") else project_path
         project_name = _basename(project_bundle)[:-len(".xcodeproj")]
         def add_spec(target, spec, rename = {}):
@@ -6074,6 +6113,8 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     subs["EXPANDED_CODE_SIGN_IDENTITY"] = signing_identity
 
     files = _xcode_target_files(ctx, objects, target, file_paths, project_dir, path_maps, platform, group_walk_cache = group_walk_cache)
+    use_headermap = _xcode_resolve_vars(_xcode_scalar(settings.get("USE_HEADERMAP")), subs).upper()
+    files["project_quote_headers"] = (path_maps.get("synced_project_headers") or []) if use_headermap not in ["NO", "0", "FALSE"] else []
     shell_scripts = _xcode_shell_script_phases(ctx, objects, target, subs, project_dir, target_name, output_name)
     files["resources"] = _unique(files["resources"] + shell_scripts["resource_inputs"])
     files["structured_resources"] = _unique(files["structured_resources"] + shell_scripts["structured_resource_inputs"])

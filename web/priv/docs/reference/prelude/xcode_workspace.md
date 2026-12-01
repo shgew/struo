@@ -55,6 +55,16 @@ An absolute `.bundle` reference outside the workspace is copied with its
 directory structure intact when a target includes it in its Resources phase.
 Listing it in the project navigator alone does not copy it.
 
+Quoted includes can find headers from synchronized groups in the same Xcode
+project by basename, even when the consuming target does not depend on the
+target that owns the group. Struo tracks those headers as compiler inputs.
+It does not add their directories to the search path. `USE_HEADERMAP = NO`
+disables this lookup for the consuming target.
+The resolver supplies `project_quote_headers` to the lowered Apple target as
+an ordered list of workspace-relative header paths for this compile-only map.
+`SWIFT_DISABLE_HEADERMAPS = YES` leaves the map enabled for C-family sources
+but omits it from Swift compilation via `project_quote_headers_clang_only`.
+
 Pointing `project` at an `.xcworkspace` resolves every `.xcodeproj` the
 workspace references and merges their targets into one graph, so dependencies
 that cross a project boundary are wired. A referenced project that is not on

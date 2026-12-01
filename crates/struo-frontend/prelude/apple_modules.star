@@ -295,6 +295,8 @@ def apple_explicit_module_plan(ctx):
     bridging_modules = (_apple_module_record_details(main).get("bridgingHeader") or {}).get("moduleDependencies") or []
     descriptions = []
     module_inputs = []
+    parent_inputs = {path: True for path in args["action"]["inputs"]}
+    hmap_dirs = {_parent_dir(path): True for path in parent_inputs if path.endswith(".hmap")}
     for _ in range(len(remaining) + 1):
         ready = []
         for key, entry in remaining.items():
@@ -325,6 +327,19 @@ def apple_explicit_module_plan(ctx):
                     source_identities.append([local, host_file_sha256(workspace_root() + "/" + local)])
             command = details.get("commandLine") or []
             if kind in ["swift", "clang"] and command:
+                command = list(command)
+                for index in range(len(command) - 1):
+                    if command[index] == "-iquote":
+                        value_index = index + (2 if command[index + 1] == "-Xcc" else 1)
+                        if value_index == len(command):
+                            continue
+                        search_path = command[value_index]
+                        local = _apple_module_input(search_path) if search_path.startswith("/") else search_path
+                        if local and (local in parent_inputs or local in hmap_dirs):
+                            command[value_index] = local
+                        if local in parent_inputs and local not in inputs:
+                            inputs.append(local)
+                            source_identities.append([local, host_file_sha256(workspace_prefix + local)])
                 path = _apple_module_input(path)
                 if not path.startswith(scan_cache + "/"):
                     fail("compiler module output escaped its declared cache directory: " + path)
