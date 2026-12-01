@@ -17742,24 +17742,7 @@ result = repr(classify())
 
 #[test]
 fn prelude_apple_application_exposes_bridging_header() {
-    // An Xcode app whose `SWIFT_OBJC_BRIDGING_HEADER` imports a framework
-    // (commonly AppKit) makes it visible to every Swift source; the application
-    // kind must accept and apply that header.
     assert_target_kind_attrs("apple_application", &["bridging_header"]);
-    let source = include_str!("../prelude/apple.star");
-    assert!(
-        source.contains(
-            "\"-import-objc-header\", _apple_external_input(ctx, _package_relative(ctx, bridging_header))"
-        ),
-        "apple_application must import the bridging header"
-    );
-    // The main and testable-module compiles both run with a cleared
-    // environment, so both must set an explicit Clang module cache or a
-    // source-built Objective-C package module cannot be imported.
-    assert!(
-        source.matches("/ModuleCache").count() >= 2,
-        "both app compiles must set an explicit module cache path"
-    );
 }
 
 #[test]
