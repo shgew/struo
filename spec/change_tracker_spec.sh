@@ -185,7 +185,7 @@ PY
 
   inspect_slow_tracker_startup() {
     "$SPEC_PYTHON3" - "$STRUO_BIN" "$SPEC_ROOT" <<'PY'
-import os, pathlib, shutil, subprocess, sys, tempfile, time
+import fcntl, os, pathlib, shutil, subprocess, sys, tempfile, time
 
 binary, spec_root = sys.argv[1:]
 root = pathlib.Path(spec_root)
@@ -238,6 +238,11 @@ case "$TRACKER_TEST_MODE" in
         (sleep 0.8; exec "$TRACKER_TEST_REAL" "$@") &
         exit 0 ;;
     unavailable) exit 42 ;;
+    contender|failing-contender)
+        : > "$TMPDIR/contender-started"
+        while [ ! -e "$TMPDIR/contender-release" ]; do sleep 0.01; done
+        [ "$TRACKER_TEST_MODE" != failing-contender ] || exit 42
+        exit 0 ;;
 esac
 exec "$TRACKER_TEST_REAL" "$@"
 ''')
@@ -267,6 +272,47 @@ exec "$TRACKER_TEST_REAL" "$@"
     assert 'skipping filesystem change tracker startup after a recent failure' in retry_stderr, retry_stderr
     assert marker.stat().st_mtime_ns == modified and not receipts(unavailable), 'cooldown was refreshed'
     print(f'exited launcher fell back in {elapsed:.2f}s')
+
+    expired = time.time_ns() - 61 * 1_000_000_000
+    os.utime(marker, ns=(expired, expired))
+    with open(str(marker) + '.lock', 'a') as publication_lock:
+        fcntl.flock(publication_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _, diagnostics = build(unavailable, 'unavailable')
+        assert 'launcher exited before the tracker became ready' in diagnostics, diagnostics
+        assert marker.stat().st_mtime_ns == expired, 'publisher ignored the cooldown publication lock'
+    build(unavailable, 'unavailable')
+    assert marker.stat().st_mtime_ns > expired, 'expired cooldown never retried after lock release'
+
+    for mode in ('contender', 'failing-contender'):
+        marker.unlink()
+        (tracker_root / 'contender-started').unlink(missing_ok=True)
+        (tracker_root / 'contender-release').unlink(missing_ok=True)
+        with tempfile.TemporaryFile(mode='w+') as output:
+            contender = subprocess.Popen([binary, '-C', str(unavailable), '--memory-limit', '1GiB',
+                                          '--format', 'json', 'build', 'app'],
+                                         env={**env, 'TRACKER_TEST_MODE': mode}, stdout=output, stderr=output)
+            try:
+                deadline = time.monotonic() + 5
+                while not (tracker_root / 'contender-started').exists():
+                    assert contender.poll() is None and time.monotonic() < deadline, 'contender did not launch'
+                    time.sleep(0.01)
+                build(unavailable, 'unavailable')
+                modified = marker.stat().st_mtime_ns
+                assert contender.poll() is None, 'contender escaped the release gate'
+                (tracker_root / 'contender-release').touch()
+                assert contender.wait(timeout=20) == 0
+                output.seek(0)
+                diagnostics = output.read()
+                assert marker.stat().st_mtime_ns == modified, f'{mode} refreshed cooldown after owner failure\n{diagnostics}'
+                if mode == 'contender':
+                    assert 'skipping filesystem change tracker startup after a recent failure' in diagnostics, diagnostics
+                else:
+                    assert 'launcher exited before the tracker became ready' in diagnostics, diagnostics
+            finally:
+                (tracker_root / 'contender-release').touch()
+                if contender.poll() is None:
+                    contender.kill()
+                    contender.wait()
 finally:
     for path in (prime, slow, duplicate, unavailable):
         shutil.rmtree(path)
