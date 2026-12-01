@@ -19,6 +19,16 @@ override is resolved from that directory, while `$(PROJECT_DIR)` still names
 the project directory. Relative Objective-C bridging header paths resolve
 from the project directory as well.
 
+In build setting references, `$(NAME:default=value)` and
+`${NAME:default=value}` use the fallback when `NAME` is undefined or evaluates
+to an empty value. Both setting names and fallbacks can contain nested
+references. Expanded values do not introduce new `:default=` operators.
+
+If a shell script phase has unresolved input or output paths, Struo can still
+load the project but refuses to run that phase. This prevents a later path
+from taking the unresolved path's numbered `SCRIPT_INPUT_FILE_*` or
+`SCRIPT_OUTPUT_FILE_*` slot.
+
 `SWIFT_ACTIVE_COMPILATION_CONDITIONS` accepts strings and arrays whose entries
 can contain multiple conditions. Struo keeps quoted text together in Swift and
 Clang definitions. It evaluates matching definitions at each project, target,

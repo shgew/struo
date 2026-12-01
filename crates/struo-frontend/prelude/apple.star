@@ -5550,6 +5550,8 @@ def _apple_run_build_actions(ctx, actions, identifier_prefix, product_inputs = [
         action = _apple_reconcile_build_action(ctx, json_decode(encoded))
         if action.get("unresolved_file_lists"):
             fail(ctx["label"]["id"] + ": script file lists contain unresolved build settings: " + ", ".join(action["unresolved_file_lists"]) + ". Prepare the project's dependencies and build settings before building.")
+        if action.get("unresolved_paths"):
+            fail(ctx["label"]["id"] + ": script inputs or outputs contain unresolved build settings: " + ", ".join(action["unresolved_paths"]) + ". Prepare the project's build settings before building.")
         contents = action.get("contents")
         if contents != None:
             for output in action.get("outputs") or []:

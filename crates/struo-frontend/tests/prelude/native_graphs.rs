@@ -3070,6 +3070,30 @@ result = repr([
 }
 
 #[test]
+fn xcode_expands_authored_references_without_reparsing_rendered_fragments() {
+    let source = package_source(
+        r#"
+subs = {"VALUE": "A B", "MODIFIER": "c99extidentifier", "DOLLAR": "$", "OPERATOR": ":default=Generated", "CYCLE": "$(CYCLE)$(CYCLE)"}
+subs.update({"ALIAS_" + str(i): "$ALIAS_" + str(i + 1) for i in range(40)})
+subs["ALIAS_40"] = ""
+result = repr([
+    _xcode_resolve_vars("$(not closed ${VALUE}", subs),
+    _xcode_resolve_vars("$(VALUE:$MODIFIER)", subs),
+    _xcode_resolve_vars("$(ALIAS_0:default=Fallback)", subs),
+    _xcode_resolve_vars("$(UNSET$(OPERATOR))", subs),
+    _xcode_resolve_vars("$(DOLLAR)(VALUE)", subs),
+    _xcode_resolve_vars("$(CYCLE)", subs),
+    _xcode_resolve_vars("$(LOOP:c99extidentifier)", {"LOOP": "$LOOP"}),
+])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"["$(not closed A B", "A_B", "Fallback", "$(UNSET$(OPERATOR))", "$(VALUE)", "$(CYCLE)$(CYCLE)", "_LOOP"]"#
+    );
+}
+
+#[test]
 fn prelude_xcode_lowers_list_valued_swift_conditions_after_inheritance() {
     let mut objects = native_target(
         "APP",
@@ -3906,6 +3930,61 @@ fn xcode_bridging_header_requires_a_resolved_wrapper_name() {
         ),
         "None"
     );
+    assert_eq!(
+        xcode_application_setting_path_fixture(
+            serde_json::json!({
+                "PRODUCT_NAME": "Real$(DOLLAR)(UNSET:default=Generated)",
+                "DOLLAR": "$",
+                "SWIFT_OBJC_BRIDGING_HEADER": "$(WRAPPER_NAME)/Bridge.h",
+            }),
+            "bridging_header()",
+        ),
+        "None"
+    );
+}
+
+#[test]
+fn xcode_product_paths_use_the_same_resolved_product_as_the_target() {
+    assert_eq!(
+        xcode_application_setting_path_fixture(
+            serde_json::json!({
+                "PRODUCT_NAME": "$(PRODUCT_$(FLAG:default=NO))",
+                "PRODUCT_NO": "Real",
+                "SRCROOT": "$(PRODUCT_NAME)",
+                "SWIFT_OBJC_BRIDGING_HEADER": "$(SRCROOT)/$(WRAPPER_NAME)/Bridge.h",
+            }),
+            "[attrs[\"product_name\"], bridging_header()]",
+        ),
+        r#"["Real", "app/Real/Real.app/Bridge.h"]"#
+    );
+    assert_eq!(
+        xcode_application_setting_path_fixture(
+            serde_json::json!({
+                "PRODUCT_NAME": "$(BRAND:$(MODIFIER))", "BRAND": "Real",
+                "MODIFIER": "$(PRODUCT_NAME)", "SRCROOT": "$(PRODUCT_NAME)/Sources",
+                "SWIFT_OBJC_BRIDGING_HEADER": "$(SRCROOT)/Bridge.h",
+            }),
+            "[attrs[\"product_name\"], bridging_header()]",
+        ),
+        r#"["Real", "app/Real/Sources/Bridge.h"]"#
+    );
+}
+
+#[test]
+fn xcode_does_not_accept_a_partial_script_path_contract_for_caching() {
+    assert_eq!(
+        xcode_setting_path_fixture(
+            "com.apple.product-type.application",
+            serde_json::json!({"PRODUCT_NAME": "$(BRAND)", "BRAND": "Real$(DOLLAR)(CHANNEL:default=Debug)", "DOLLAR": "$"}),
+            Some(serde_json::json!({
+                "isa": "PBXShellScriptBuildPhase", "shellScript": "touch \"$SCRIPT_OUTPUT_FILE_0\"",
+                "inputPaths": ["$(PROJECT_DIR)/seed"],
+                "outputPaths": ["$(WRAPPER_NAME)/config", "$(DERIVED_FILE_DIR)/stamp"],
+            })),
+            "[json_decode(attrs[\"prebuild_actions\"][0])[name] for name in [\"cacheable\", \"unresolved_paths\"]]",
+        ),
+        r#"[False, ["$(WRAPPER_NAME)/config"]]"#
+    );
 }
 
 #[test]
@@ -3920,6 +3999,43 @@ fn xcode_mutual_product_name_and_srcroot_references() {
             "[attrs[\"product_name\"], bridging_header()]",
         ),
         r#"["app/ReproApp", "app/ReproApp/Bridge.h"]"#
+    );
+    assert_eq!(
+        xcode_application_setting_path_fixture(
+            serde_json::json!({
+                "PRODUCT_NAME": "$(SRCROOT:c99extidentifier)",
+                "SRCROOT": "$(PRODUCT_MODULE_NAME)/Nested",
+                "SWIFT_OBJC_BRIDGING_HEADER": "$(SRCROOT)/Bridge.h",
+            }),
+            "[attrs[\"product_name\"], bridging_header()]",
+        ),
+        r#"["app_ReproApp_Nested", "app/ReproApp/Nested/Bridge.h"]"#
+    );
+    assert_eq!(
+        xcode_application_setting_path_fixture(
+            serde_json::json!({
+                "PRODUCT_NAME": "$(EXECUTABLE_PATH:rfc1034identifier)",
+                "SWIFT_OBJC_BRIDGING_HEADER": "$(WRAPPER_NAME)/Bridge.h",
+            }),
+            "[attrs[\"product_name\"], bridging_header()]",
+        ),
+        r#"["ReproApp.app-Contents-MacOS-ReproApp", "app/ReproApp.app-Contents-MacOS-ReproApp.app/Bridge.h"]"#
+    );
+}
+
+#[test]
+fn xcode_does_not_reparse_a_rendered_swift_module_name_as_a_header_expression() {
+    assert_eq!(
+        xcode_setting_path_fixture(
+            "com.apple.product-type.framework",
+            serde_json::json!({
+                "SWIFT_MODULE_NAME": "Core$(DOLLAR)(CHANNEL:default=Debug)",
+                "DOLLAR": "$",
+            }),
+            None,
+            "attrs.get(\"swift_objc_header_name\")",
+        ),
+        r#""""#
     );
 }
 
