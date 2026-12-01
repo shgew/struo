@@ -191,7 +191,12 @@ async fn unrelated_exec_does_not_inherit_leases_and_commit_waits_for_writers() {
         .args(["-c", "ls -l /proc/self/fd"])
         .output()
         .unwrap();
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("workspace-build.lock"));
+    let lease_path = workspace
+        .path()
+        .join(".struo/locks/workspace-build.lock")
+        .canonicalize()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(lease_path.to_str().unwrap()));
     let mut command = tokio::process::Command::new("/bin/sleep");
     command.arg("0.3");
     inherit_workspace_execution_lease(workspace.path(), &mut command).unwrap();
