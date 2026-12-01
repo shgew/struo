@@ -65,6 +65,11 @@ an ordered list of workspace-relative header paths for this compile-only map.
 `SWIFT_DISABLE_HEADERMAPS = YES` leaves the map enabled for C-family sources
 but omits it from Swift compilation via `project_quote_headers_clang_only`.
 
+For classic Xcode projects, an iOS app's Copy Files phase can embed a same-project
+watchOS app product under `$(CONTENTS_FOLDER_PATH)/Watch` using the Products
+Directory destination. The phase name does not matter. An explicit target
+dependency alone builds the watchOS app without embedding it.
+
 Pointing `project` at an `.xcworkspace` resolves every `.xcodeproj` the
 workspace references and merges their targets into one graph, so dependencies
 that cross a project boundary are wired. A referenced project that is not on
@@ -136,8 +141,8 @@ repositories, downloaded artifacts, and compiled-output caches.
 
 | Xcode product type | Emitted target kind |
 | --- | --- |
-| Application, iMessage app, App Clip | [`apple_application`](/reference/prelude/apple_application) |
-| App extension, embedded watch app | [`apple_application`](/reference/prelude/apple_application) with `application_extension` |
+| Application, iMessage app, App Clip, watch app | [`apple_application`](/reference/prelude/apple_application) |
+| App extension | [`apple_application`](/reference/prelude/apple_application) with `application_extension` |
 | Framework | [`apple_framework`](/reference/prelude/apple_framework) |
 | Static framework, static or dynamic library | [`apple_library`](/reference/prelude/apple_library) |
 | Unit test and interface test bundle | [`apple_test_bundle`](/reference/prelude/apple_test_bundle) |
@@ -178,8 +183,11 @@ be in place before the build.
 
 App extensions build as `.appex` bundles and are embedded in their host
 application's `PlugIns` directory, or `Contents/PlugIns` on macOS. Extension-point
-metadata comes from the extension's `Info.plist`. Embedded watch applications
-still build as application bundles without their native embedded layout.
+metadata comes from the extension's `Info.plist`.
+
+If the host has packaging scripts, Struo preserves undeclared bundle entries
+that may belong to those scripts. Use a clean build to verify that a removed
+copy phase no longer contributes to such a host's bundle.
 
 Targets without compilable sources are skipped, and dependency edges to targets
 that were not emitted are dropped so the remaining graph stays loadable.

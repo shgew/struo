@@ -2428,6 +2428,77 @@ fn native_target(
 }
 
 #[test]
+fn xcode_distinguishes_watch_embedding_from_a_build_only_dependency() {
+    let application = "com.apple.product-type.application";
+    let mut objects = native_target("PHONE", "Phone", application, &["WATCH"], &[]);
+    objects.extend(native_target(
+        "WATCH",
+        "CompanionTarget",
+        application,
+        &[],
+        &[],
+    ));
+    objects.extend(native_target("MAC", "Unrelated", application, &[], &[]));
+    objects["PHONE_DEBUG"]["buildSettings"]["SDKROOT"] = "iphoneos".into();
+    objects["WATCH_DEBUG"]["buildSettings"]["SDKROOT"] = "watchos".into();
+    objects["MAC_DEBUG"]["buildSettings"]["SDKROOT"] = "macosx".into();
+    objects["WATCH_DEBUG"]["buildSettings"]["PRODUCT_NAME"] = "Companion".into();
+    objects["WATCH"]["productReference"] = "WATCH_PRODUCT".into();
+    objects["MAC"]["productReference"] = "MAC_PRODUCT".into();
+    objects.insert("WATCH_PRODUCT".into(), serde_json::json!({"isa": "PBXFileReference", "explicitFileType": "wrapper.application", "sourceTree": "BUILT_PRODUCTS_DIR", "path": "Companion.app"}));
+    objects.insert("MAC_PRODUCT".into(), serde_json::json!({"isa": "PBXFileReference", "explicitFileType": "wrapper.application", "sourceTree": "BUILT_PRODUCTS_DIR", "path": "Unrelated.app"}));
+    objects.insert(
+        "COPY_FILE".into(),
+        serde_json::json!({"isa": "PBXBuildFile", "fileRef": "WATCH_PRODUCT"}),
+    );
+    objects.insert(
+        "COPY_MAC".into(),
+        serde_json::json!({"isa": "PBXBuildFile", "fileRef": "MAC_PRODUCT"}),
+    );
+    objects.insert("COPY".into(), serde_json::json!({"isa": "PBXCopyFilesBuildPhase", "name": "ProductsForPairedWatch", "dstSubfolderSpec": "16", "dstPath": "$(CONTENTS_FOLDER_PATH)/Watch", "files": ["COPY_FILE", "COPY_MAC"]}));
+    objects.insert(
+        "ROOT".into(),
+        serde_json::json!({"isa": "PBXProject", "targets": ["PHONE", "WATCH", "MAC"]}),
+    );
+
+    for (phases, explicit_deps, expected) in [
+        (vec!["PHONE_SOURCES"], vec!["PHONE_DEP_WATCH"], "[]"),
+        (
+            vec!["PHONE_SOURCES", "COPY"],
+            vec!["PHONE_DEP_WATCH"],
+            r#"["./CompanionTarget"]"#,
+        ),
+        (
+            vec!["PHONE_SOURCES", "COPY"],
+            vec![],
+            r#"["./CompanionTarget"]"#,
+        ),
+    ] {
+        objects["PHONE"]["buildPhases"] = serde_json::json!(phases);
+        objects["PHONE"]["dependencies"] = serde_json::json!(explicit_deps);
+        let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+        let source = package_source(&format!(
+            r#"
+def workspace_root():
+    return "/repo"
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return {pbxproj:?} if argv[0].endswith("plutil") else "/Developer/SDK"
+def host_file_exists(path):
+    return path.endswith(".swift")
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "Pair.xcodeproj", "sdk_variant": "device"}}}}
+app = [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "Phone"][0]
+result = repr([app["deps"], app["attrs"].get("watch_applications") or []])
+"#,
+        ));
+        assert_eq!(
+            eval_prelude_source_to_repr(source).unwrap(),
+            format!(r#"[["./CompanionTarget"], {expected}]"#),
+            "Phone must embed only the watch app explicitly copied to its Watch directory"
+        );
+    }
+}
+
+#[test]
 fn xcode_preserves_quoted_swift_flags_across_setting_layers() {
     let mut objects = native_target(
         "APP",

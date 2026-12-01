@@ -5073,17 +5073,15 @@ def _apple_remove_undeclared_bundle_entries(ctx, bundle_path, declared, identifi
         if not frontier:
             break
 
-def _apple_embed_extensions(ctx, deps, contents_dir):
+def _apple_embed_application_bundles(ctx, deps, destination_dir, kind):
     outputs = []
     destinations = {}
     for dep in deps:
-        if not dep.get("application_extension") or not dep.get("app_path"):
-            continue
         source = dep["app_path"]
-        destination = contents_dir + "/PlugIns/" + _basename(source)
+        destination = destination_dir + "/" + _basename(source)
         if destination in destinations:
             if destinations[destination] != source:
-                fail(ctx["label"]["id"] + ": extension bundle collision for `" + _basename(source) + "`")
+                fail(ctx["label"]["id"] + ": " + kind + " bundle collision for `" + _basename(source) + "`")
             continue
         destinations[destination] = source
         output = declare_output(destination)
@@ -5092,7 +5090,7 @@ def _apple_embed_extensions(ctx, deps, contents_dir):
             output,
             kind = "tree",
             inputs = dep.get("app_files") or [source],
-            identifier = "apple_application_embed_extension_" + _basename(source),
+            identifier = "apple_application_embed_" + kind + "_" + _basename(source),
             source_files = _action_source_files([source]),
         )
         outputs.append(output)
@@ -5607,6 +5605,14 @@ def _apple_application_impl(ctx):
 
     deps = _apple_native_deps(ctx)
     _validate_apple_native_deps(deps, ctx["label"]["id"])
+    swift_deps = ctx["deps"]
+    watch_apps = []
+    if platform == "ios" and not application_extension:
+        watch_ids = [_resolve_dep_ref(ref, ctx["label"]["package"]) for ref in attrs.get("watch_applications") or []]
+        watch_deps = [dep for dep in deps if dep.get("target_kind") == "apple_application" and dep.get("platform") == "watchos" and not dep.get("application_extension")]
+        watch_apps = [dep for dep in watch_deps if dep.get("label_id") in watch_ids and dep.get("app_path")]
+        deps = [dep for dep in deps if dep not in watch_deps]
+        swift_deps = [dep for dep in swift_deps if dep not in watch_deps]
     (
         compile_swiftmodule_dirs,
         compile_header_dirs,
@@ -5844,7 +5850,7 @@ def _apple_application_impl(ctx):
         for plugin_input in _apple_swift_plugin_inputs(plugin_dylibs, plugin_executables):
             if plugin_input not in module_inputs:
                 module_inputs.append(plugin_input)
-        _apple_swift_action(ctx, attrs, swiftc, ctx["deps"],
+        _apple_swift_action(ctx, attrs, swiftc, swift_deps,
             argv = module_argv,
             inputs = module_inputs,
             outputs = [swiftmodule, swiftdoc] + swift_module_sidecars + ([swift_objc_header] if swift_objc_header else []),
@@ -5966,7 +5972,7 @@ def _apple_application_impl(ctx):
         if obj not in swift_inputs:
             swift_inputs.append(obj)
 
-    _apple_swift_action(ctx, attrs, swiftc, ctx["deps"],
+    _apple_swift_action(ctx, attrs, swiftc, swift_deps,
         argv = swift_argv,
         inputs = swift_inputs,
         outputs = [executable],
@@ -6088,11 +6094,12 @@ def _apple_application_impl(ctx):
         for dep in deps:
             if dep.get("application_extension") and dep.get("signing") != "development":
                 fail(ctx["label"]["id"] + ": application extension `" + (dep.get("label_id") or "") + "` is ad hoc signed and would not install with a development signed host; set signing = \"development\" with its own provisioning_profile on the extension")
-    embedded_extensions = _apple_embed_extensions(ctx, deps, contents_dir)
+    embedded_apps = _apple_embed_application_bundles(ctx, [dep for dep in deps if dep.get("application_extension") and dep.get("app_path")], contents_dir + "/PlugIns", "extension")
+    embedded_apps.extend(_apple_embed_application_bundles(ctx, watch_apps, contents_dir + "/Watch", "watch"))
     embedded_profile = [_apple_embed_provisioning_profile(ctx, signing, contents_dir, platform)] if signing else []
 
     # Sign the .app bundle itself. Must run after embedded frameworks,
-    # extensions and the provisioning profile land so the bundle's resource
+    # app bundles and the provisioning profile land so the bundle's resource
     # envelope seals them.
     app_cs_stamp = declare_output(contents_dir + "/_CodeSignature/CodeResources")
     cs_inputs = [executable] + bundle_metadata + embedded_profile
@@ -6102,12 +6109,12 @@ def _apple_application_impl(ctx):
     for stamp in embedded_frameworks["stamps"]:
         cs_inputs.append(stamp)
     cs_inputs.extend(embedded_resource_bundles["paths"])
-    cs_inputs.extend(embedded_extensions)
+    cs_inputs.extend(embedded_apps)
     script_outputs = _apple_run_postbuild_actions(ctx, attrs, _unique(cs_inputs + embedded_frameworks["files"] + embedded_resource_bundles["files"]), app_path)
     cs_inputs = _unique(cs_inputs + script_outputs)
     resource_files = _unique(resource_files + script_outputs)
     signing_entitlements = processed_entitlements if processed_entitlements and not embeds_simulator_entitlements else ""
-    bundle_files = [executable, app_cs_stamp] + bundle_metadata + embedded_profile + resource_files + embedded_frameworks["files"] + embedded_resource_bundles["files"] + embedded_extensions + ([asset_car] if asset_car else [])
+    bundle_files = [executable, app_cs_stamp] + bundle_metadata + embedded_profile + resource_files + embedded_frameworks["files"] + embedded_resource_bundles["files"] + embedded_apps + ([asset_car] if asset_car else [])
     # Build scripts may leave undeclared files in the bundle on purpose.
     if not attrs.get("prepackage_actions") and not attrs.get("postbuild_actions"):
         _apple_remove_undeclared_bundle_entries(ctx, app_path, bundle_files + [ctx["build_dir"] + "/" + contents_dir + "/_CodeSignature"], "apple_application_stale_" + product_name)
@@ -8589,6 +8596,7 @@ apple_application = target_kind(
         attr("entitlements_substitutions", "map<string,string>", default = "{}", docs = "Build-setting values substituted into `$(NAME)` or `${NAME}` placeholders before signing", configurable = False),
         attr("prebuild_actions", "list<string>", default = "[]", docs = "Ordered serialized build preparation actions that run before compilation.", configurable = False),
         attr("application_extension", "bool", default = "false", docs = "Build a .appex bundle entered through NSExtensionMain and compiled against the app-extension-safe API surface; application dependencies embed it in PlugIns"),
+        attr("watch_applications", "list<string>", default = "[]", docs = "References to direct watchOS application dependencies to copy into this iOS application's Watch directory before signing", configurable = False),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalogs (`.xcassets`) compiled into the bundle's `Assets.car` and used to generate type-safe `ImageResource`/`ColorResource` accessors"),
         attr("app_icon", "string", docs = "Asset catalog app-icon set name (`ASSETCATALOG_COMPILER_APPICON_NAME`) compiled into the app icon"),
         attr("accent_color", "string", docs = "Asset catalog color set name (`ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`) used as the app's global accent color"),

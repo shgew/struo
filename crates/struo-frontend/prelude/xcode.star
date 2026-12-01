@@ -4124,6 +4124,34 @@ def _xcode_framework_product_dependencies(objects, target, name_to_id, platform)
                 names.append(dependency)
     return names
 
+def _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, subs, project_settings, configuration, path_maps):
+    product_refs = {}
+    for phase_id in target.get("buildPhases") or []:
+        phase = objects.get(phase_id) or {}
+        if phase.get("isa") != "PBXCopyFilesBuildPhase" or _xcode_scalar(phase.get("dstSubfolderSpec")) != "16":
+            continue
+        if _xcode_info_plist_bool(_xcode_scalar(phase.get("runOnlyForDeploymentPostprocessing"))) and not _xcode_info_plist_bool(_xcode_resolve_vars(subs.get("DEPLOYMENT_POSTPROCESSING") or "", subs)):
+            continue
+        destination = _xcode_normalize_path(_xcode_resolve_vars(phase.get("dstPath") or "", subs))
+        if destination != subs["CONTENTS_FOLDER_PATH"] + "/Watch":
+            continue
+        for file_id in phase.get("files") or []:
+            build_file = objects.get(file_id) or {}
+            if build_file.get("fileRef") and _xcode_build_file_matches_platform(build_file, "ios"):
+                product_refs[build_file["fileRef"]] = True
+    if not product_refs:
+        return []
+    names = []
+    for name, candidate in native_by_name.items():
+        if candidate == target or candidate.get("productReference") not in product_refs or _xcode_product_kind(candidate.get("productType") or "") not in ["application", "watch_app"]:
+            continue
+        config_list = objects.get(candidate.get("buildConfigurationList")) or {}
+        target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+        settings = _xcode_merge_setting_layers(project_settings, target_layers["settings"], ctx["attr"].get("build_settings") or {})
+        if _xcode_effective_platform(settings, project_settings) == "watchos":
+            names.append(name)
+    return names
+
 def _xcode_xcframework_dependencies(objects, target, file_paths, xcframework_names):
     # A prebuilt XCFramework has no PBXTargetDependency. Its ownership is
     # expressed by a build phase, including custom Copy Files phases used for
@@ -5688,7 +5716,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                         import_deps[spec["name"]] = (import_deps.get(spec["name"]) or []) + ["./" + dep_id]
             if spec["kind"] == "apple_library":
                 spec["attrs"]["exported_deps"] = list(spec["deps"])
-            for field in ["exported_deps", "_declared_deps"]:
+            for field in ["exported_deps", "_declared_deps", "watch_applications"]:
                 if field in spec["attrs"]:
                     spec["attrs"][field] = [dep for dep in _xcode_renamed_deps(spec["attrs"][field], rename) if dep != "./" + spec["name"]]
             if spec["attrs"].get("_xcode_test_host"):
@@ -5850,6 +5878,8 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
         spec["deps"] = [dep for dep in spec["deps"] if dep[2:] in emitted and dep not in foreign]
         if foreign and "exported_deps" in (spec.get("attrs") or {}):
             spec["attrs"]["exported_deps"] = [dep for dep in spec["attrs"]["exported_deps"] if dep not in foreign]
+        if spec["attrs"].get("watch_applications"):
+            spec["attrs"]["watch_applications"] = [dep for dep in spec["attrs"]["watch_applications"] if dep[2:] in emitted]
 
     _xcode_reuse_dependency_modulemaps(ctx, specs)
 
@@ -6160,6 +6190,12 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         spec_kind = "apple_application"
         if kind == "extension":
             attrs["application_extension"] = True
+        if kind == "application" and platform == "ios":
+            watch_targets = _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, subs, project_settings["merged"], configuration, path_maps)
+            watch_applications = [_xcode_dep_ref(name_to_id, name) for name in watch_targets]
+            if watch_applications:
+                deps.extend(watch_applications)
+                attrs["watch_applications"] = watch_applications
         attrs.update(_xcode_generated_info_plist_attrs(settings, subs, platform, kind))
     elif kind == "framework":
         attrs, product_name = _xcode_library_attrs(ctx, target, settings, subs, platform, files)

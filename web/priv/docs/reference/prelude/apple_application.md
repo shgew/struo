@@ -68,6 +68,10 @@ Application-extension dependencies are copied into the host application's
 `PlugIns` directory, or `Contents/PlugIns` on macOS, before host signing.
 The extension's `info_plist` supplies its `NSExtension` metadata.
 
+An iOS application can list direct watchOS app dependencies in
+`watch_applications` to copy their complete bundles into `Watch` before host
+signing. Declaring a watchOS app only in `deps` builds it without embedding it.
+
 Linux builds use Swift, xtool's Darwin SDK, and `rcodesign`. iOS device builds
 use ARM64 even on x86_64 Linux hosts. Ad-hoc signed output must be re-signed
 before installation on a physical device; use [development
@@ -131,6 +135,7 @@ import inference and should not be authored manually.
 | `prefix_header` | string | no |  | Prefix header included before every C-family source |
 | `prebuild_actions` | list&lt;string&gt; | no | `[]` | Adapter-owned serialized build preparation actions that run before compilation. Records may opt into caching when they declare complete inputs and outputs; always-run records remain uncached |
 | `application_extension` | bool | no | `false` | Build an `.appex` bundle entered through `NSExtensionMain` and compiled against the app-extension-safe interface |
+| `watch_applications` | list&lt;string&gt; | no | `[]` | Direct watchOS app dependencies to embed in the iOS application's `Watch` directory |
 | `app_icon` | string | no |  | Asset catalog app-icon set name compiled into the application icon |
 | `accent_color` | string | no |  | Asset catalog color set name used as the application's global accent color |
 | `asset_symbols` | bool | no | `true` | Generate Swift asset symbols for the application's asset catalogs |
