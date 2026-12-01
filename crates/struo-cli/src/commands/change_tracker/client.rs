@@ -100,16 +100,7 @@ async fn snapshot_with(
     // waits for it, so a host whose change notification service is unhealthy
     // pays the wait forever and accumulates processes; with one, the cost is
     // a single slow build per cooldown window.
-    if let Some(remaining) = startup_cooldown_remaining(socket) {
-        tracing::debug!(
-            ?remaining,
-            "skipping filesystem change tracker startup after a recent failure"
-        );
-        // Only the in-process flag. Rewriting the marker would reset its
-        // timestamp, so a workspace built more often than the cooldown window
-        // would push the window forward forever and never retry the tracker
-        // even after the watch service recovered.
-        STARTUP_FAILED.store(true, Ordering::Relaxed);
+    if skip_during_startup_cooldown(socket) {
         return None;
     }
     let mut launcher = match spawn_tracker(workspace, socket) {
@@ -154,8 +145,9 @@ async fn snapshot_with(
                 tracing::debug!(%error, "could not check filesystem change tracker launcher status");
                 break;
             }
-            // A successful launcher exit need not mean the socket is ready:
-            // another launcher may still be bringing up this tracker.
+            // Our launcher may have yielded to a different owner. Keep
+            // waiting unless another client reports that startup failed.
+            Ok(Some(_)) if skip_during_startup_cooldown(socket) => return None,
             Ok(_) => {}
         }
         let remaining = startup_budget.saturating_sub(started.elapsed());
@@ -198,11 +190,37 @@ fn startup_cooldown_remaining(socket: &Path) -> Option<Duration> {
     STARTUP_COOLDOWN.checked_sub(elapsed)
 }
 
+fn skip_during_startup_cooldown(socket: &Path) -> bool {
+    let Some(remaining) = startup_cooldown_remaining(socket) else {
+        return false;
+    };
+    tracing::debug!(
+        ?remaining,
+        "skipping filesystem change tracker startup after a recent failure"
+    );
+    // Rewriting the marker would extend the shared cooldown.
+    STARTUP_FAILED.store(true, Ordering::Relaxed);
+    true
+}
+
 fn record_startup_failure(socket: &Path) {
     STARTUP_FAILED.store(true, Ordering::Relaxed);
     let path = startup_cooldown_path(socket);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
+    }
+    let Ok(lock) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(socket.with_extension("startup-failed.lock"))
+    else {
+        return;
+    };
+    // Keep this inode stable so concurrent publishers serialize expiration and writes.
+    if lock.try_lock().is_err() || startup_cooldown_remaining(socket).is_some() {
+        return;
     }
     // The marker's timestamp is the whole payload, so an empty file is
     // enough and a failure to write it only costs the next invocation a
@@ -339,7 +357,8 @@ pub(super) fn private_launcher(directory: &Path) -> std::io::Result<PathBuf> {
     // Content-address the copy by a cheap fingerprint of the executable so a
     // new `struo` build lands at a new path instead of overwriting a copy a
     // running daemon still holds open.
-    let launcher = directory.join(format!("tracker-{}", launcher_fingerprint(&exe)));
+    // The fallback socket shares a parent with old binaries, not a launcher key.
+    let launcher = directory.join(format!("tracker-v2-{}", launcher_fingerprint(&exe)));
     if launcher.exists() {
         return Ok(launcher);
     }
@@ -390,13 +409,19 @@ mod tests {
     fn launcher_is_a_private_copy_under_the_runtime_directory() {
         let directory = tempfile::TempDir::new().unwrap();
         let socket = directory.path().join("tracker.sock");
+        let exe = std::env::current_exe().unwrap();
+        let legacy = directory
+            .path()
+            .join(format!("tracker-{}", launcher_fingerprint(&exe)));
+        std::fs::write(&legacy, b"old executable").unwrap();
         let launcher = tracker_launcher(&socket).unwrap();
 
         // The daemon must launch from a copy under the runtime directory, not
         // from the running executable, so the user-facing binary is never held
         // open (which would fail an in-place overwrite with ETXTBSY on Linux).
         assert_eq!(launcher.parent(), Some(directory.path()));
-        assert_ne!(launcher, std::env::current_exe().unwrap());
+        assert_ne!(launcher, exe);
+        assert_ne!(launcher, legacy);
         assert!(launcher.is_file());
         assert_ne!(
             std::fs::metadata(&launcher).unwrap().permissions().mode() & 0o111,
