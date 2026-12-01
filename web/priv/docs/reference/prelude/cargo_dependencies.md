@@ -4,9 +4,10 @@ Cargo dependency graph consumed by Rust targets.
 
 ## Description
 
-During graph loading, Struo reads a checked-in Cargo metadata snapshot or runs
-`cargo metadata --locked --offline` against the configured Cargo manifest.
-Every resolved registry or Git package becomes a synthetic
+During graph loading, Struo reads a provenance-bound Cargo metadata snapshot
+for external dependencies. It does not invoke Cargo's dependency resolver.
+Use `cargo_workspace` for graph-owned registry and Git dependency resolution.
+Every imported registry or Git package becomes a synthetic
 `rust_crate` or `rust_proc_macro` target. Normal dependencies remain `deps`,
 while packages needed by Cargo build scripts use the `build_deps` role.
 
@@ -20,8 +21,7 @@ aggregates the providers from the generated target graph, so independent
 packages can compile concurrently and Cargo's dependency topology remains
 visible to queries, validation, caching, and scheduling.
 
-`Cargo.toml` and `Cargo.lock` stay the source of truth. Live resolution is
-locked and fails when the lockfile does not match the manifest. Every external
+`Cargo.toml` and `Cargo.lock` stay the source of truth. Every external
 package in checked-in metadata is cross-checked against an exact lock entry.
 The snapshot must also carry `struo_snapshot` provenance that binds every other
 resolver input, the selected features and target, and the compiler host triple.
@@ -36,9 +36,9 @@ authored test and build-script targets resolve the same crates Cargo would.
 The configured manifest and lockfile must both be covered by `resolver_inputs`,
 together with any workspace member manifests Cargo needs to inspect. When
 `resolver_inputs` is empty or omitted, `srcs` supplies those files instead.
-When the declared inputs include `.cargo/config.toml` or `.cargo/config`, Struo
-passes that file to Cargo explicitly. Vendored source replacement therefore
-works even when Struo loads the graph from a different process directory.
+Include `.cargo/config.toml` or `.cargo/config` in the declared inputs when
+preparing a snapshot that uses them. Struo checks their contents against the
+snapshot provenance and reads imported sources from `vendor_dir`.
 
 Generated target names include the destination target triple when `target` is
 set. Native and cross-compiled dependency graphs can therefore coexist in one
@@ -48,7 +48,7 @@ package without synthetic target collisions.
 
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `manifest` | string | no | `Cargo.toml` | Package-relative Cargo manifest path passed to `cargo metadata --manifest-path` |
+| `manifest` | string | no | `Cargo.toml` | Package-relative Cargo manifest path included in the snapshot provenance |
 | `lockfile` | string | no | `Cargo.lock` | Package-relative Cargo lockfile path read as a declared resolver input |
 | `resolver_inputs` | list&lt;string&gt; | no | `srcs` | Package-relative text globs supplied to the resolver |
 | `metadata_file` | string | no |  | Checked-in [JavaScript Object Notation](https://www.json.org/json-en.html) output from Cargo metadata with `struo_snapshot` input and selection provenance |
@@ -56,10 +56,10 @@ package without synthetic target collisions.
 | `vendor_dir` | string | no | `third_party/rust/vendor` | Package-relative directory containing vendored crate sources |
 | `build_script_sources` | map&lt;string, map&lt;string, string&gt;&gt; | no | `{}` | External consumer selector to sibling destination to locked package source file; see [sibling sources](/guide/graph/rust/#build-scripts-that-read-sibling-packages) |
 | `packages` | list&lt;string&gt; | no | `[]` | Optional package names to expose from this dependency set. Defaults to all resolved external packages |
-| `features` | list&lt;string&gt; | no | `[]` | Cargo features passed to `cargo metadata --features` |
-| `all_features` | bool | no | `false` | Pass `--all-features` to Cargo metadata |
-| `no_default_features` | bool | no | `false` | Pass `--no-default-features` to Cargo metadata |
-| `target` | string | no | host target | Rust target triple passed to Cargo as `--filter-platform` |
+| `features` | list&lt;string&gt; | no | `[]` | Selected Cargo features bound by the metadata snapshot |
+| `all_features` | bool | no | `false` | Require a snapshot selected with all features |
+| `no_default_features` | bool | no | `false` | Require a snapshot selected without default features |
+| `target` | string | no | host target | Destination Rust target triple bound by the metadata snapshot |
 | `dep_rustc_flags` | list&lt;string&gt; | no | `[]` | Additional rustc flags applied to resolved crate builds. Panic strategy flags are stripped for procedural macro and host-tool crates so they keep the compiler's unwind strategy |
 | `build_script_jobs` | int | no | `4` | `NUM_JOBS` for package build scripts that depend on `cc`, `cmake`, or `autotools`, reserved as CPU slots for their runs; other build scripts get one |
 | `build_script_tools` | list&lt;string&gt; | no | `cmake`, `nasm`, `perl`, `pkg-config`, `protoc`, `python3` | Host tool names package build scripts may invoke; each is resolved on the search path during graph loading |
@@ -93,9 +93,7 @@ The target emits `rust_dependency_set`.
 
 ## Checked Snapshot Example
 
-The portable bundled starter omits `metadata_file` and resolves live in locked,
-offline mode. This variant shows how to opt into a compiler-host-specific
-checked snapshot:
+Import a compiler-host-specific checked snapshot with `metadata_file`:
 
 ```toml
 [[target]]
@@ -143,9 +141,9 @@ does not alter Cargo's version or feature resolution. Transitive dependencies
 remain ordinary generated graph edges of the selected package.
 
 Regenerate the snapshot with the same features and target selection used by
-the Struo target whenever `Cargo.toml` or `Cargo.lock` changes. Without
-`metadata_file`, graph loading runs Cargo in locked, offline mode. When a
-snapshot target sets `target`, also provide `host_metadata_file` so procedural
+the Struo target whenever `Cargo.toml` or `Cargo.lock` changes. External
+dependency imports require `metadata_file`. When a snapshot target sets
+`target`, also provide `host_metadata_file` so procedural
 macros and build dependencies use the execution-host graph.
 
 Augment each checked-in Cargo metadata object with an `struo_snapshot` object:
@@ -188,7 +186,7 @@ sources, manifests, build scripts, licenses, and package data.
 ## Sources
 
 - [Cargo metadata](https://doc.rust-lang.org/stable/cargo/commands/cargo-metadata.html)
-  defines the package graph and the failure behavior of `--locked`.
+  defines the snapshot's native package graph format.
 - [The Cargo lockfile](https://doc.rust-lang.org/cargo/reference/lockfile.html)
   defines the resolved package versions and checksums Struo preserves.
 - [Bazel rules for Rust, Crate Universe](https://bazelbuild.github.io/rules_rust/crate_universe_bzlmod.html)

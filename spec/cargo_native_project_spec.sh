@@ -49,7 +49,7 @@ Describe 'cargo native project'
     The stdout should include 'struo: build cargo (cargo_workspace)'
     The stdout should include 'test batches'
     The path "$WORKSPACE/struo.toml" should not be exist
-    The path "$WORKSPACE/Cargo.lock" should be file
+    The path "$WORKSPACE/Cargo.lock" should not be exist
     The path "$WORKSPACE/.struo/out/cargo_fd_find_test_tests/test/test_results.json" should be file
   End
 

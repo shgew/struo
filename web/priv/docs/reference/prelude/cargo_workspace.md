@@ -4,20 +4,23 @@ Native Cargo project seed.
 
 ## Description
 
-`cargo_workspace` runs Cargo metadata and emits ordinary first-party and
-external Rust targets. An existing `Cargo.lock` is used in locked mode. When it
-is absent, Cargo resolves dependencies and creates it. First-party packages become
-`rust_library`, `rust_binary`, `rust_test`, or `rust_proc_macro` targets.
-Locked external packages use the same fine-grained lowering as
-`cargo_dependencies`.
+`cargo_workspace` reads native Cargo manifests and resolves supported
+dependencies through Struo graph actions, without invoking Cargo's dependency
+resolver. Struo retains compatible pins from an existing `Cargo.lock` and
+resolves dependencies without creating a lockfile when one is absent.
+First-party packages become `rust_library`, `rust_binary`, `rust_test`, or
+`rust_proc_macro` targets. External packages compile as separate Rust targets.
 
-Cargo remains authoritative for workspace membership, targets, features,
-renamed dependencies, build scripts, versions, and checksums. By default, Struo
-snapshots locked external package trees from Cargo's local cache into each
-target's output. The repository stays unchanged. A pre-existing vendored source
-directory can be selected explicitly.
+Struo applies Cargo's manifest semantics for workspace membership, targets,
+features, renamed dependencies, and build scripts. Registry metadata and
+checksum-pinned source acquisition run as graph actions. Dependency resolution
+leaves native manifests and lockfiles unchanged. Use `cargo_lockfile` to generate
+a native lockfile proposal, then apply it with `struo edit sources`.
+Importing a pre-existing vendor directory through `vendor_dir` requires a
+provenance-bound `metadata_file` snapshot. Configured directory source
+replacement is not yet supported by graph resolution.
 Legacy lockfiles retain their checksum metadata without requiring a lockfile
-format upgrade. Registry packages still require a locked checksum.
+format upgrade. Registry source acquisition requires a package checksum.
 Feature resolution ignores Cargo terminal coloring, so presentation settings
 do not change the imported feature set or action keys.
 Targets whose `required-features` are not selected are omitted, matching
@@ -104,13 +107,14 @@ The target emits `cargo_workspace`.
 
 ## Direct Use
 
-On a fresh clone, the first graph load can access the network while Cargo
-resolves or downloads dependencies. Struo then imports the pinned graph from
-`Cargo.lock` and Cargo's local source cache.
+On a fresh clone, build the workspace to execute missing registry metadata
+and source acquisition actions. Struo uses compatible lockfile pins when
+selecting dependencies and stores acquired sources in graph outputs.
 
-Inspect the automatically derived graph:
+Build and inspect the automatically derived graph:
 
 ```sh
+struo build
 struo query workspace
 struo query targets
 ```
@@ -128,7 +132,7 @@ srcs = ["Cargo.toml"]
 resolver_inputs = ["Cargo.toml", "Cargo.lock", "**/Cargo.toml", ".cargo/config", ".cargo/config.toml"]
 ```
 
-Keep this seed as the only Struo target while Cargo metadata describes the
+Keep this seed as the only Struo target while the Cargo manifests describe the
 complete build. Add explicit targets beside it for exceptional cross-language
 or packaging boundaries. Use a project Starlark module only when those
 exceptions share reusable behavior that the built-in target kinds cannot
@@ -154,6 +158,6 @@ to both integration tests and generated unit tests.
 ## Sources
 
 - [Cargo metadata](https://doc.rust-lang.org/stable/cargo/commands/cargo-metadata.html)
-  defines the native integration graph.
+  defines the optional snapshot import format.
 - [The Cargo lockfile](https://doc.rust-lang.org/cargo/reference/lockfile.html)
   defines resolved versions and checksums.

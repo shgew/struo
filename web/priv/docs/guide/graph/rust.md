@@ -9,21 +9,20 @@ standalone crates, cross-language links, and native mobile libraries.
 
 ## Prerequisites
 
-Struo invokes `rustc` and `cargo` from the selected toolchain. Confirm that the
-versions the project expects are available:
+Struo invokes `rustc` from the selected toolchain. It resolves supported Cargo
+dependencies without invoking Cargo's resolver. Confirm that the Rust compiler
+the project expects is available:
 
 ```sh
 rustc --version
-cargo --version
 ```
 
-If the repository pins them with [mise](https://mise.jdx.dev/), install that
-configuration first:
+If the repository pins its toolchain with [mise](https://mise.jdx.dev/), install
+that configuration first:
 
 ```sh
 mise install
 mise exec -- rustc --version
-mise exec -- cargo --version
 ```
 
 Host binaries and tests also need the platform linker that the Rust compiler
@@ -36,8 +35,8 @@ From the directory that contains the root `Cargo.toml`, build and test the
 workspace without creating `struo.toml`:
 
 ```sh
-struo query targets
 struo build
+struo query targets
 struo test
 ```
 
@@ -46,12 +45,19 @@ runs. Targetless `struo test` runs first-party tests and skips test targets
 that belong only to external crates. Use `struo test --all` to run every test
 target in the resolved graph.
 
-Struo asks Cargo for package metadata while loading the graph. An existing
-`Cargo.lock` stays authoritative and is used in locked mode. Without a
-lockfile, Cargo resolves dependencies and creates one, so the first load can
-access the network and fill Cargo's local source cache. Struo does not read or
-modify a repository's `vendor` directory unless you set `vendor_dir` on an
-explicit seed.
+Struo reads Cargo manifests and resolves supported registry and Git dependencies
+through graph actions. It retains compatible pins from an existing `Cargo.lock`.
+Without a lockfile, Struo resolves dependencies without creating one. Dependency
+resolution leaves native manifests and lockfiles unchanged. To create or update
+a native lockfile, declare a `cargo_lockfile` target, build its proposal, and
+apply it with `struo edit sources`.
+
+Registry metadata and source acquisition can access the network during a build.
+A cold read-only query reports an incomplete graph when it needs metadata
+actions; build the required targets to settle their definitions before querying
+them. Importing a pre-existing vendor directory through `vendor_dir` requires a
+provenance-bound `metadata_file` snapshot. Configured directory source replacement
+is not yet supported by graph resolution.
 
 ### Inspect the derived graph
 
@@ -66,8 +72,8 @@ struo query targets --kind rust_test
 
 These commands do not write a manifest. Discovery emits first-party libraries,
 binaries, procedural macros, unit and integration tests, build-script edges,
-and locked external packages. Cargo stays authoritative for workspace
-membership, default members, features, and resolved versions.
+and selected external packages. Struo applies Cargo's native manifest semantics
+for workspace membership, default members, features, and dependency requirements.
 
 Struo does not auto-discover independent projects under the top-level `tests/`
 directory of a discovered Cargo root, including a virtual workspace root.
@@ -487,13 +493,13 @@ compilation.
 ## Manage dependencies
 
 Skip this section when the native `cargo_workspace` graph is sufficient; it
-already imports the complete locked dependency graph.
+already resolves supported dependencies as graph actions.
 
-### Keep Cargo as the authority for third-party crates
+### Import a checked dependency snapshot
 
 Use `cargo_dependencies` when hand-authored Rust targets should consume
-packages resolved by Cargo. Keep requirements in `Cargo.toml` and exact
-versions in `Cargo.lock`:
+an existing vendored dependency set with a provenance-bound metadata snapshot.
+Keep requirements in `Cargo.toml` and exact versions in `Cargo.lock`:
 
 ```toml
 [[target]]
@@ -503,6 +509,7 @@ srcs = [
   "Cargo.toml",
   "Cargo.lock",
   ".cargo/config.toml",
+  "cargo-metadata.json",
   "apps/*/Cargo.toml",
 ]
 
@@ -513,8 +520,10 @@ resolver_inputs = [
   "Cargo.toml",
   "Cargo.lock",
   ".cargo/config.toml",
+  "cargo-metadata.json",
   "apps/*/Cargo.toml",
 ]
+metadata_file = "cargo-metadata.json"
 vendor_dir = "third_party/rust/vendor"
 packages = ["itoa"]
 ```
@@ -538,9 +547,9 @@ CARGO_PKG_NAME = "hello"
 CARGO_PKG_VERSION = "0.0.0"
 ```
 
-While loading the graph, the dependency target runs
-`cargo metadata --locked --offline`. Registry and Git packages come from the
-vendor directory, so configure Cargo to use the same sources and keep that
+Struo reads the checked snapshot without invoking Cargo's resolver. Registry
+and Git package sources come from the vendor directory. When preparing the
+snapshot with Cargo, configure it to use the same sources and keep that
 configuration in `resolver_inputs`:
 
 ```toml
@@ -562,17 +571,15 @@ struo build apps/hello/hello
 struo run apps/hello/hello
 ```
 
-The bundled Cargo starter uses `itoa` from the locked graph and prints `42`.
-
-To avoid running Cargo during graph loading, check in a metadata snapshot,
-add it to `srcs` and `resolver_inputs`, and set `metadata_file`. Refresh it
-when dependency inputs change:
+Prepare a metadata snapshot with Cargo before importing it into Struo. Refresh
+it when dependency inputs change:
 
 ```sh
 cargo metadata --format-version 1 --locked --offline > cargo-metadata.json
 ```
 
-A snapshot needs `struo_snapshot` provenance, and a cross-compiled snapshot
+A raw Cargo metadata object is not sufficient: add `struo_snapshot` provenance
+before importing it. A cross-compiled snapshot
 also needs a host snapshot in `host_metadata_file`. Stale snapshots are
 rejected during graph loading. The
 [`cargo_dependencies` reference](/reference/prelude/cargo_dependencies)
