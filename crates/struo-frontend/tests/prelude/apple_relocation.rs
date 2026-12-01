@@ -272,6 +272,113 @@ fn clang_reads_generated_hmaps_locally_and_after_execution_root_relocation() {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn compile_application_header_after_relocation(bridging_header: bool) {
+    let producer = TempDir::new().unwrap();
+    let consumer = TempDir::new().unwrap();
+    for root in [&producer, &consumer] {
+        std::fs::create_dir_all(root.path().join("App/Sources")).unwrap();
+        if bridging_header {
+            std::fs::write(
+                root.path().join("App/Sources/Bridge.h"),
+                "#import <Foundation/Foundation.h>\n@interface Shared : NSObject\n@end\n",
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            root.path().join("App/Sources/Use.m"),
+            "#import \"App-Swift.h\"\nvoid use(void) { [Widget new]; }\n",
+        )
+        .unwrap();
+    }
+    let (swift, bridge_attr) = if bridging_header {
+        (
+            "@objc public final class Widget: Shared {}\n",
+            r#", "bridging_header": "Sources/Bridge.h""#,
+        )
+    } else {
+        (
+            "import Foundation\n@objc public final class Widget: NSObject {}\n",
+            "",
+        )
+    };
+    std::fs::write(producer.path().join("App/Sources/Widget.swift"), swift).unwrap();
+    let source = format!(
+        r#"{prelude}
+result = repr(_apple_application_impl({{
+    "label": {{"package": "App", "name": "App", "id": "App/App"}},
+    "attr": {{"platform": "macos", "bundle_id": "com.example.App", "minimum_os": "14.0"{bridge_attr}}},
+    "deps": [],
+    "srcs": ["Sources/*.swift", "Sources/*.m"],
+    "build_dir": ".struo/out/App",
+    "capability": "build",
+}}))
+"#,
+        prelude = macos_prelude_source(),
+    );
+    let (store, result) = with_active_store(store_for(producer.path(), "App"), || {
+        eval_prelude_source_to_repr(source)
+    });
+    result.unwrap();
+    let module = action_by_identifier(&store, "apple_application_module_App");
+    for action in &store.actions {
+        if let Some(DeclaredActionOperation::WriteFile { path, bytes }) = &action.operation {
+            if module.inputs.contains(path) {
+                let path = producer.path().join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, bytes).unwrap();
+            }
+        }
+    }
+    let run = |action: &DeclaredAction, root: &Path| {
+        for dir in &action.create_dirs {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for path in &action.outputs {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        }
+        let argv = struo_core::resolve_execution_argv(
+            &action.argv.to_vec(),
+            &root.canonicalize().unwrap(),
+        );
+        let result = Command::new(&argv[0])
+            .current_dir(root)
+            .args(&argv[1..])
+            .envs(&action.env)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    run(module, producer.path());
+
+    let path = ".struo/out/App/App-Swift.h";
+    let restored = consumer.path().join(path);
+    std::fs::create_dir_all(restored.parent().unwrap()).unwrap();
+    std::fs::copy(producer.path().join(path), restored).unwrap();
+    producer.close().unwrap();
+    let clang = action_by_identifier(
+        &store,
+        "apple_application_clang_compile_App_App_Sources_Use.m",
+    );
+    run(clang, consumer.path());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_application_header_with_bridge_compiles_after_relocation() {
+    compile_application_header_after_relocation(true);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_application_header_without_bridge_compiles_after_relocation() {
+    compile_application_header_after_relocation(false);
+}
+
 #[test]
 fn xcframework_import_defaults_to_execution_arch_and_preserves_explicit_override() {
     let source = format!(

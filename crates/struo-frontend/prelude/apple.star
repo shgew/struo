@@ -6182,9 +6182,10 @@ def _apple_application_impl(ctx):
             "-Xlinker",
             "_NSExtensionMain",
         ])
+    bridging_header_path = _apple_external_input(ctx, _package_relative(ctx, bridging_header))
     if swiftc:
-        if bridging_header:
-            swift_argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
+        if bridging_header_path:
+            swift_argv.extend(["-import-objc-header", bridging_header_path])
         for d in compile_swiftmodule_dirs:
             swift_argv.extend(["-I", d])
         swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
@@ -6250,10 +6251,8 @@ def _apple_application_impl(ctx):
         swift_inputs.append(output_file_map)
     if embeds_simulator_entitlements:
         swift_inputs.extend([processed_entitlements, der_entitlements])
-    if bridging_header:
-        bridging_header_path = _apple_external_input(ctx, _package_relative(ctx, bridging_header))
-        if bridging_header_path not in swift_inputs:
-            swift_inputs.append(bridging_header_path)
+    if bridging_header_path and bridging_header_path not in swift_inputs:
+        swift_inputs.append(bridging_header_path)
     for mmap in dep_modulemaps:
         if mmap not in swift_inputs:
             swift_inputs.append(mmap)
@@ -6314,8 +6313,21 @@ def _apple_application_impl(ctx):
         module_argv.extend(["-module-cache-path", testable_module_cache])
         if application_extension:
             module_argv.append("-application-extension")
-        if bridging_header:
-            module_argv.extend(["-import-objc-header", _apple_external_input(ctx, _package_relative(ctx, bridging_header))])
+        if bridging_header_path:
+            module_argv.extend(["-import-objc-header", bridging_header_path])
+            if swift_objc_header and not bridging_header_path.startswith("/"):
+                overrides_bridge = _apple_swift_link_has_response_file(swift_flags) or any([
+                    flag.split("=", 1)[0] in ["-import-objc-header", "-import-bridging-header", "-internal-import-bridging-header"]
+                    for flag in swift_flags
+                ])
+                if not overrides_bridge:
+                    # The output must find the bridge from its own directory, even when
+                    # another checkout restores it. Swift appends the bridge's basename.
+                    print_dir = "../" * len(_parent_dir(swift_objc_header).split("/"))
+                    bridge_dir = _parent_dir(bridging_header_path)
+                    if bridge_dir:
+                        print_dir += bridge_dir + "/"
+                    module_argv.extend(["-Xfrontend", "-bridging-header-directory-for-print", "-Xfrontend", print_dir])
         for d in compile_swiftmodule_dirs:
             module_argv.extend(["-I", d])
         module_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
@@ -6343,8 +6355,8 @@ def _apple_application_impl(ctx):
         write_path(module_file_map, _json_encode({src: {"swiftmodule": ctx["build_dir"] + "/ModuleIntermediates/" + str(index) + ".swiftmodule"} for index, src in enumerate(swift_srcs)}))
         module_argv.extend(["-output-file-map", module_file_map])
         module_inputs = list(swift_srcs) + [module_file_map]
-        if bridging_header and _apple_external_input(ctx, _package_relative(ctx, bridging_header)) not in module_inputs:
-            module_inputs.append(_apple_external_input(ctx, _package_relative(ctx, bridging_header)))
+        if bridging_header_path and bridging_header_path not in module_inputs:
+            module_inputs.append(bridging_header_path)
         for mmap in dep_modulemaps:
             if mmap not in module_inputs:
                 module_inputs.append(mmap)
@@ -6445,8 +6457,8 @@ def _apple_application_impl(ctx):
             argv.append(src)
 
             inputs = [src]
-            if bridging_header:
-                inputs.append(_apple_external_input(ctx, _package_relative(ctx, bridging_header)))
+            if bridging_header_path:
+                inputs.append(bridging_header_path)
             if swift_objc_header:
                 inputs.append(swift_objc_header)
             if prefix_header and not is_assembly:
