@@ -14,7 +14,7 @@ defmodule StruoSiteWeb.DocsLiveTest do
   end
 
   test "renders a guide page with the docs layout and prose", %{conn: conn} do
-    {:ok, _view, html} = live(conn, ~p"/docs/guide/why")
+    {:ok, view, html} = live(conn, ~p"/docs/guide/why")
 
     assert html =~ "id=\"docs-sidebar\""
     assert html =~ ~s(<a href="/" data-phx-link=)
@@ -23,6 +23,8 @@ defmodule StruoSiteWeb.DocsLiveTest do
     assert html =~ "aria-controls=\"docs-sidebar\""
     assert html =~ "id=\"docs-mobile-sidebar-overlay\""
     assert html =~ "data-prose"
+    assert has_element?(view, "#docs-mobile-toc .noora-content-divider[data-variant='line']")
+    refute has_element?(view, "#docs-mobile-toc .noora-content-divider [data-part='text']")
   end
 
   test "searches the documentation from the search menu", %{conn: conn} do
