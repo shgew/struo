@@ -3389,6 +3389,125 @@ fn scheme_configuration_copies_targets_with_different_resolved_module_maps() {
     );
 }
 
+fn binary_precedence_configuration_project(excluded_source: bool, explicit_source: bool) -> String {
+    let mut objects = test_configuration_objects(true);
+    objects["OTHER_TEST"]["buildSettings"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = "TEST".into();
+    objects.extend(native_target(
+        "SHARED",
+        "Shared",
+        "com.apple.product-type.framework",
+        &[],
+        &[("PRODUCT_MODULE_NAME", "Shared")],
+    ));
+    objects["SHARED_DEBUG"]["buildSettings"]["PRODUCT_NAME"] = "OtherModule".into();
+    if excluded_source {
+        objects["SHARED_TEST"]["buildSettings"]["EXCLUDED_SOURCE_FILE_NAMES"] =
+            "Shared.swift".into();
+    }
+    if explicit_source {
+        objects.insert(
+            "OTHER_DEP_SHARED".into(),
+            serde_json::json!({"isa": "PBXTargetDependency", "target": "SHARED"}),
+        );
+        objects["OTHER"]["dependencies"] = serde_json::json!(["OTHER_DEP_SHARED"]);
+    }
+    objects["ROOT"]["targets"]
+        .as_array_mut()
+        .unwrap()
+        .push("SHARED".into());
+    objects["GROUP"]["children"]
+        .as_array_mut()
+        .unwrap()
+        .push("SHARED_FILE".into());
+    let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+    let source = package_source(&format!(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_arch():
+    return "arm64"
+def host_which(name):
+    return name
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    if argv[0] == "plutil" and argv[-1].endswith(".xcframework/Info.plist"):
+        return _json_encode({{"AvailableLibraries": [{{"SupportedPlatform": "macos", "SupportedArchitectures": ["arm64"], "LibraryIdentifier": "macos", "LibraryPath": "libVendor.a", "HeadersPath": "Headers"}}]}})
+    return {pbxproj:?}
+def _xcode_scheme_paths(ctx):
+    return ["Reader.xcscheme"]
+def _xcode_xcframework_provided_modules(spec):
+    return ["Shared"]
+def host_file_exists(path):
+    return path.endswith(".swift") or path.endswith("Vendor.xcframework/Info.plist")
+def host_file_read(path):
+    if path == "Reader.xcscheme":
+        return '<TestAction buildConfiguration="Test"><Testables><TestableReference><BuildableReference BlueprintName="ReaderTests"/></TestableReference></Testables></TestAction>'
+    if path.endswith("/Reader.swift"):
+        return "import Util\n"
+    return "import Shared\n" if path.endswith("/Other.swift") else ""
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "Reader.xcodeproj"}}}}
+graph = _xcode_workspace_resolver(ctx)
+targets = {{spec["name"]: spec for spec in graph["targets"]}}
+result = repr([sorted([targets[dep[2:]]["kind"] for dep in targets["Other_Test"]["deps"]]), "Shared_Test" in targets, "./Other_Test" in targets["ReaderTests"]["deps"]])
+"#,
+    ));
+    eval_prelude_source_to_repr(source).unwrap()
+}
+
+#[test]
+fn scheme_configuration_keeps_binary_precedence_after_filtering_reachability() {
+    for excluded_source in [false, true] {
+        assert_eq!(
+            binary_precedence_configuration_project(excluded_source, false),
+            r#"[["apple_xcframework_import"], False, True]"#,
+        );
+    }
+}
+
+#[test]
+fn binary_precedence_preserves_explicit_native_dependencies() {
+    assert_eq!(
+        binary_precedence_configuration_project(false, true),
+        r#"[["apple_framework", "apple_xcframework_import"], True, True]"#,
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn xcframework_discovery_observes_an_existing_file_becoming_a_directory() {
+    use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, UnchangedWorkspace};
+
+    let workspace = TempDir::new().unwrap();
+    let generated = workspace
+        .path()
+        .join("Vendor.xcframework/macos/Headers/Generated");
+    std::fs::create_dir_all(generated.parent().unwrap()).unwrap();
+    std::fs::write(&generated, "not a module directory").unwrap();
+    let source = package_source(
+        r#"
+def _xcode_xcframework_selected_library(spec):
+    return {"LibraryIdentifier": "macos", "LibraryPath": "libVendor.a", "HeadersPath": "Headers"}
+result = repr(_xcode_xcframework_provided_modules({"attrs": {"bundle": "Vendor.xcframework"}}))
+"#,
+    );
+    let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(result.unwrap(), "[]");
+    let observations_hold = || {
+        AnalysisEngine::new().unwrap().observations_hold(
+            workspace.path(),
+            &store.observations,
+            CommandPolicy::TrustDeclaredInputs,
+            &UnchangedWorkspace::Unknown,
+        )
+    };
+    assert!(observations_hold());
+    std::fs::remove_file(&generated).unwrap();
+    std::fs::create_dir(&generated).unwrap();
+    std::fs::write(generated.join("module.modulemap"), "module Shared {}").unwrap();
+    assert!(!observations_hold());
+}
+
 #[test]
 fn framework_exports_a_linked_archive_that_declares_its_import_after_another_module() {
     for modulemap in [

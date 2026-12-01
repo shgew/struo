@@ -111,6 +111,9 @@ Projects with multiple destination platforms receive separate package and
 binary-framework targets per platform. Generated target names include the
 platform when the workspace has more than one destination. Native consumers
 depend on the matching variant, while package manifest parsing is shared.
+If a target explicitly links an XCFramework whose selected slice provides an
+imported module, Struo does not also infer a dependency on a same-named source
+target. Other targets can still infer their own dependency on that source module.
 
 Swift package traits requested by dependencies are combined across the package
 graph and applied to compilation, compiler settings, and optional target
