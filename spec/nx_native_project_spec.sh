@@ -106,6 +106,10 @@ Describe 'nx native project'
     workspace_linked_tasks() (
       export NX_DAEMON=false NX_NO_CLOUD=true NX_TUI=false
       cd "$WORKSPACE" || return
+      project=apps/hello-world/project.json
+      jq '.targets.build.outputs = ["{options.outputPath ?? dist/{projectRoot}/**.js}"]' "$project" > "$SPEC_ROOT/project.json" || return
+      mv "$SPEC_ROOT/project.json" "$project" || return
+      struo --format json test greeter__test > "$SPEC_ROOT/greeter.json" || return
       struo --format json build hello_world__build > "$SPEC_ROOT/build.json" || return
       jq -e '.cache == "miss"' "$SPEC_ROOT/build.json" >/dev/null || return
       rm -rf dist || return

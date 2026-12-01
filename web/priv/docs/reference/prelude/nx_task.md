@@ -45,8 +45,8 @@ dependencies, excluding declared outputs and runtime caches. Dependency output
 snapshots are explicit action inputs, including transitive snapshots, so generated
 content changes invalidate consumers even when workspace sources are unchanged. Default
 configuration options resolve output tokens, including nested tokens such as
-`{options.outputPath.base}`. For live graphs, the installed Nx also resolves
-output fallbacks such as `{options.outputPath ?? dist/{projectRoot}}`. Replace
+`{options.outputPath.base}`. For live graphs, Nx 24 resolves output fallbacks
+such as `{options.outputPath ?? dist/{projectRoot}}`. Replace
 fallback expressions with their resolved paths or patterns in an offline graph
 snapshot.
 
