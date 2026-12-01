@@ -3782,14 +3782,18 @@ def _apple_xcode_build_plist_entries(sdk_path):
         entries["BuildMachineOSBuild"] = machine_build
     return {key: value for key, value in entries.items() if value}
 
-def _apple_entitlements_with_application_identifier(contents, development_team, bundle_id):
-    if not development_team or not bundle_id or "<key>application-identifier</key>" in contents:
+def _apple_simulator_entitlements(contents, development_team, bundle_id):
+    # Xcode gives every simulator app an application identifier. Without a
+    # team, it signs for `FAKETEAMID` and leaves the team prefix empty.
+    team_prefix = development_team + "." if development_team else ""
+    prefix = team_prefix or "FAKETEAMID."
+    for name, value in [("AppIdentifierPrefix", prefix), ("TeamIdentifierPrefix", team_prefix)]:
+        contents = contents.replace("$(" + name + ")", value).replace("${" + name + "}", value)
+    entitlements = plist_decode(contents) if contents.strip() else {}
+    if "application-identifier" in entitlements:
         return contents
-    closing = contents.find("</dict>")
-    if closing < 0:
-        return contents
-    entry = "\t<key>application-identifier</key>\n\t<string>" + development_team + "." + bundle_id + "</string>\n"
-    return contents[:closing] + entry + contents[closing:]
+    entitlements["application-identifier"] = prefix + bundle_id
+    return plist_encode(entitlements)
 
 def _apple_resource_path(ctx, path):
     path = _apple_script_output_path(ctx, path)
@@ -6388,7 +6392,7 @@ def _apple_application_impl(ctx):
         if signing:
             entitlements_content = _apple_development_entitlements(ctx, signing, platform, bundle_id, development_team, entitlements_content)
         if embeds_simulator_entitlements:
-            entitlements_content = _apple_entitlements_with_application_identifier(entitlements_content, development_team, bundle_id)
+            entitlements_content = _apple_simulator_entitlements(entitlements_content, development_team, bundle_id)
         processed_entitlements = declare_output(ctx["label"]["name"] + "/processed-entitlements.plist")
         write_path(processed_entitlements, entitlements_content, display_name = "Prepare signing entitlements · " + product_name, source_files = _action_source_files([entitlements_source] if entitlements else []))
         if embeds_simulator_entitlements:

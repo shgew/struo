@@ -6044,9 +6044,14 @@ def _xcode_application_attrs(ctx, target, settings, subs, platform, files):
             entitlements = _xcode_join(subs["PROJECT_DIR"], entitlements)
         attrs["entitlements"] = entitlements
         contents = host_file_read(_xcode_abs(entitlements))
+        # The Apple rule derives the signing prefixes of simulator builds.
+        derived = ["AppIdentifierPrefix", "TeamIdentifierPrefix"] if attrs.get("sdk_variant") == "simulator" else []
         substitutions = {}
         for name in _xcode_variable_names(contents):
-            substitutions[name] = _xcode_expand_setting(name, subs) if name in subs else ""
+            if name in subs:
+                substitutions[name] = _xcode_expand_setting(name, subs)
+            elif name not in derived:
+                substitutions[name] = ""
         if substitutions:
             attrs["entitlements_substitutions"] = substitutions
     if files["asset_catalogs"]:
