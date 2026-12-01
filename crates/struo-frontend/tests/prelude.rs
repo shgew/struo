@@ -19199,6 +19199,7 @@ result = repr(_xcode_xcframework_dependencies(
     objects["FEATURE"],
     {{"DEPENDENCY": "Vendor/DependencyModule.xcframework"}},
     {{"Vendor/DependencyModule.xcframework": "XCFramework_Vendor_DependencyModule.xcframework"}},
+    "macos",
 ))
 "#
     );
@@ -19235,6 +19236,7 @@ result = repr(_xcode_xcframework_dependencies(
     objects["FEATURE"],
     {{"DEPENDENCY": "Vendor/DependencyModule.xcframework"}},
     {{"Vendor/DependencyModule.xcframework": "XCFramework_Vendor_DependencyModule.xcframework"}},
+    "macos",
 ))
 "#
     );
@@ -19291,6 +19293,7 @@ result = repr(_xcode_xcframework_dependencies(
     objects["FEATURE"],
     {{"DEPENDENCY": "/cache/hash/DependencyModule.xcframework"}},
     _xcode_xcframework_name_map(specs),
+    "macos",
 ))
 "#
     );
@@ -19696,6 +19699,7 @@ result = repr(_xcode_xcframework_dependencies(
     objects["FEATURE"],
     {{"DEPENDENCY": "Vendor/DependencyModule.xcframework"}},
     {{"Vendor/DependencyModule.xcframework": "XCFramework_Vendor_DependencyModule.xcframework"}},
+    "macos",
 ))
 "#
     );
