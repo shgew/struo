@@ -76,12 +76,14 @@ def native_command(request, output_base, scratch):
                 for name in ("java.lang", "java.lang.invoke")]
     command += [f"--add-exports=java.base/{name}=ALL-UNNAMED"
                 for name in ("jdk.internal.misc", "jdk.internal.vm", "sun.nio.ch")]
+    # Bazel's network profiler can crash when the sandbox denies socket creation.
     command += ["-cp", str(Path(request["bridge"]).resolve(strict=True)) + os.pathsep + str(install / "A-server.jar"),
                 "dev.struo.bazel.SelectedMain", "--batch", f"--install_base={install}",
                 f"--install_md5={key}", f"--output_base={output_base}",
                 f"--output_user_root={scratch / 'user'}", f"--failure_detail_out={scratch / 'failure.rawproto'}",
                 f"--workspace_directory={workspace}", f"--struo_selected_graph={selected}",
                 verb, expression, "--repo_contents_cache=", "--noshow_progress",
+                "--noexperimental_collect_system_network_usage",
                 "--loading_phase_threads=2", *flags]
     return command, workspace
 

@@ -389,12 +389,12 @@ jobs:
             STRUO_BAZEL_PYTHON=$(mise exec python@3.13.18 -- python3 -c 'import sys; print(sys.executable)')
           fi
           export STRUO_BAZEL_PYTHON
-          USE_BAZEL_VERSION=9.3.3 mise exec -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
+          USE_BAZEL_VERSION=9.3.3 mise exec github:bazelbuild/bazelisk -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
           "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"
           if [[ "$RUNNER_OS" == Linux ]]; then
-            mise exec -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo" "$pythonLocation/lib"
+            mise exec jq -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo" "$pythonLocation/lib"
           else
-            mise exec -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo"
+            mise exec jq -- bash packages/bazel/check_starter.sh "$PWD/target/release/struo"
           fi
           "$STRUO_BAZEL_PYTHON" packages/bazel/check_runfiles.py "$PWD/target/release/struo"
           "$STRUO_BAZEL_PYTHON" -m unittest discover -s packages/bazel/tests
