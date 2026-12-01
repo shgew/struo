@@ -152,24 +152,7 @@ pub fn export_native_projects(directory: &Path, output: &Path) -> Result<NativeP
             *copy = true;
         }
     }
-    // Manifests and project-local modules describe the build, not the
-    // implementation, and the export cannot load the same graph without them.
-    // Either can be what fails to load, so a broken one still leaves the rest.
-    for path in workspace_manifests(&workspace) {
-        if skipped_output
-            .as_deref()
-            .is_none_or(|output| !workspace.join(&path).starts_with(output))
-        {
-            files.insert(path, true);
-        }
-    }
-    if let Ok(modules) = crate::modules::load_module_files(&workspace) {
-        for module in modules {
-            files.insert(module.display_path, true);
-        }
-    }
-    let mut copied = Vec::new();
-    let mut redacted = Vec::new();
+    include_workspace_metadata(&workspace, skipped_output.as_deref(), &mut files);
     for path in directories {
         let destination = output.join(path);
         std::fs::create_dir_all(&destination).map_err(|error| write_error(&destination, error))?;
@@ -181,22 +164,7 @@ pub fn export_native_projects(directory: &Path, output: &Path) -> Result<NativeP
             files.insert(path.clone(), true);
         }
     }
-    for (path, copy) in files {
-        let destination = output.join(&path);
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent).map_err(|source| write_error(parent, source))?;
-        }
-        if copy && !filtered.contains(&path) {
-            if !filters.contains_key(&path) {
-                copy_scrubbed(&workspace.join(&path), &destination)?;
-            }
-            copied.push(path);
-        } else {
-            std::fs::write(&destination, b"")
-                .map_err(|source| write_error(&destination, source))?;
-            redacted.push(path);
-        }
-    }
+    let (copied, redacted) = export_files(&workspace, output, files, &filters, &filtered)?;
     for (marker, is_dir) in &markers {
         let destination = output.join(marker);
         let created = if *is_dir {
@@ -215,6 +183,51 @@ pub fn export_native_projects(directory: &Path, output: &Path) -> Result<NativeP
         workspace_markers: markers.into_iter().map(|(marker, _)| marker).collect(),
         discovery_error,
     })
+}
+
+fn include_workspace_metadata(
+    workspace: &Path,
+    skipped_output: Option<&Path>,
+    files: &mut BTreeMap<String, bool>,
+) {
+    for path in workspace_manifests(workspace) {
+        if skipped_output.is_none_or(|output| !workspace.join(&path).starts_with(output)) {
+            files.insert(path, true);
+        }
+    }
+    if let Ok(modules) = crate::modules::load_module_files(workspace) {
+        for module in modules {
+            files.insert(module.display_path, true);
+        }
+    }
+}
+
+fn export_files(
+    workspace: &Path,
+    output: &Path,
+    files: BTreeMap<String, bool>,
+    filters: &BTreeMap<String, String>,
+    filtered: &BTreeSet<String>,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let mut copied = Vec::new();
+    let mut redacted = Vec::new();
+    for (path, copy) in files {
+        let destination = output.join(&path);
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| write_error(parent, source))?;
+        }
+        if copy && !filtered.contains(&path) {
+            if !filters.contains_key(&path) {
+                copy_scrubbed(&workspace.join(&path), &destination)?;
+            }
+            copied.push(path);
+        } else {
+            std::fs::write(&destination, b"")
+                .map_err(|source| write_error(&destination, source))?;
+            redacted.push(path);
+        }
+    }
+    Ok((copied, redacted))
 }
 
 /// Record every file of one project: `true` to copy it, `false` to write it
@@ -269,22 +282,7 @@ fn walk_project(
             ));
             continue;
         }
-        let walker = WalkDir::new(&walk_root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|entry| {
-                if entry.depth() == 0 || !entry.file_type().is_dir() {
-                    return true;
-                }
-                let name = entry.file_name().to_string_lossy();
-                !ALWAYS_SKIPPED_DIRS.contains(&name.as_ref())
-                    && !project
-                        .skipped_dirs
-                        .iter()
-                        .any(|excluded| excluded == name.as_ref())
-                    && skipped_output != Some(entry.path())
-            });
-        for entry in walker {
+        for entry in project_entries(&walk_root, project, skipped_output) {
             let entry = entry.map_err(|source| Error::Eval {
                 path: package_root.display().to_string(),
                 message: format!("walking native project: {source}"),
@@ -338,6 +336,76 @@ fn walk_project(
     Ok(())
 }
 
+fn project_entries<'a>(
+    walk_root: &Path,
+    project: &'a ExportedNativeProject,
+    skipped_output: Option<&'a Path>,
+) -> impl Iterator<Item = walkdir::Result<walkdir::DirEntry>> + 'a {
+    WalkDir::new(walk_root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 || !entry.file_type().is_dir() {
+                return true;
+            }
+            let name = entry.file_name().to_string_lossy();
+            !ALWAYS_SKIPPED_DIRS.contains(&name.as_ref())
+                && !project
+                    .skipped_dirs
+                    .iter()
+                    .any(|excluded| excluded == name.as_ref())
+                && skipped_output != Some(entry.path())
+        })
+}
+
+fn filter_error(message: String) -> Error {
+    Error::Eval {
+        path: crate::modules::COMBINED_MODULE_PATH.into(),
+        message,
+    }
+}
+
+fn load_manifest_filters(workspace: &Path) -> Result<starlark::environment::FrozenModule> {
+    let source = crate::modules::combined_module_source_for_workspace_recorded(
+        workspace,
+        &mut crate::LoadingInputs::default(),
+    )?;
+    Module::with_temp_heap(|module| {
+        let ast = AstModule::parse(
+            crate::modules::COMBINED_MODULE_PATH,
+            source.to_string(),
+            &Dialect::Standard,
+        )
+        .map_err(|err| filter_error(err.to_string()))?;
+        let mut eval = Evaluator::new(&module);
+        eval.eval_module(ast, &crate::analysis::globals_for_prelude())
+            .map_err(|err| filter_error(err.to_string()))?;
+        drop(eval);
+        module
+            .freeze()
+            .map_err(|err| filter_error(format!("{err:?}")))
+    })
+}
+
+fn read_filtered_manifest(path: &Path) -> Result<Option<String>> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| read_error(path, error))?;
+    Ok(
+        if metadata.is_file() && metadata.len() <= MAX_SCRUBBED_FILE_BYTES {
+            std::fs::read_to_string(path).ok()
+        } else {
+            None
+        },
+    )
+}
+
+fn filtered_manifest_source(workspace: &Path, relative: &str, linked: bool) -> Option<PathBuf> {
+    let path = workspace.join(relative);
+    if !linked {
+        return Some(path);
+    }
+    path.canonicalize().ok().filter(|path| path.is_file())
+}
+
 fn export_filtered_manifests(
     workspace: &Path,
     output: &Path,
@@ -348,24 +416,7 @@ fn export_filtered_manifests(
     if filters.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let path = crate::modules::COMBINED_MODULE_PATH;
-    let error = |message: String| Error::Eval {
-        path: path.into(),
-        message,
-    };
-    let source = crate::modules::combined_module_source_for_workspace_recorded(
-        workspace,
-        &mut crate::LoadingInputs::default(),
-    )?;
-    let frozen = Module::with_temp_heap(|module| {
-        let ast = AstModule::parse(path, source.to_string(), &Dialect::Standard)
-            .map_err(|err| error(err.to_string()))?;
-        let mut eval = Evaluator::new(&module);
-        eval.eval_module(ast, &crate::analysis::globals_for_prelude())
-            .map_err(|err| error(err.to_string()))?;
-        drop(eval);
-        module.freeze().map_err(|err| error(format!("{err:?}")))
-    })?;
+    let frozen = load_manifest_filters(workspace)?;
     let mut redacted = BTreeSet::new();
     let mut manifests = BTreeMap::<String, String>::new();
     let mut manifest_bytes = 0u64;
@@ -385,38 +436,23 @@ fn export_filtered_manifests(
                 redacted.insert(relative.clone());
                 continue;
             }
-            let callback = frozen.get(filter).map_err(|err| error(err.to_string()))?;
+            let callback = frozen
+                .get(filter)
+                .map_err(|err| filter_error(err.to_string()))?;
             Module::with_temp_heap(|module| {
                 let callback = module.heap().access_owned_frozen_value(&callback);
-                let from = workspace.join(relative);
-                let from = if links.contains(relative) {
-                    match from.canonicalize() {
-                        Ok(path) if path.is_file() => {
-                            Some(path).filter(|path| path.starts_with(workspace))
-                        }
-                        _ => {
-                            redacted.insert(relative.clone());
-                            return Ok(());
-                        }
-                    }
-                } else {
-                    Some(from)
+                let Some(from) =
+                    filtered_manifest_source(workspace, relative, links.contains(relative))
+                else {
+                    redacted.insert(relative.clone());
+                    return Ok(());
                 };
                 let to = output.join(relative);
-                let contents = from
-                    .map(|from| {
-                        let metadata =
-                            std::fs::symlink_metadata(&from).map_err(|e| read_error(&from, e))?;
-                        Ok(
-                            if metadata.is_file() && metadata.len() <= MAX_SCRUBBED_FILE_BYTES {
-                                std::fs::read_to_string(&from).ok()
-                            } else {
-                                None
-                            },
-                        )
-                    })
-                    .transpose()?
-                    .flatten();
+                let contents = if from.starts_with(workspace) {
+                    read_filtered_manifest(&from)?
+                } else {
+                    None
+                };
                 let mut eval = Evaluator::new(&module);
                 let value = eval
                     .eval_function(
@@ -441,18 +477,20 @@ fn export_filtered_manifests(
                         ],
                         &[],
                     )
-                    .map_err(|err| error(err.to_string()))?;
+                    .map_err(|err| filter_error(err.to_string()))?;
                 if value.is_none() {
                     redacted.insert(relative.clone());
                     return Ok(());
                 }
-                let text = value
-                    .unpack_str()
-                    .ok_or_else(|| error(format!("manifest filter `{filter}` must return text")))?;
+                let text = value.unpack_str().ok_or_else(|| {
+                    filter_error(format!("manifest filter `{filter}` must return text"))
+                })?;
                 if !resolve {
                     manifest_bytes += text.len() as u64;
                     if manifest_bytes > MAX_SCRUBBED_FILE_BYTES {
-                        return Err(error("filtered manifests exceed the 16 MiB limit".into()));
+                        return Err(filter_error(
+                            "filtered manifests exceed the 16 MiB limit".into(),
+                        ));
                     }
                     manifests.insert(relative.clone(), text.to_owned());
                 }
@@ -464,10 +502,28 @@ fn export_filtered_manifests(
         }
     }
     #[cfg(unix)]
+    export_filtered_links(
+        workspace, output, &frozen, filters, markers, links, &manifests,
+    )?;
+    Ok(redacted)
+}
+
+#[cfg(unix)]
+fn export_filtered_links(
+    workspace: &Path,
+    output: &Path,
+    frozen: &starlark::environment::FrozenModule,
+    filters: &BTreeMap<String, String>,
+    markers: &BTreeSet<String>,
+    links: &BTreeSet<String>,
+    manifests: &BTreeMap<String, String>,
+) -> Result<()> {
     if !links.is_empty() {
         let mut next_placeholder = BTreeMap::<PathBuf, usize>::new();
         for filter in filters.values().collect::<BTreeSet<_>>() {
-            let callback = frozen.get(filter).map_err(|err| error(err.to_string()))?;
+            let callback = frozen
+                .get(filter)
+                .map_err(|err| filter_error(err.to_string()))?;
             Module::with_temp_heap(|module| {
                 let heap = module.heap();
                 let mut eval = Evaluator::new(&module);
@@ -486,12 +542,12 @@ fn export_filtered_manifests(
                         ],
                         &[],
                     )
-                    .map_err(|err| error(err.to_string()))?;
+                    .map_err(|err| filter_error(err.to_string()))?;
                 if selected.is_none() {
                     return Ok(());
                 }
                 let selected = ListRef::from_value(selected).ok_or_else(|| {
-                    error(format!(
+                    filter_error(format!(
                         "manifest filter `{filter}` must return a list of link paths"
                     ))
                 })?;
@@ -500,7 +556,7 @@ fn export_filtered_manifests(
                         .unpack_str()
                         .filter(|path| links.contains(*path))
                         .ok_or_else(|| {
-                            error(format!(
+                            filter_error(format!(
                                 "manifest filter `{filter}` selected an unknown link"
                             ))
                         })?;
@@ -528,7 +584,7 @@ fn export_filtered_manifests(
                                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                         })
                         .ok_or_else(|| {
-                            error(format!(
+                            filter_error(format!(
                                 "could not reserve a placeholder for link `{relative}`"
                             ))
                         })?;
@@ -543,7 +599,7 @@ fn export_filtered_manifests(
             })?;
         }
     }
-    Ok(redacted)
+    Ok(())
 }
 
 /// Every `struo.toml` in the workspace, workspace-relative. The root manifest

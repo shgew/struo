@@ -2871,6 +2871,7 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   `yaml_decode(src, capture_errors = True)` returns the same envelope for YAML.
   `hcl_decode(src)` decodes HCL into Starlark values, returning `None` for invalid
   HCL. It leaves expressions as interpolation strings rather than evaluating them.
+  HCL source is limited to 16 MiB; exceeding that limit fails evaluation.
   `json_decode(src, trailing_commas = True)` accepts
   trailing commas after values, not missing values. With `capture_errors = True`,
   JSON decoding returns `{"value": decoded, "error": None}` on success and

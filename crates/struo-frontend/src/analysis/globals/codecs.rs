@@ -196,10 +196,11 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
     /// Read HCL data without evaluating expressions or invoking functions.
     /// Returns None for invalid HCL. Expressions remain interpolation strings.
     fn hcl_decode<'v>(src: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
-        match hcl::from_str::<JsonValue>(src) {
-            Ok(value) => Ok(json_to_value(eval.heap(), &value)),
-            Err(_) => Ok(Value::new_none()),
-        }
+        anyhow::ensure!(src.len() <= 16 * 1024 * 1024, "HCL source exceeds 16 MiB");
+        Ok(match hcl::from_str::<JsonValue>(src) {
+            Ok(value) => json_to_value(eval.heap(), &value),
+            Err(_) => Value::new_none(),
+        })
     }
 
     /// Encode Starlark dictionaries/lists/scalars as an XML property list,

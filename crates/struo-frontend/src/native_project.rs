@@ -313,12 +313,7 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
     let requires_tools = string_list(dict, "requires_tools")?;
     let owned_descendant_dirs = owned_descendant_dirs(&name, dict)?;
     let workspace_markers = string_list(dict, "workspace_markers")?;
-    for marker in &workspace_markers {
-        validate_relative_literal(&name, "workspace marker", marker)?;
-    }
-    for marker in &markers {
-        validate_marker(&name, marker)?;
-    }
+    validate_native_markers(&name, &workspace_markers, &markers)?;
     let primary_json_pointer = optional_string(dict, "primary_json_pointer")?.unwrap_or_default();
     validate_primary_json_pointer(&name, &primary_json_pointer, &markers[0])?;
     let marker_exclude = string_list(dict, "marker_exclude")?;
@@ -385,6 +380,20 @@ fn native_project_schema(name: String, dict: &DictRef<'_>) -> Result<NativeProje
         claimed_by: string_list(dict, "claimed_by")?,
         package_claimed_by: string_list(dict, "package_claimed_by")?,
     })
+}
+
+fn validate_native_markers(
+    name: &str,
+    workspace_markers: &[String],
+    markers: &[String],
+) -> Result<()> {
+    for marker in workspace_markers {
+        validate_relative_literal(name, "workspace marker", marker)?;
+    }
+    for marker in markers {
+        validate_marker(name, marker)?;
+    }
+    Ok(())
 }
 
 fn validate_primary_json_pointer(name: &str, pointer: &str, primary_marker: &str) -> Result<()> {
