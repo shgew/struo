@@ -982,6 +982,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     /// non-directory paths (and schema parsing) return an empty list.
     /// Names are bare file names, letting rules enumerate host toolchains
     /// (for example SDK version directories) without a host shell.
+    #[allow(clippy::unnecessary_wraps)]
     fn host_read_dir<'v>(
         path: &str,
         eval: &mut Evaluator<'v, '_, '_>,
@@ -990,8 +991,10 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         if !analysis_active() {
             return Ok(heap.alloc(Vec::<String>::new()));
         }
-        observe_host_path(Path::new(path))?;
-        let names = read_host_dir_names(path);
+        let (names, complete) = read_host_dir_names(path);
+        if !complete {
+            observe_unrecordable();
+        }
         observe(Observation::ReadDir {
             path: path.to_string(),
             names: names.clone(),

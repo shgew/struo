@@ -61,3 +61,151 @@ deep,new
 deep,last,new'
   End
 End
+
+Describe 'build receipts for recorded host answers'
+  BeforeEach 'setup_workspace'
+  AfterEach 'cleanup_workspace'
+
+  change_tracker_unavailable() {
+    case "$(uname -s)" in Linux|Darwin) return 1 ;; esac
+    return 0
+  }
+
+  check_receipt() {
+    struo build entries --quiet > /dev/null 2> "$SPEC_ROOT/build.log" || {
+      cat "$SPEC_ROOT/build.log" >&2
+      return 1
+    }
+    if grep -q 'reused unchanged build receipt' "$SPEC_ROOT/build.log"; then
+      printf '%s: reused\n' "$1"
+    else
+      printf '%s: rebuilt\n' "$1"
+      grep -E 'build receipt|filesystem change tracker' "$SPEC_ROOT/build.log" >&2 || :
+    fi
+    cat "$WORKSPACE/.struo/out/entries/entries.txt"
+    printf '\n'
+  }
+
+  exercise_recorded_host_answers() (
+    observed="$SPEC_ROOT/external"
+    mkdir -p "$observed/stable" "$WORKSPACE/modules" || return
+    cat > "$WORKSPACE/struo.toml" <<TOML
+[modules]
+paths = ["modules/*.star"]
+[[target]]
+name = "entries"
+kind = "host_entries"
+[target.attrs]
+directory = "$observed"
+TOML
+    cat > "$WORKSPACE/modules/entries.star" <<'STAR'
+def _entries(ctx):
+    out = declare_output("entries.txt")
+    entries = ",".join(host_read_dir(ctx["attr"]["directory"]))
+    probe = "found" if host_which_optional("struo-receipt-probe") else "missing"
+    write_path(out, host_env("EXAMPLE_READ") + ":" + entries + ":" + probe)
+    return {"out": out}
+
+host_entries = target_kind(
+    attrs = [attr("directory", "string", required = True)],
+    capabilities = [capability("build", ["default"])],
+    impl = _entries,
+)
+STAR
+    export STRUO_CACHE_PROVIDER=local STRUO_CHANGE_TRACKER=1
+    export RUST_LOG=struo::commands::graph::build_receipt=debug,struo::commands::change_tracker=debug
+    export EXAMPLE_READ=first EXAMPLE_UNREAD=one
+    export PATH="$observed/stable:$PATH"
+    struo build entries --quiet >/dev/null 2> "$SPEC_ROOT/build.log" || {
+      cat "$SPEC_ROOT/build.log" >&2
+      return 1
+    }
+    check_receipt unchanged || return
+    EXAMPLE_UNREAD=two
+    check_receipt 'unread variable' || return
+    touch "$observed/stable/nested" || return
+    check_receipt 'nested entry' || return
+    EXAMPLE_READ=second
+    check_receipt 'read variable' || return
+    mkdir "$observed/new" || return
+    check_receipt 'immediate entry' || return
+    printf '#!/bin/sh\n' > "$observed/stable/struo-receipt-probe" || return
+    chmod +x "$observed/stable/struo-receipt-probe" || return
+    check_receipt 'executable lookup'
+  )
+
+  It 'reuses the receipt only while the answers stay unchanged'
+    Skip if 'filesystem change tracker unavailable on this host' change_tracker_unavailable
+    When call exercise_recorded_host_answers
+    The status should be success
+    The stdout should equal 'unchanged: reused
+first:stable:missing
+unread variable: reused
+first:stable:missing
+nested entry: reused
+first:stable:missing
+read variable: rebuilt
+second:stable:missing
+immediate entry: rebuilt
+second:new,stable:missing
+executable lookup: rebuilt
+second:new,stable:found'
+    The stderr should include 'reason="environment"'
+    The stderr should include 'reason="host path"'
+  End
+
+  exercise_resolver_host_answers() (
+    mkdir -p "$WORKSPACE/modules" || return
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[modules]
+paths = ["modules/*.star"]
+[[target]]
+name = "seed"
+kind = "receipt_seed"
+TOML
+    cat > "$WORKSPACE/modules/entries.star" <<'STAR'
+def _resolve(ctx):
+    return {"targets": [{"name": "entries", "kind": "host_entries", "attrs": {"answer": host_env("EXAMPLE_READ")}}], "roots": []}
+
+def _entries(ctx):
+    out = declare_output("entries.txt")
+    write_path(out, ctx["attr"]["answer"])
+    return {"out": out}
+
+receipt_seed = target_kind(resolver = _resolve)
+host_entries = target_kind(
+    attrs = [attr("answer", "string", required = True)],
+    capabilities = [capability("build", ["default"])],
+    impl = _entries,
+)
+STAR
+    export STRUO_CACHE_PROVIDER=local STRUO_CHANGE_TRACKER=1 STRUO_RESOLUTION_CACHE=1
+    export RUST_LOG=struo::commands::graph=debug
+    export EXAMPLE_READ=first EXAMPLE_UNREAD=one
+    struo build entries --quiet >/dev/null || return
+    EXAMPLE_UNREAD=two
+    check_receipt 'unread after cold resolution' || return
+    rm -r "$WORKSPACE/.struo/build-receipts" || return
+    struo build entries --quiet >/dev/null 2> "$SPEC_ROOT/warm.log" || return
+    grep -q 'reused the derived graph' "$SPEC_ROOT/warm.log" || {
+      cat "$SPEC_ROOT/warm.log" >&2
+      return 1
+    }
+    check_receipt 'after warm resolution' || return
+    EXAMPLE_READ=second
+    check_receipt 'read by resolver'
+  )
+
+  It 'retains inputs read during cold and warm graph resolution'
+    Skip if 'filesystem change tracker unavailable on this host' change_tracker_unavailable
+    When call exercise_resolver_host_answers
+    The status should be success
+    The stdout should equal 'unread after cold resolution: reused
+first
+after warm resolution: reused
+first
+read by resolver: rebuilt
+second'
+    The stderr should include 'reason="environment"'
+  End
+End

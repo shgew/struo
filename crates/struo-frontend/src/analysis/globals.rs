@@ -34,9 +34,11 @@ mod paths;
 mod test_actions;
 mod xml;
 
-pub(super) use observation::validate_observations;
-pub use observation::{expansion_could_differ, StaleObservation, UnchangedWorkspace};
+pub use observation::{
+    expansion_could_differ, receipt_observation_holds, StaleObservation, UnchangedWorkspace,
+};
 use observation::{observe_absent_link_target, observe_host_path, observed_which};
+pub(super) use observation::{observe_recorded_paths, validate_observations};
 
 #[cfg(test)]
 pub(super) use expansion::{expand_globs, walk_package_files};
@@ -173,6 +175,9 @@ fn git_checkouts(repositories: &[super::repository::Checkout], cache_root: &str)
     }
     let git = observed_which("git", "host_git_checkout")?
         .context("host_git_checkout requires git on PATH")?;
+    observe(Observation::EnvironmentDigest {
+        sha256: inherited_environment_sha256(),
+    });
     super::repository::checkout_many(&git, repositories, Path::new(cache_root), &resources)?;
     for repository in repositories {
         let head = repository.path.join(".git/HEAD");

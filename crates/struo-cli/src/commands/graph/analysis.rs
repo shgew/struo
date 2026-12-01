@@ -213,6 +213,7 @@ pub(super) struct BuildSession {
     module_source_digest: Digest,
     tool_paths: Arc<BTreeMap<String, String>>,
     tool_cache_fingerprint: Option<Digest>,
+    tool_resolution_incomplete: bool,
     cached_tool_commands: Arc<[CachedToolCommand]>,
     resources: Arc<ResourcePool>,
     source_digest_cache: SourceDigestCache,
@@ -384,6 +385,7 @@ impl BuildSession {
             &struo_frontend::analysis::analysis_resource_pool(),
             &loading,
         )?;
+        analyzer.retain_resolver_observations(&resolution_observations);
         let resolved_tools = resolve_graph_tools(workspace, &graph).await?;
         let analyzer = analyzer.with_tool_cache(
             resolved_tools.paths.clone(),
@@ -401,6 +403,7 @@ impl BuildSession {
         }
         session.tool_paths = Arc::new(resolved_tools.paths);
         session.tool_cache_fingerprint = resolved_tools.fingerprint;
+        session.tool_resolution_incomplete = resolved_tools.incomplete;
         session.cached_tool_commands = resolved_tools.commands.into();
         session.resolution = Some(Resolution {
             cache: resolution_cache,
@@ -497,6 +500,7 @@ impl BuildSession {
         }
         session.tool_paths = Arc::new(resolved_tools.paths);
         session.tool_cache_fingerprint = resolved_tools.fingerprint;
+        session.tool_resolution_incomplete = resolved_tools.incomplete;
         session.cached_tool_commands = resolved_tools.commands.into();
         session.configure_local_reuse(local_state).await?;
         if let Some((discovery_outcomes, fingerprints)) = discovery_outcomes {
@@ -604,6 +608,7 @@ impl BuildSession {
             module_source_digest,
             tool_paths: Arc::new(BTreeMap::new()),
             tool_cache_fingerprint: None,
+            tool_resolution_incomplete: false,
             cached_tool_commands: Arc::from([]),
             resources: struo_frontend::analysis::analysis_resource_pool(),
             source_digest_cache,
@@ -1283,9 +1288,13 @@ impl BuildSession {
 
     pub(super) fn observed_environment(&self) -> BTreeMap<String, Option<String>> {
         let mut environment = self.analyzer.observed_host_environment();
-        for key in GRAPH_TOOL_ENVIRONMENT_KEYS {
+        for key in GRAPH_TOOL_ENVIRONMENT_KEYS
+            .iter()
+            .copied()
+            .chain(["XDG_CACHE_HOME", "XDG_DATA_HOME"])
+        {
             environment
-                .entry((*key).to_string())
+                .entry(key.to_string())
                 .or_insert_with(|| std::env::var(key).ok());
         }
         environment
@@ -1295,6 +1304,18 @@ impl BuildSession {
         let mut paths = self.analyzer.observed_host_paths();
         paths.extend(self.tool_paths.values().map(PathBuf::from));
         paths
+    }
+
+    pub(super) fn receipt_host_observations(
+        &self,
+    ) -> Option<struo_frontend::analysis::ReceiptHostObservations> {
+        if self.tool_resolution_incomplete {
+            return None;
+        }
+        let mut observations = self.analyzer.receipt_host_observations();
+        observations.full_environment |=
+            self.tool_cache_fingerprint.is_some() || self.discovery_memory.is_present();
+        Some(observations)
     }
 
     pub(super) fn observed_source_digests(

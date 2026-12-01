@@ -536,9 +536,10 @@ impl AnalysisEngine {
         tool_paths: BTreeMap<String, String>,
         commands: Vec<CachedToolCommand>,
     ) -> Self {
-        let resources = Arc::clone(&self.host_cache.resources);
-        self.host_cache = HostCache::with_tool_cache(tool_paths, commands);
-        self.host_cache.resources = resources;
+        let mut host_cache = HostCache::with_tool_cache(tool_paths, commands);
+        host_cache.resources = Arc::clone(&self.host_cache.resources);
+        host_cache.retain_host_observations(&self.host_cache);
+        self.host_cache = host_cache;
         self
     }
 
@@ -557,6 +558,24 @@ impl AnalysisEngine {
 
     pub fn observed_host_paths(&self) -> BTreeSet<PathBuf> {
         self.host_cache.observed_paths()
+    }
+
+    pub fn receipt_host_observations(&self) -> super::ReceiptHostObservations {
+        self.host_cache
+            .receipt_observations
+            .lock()
+            .expect("receipt observations lock")
+            .clone()
+    }
+
+    pub fn retain_resolver_observations(&self, observations: &AnalysisObservations) {
+        if !observations.is_complete() {
+            self.host_cache.mark_receipt_incomplete();
+        }
+        for observation in observations.entries() {
+            super::globals::observe_recorded_paths(&self.host_cache, observation);
+            self.host_cache.record_receipt_observation(observation);
+        }
     }
 
     /// Run a single target's target kind impl and collect its declared
