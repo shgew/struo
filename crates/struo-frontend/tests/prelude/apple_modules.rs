@@ -67,10 +67,11 @@ _apple_swift_action(
     {"deps": [], "label": {"id": "test/Main"}},
     {"explicit_modules": True},
     {"identity": "compiler", "swiftc_path": "swiftc", "env": {}},
-    [], argv = ["swiftc", "-c", "Main.swift", "-o", "Main.o",
+    [], argv = ["swiftc", "-c", "-j1", "-j", "3", "Main.swift", "-o", "Main.o",
                 "-target", "arm64-apple-ios18.0-macabi",
                 "-target-variant", "arm64-apple-macosx15.0"],
     inputs = ["Main.swift", ".struo/out/Right/Right.swiftmodule"], outputs = ["Main.o"], identifier = "main",
+    resources = {"memory_bytes": 4096},
 )
 result = True
 "#,
@@ -78,6 +79,7 @@ result = True
     result.unwrap();
     assert_eq!(store.actions.len(), 2);
     let scan = &store.actions[0];
+    assert_eq!(scan.resources.cpu_slots, 1);
     assert!(scan.stdout.is_none());
     assert_eq!(scan.argv.last(), scan.outputs.first());
     assert_eq!(scan.argv[scan.argv.len() - 2], "-o");
@@ -91,6 +93,8 @@ result = True
     else {
         panic!("missing expansion")
     };
+    assert_eq!(args["action"]["resources"]["cpu_slots"], 3);
+    assert_eq!(args["action"]["resources"]["memory_bytes"], 4096);
     for (flag, triple) in [
         ("-clang-target", "arm64-apple-ios18.0-macabi"),
         ("-clang-target-variant", "arm64-apple-macosx15.0"),
@@ -105,6 +109,30 @@ result = True
             .collect();
         assert!(compile.windows(4).any(|args| args == forwarded));
     }
+}
+
+#[test]
+fn compile_cpu_estimate_uses_the_last_driver_job_count() {
+    let (store, result) = evaluate(
+        r#"
+def compile_with_flags(flags):
+    _apple_swift_action({}, {}, {}, [], argv = ["swiftc"] + flags + ["Main.swift"],
+        inputs = ["Main.swift"], outputs = ["Main.o"])
+result = [compile_with_flags(flags) for flags in [
+    ["-j7", "-j1"], ["-j2", "-Xcc", "-j7"], ["-j1", "-I", "-j7"],
+    ["-I", "--", "-j+3"], ["-j2", "-scanner-prefix-map-paths", "--", "-j7"],
+    ["-wmo", "-j1", "-e", "/*", "-e", "-j7", "-e", "*/"],
+    ["-j0"], ["-j=2"], ["-j9223372036854775808"], ["-j²"],
+]]
+"#,
+    );
+    result.unwrap();
+    let slots: Vec<_> = store
+        .actions
+        .iter()
+        .map(|a| a.resources.cpu_slots)
+        .collect();
+    assert_eq!(slots, [1, 2, 1, 3, 2, 1, 1, 1, 1, 1]);
 }
 
 #[test]

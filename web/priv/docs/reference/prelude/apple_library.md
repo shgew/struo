@@ -128,6 +128,11 @@ Each source extension routes to a different driver:
 - **Mixed-language libraries** combine the Swift archive and per-source Clang objects with the platform archive tool. Swift-only libraries use their Swift archive directly, while Clang-only libraries archive their objects once.
 - **Multi-arch** targets repeat the swift + clang + libtool chain per architecture, then run `xcrun lipo -create` on the per-arch archives to produce the final universal archive. Single-arch targets skip lipo entirely.
 
+Swift compile actions use the last `-jN` or `-j N` in `swift_flags` as their
+CPU-slot estimate, including when `explicit_modules` defers the compile.
+Without a job count, the estimate is one slot. Dependency scans still
+reserve one slot.
+
 Dep `swiftmodule` directories are forwarded as `-I` search paths so
 `import` statements resolve. With `enable_modules = true` the impl
 writes a `module.modulemap` from `exported_headers`, threads it into
