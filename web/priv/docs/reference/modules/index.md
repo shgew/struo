@@ -321,6 +321,11 @@ apple-application-linux`, and the same example is available through MCP.
 See [Build iOS Applications on Linux](/guide/graph/apple/linux) for setup and
 unsupported macOS runtime and resolver workflows.
 
+On macOS, mixed-language `apple_framework` links using `-Xlinker -all_load`
+can omit a redundant `-framework` option when the first framework search
+directory names the exact archive already supplied by a typed dependency.
+If another linker option can change the lookup, Struo leaves the flags intact.
+
 Apple bundle target kinds preserve embedded framework trees, including versioned
 macOS frameworks. Framework signing declares the complete signed tree as its
 output instead of assuming where the signature lives. macOS applications expose

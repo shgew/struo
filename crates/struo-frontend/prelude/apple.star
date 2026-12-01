@@ -1215,6 +1215,42 @@ def _apple_collect_transitive_linkopts(deps, own_values):
         values.extend(dep.get("transitive_linkopts") or [])
     return _apple_unique_linkopts(values)
 
+def _apple_mixed_framework_linkopts(options, search_dirs, archives, inputs):
+    if not search_dirs or not archives or _apple_execution_os() != "macos":
+        return options
+    # Clang can put forwarded -F options ahead of the driver's search paths.
+    # Only rewrite complete option groups that cannot redirect a name lookup.
+    directory = search_dirs[0]
+    if directory.startswith("/") or directory.startswith("@") or ".." in directory.split("/"):
+        return options
+    out = []
+    end = 0
+    all_load = False
+    for index in range(len(options)):
+        if index < end:
+            continue
+        option = options[index]
+        if option == "-framework" and index + 1 < len(options):
+            end = index + 2
+        elif options[index:index + 3] == ["-Xlinker", "-framework", "-Xlinker"] and index + 3 < len(options):
+            end = index + 4
+        elif options[index:index + 2] == ["-Xlinker", "-all_load"]:
+            end = index + 2
+            all_load = True
+            out.extend(options[index:end])
+            continue
+        else:
+            return options
+        name = options[end - 1]
+        if not name or name.startswith("-") or name.startswith("@") or "/" in name or "," in name or "." in name:
+            return options
+        binary = directory + "/" + name + ".framework/" + name
+        stub = binary + ".tbd"
+        if binary in archives and stub not in inputs and not host_path_exists(workspace_root() + "/" + stub):
+            continue
+        out.extend(options[index:end])
+    return out if all_load else options
+
 def _validate_apple_native_deps(deps, consumer_label):
     for dep in deps:
         if dep.get("target_kind") != "rust_library":
@@ -4603,16 +4639,11 @@ def _apple_mixed_framework_impl(ctx):
         _apple_append_weak_framework(link_argv, framework)
     for dylib_name in library.get("transitive_sdk_dylibs") or []:
         link_argv.append("-l" + dylib_name)
-    for option in library.get("transitive_linkopts") or []:
-        link_argv.append(option)
     archives = _transitive_list(library.get("transitive_archives"))
     alwayslink_archives = _apple_collect_alwayslink_archives(framework_deps)
     own_archive = library.get("archive") or ""
     if own_archive and own_archive not in alwayslink_archives:
         alwayslink_archives.append(own_archive)
-    _apple_append_archives(link_argv, archives, alwayslink_archives)
-    link_argv.append(link_anchor)
-
     link_inputs = [link_anchor] + list(archives)
     for bundle in framework_bundles:
         for file in bundle.get("files") or []:
@@ -4621,9 +4652,13 @@ def _apple_mixed_framework_impl(ctx):
     for file in dep_framework_files:
         if file not in link_inputs:
             link_inputs.append(file)
-    for path in _apple_link_option_inputs(library.get("transitive_linkopts") or []):
+    linkopts = library.get("transitive_linkopts") or []
+    for path in _apple_link_option_inputs(linkopts):
         if path not in link_inputs:
             link_inputs.append(path)
+    link_argv.extend(_apple_mixed_framework_linkopts(linkopts, framework_search_dirs, archives, link_inputs))
+    _apple_append_archives(link_argv, archives, alwayslink_archives)
+    link_argv.append(link_anchor)
     run_action(
         display_name = "Link framework · " + ctx["label"]["name"],
         resources = {"memory_bytes": 2 * 1024 * 1024 * 1024},

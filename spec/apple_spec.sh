@@ -1053,6 +1053,69 @@ SWIFT
     The contents of file "$WORKSPACE/.struo/out/CompatibilityTests/test/test_results.json" should include '"passed":1'
   End
 
+  link_static_xcframework() {
+    local slice="$WORKSPACE/Twin.xcframework/macos"
+    local search_flag="${1:-}"
+    local framework_flag='"-framework", "Twin"'
+    [ "$#" -lt 2 ] || framework_flag="$2"
+    mkdir -p "$slice/Twin.framework" || return
+    cat > "$WORKSPACE/struo.toml" <<TOML
+[[target]]
+name = "Twin"
+kind = "apple_xcframework_import"
+[target.attrs]
+platform = "macos"
+bundle = "Twin.xcframework"
+
+[[target]]
+name = "Consumer"
+kind = "apple_framework"
+srcs = ["consumer.c"]
+deps = ["Twin"]
+[target.attrs]
+platform = "macos"
+minimum_os = "26.0"
+linkopts = ["-Xlinker", "-all_load", $search_flag $framework_flag]
+TOML
+    cat > "$WORKSPACE/Twin.xcframework/Info.plist" <<PLIST
+<plist version="1.0"><dict><key>AvailableLibraries</key><array><dict><key>LibraryIdentifier</key><string>macos</string><key>LibraryPath</key><string>Twin.framework</string><key>SupportedArchitectures</key><array><string>$(uname -m)</string></array><key>SupportedPlatform</key><string>macos</string></dict></array></dict></plist>
+PLIST
+    printf '%s\n' 'int duplicate(void) { return 1; }' > "$WORKSPACE/twin.c"
+    printf '%s\n' 'int consumer(void) { return 2; }' > "$WORKSPACE/consumer.c"
+    xcrun clang -mmacosx-version-min=26.0 -c "$WORKSPACE/twin.c" -o "$WORKSPACE/twin.o" &&
+      xcrun libtool -static -o "$slice/Twin.framework/Twin" "$WORKSPACE/twin.o" || return
+    if [ -n "$search_flag" ]; then
+      mkdir -p "$slice/Alternate/Twin.framework" || return
+      printf '%s\n' 'int named_only(void) { return 3; }' > "$WORKSPACE/named.c"
+      xcrun clang -mmacosx-version-min=26.0 -c "$WORKSPACE/named.c" -o "$WORKSPACE/named.o" &&
+        xcrun libtool -static -o "$slice/Alternate/Twin.framework/Twin" "$WORKSPACE/named.o" || return
+    fi
+    struo --format json build Consumer >/dev/null &&
+      xcrun nm -Uj "$WORKSPACE/.struo/out/Consumer/Consumer.framework/Consumer"
+  }
+
+  It 'links a static XCFramework only once when also named in linkopts'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+    When call link_static_xcframework
+    The status should be success
+    The stdout should include '_duplicate'
+  End
+
+  It 'keeps a named framework that resolves to a different archive'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+    When call link_static_xcframework '"-Xlinker", "-F", "-Xlinker", "Twin.xcframework/macos/Alternate",'
+    The status should be success
+    The stdout should include '_duplicate'
+    The stdout should include '_named_only'
+  End
+
+  It 'links a static XCFramework only once with a fully forwarded framework flag'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+    When call link_static_xcframework '' '"-Xlinker", "-framework", "-Xlinker", "Twin"'
+    The status should be success
+    The stdout should include '_duplicate'
+  End
+
   It 'runs Swift Testing Apple tests through the generic test capability'
     Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
     copy_apple_swift_testing_fixture
