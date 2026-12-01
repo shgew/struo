@@ -270,7 +270,9 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     assert!(native.outputs[0].ends_with("/Native.pcm"));
     assert!(native.inputs.contains(&"include/Native.h".into()));
     assert!(native.inputs.contains(&"include/module.modulemap".into()));
-    assert!(native.inputs.contains(&"project-headers/project.hmap".into()));
+    assert!(native
+        .inputs
+        .contains(&"project-headers/project.hmap".into()));
     let quote_paths: Vec<_> = native
         .argv
         .windows(3)
