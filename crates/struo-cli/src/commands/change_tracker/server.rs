@@ -79,7 +79,7 @@ impl WatchdogTimer {
     }
 }
 
-fn watch_registration_timeout() -> Duration {
+pub(super) fn watch_registration_timeout() -> Duration {
     std::env::var(WATCH_REGISTRATION_TIMEOUT_ENV)
         .ok()
         .and_then(|raw| raw.trim().parse::<u64>().ok())

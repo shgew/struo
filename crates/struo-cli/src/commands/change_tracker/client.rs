@@ -7,7 +7,7 @@ use std::time::Duration;
 use struo_cas::Digest;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::time::sleep;
+use tokio::time::{sleep, Instant};
 
 use super::protocol::{Request, Response};
 use super::{ChangePosition, ChangeSnapshot};
@@ -112,43 +112,64 @@ async fn snapshot_with(
         STARTUP_FAILED.store(true, Ordering::Relaxed);
         return None;
     }
-    if let Err(error) = spawn_tracker(workspace, socket) {
-        tracing::debug!(%error, "failed to start filesystem change tracker");
-        record_startup_failure(socket);
-        return None;
-    }
-    let mut last_error = None;
-    for _ in 0..50 {
-        match request(socket, outputs, since, command).await {
+    let mut launcher = match spawn_tracker(workspace, socket) {
+        Ok(launcher) => launcher,
+        Err(error) => {
+            tracing::debug!(%error, "failed to start filesystem change tracker");
+            record_startup_failure(socket);
+            return None;
+        }
+    };
+    // The daemon does not publish its socket until after watch registration.
+    // Give it the full registration budget plus time to initialize the process.
+    let startup_budget =
+        super::server::watch_registration_timeout().saturating_add(Duration::from_secs(3));
+    let started = Instant::now();
+    loop {
+        // Check before connecting so an exiting launcher cannot make us miss
+        // a socket already published by another tracker for this workspace.
+        let status = launcher.try_wait();
+        let error = match request(socket, outputs, since, command).await {
             Ok(snapshot) => {
                 clear_startup_failure(socket);
                 return Some(snapshot);
             }
-            // Keep polling only while the daemon is not accepting
-            // connections yet, since that is the only state a retry can
-            // clear. Any other outcome means the daemon answered, or its
-            // own bounded barrier wait elapsed; re-issuing a full barrier
-            // would multiply that per-request timeout by the remaining
-            // iterations and stall the build for minutes. Fall back to
-            // full validation instead.
-            Err(error) if error.is_unreachable() => last_error = Some(error),
+            Err(error) if error.is_unreachable() => error,
+            // Reaching the socket ends startup, even if the request fails.
+            // Retrying would multiply the separate barrier wait.
             Err(error) => {
-                last_error = Some(error);
+                tracing::debug!(%error, "filesystem change tracker snapshot failed; falling back to full validation");
+                // Do not relaunch during this build, but do not leave a
+                // cooldown marker for a tracker that did become reachable.
+                STARTUP_FAILED.store(true, Ordering::Relaxed);
+                return None;
+            }
+        };
+        match status {
+            Ok(Some(status)) if !status.success() => {
+                tracing::debug!(%status, "filesystem change tracker launcher exited before the tracker became ready");
                 break;
             }
+            Err(error) => {
+                tracing::debug!(%error, "could not check filesystem change tracker launcher status");
+                break;
+            }
+            // A successful launcher exit need not mean the socket is ready:
+            // another launcher may still be bringing up this tracker.
+            Ok(_) => {}
         }
-        sleep(Duration::from_millis(10)).await;
-    }
-    if let Some(error) = last_error {
-        tracing::debug!(%error, "filesystem change tracker did not become ready");
-    } else {
-        tracing::debug!("filesystem change tracker did not become ready");
+        let remaining = startup_budget.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            tracing::debug!(%error, ?startup_budget, "filesystem change tracker did not become ready");
+            break;
+        }
+        sleep(remaining.min(Duration::from_millis(10))).await;
     }
     record_startup_failure(socket);
     None
 }
 
-/// Whether starting the tracker already failed in this process.
+/// Whether to skip another startup attempt in this process.
 static STARTUP_FAILED: AtomicBool = AtomicBool::new(false);
 
 /// How long to leave the tracker alone after a startup attempt failed.
@@ -288,9 +309,9 @@ async fn request(
     response.snapshot.ok_or(SnapshotError::Empty)
 }
 
-fn spawn_tracker(workspace: &Path, socket: &Path) -> std::io::Result<()> {
+fn spawn_tracker(workspace: &Path, socket: &Path) -> std::io::Result<tokio::process::Child> {
     let launcher = tracker_launcher(socket)?;
-    std::process::Command::new(launcher)
+    tokio::process::Command::new(launcher)
         .arg("-C")
         .arg(workspace)
         .arg("__change-tracker")
@@ -298,7 +319,6 @@ fn spawn_tracker(workspace: &Path, socket: &Path) -> std::io::Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
 }
 
 /// Return a private copy of the running executable to launch the long-lived
