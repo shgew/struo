@@ -92,8 +92,8 @@ case "\$1 \$2" in
   'sdk configure') printf 'sdkRootPath: %s\nswiftResourcesPath: %s\n' '$sdk' '$resources' ;;
   '-module-cache-path '*)
     [ "\$3" = -e ] || exit 1
-    printf '%s\n' "\$STRUO_SWIFT_NATIVE_OBSERVATION_REQUEST" | '$jq_bin' -ce --arg home '$SPEC_ROOT' '
-      def missing: map({key: sub("^\u0000home"; \$home), value: null}) | from_entries;
+    printf '%s\n' "\$STRUO_SWIFT_NATIVE_OBSERVATION_REQUEST" | '$jq_bin' -ce --arg home '$SPEC_ROOT' --arg xdg "\$XDG_CONFIG_HOME" '
+      def missing: map({key: (sub("^\u0000home"; \$home) | sub("^\u0000xdg"; \$xdg)), value: null}) | from_entries;
       select(.operation == "registry")
       | {locations: {schema: 1, home: \$home, library: null, cache: null},
          files: ((.fallback.files + .common_files) | missing),
