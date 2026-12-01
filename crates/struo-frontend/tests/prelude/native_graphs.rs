@@ -678,24 +678,27 @@ result = repr(_swiftpm_native_context("/selected/swift", {{"HOME": "/evaluator/h
 
 #[test]
 fn registry_native_security_capture_uses_xdg_and_macos_roots_without_aliases() {
-    for (platform, directory) in [
-        ("linux", "/native/home/.swiftpm"),
-        ("macos", "/native/library/org.swift.swiftpm"),
+    for (platform, directory, xdg) in [
+        ("linux", "/native/home/.swiftpm", false),
+        ("macos", "/native/library/org.swift.swiftpm", false),
+        ("linux", "/native/xdg/swiftpm", true),
     ] {
+        let xdg = if xdg { "True" } else { "False" };
         let source = format!(
             r#"{}
 def host_os():
     return "{platform}"
 def host_env(name):
     fail("selection must not infer native locations from the analysis environment")
+environment = dict({{"HOME": "/unrelated/evaluator-home"}}, **({{"XDG_CONFIG_HOME": "/aliased/xdg"}} if {xdg} else {{}}))
 def _swiftpm_native_observation(swift, environment, request):
-    if swift != "/selected/swift" or environment != {{"HOME": "/unrelated/evaluator-home"}}:
+    if swift != "/selected/swift" or environment != dict({{"HOME": "/unrelated/evaluator-home"}}, **({{"XDG_CONFIG_HOME": "/aliased/xdg"}} if {xdg} else {{}})):
         fail("configuration capture changed the evaluator context")
-    locations = {{"schema": 1, "home": "/native/home", "library": "/native/library" if "{platform}" == "macos" else None, "cache": None}}
+    locations = {{"schema": 1, "home": "/native/home", "library": "/native/library" if "{platform}" == "macos" else None, "cache": None, "xdg_config_home": "/native/xdg" if {xdg} else None}}
     combined = request["operation"] == "registry"
     if combined:
         plan = request["library" if locations["library"] else "fallback"]
-        request = {{kind: [path.replace("\x00home", locations["home"]).replace("\x00library", locations["library"] or "") for path in plan[kind] + (request["common_files"] if kind == "files" else [])] for kind in ["files", "directories"]}}
+        request = {{kind: [path.replace("\x00home", locations["home"]).replace("\x00library", locations["library"] or "").replace("\x00xdg", locations["xdg_config_home"] or "") for path in plan[kind] + (request["common_files"] if kind == "files" else [])] for kind in ["files", "directories"]}}
     files = {{path: None for path in request["files"]}}
     for path in request["files"]:
         if path == "{directory}/configuration/registries.json":
@@ -707,7 +710,7 @@ def _swiftpm_native_observation(swift, environment, request):
         if path in ["{directory}/security/fingerprints", "{directory}/security/signing-entities"]:
             directories[path] = {{"entries": [{{"name": "vendor.logging.json", "kind": "NSFileTypeRegular"}}], "mode": 493}}
     return {{"files": files, "directories": directories, "locations": locations if combined else None}}
-context = {{"swift": "/selected/swift", "environment": {{"HOME": "/unrelated/evaluator-home"}}, "guards": []}}
+context = {{"swift": "/selected/swift", "environment": environment, "guards": []}}
 config = _swiftpm_registry_configuration_at("/workspace", context)
 result = repr([_swiftpm_registry_endpoint(config, "vendor.logging"), _swiftpm_registry_signing(config, "vendor.logging", "https://registry.example/vendor/logging")["onUnsigned"], config["fingerprints"], config["signing_entities"]])
 "#,

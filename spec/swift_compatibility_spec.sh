@@ -22,6 +22,39 @@ SH
     cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/swift-package-workspace-native-project/." "$WORKSPACE/"
   }
 
+  check_native_configuration_aliases() {
+    copy_native_package
+    rm "$WORKSPACE/struo.toml"
+    local CFFIXED_USER_HOME="$SPEC_ROOT/native-home"
+    ln -s "$HOME" "$CFFIXED_USER_HOME"
+    export CFFIXED_USER_HOME
+    struo build --quiet > "$SPEC_ROOT/alias-build.log" 2>&1 || { cat "$SPEC_ROOT/alias-build.log" >&2; return 1; }
+    mkdir -p "$SPEC_ROOT/configuration" "$WORKSPACE/.swiftpm"
+    for suffix in .swiftpm .swiftpm/configuration .swiftpm/configuration/registries.json; do
+      rm -rf "$WORKSPACE/.swiftpm"
+      mkdir -p "$(dirname "$WORKSPACE/$suffix")"
+      if [ "$suffix" = .swiftpm/configuration/registries.json ]; then
+        printf '{"version":1,"registries":{}}\n' > "$SPEC_ROOT/registry.json"
+        ln -s "$SPEC_ROOT/registry.json" "$WORKSPACE/$suffix"
+      else
+        ln -s "$SPEC_ROOT/configuration" "$WORKSPACE/$suffix"
+      fi
+      if struo build --quiet > "$SPEC_ROOT/alias-rejection.log" 2>&1; then
+        printf 'accepted configuration alias: %s\n' "$suffix" >&2
+        return 1
+      fi
+      grep -F "native configuration aliases are unsupported:" "$SPEC_ROOT/alias-rejection.log" >/dev/null &&
+        grep -F "/$suffix" "$SPEC_ROOT/alias-rejection.log" >/dev/null || { cat "$SPEC_ROOT/alias-rejection.log" >&2; return 1; }
+    done
+  }
+
+  It 'accepts native system anchors but rejects configuration aliases below them'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call check_native_configuration_aliases
+    The status should be success
+    The output should equal ''
+  End
+
   check_versioned_manifest_inputs() {
     copy_native_package
     rm "$WORKSPACE/struo.toml"
