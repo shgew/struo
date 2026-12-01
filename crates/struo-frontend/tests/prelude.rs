@@ -16622,6 +16622,28 @@ result = repr([entitlements(platform, allowed) for platform, allowed in [("macos
 }
 
 #[test]
+fn prelude_xcode_leaves_simulator_signing_prefixes_to_the_apple_rule() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+def host_file_read(path):
+    return "<plist><dict><key>groups</key><array><string>$(AppIdentifierPrefix)a</string><string>$(TeamIdentifierPrefix)b</string><string>$(APP_GROUP)</string><string>$(UNSET)c</string></array></dict></plist>"
+
+files = {{"sources": [], "headers": [], "resources": [], "structured_resources": [], "asset_catalogs": [], "frameworks": [], "source_flags": {{}}, "project_header_dirs": []}}
+def substitutions(platform, sdk_variant):
+    settings = {{"CODE_SIGN_ENTITLEMENTS": "App.entitlements"}}
+    attrs, product = _xcode_application_attrs({{"attr": {{"sdk_variant": sdk_variant}}}}, {{"name": "App"}}, settings, {{"APP_GROUP": "group.dev.struo"}}, platform, files)
+    return attrs.get("entitlements_substitutions")
+result = repr([substitutions("ios", "simulator"), substitutions("ios", "device"), substitutions("macos", "")])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[{"APP_GROUP": "group.dev.struo", "UNSET": ""}, {"AppIdentifierPrefix": "", "TeamIdentifierPrefix": "", "APP_GROUP": "group.dev.struo", "UNSET": ""}, {"AppIdentifierPrefix": "", "TeamIdentifierPrefix": "", "APP_GROUP": "group.dev.struo", "UNSET": ""}]"#
+    );
+}
+
+#[test]
 fn prelude_xcode_reads_referenced_test_plan_environment_and_skips() {
     let prelude = xcode_prelude_source();
     let workspace = TempDir::new().unwrap();
