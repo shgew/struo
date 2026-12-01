@@ -560,6 +560,105 @@ TOML
     The path "$WORKSPACE/.struo/out/Feature/Feature.framework/Feature" should be file
   End
 
+  It 'uses the linked XCFramework slice for a build-products module map flag'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    prepare_xcframework_modulemap() {
+      local slice="$WORKSPACE/Vendor/Prebuilt.xcframework/macos"
+      local framework="$slice/Shared.framework"
+      cp -R "$REPO_ROOT/fixtures/xcode_xcframework_modulemap/." "$WORKSPACE/" || return
+      mkdir -p "$framework/Versions/A/"{Headers,Modules,Resources} || return
+      printf '%s\n' 'int vendor_value(void);' > "$framework/Versions/A/Headers/Shared.h"
+      printf '%s\n' 'framework module Shared { umbrella header "Shared.h" export * }' > "$framework/Versions/A/Modules/module.modulemap"
+      printf '%s\n' 'int vendor_value(void) { return 37; }' | xcrun --sdk macosx clang -x c -dynamiclib - \
+        -arch "$(uname -m)" -mmacosx-version-min=14.0 -install_name @rpath/Shared.framework/Versions/A/Shared \
+        -o "$framework/Versions/A/Shared" || return
+      cat > "$framework/Versions/A/Resources/Info.plist" <<'PLIST'
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.struo.Shared</string><key>CFBundleExecutable</key><string>Shared</string><key>CFBundlePackageType</key><string>FMWK</string><key>CFBundleVersion</key><string>1</string></dict></plist>
+PLIST
+      ln -s A "$framework/Versions/Current" || return
+      for entry in Shared Resources Headers Modules; do
+        ln -s "Versions/Current/$entry" "$framework/$entry" || return
+      done
+      cat > "$slice/../Info.plist" <<PLIST
+<plist version="1.0"><dict><key>CFBundlePackageType</key><string>XFWK</string><key>XCFrameworkFormatVersion</key><string>1.0</string><key>AvailableLibraries</key><array>
+<dict><key>LibraryIdentifier</key><string>ios-arm64</string><key>LibraryPath</key><string>Shared.framework</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string></dict>
+<dict><key>LibraryIdentifier</key><string>macos</string><key>LibraryPath</key><string>Shared.framework</string><key>SupportedArchitectures</key><array><string>$(uname -m)</string></array><key>SupportedPlatform</key><string>macos</string></dict>
+</array></dict></plist>
+PLIST
+    }
+
+    build_with_xcframework_modulemap() {
+      prepare_xcframework_modulemap || return
+      struo --format json build Consumer || return
+      struo --format json query target Consumer
+    }
+
+    When call build_with_xcframework_modulemap
+    The status should be success
+    The stdout should include '"status":"completed"'
+    The stdout should include '"-Xcc","-fmodule-map-file=Vendor/Prebuilt.xcframework/macos/Shared.framework/Modules/module.modulemap"'
+    The stdout should include '"-Xcc","-fmodule-map-file=./Authored.modulemap"'
+    The stdout should not include '-fmodule-map-file=.struo/out/Consumer/Shared.framework/'
+    The path "$WORKSPACE/.struo/out/Consumer/Consumer.framework/Consumer" should be file
+  End
+
+  It 'does not redirect module maps whose resolved framework is different or ambiguous'
+    Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
+
+    query_xcframework_modulemap_flags() {
+      local project="$WORKSPACE/Consumer.xcodeproj/project.pbxproj"
+      local vendor="$WORKSPACE/Vendor"
+      cp -R "$REPO_ROOT/fixtures/xcode_xcframework_modulemap/." "$WORKSPACE/" || return
+      mkdir -p "$vendor/Prebuilt.xcframework/macos/Shared.framework/Modules" || return
+      touch "$vendor/Prebuilt.xcframework/macos/Shared.framework/Modules/module.modulemap" || return
+      cat > "$vendor/Prebuilt.xcframework/Info.plist" <<PLIST
+<plist version="1.0"><dict><key>AvailableLibraries</key><array><dict><key>LibraryIdentifier</key><string>macos</string><key>LibraryPath</key><string>Shared.framework</string><key>SupportedArchitectures</key><array><string>$(uname -m)</string></array><key>SupportedPlatform</key><string>macos</string></dict></array></dict></plist>
+PLIST
+      sed -i '' \
+        -e '/OTHER_SWIFT_FLAGS/i\
+          MAP__struo_out_Consumer = Authored; MAP___STRUO_BUILT_PRODUCTS_DIR__ = Shared;\
+' \
+        -e 's|)/Shared.framework|)/$(MAP_$(BUILT_PRODUCTS_DIR:c99extidentifier)).framework|' "$project" || return
+      struo --format json query target Consumer | jq -cer '.attrs.swift_flags' || return
+
+      cp -R "$vendor/Prebuilt.xcframework" "$vendor/A_B.xcframework" || return
+      cp -R "$vendor/Prebuilt.xcframework" "$vendor/A B.xcframework" || return
+      sed -i '' 's/Shared.framework/Other.framework/' "$vendor/A B.xcframework/Info.plist" || return
+      sed -i '' \
+        -e 's|Vendor/Prebuilt.xcframework|"Vendor/A B.xcframework"|' \
+        -e '/isa = PBXBuildFile; fileRef = A00000000000000000000009/i\
+          A00000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Vendor/A_B.xcframework; sourceTree = "<group>"; };\
+' \
+        -e 's/0000000000000000000000A, A000/0000000000000000000000A, A00000000000000000000010, A000/' \
+        -e 's/$(MAP_$(BUILT_PRODUCTS_DIR:c99extidentifier))/Shared/' "$project" || return
+      struo --format json query target Consumer | jq -cer '.attrs.swift_flags' || return
+
+      sed -i '' \
+        -e 's|"Vendor/A B.xcframework"|Vendor/Prebuilt.xcframework|' \
+        -e 's/targets = (A0000000000000000000000F)/targets = (A0000000000000000000000F, A00000000000000000000011)/' \
+        -e '/isa = PBXNativeTarget/i\
+          A00000000000000000000011 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000004; buildPhases = (A0000000000000000000000D); name = XCFramework_Vendor_Prebuilt.xcframework; productType = "com.apple.product-type.library.static"; };\
+' "$project" || return
+      struo --format json query target Consumer | jq -cer '.attrs.swift_flags' || return
+
+      sed -i '' \
+        -e 's/com.apple.product-type.library.static/com.apple.product-type.tool.host-build/' \
+        -e '/isa = PBXFrameworksBuildPhase/i\
+          A00000000000000000000012 = {isa = PBXBuildFile; fileRef = A00000000000000000000010; };\
+' \
+        -e 's/files = (A0000000000000000000000C)/files = (A0000000000000000000000C, A00000000000000000000012)/' "$project" || return
+      struo --format json query target Consumer | jq -cer '.attrs.swift_flags'
+    }
+
+    When call query_xcframework_modulemap_flags
+    The status should be success
+    The line 1 of stdout should include '-fmodule-map-file=.struo/out/Consumer/Authored.framework/Modules/module.modulemap'
+    The line 2 of stdout should include '-fmodule-map-file=.struo/out/Consumer/Shared.framework/Modules/module.modulemap'
+    The line 3 of stdout should include '-fmodule-map-file=.struo/out/Consumer/Shared.framework/Modules/module.modulemap'
+    The line 4 of stdout should include '-fmodule-map-file=.struo/out/Consumer/Shared.framework/Modules/module.modulemap'
+  End
+
   It 'imports only the XCFrameworks a project references'
     Skip if 'apple toolchain unavailable on this host' apple_toolchain_unavailable
     copy_xcode_xcframework_import_fixture

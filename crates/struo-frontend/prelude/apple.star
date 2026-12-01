@@ -3107,6 +3107,14 @@ def _apple_xcframework_platform(platform):
         return "xros"
     return platform
 
+def _apple_xcframework_select_library(data, platform, sdk_variant, arch):
+    wanted_platform = _apple_xcframework_platform(platform)
+    wanted_variant = "simulator" if sdk_variant == "simulator" and wanted_platform != "macos" else ""
+    for library in data.get("AvailableLibraries") or []:
+        if library.get("SupportedPlatform") == wanted_platform and (library.get("SupportedPlatformVariant") or "") == wanted_variant and arch in (library.get("SupportedArchitectures") or []):
+            return library
+    return None
+
 def _apple_xcframework_module_name(modulemaps, fallback):
     for modulemap in modulemaps:
         for raw_line in host_file_read(workspace_root() + "/" + modulemap).split("\n"):
@@ -3228,19 +3236,10 @@ def _apple_xcframework_import_impl(ctx):
         fail(ctx["label"]["id"] + ": XCFramework bundle is missing Info.plist: `" + bundle + "`")
     plutil = host_which("plutil")
     data = json_decode(host_command([plutil, "-convert", "json", "-o", "-", absolute_info]))
-    selected = None
     wanted_platform = _apple_xcframework_platform(platform)
     wanted_variant = "simulator" if sdk_variant == "simulator" and wanted_platform != "macos" else ""
     wanted_arch = attrs.get("arch") or _apple_default_arch(platform, sdk_variant)
-    for library in data.get("AvailableLibraries") or []:
-        if library.get("SupportedPlatform") != wanted_platform:
-            continue
-        if (library.get("SupportedPlatformVariant") or "") != wanted_variant:
-            continue
-        if wanted_arch not in (library.get("SupportedArchitectures") or []):
-            continue
-        selected = library
-        break
+    selected = _apple_xcframework_select_library(data, platform, sdk_variant, wanted_arch)
     if selected == None:
         fail(ctx["label"]["id"] + ": XCFramework `" + bundle + "` has no " + wanted_platform + " " + wanted_variant + " slice for " + wanted_arch)
     library_path = selected.get("LibraryPath") or selected.get("BinaryPath") or ""

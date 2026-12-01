@@ -4140,7 +4140,7 @@ def _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, 
             names.append(name)
     return names
 
-def _xcode_xcframework_dependencies(objects, target, file_paths, xcframework_names):
+def _xcode_xcframework_dependencies(objects, target, file_paths, xcframework_names, platform):
     # A prebuilt XCFramework has no PBXTargetDependency. Its ownership is
     # expressed by a build phase, including custom Copy Files phases used for
     # static XCFramework dependencies, so recover the graph edge from the
@@ -4152,6 +4152,8 @@ def _xcode_xcframework_dependencies(objects, target, file_paths, xcframework_nam
             continue
         for build_file_id in phase.get("files") or []:
             build_file = objects.get(build_file_id) or {}
+            if not _xcode_build_file_matches_platform(build_file, platform):
+                continue
             file_ref_id = build_file.get("fileRef")
             file_ref = objects.get(file_ref_id) or {}
             bundle = file_paths.get(file_ref_id) or _xcode_file_ref_path({}, file_ref)
@@ -4217,32 +4219,23 @@ def _xcode_acyclic_xcframework_dependencies(spec_name, dependencies, specs):
         if not _xcode_xcframework_reaches_dependency(dependency, spec_name, specs)
     ]
 
-def _xcode_xcframework_selected_slice(spec):
+def _xcode_xcframework_selected_library(spec):
     attrs = spec.get("attrs") or {}
     bundle = attrs.get("bundle") or ""
     if not bundle:
-        return ""
+        return None
     absolute_info = _xcode_abs(bundle + "/Info.plist")
     if not host_file_exists(absolute_info):
-        return ""
+        return None
     data = json_decode(host_command(["plutil", "-convert", "json", "-o", "-", absolute_info]))
     platform = attrs.get("platform") or ""
-    wanted_platform = {
-        "visionos": "xros",
-        "xros": "xros",
-    }.get(platform) or platform
     sdk_variant = attrs.get("sdk_variant") or "simulator"
-    wanted_variant = "simulator" if sdk_variant == "simulator" and wanted_platform != "macos" else ""
     wanted_arch = attrs.get("arch") or _apple_default_arch(platform, sdk_variant)
-    for library in data.get("AvailableLibraries") or []:
-        if library.get("SupportedPlatform") != wanted_platform:
-            continue
-        if (library.get("SupportedPlatformVariant") or "") != wanted_variant:
-            continue
-        if wanted_arch not in (library.get("SupportedArchitectures") or []):
-            continue
-        return _xcode_abs(bundle + "/" + library["LibraryIdentifier"])
-    return ""
+    return _apple_xcframework_select_library(data, platform, sdk_variant, wanted_arch)
+
+def _xcode_xcframework_selected_slice(spec):
+    library = _xcode_xcframework_selected_library(spec)
+    return _xcode_abs(spec["attrs"]["bundle"] + "/" + library["LibraryIdentifier"]) if library != None else ""
 
 def _xcode_xcframework_selected_swiftmodules(spec):
     absolute_slice = _xcode_xcframework_selected_slice(spec)
@@ -4607,6 +4600,69 @@ def _xcode_swift_flags(settings, subs):
         if resolved and "$(" not in resolved:
             flags.extend(["-I", resolved])
     return flags
+
+def _xcode_build_products_modulemap_flags(flags, settings, subs):
+    # Probe variable provenance separately: several Xcode settings expand to
+    # the same Struo output directory, but only BUILT_PRODUCTS_DIR denotes
+    # the location where Xcode stages a linked XCFramework slice.
+    option = "-fmodule-map-file="
+    marker = "__STRUO_BUILT_PRODUCTS_DIR__"
+    prefix = option + subs["BUILT_PRODUCTS_DIR"] + "/"
+    probe_subs = dict(subs)
+    probe_subs["BUILT_PRODUCTS_DIR"] = marker
+    candidates = {}
+    index = 0
+    for raw_flag in _xcode_setting_to_list(settings.get("OTHER_SWIFT_FLAGS")):
+        resolved = _xcode_resolve_vars(raw_flag, subs)
+        if not _xcode_clean_flags([resolved]):
+            continue
+        if index > 0 and flags[index - 1] == "-Xcc" and resolved.startswith(prefix):
+            path = resolved[len(prefix):]
+            parts = path.split("/")
+            if len(parts) == 3 and parts[0].endswith(".framework") and parts[1:] == ["Modules", "module.modulemap"] and _xcode_resolve_vars(raw_flag, probe_subs) == option + marker + "/" + path:
+                candidates[index] = path
+        index += 1
+    return candidates
+
+def _xcode_remap_xcframework_modulemaps(flags, candidates, dependencies, imports):
+    if any([dependency not in imports for dependency in dependencies]):
+        return flags
+    option = "-fmodule-map-file="
+    modulemaps = {}
+    for dependency in dependencies:
+        spec = imports[dependency]
+        selected = _xcode_xcframework_selected_library(spec) or {}
+        identifier = selected.get("LibraryIdentifier") or ""
+        library = selected.get("LibraryPath") or selected.get("BinaryPath") or ""
+        if not identifier or not library.endswith(".framework") or any([path.startswith("/") or ".." in path.split("/") for path in [identifier, library]]):
+            continue
+        staged = _basename(library) + "/Modules/module.modulemap"
+        if staged not in candidates.values():
+            continue
+        framework = spec["attrs"]["bundle"] + "/" + identifier + "/" + library
+        modulemaps[staged] = (modulemaps.get(staged) or []) + [framework]
+    result = list(flags)
+    for index, path in candidates.items():
+        matches = _unique(modulemaps.get(path) or [])
+        if len(matches) != 1:
+            continue
+        source = matches[0] + "/Modules/module.modulemap"
+        absolute_map = _xcode_abs(source)
+        if host_file_exists(absolute_map) and not host_symlink_target(absolute_map) and host_path_is_within(absolute_map, _xcode_abs(matches[0])):
+            result[index] = option + source
+    return result
+
+def _xcode_unique_xcframework_imports(specs):
+    seen = {}
+    imports = {}
+    for spec in specs:
+        name = spec["name"]
+        if name in seen:
+            imports.pop(name, None)
+        elif spec["kind"] == "apple_xcframework_import":
+            imports[name] = spec
+        seen[name] = True
+    return imports
 
 def _xcode_binary_swift_plugins(settings, subs):
     out = []
@@ -5641,6 +5697,17 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
         project["platforms"] = _xcode_package_platforms(ctx, project, configuration)
         workspace_platforms = _unique(workspace_platforms + project["platforms"])
     framework_graphs = _xcode_workspace_framework_graphs(ctx, projects, workspace_platforms)
+    comparison_imports = _xcode_unique_xcframework_imports([spec for graph in framework_graphs.values() for spec in graph["specs"]])
+    # Scheme comparison happens before graph assembly. A native target only
+    # shadows an import if it actually lowers to a spec.
+    for project in projects:
+        project_path = project["project_path"]
+        bundle = _parent_dir(project_path) if _ends_with(project_path, "/project.pbxproj") or _ends_with(project_path, "/project.xcproj") else project_path
+        project_name = _basename(bundle)[:-len(".xcodeproj")]
+        for target in project["native_targets"]:
+            name = name_to_id.get(target.get("name") or "")
+            if name in comparison_imports and _xcode_lower_target(ctx, project["objects"], target, project["project_settings"], name_to_id, project["native_by_name"], configuration, project["file_paths"], project["project_dir"], project["path_maps"], test_plan_settings, project_name = project_name) != None:
+                comparison_imports.pop(name)
     for project in projects:
         objects = project["objects"]
         native_targets = project["native_targets"]
@@ -5681,7 +5748,10 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             package_graph = package_graphs[package_platform]
             xcframework_names = framework_graphs[package_platform]["names"]
             xcframework_modules = framework_graphs[package_platform]["modules"]
-            for dependency in _xcode_xcframework_dependencies(objects, target, file_paths, xcframework_names):
+            direct_imports = _xcode_xcframework_dependencies(objects, target, file_paths, xcframework_names, package_platform)
+            if spec.get("_build_products_modulemap_flags"):
+                spec["_direct_xcframework_imports"] = direct_imports
+            for dependency in direct_imports:
                 spec["deps"] = _unique(spec["deps"] + ["./" + dependency])
             for product in per_target_products[target.get("name") or ""]:
                 identity = product.get("package_identity") or ""
@@ -5798,7 +5868,19 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             ]
             members = _unique([dep_id for name in tests for dep_id in reach(name)])
             suffix = "_" + _xcode_sanitized_target_name(test_configuration)
-            changed = {dep_id: True for dep_id in members if lowered[names_by_id[dep_id]] != base_specs[names_by_id[dep_id]]}
+            def comparable(name, spec):
+                if not spec or "_build_products_modulemap_flags" not in spec:
+                    return spec
+                comparable_spec = dict(spec)
+                candidates = comparable_spec.pop("_build_products_modulemap_flags")
+                attrs = dict(spec["attrs"])
+                platform = attrs.get("platform") or project["platforms"][0]
+                direct_imports = _xcode_xcframework_dependencies(objects, native_by_name[name], file_paths, framework_graphs[platform]["names"], platform)
+                if direct_imports:
+                    attrs["swift_flags"] = _xcode_remap_xcframework_modulemaps(attrs["swift_flags"], candidates, direct_imports, comparison_imports)
+                comparable_spec["attrs"] = attrs
+                return comparable_spec
+            changed = {dep_id: True for dep_id in members if comparable(names_by_id[dep_id], lowered[names_by_id[dep_id]]) != comparable(names_by_id[dep_id], base_specs[names_by_id[dep_id]])}
             rename = {}
             for dep_id in members:
                 if lowered[names_by_id[dep_id]] != None and [changed_id for changed_id in [dep_id] + reach(names_by_id[dep_id]) if changed.get(changed_id)]:
@@ -5842,6 +5924,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
     # A target id can appear in more than one project (rare); keep the first.
     specs = []
     seen_ids = {}
+    unique_imports = _xcode_unique_xcframework_imports(all_specs)
     for spec in all_specs:
         if spec["name"] in seen_ids:
             continue
@@ -5881,6 +5964,10 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             spec["attrs"]["exported_deps"] = [dep for dep in spec["attrs"]["exported_deps"] if dep not in foreign]
         if spec["attrs"].get("watch_applications"):
             spec["attrs"]["watch_applications"] = [dep for dep in spec["attrs"]["watch_applications"] if dep[2:] in emitted]
+        candidates = spec.pop("_build_products_modulemap_flags", {})
+        direct_imports = spec.pop("_direct_xcframework_imports", [])
+        if candidates and direct_imports and all(["./" + name in spec["deps"] for name in direct_imports]):
+            spec["attrs"]["swift_flags"] = _xcode_remap_xcframework_modulemaps(spec["attrs"]["swift_flags"], candidates, direct_imports, unique_imports)
 
     _xcode_reuse_dependency_modulemaps(ctx, specs)
 
@@ -6296,13 +6383,18 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
 
     attrs = _xcode_lowered_attrs(ctx, attrs, spec_kind, absolute_resource_bundles = absolute_resource_bundles)
 
-    return {
+    spec = {
         "name": sanitized,
         "kind": spec_kind,
         "deps": _unique(deps),
         "srcs": [_xcode_target_input_path(ctx, path) for path in files["sources"]],
         "attrs": attrs,
     }
+    if attrs.get("swift_flags"):
+        candidates = _xcode_build_products_modulemap_flags(attrs["swift_flags"], settings, subs)
+        if candidates:
+            spec["_build_products_modulemap_flags"] = candidates
+    return spec
 
 def _xcode_renamed_deps(deps, rename):
     return [("./" + rename[dep[2:]]) if dep.startswith("./") and dep[2:] in rename else dep for dep in deps]
@@ -6375,7 +6467,7 @@ xcode = native_project(
     docs = "Recognizes a native Xcode project from a checked-in `*.xcodeproj/project.pbxproj`.",
     markers = ["*.xcodeproj/project.pbxproj"],
     inputs = ["*.xcodeproj/**/*.xcscheme", "*.xcworkspace/contents.xcworkspacedata", "**/*.xcconfig"],
-    manifests = ["**/*.xcodeproj/project.pbxproj", "**/*.xcodeproj/project.xcproj", "**/*.xcscheme", "**/*.xctestplan", "**/*.xcworkspace/contents.xcworkspacedata", "**/Package.resolved", "**/Package.swift", "**/*.xcconfig", "**/*.xcdatamodeld/.xccurrentversion", "**/*.modulemap", "**/*.entitlements", "**/*.xcfilelist"],
+    manifests = ["**/*.xcodeproj/project.pbxproj", "**/*.xcodeproj/project.xcproj", "**/*.xcscheme", "**/*.xctestplan", "**/*.xcworkspace/contents.xcworkspacedata", "**/Package.resolved", "**/Package.swift", "**/*.xcconfig", "**/*.xcdatamodeld/.xccurrentversion", "**/*.xcframework/Info.plist", "**/*.modulemap", "**/*.entitlements", "**/*.xcfilelist"],
     exclude = _native_project_generated_dirs() + ["Pods", "Carthage", "DerivedData", "node_modules"],
     input_exclude = ["DerivedData", ".build", ".git"],
     export_roots = ["Tuist/.build/tuist-derived", "Tuist/.build/checkouts"],
@@ -6396,7 +6488,7 @@ xcode_workspace_file = native_project(
     docs = "Recognizes a native Xcode workspace from a checked-in `*.xcworkspace/contents.xcworkspacedata`, including one whose projects all live in subdirectories.",
     markers = ["*.xcworkspace/contents.xcworkspacedata"],
     inputs = ["*.xcodeproj/**/*.xcscheme", "**/*.xcconfig"],
-    manifests = ["**/*.xcodeproj/project.pbxproj", "**/*.xcodeproj/project.xcproj", "**/*.xcscheme", "**/*.xctestplan", "**/*.xcworkspace/contents.xcworkspacedata", "**/Package.resolved", "**/Package.swift", "**/*.xcconfig", "**/*.xcdatamodeld/.xccurrentversion", "**/*.modulemap", "**/*.entitlements", "**/*.xcfilelist"],
+    manifests = ["**/*.xcodeproj/project.pbxproj", "**/*.xcodeproj/project.xcproj", "**/*.xcscheme", "**/*.xctestplan", "**/*.xcworkspace/contents.xcworkspacedata", "**/Package.resolved", "**/Package.swift", "**/*.xcconfig", "**/*.xcdatamodeld/.xccurrentversion", "**/*.xcframework/Info.plist", "**/*.modulemap", "**/*.entitlements", "**/*.xcfilelist"],
     exclude = _native_project_generated_dirs() + ["Pods", "Carthage", "DerivedData", "node_modules"],
     input_exclude = ["DerivedData", ".build", ".git"],
     export_roots = ["Tuist/.build/tuist-derived", "Tuist/.build/checkouts"],
@@ -6413,7 +6505,7 @@ xcode_new_format = native_project(
     docs = "Recognizes a native Xcode project from the Xcode 27.2 JSON `*.xcodeproj/project.xcproj` manifest.",
     markers = ["*.xcodeproj/project.xcproj"],
     inputs = ["*.xcodeproj/**/*.xcscheme", "*.xcworkspace/contents.xcworkspacedata", "**/*.xcconfig"],
-    manifests = ["**/*.xcodeproj/project.pbxproj", "**/*.xcodeproj/project.xcproj", "**/*.xcscheme", "**/*.xctestplan", "**/*.xcworkspace/contents.xcworkspacedata", "**/Package.resolved", "**/Package.swift", "**/*.xcconfig", "**/*.xcdatamodeld/.xccurrentversion", "**/*.modulemap", "**/*.entitlements", "**/*.xcfilelist"],
+    manifests = ["**/*.xcodeproj/project.pbxproj", "**/*.xcodeproj/project.xcproj", "**/*.xcscheme", "**/*.xctestplan", "**/*.xcworkspace/contents.xcworkspacedata", "**/Package.resolved", "**/Package.swift", "**/*.xcconfig", "**/*.xcdatamodeld/.xccurrentversion", "**/*.xcframework/Info.plist", "**/*.modulemap", "**/*.entitlements", "**/*.xcfilelist"],
     exclude = _native_project_generated_dirs() + ["Pods", "Carthage", "DerivedData", "node_modules"],
     input_exclude = ["DerivedData", ".build", ".git"],
     export_roots = ["Tuist/.build/tuist-derived", "Tuist/.build/checkouts"],

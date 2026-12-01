@@ -2780,10 +2780,10 @@ result = repr([
     );
 }
 
-fn test_configuration_project(explicit_configuration: Option<&str>) -> String {
+fn test_configuration_objects(linked_import: bool) -> serde_json::Map<String, serde_json::Value> {
     let mut objects = serde_json::Map::new();
-    objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["APP", "UTIL", "STORE", "OTHER", "TESTS", "OTHER_TESTS"], "mainGroup": "GROUP"}));
-    objects.insert("GROUP".into(), serde_json::json!({"isa": "PBXGroup", "sourceTree": "<group>", "children": ["APP_FILE", "UTIL_FILE", "STORE_FILE", "OTHER_FILE", "TESTS_FILE", "OTHER_TESTS_FILE"]}));
+    objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["APP", "UTIL", "STORE", "OTHER", "OTHER_VARIANT", "TESTS", "OTHER_TESTS"], "mainGroup": "GROUP"}));
+    objects.insert("GROUP".into(), serde_json::json!({"isa": "PBXGroup", "sourceTree": "<group>", "children": ["APP_FILE", "UTIL_FILE", "STORE_FILE", "OTHER_FILE", "OTHER_VARIANT_FILE", "TESTS_FILE", "OTHER_TESTS_FILE"]}));
     objects.insert("PROJECT_CONFIGS".into(), serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG", "PROJECT_TEST"], "defaultConfigurationName": "Debug"}));
     objects.insert("PROJECT_DEBUG".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": {"SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0"}}));
     objects.insert("PROJECT_TEST".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Test", "buildSettings": {"SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0"}}));
@@ -2807,12 +2807,28 @@ fn test_configuration_project(explicit_configuration: Option<&str>) -> String {
         &[],
         &[("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "TEST")],
     ));
-    objects.extend(native_target("OTHER", "Other", framework, &[], &[]));
+    objects.extend(native_target(
+        "OTHER",
+        "Other",
+        framework,
+        &[],
+        &[("OTHER_SWIFT_FLAGS", "-Xcc -fmodule-map-file=$(BUILT_PRODUCTS_DIR)/Authored.framework/Modules/module.modulemap")],
+    ));
+    objects.get_mut("OTHER_DEBUG").unwrap()["buildSettings"]["OTHER_SWIFT_FLAGS"] =
+        "-Xcc -fmodule-map-file=$(TARGET_BUILD_DIR)/Authored.framework/Modules/module.modulemap"
+            .into();
+    objects.extend(native_target(
+        "OTHER_VARIANT",
+        "Other_Test",
+        framework,
+        &[],
+        &[],
+    ));
     objects.extend(native_target(
         "TESTS",
         "ReaderTests",
         "com.apple.product-type.bundle.unit-test",
-        &[],
+        &["OTHER"],
         &[],
     ));
     objects.extend(native_target(
@@ -2822,6 +2838,38 @@ fn test_configuration_project(explicit_configuration: Option<&str>) -> String {
         &["OTHER"],
         &[("EXCLUDED_SOURCE_FILE_NAMES", "OtherTests.swift")],
     ));
+    if linked_import {
+        objects.get_mut("ROOT").unwrap()["targets"] = serde_json::json!([
+            "APP",
+            "UTIL",
+            "STORE",
+            "OTHER",
+            "TESTS",
+            "OTHER_TESTS",
+            "SHADOW"
+        ]);
+        objects.insert("SHADOW".into(), serde_json::json!({"isa": "PBXNativeTarget", "name": "XCFramework_Vendor.xcframework", "productType": framework, "buildConfigurationList": "OTHER_CONFIGS"}));
+        objects.get_mut("GROUP").unwrap()["children"]
+            .as_array_mut()
+            .unwrap()
+            .push("VENDOR".into());
+        objects.get_mut("OTHER").unwrap()["buildPhases"] =
+            serde_json::json!(["OTHER_SOURCES", "OTHER_LINK"]);
+        objects.insert("VENDOR".into(), serde_json::json!({"isa": "PBXFileReference", "sourceTree": "<group>", "path": "Vendor.xcframework"}));
+        objects.insert(
+            "VENDOR_BUILD".into(),
+            serde_json::json!({"isa": "PBXBuildFile", "fileRef": "VENDOR"}),
+        );
+        objects.insert(
+            "OTHER_LINK".into(),
+            serde_json::json!({"isa": "PBXFrameworksBuildPhase", "files": ["VENDOR_BUILD"]}),
+        );
+    }
+    objects
+}
+
+fn test_configuration_project(explicit_configuration: Option<&str>, linked_import: bool) -> String {
+    let objects = test_configuration_objects(linked_import);
     let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
     let attrs = match explicit_configuration {
         Some(configuration) => {
@@ -2833,21 +2881,44 @@ fn test_configuration_project(explicit_configuration: Option<&str>) -> String {
         r#"
 def workspace_root():
     return "/repo"
+def host_which(name):
+    return name
+def host_arch():
+    return "arm64"
 def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    if argv[0] == "plutil" and argv[-1].endswith(".xcframework/Info.plist"):
+        return _json_encode({{"AvailableLibraries": [{{"SupportedPlatform": "macos", "SupportedArchitectures": ["arm64", "x86_64"], "LibraryIdentifier": "macos", "LibraryPath": "Authored.framework"}}]}})
+    if argv[0] == "find":
+        return ""
     return {pbxproj:?}
 def _xcode_scheme_paths(ctx):
     return ["Reader.xcscheme"]
 SOURCES = {{"/repo/Reader.swift": "import Util\n", "/repo/ReaderTests.swift": "import XCTest\n@testable import Reader\n"}}
 def host_file_exists(path):
-    return path in SOURCES or path.endswith(".swift")
+    return path in SOURCES or path.endswith(".swift") or path in ["/repo/Vendor.xcframework/Info.plist", "/repo/Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap"]
+def host_path_exists(path):
+    return False
+def host_symlink_target(path):
+    return None
+def host_path_is_within(path, parent):
+    return path.startswith(parent + "/")
 def host_file_read(path):
     if path == "Reader.xcscheme":
         return '<TestAction buildConfiguration = "Test"><Testables><TestableReference><BuildableReference BlueprintName = "ReaderTests"></BuildableReference></TestableReference><TestableReference><BuildableReference BlueprintName = "OtherTests"></BuildableReference></TestableReference></Testables></TestAction>'
     return SOURCES.get(path, "")
 ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {attrs}}}
-resolved = _xcode_workspace_resolver(ctx)
-result = repr([resolved["roots"], resolved["attrs"]["_default_test_roots"], [[spec["name"], sorted(spec["deps"]), spec["attrs"].get("module_name")] for spec in resolved["targets"]]])
-"#
+def inspect(resolved):
+    if not {linked}:
+        return [resolved["roots"], resolved["attrs"]["_default_test_roots"], [[spec["name"], sorted(spec["deps"]), spec["attrs"].get("module_name")] for spec in resolved["targets"]]]
+    targets = {{spec["name"]: spec for spec in resolved["targets"]}}
+    return [
+        "./Other_Test" in targets["ReaderTests"]["deps"],
+        [flag for flag in targets["Other"]["attrs"]["swift_flags"] if flag.startswith("-fmodule-map-file=")],
+        [flag for flag in targets.get("Other_Test", {{}}).get("attrs", {{}}).get("swift_flags", []) if flag.startswith("-fmodule-map-file=")],
+    ]
+result = repr(inspect(_xcode_workspace_resolver(ctx)))
+"#,
+        linked = if linked_import { "True" } else { "False" },
     ));
     eval_prelude_source_to_repr(source).unwrap()
 }
@@ -2855,16 +2926,24 @@ result = repr([resolved["roots"], resolved["attrs"]["_default_test_roots"], [[sp
 #[test]
 fn tests_build_with_their_scheme_test_configuration() {
     assert_eq!(
-        test_configuration_project(None),
-        r#"[["Reader"], ["ReaderTests", "OtherTests"], [["Reader_Test", ["./Store_Test", "./Util_Test"], None], ["Store_Test", [], "Store"], ["Util_Test", ["./Store_Test"], "Util"], ["Reader", ["./Store", "./Util"], None], ["Util", ["./Store"], None], ["Store", [], None], ["Other", [], None], ["ReaderTests", ["./Reader_Test"], None], ["OtherTests", ["./Other"], None]]]"#
+        test_configuration_project(None, false),
+        r#"[["Reader"], ["ReaderTests", "OtherTests"], [["Reader_Test", ["./Store_Test", "./Util_Test"], None], ["Store_Test", [], "Store"], ["Util_Test", ["./Store_Test"], "Util"], ["Reader", ["./Store", "./Util"], None], ["Util", ["./Store"], None], ["Store", [], None], ["Other", [], None], ["Other_Test", [], None], ["ReaderTests", ["./Other", "./Reader_Test"], None], ["OtherTests", ["./Other"], None]]]"#
     );
 }
 
 #[test]
 fn an_explicit_configuration_applies_to_tests() {
     assert_eq!(
-        test_configuration_project(Some("Debug")),
-        r#"[["Reader"], ["ReaderTests", "OtherTests"], [["Reader", ["./Store", "./Util"], None], ["Util", ["./Store"], None], ["Store", [], None], ["Other", [], None], ["ReaderTests", ["./Reader"], None], ["OtherTests", ["./Other"], None]]]"#
+        test_configuration_project(Some("Debug"), false),
+        r#"[["Reader"], ["ReaderTests", "OtherTests"], [["Reader", ["./Store", "./Util"], None], ["Util", ["./Store"], None], ["Store", [], None], ["Other", [], None], ["Other_Test", [], None], ["ReaderTests", ["./Other", "./Reader"], None], ["OtherTests", ["./Other"], None]]]"#
+    );
+}
+
+#[test]
+fn scheme_configuration_copies_targets_with_different_resolved_module_maps() {
+    assert_eq!(
+        test_configuration_project(None, true),
+        r#"[True, ["-fmodule-map-file=.struo/out/Other/Authored.framework/Modules/module.modulemap"], ["-fmodule-map-file=Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap"]]"#
     );
 }
 

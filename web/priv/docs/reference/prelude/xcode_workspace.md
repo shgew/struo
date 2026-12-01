@@ -33,6 +33,9 @@ editing the Xcode project.
 Each `OTHER_SWIFT_FLAGS` list entry can contain multiple compiler arguments.
 Whitespace inside double quotes stays in a single argument, and Struo removes
 the grouping quotes before passing the argument to the compiler.
+When an explicit Clang module-map flag refers to a linked XCFramework's
+framework under `$(BUILT_PRODUCTS_DIR)`, Struo points it at the selected
+slice's module map. Other module-map flags keep their original expansion.
 
 For Swift 6 targets, Struo omits `SWIFT_UPCOMING_FEATURE_*` flags for features
 that Xcode considers part of the language mode. Features that still require
