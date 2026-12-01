@@ -93,6 +93,7 @@ for mapped build settings and file-list variables.
 | Edge | Accepts | Description |
 | --- | --- | --- |
 | `deps` | `apple_linkable`, `apple_resource`, `apple_swift_plugin`, `native_linkable`, `apple_generated_files` | Libraries, resources, native linkables, compiler plugins, or generated package files consumed by this library |
+| `build_tools` | `apple_executable` | Host executables built before the library without being linked into it |
 
 A dependency that exposes a compiler-plugin executable (see
 [`swift_macro`](/reference/prelude/swift_macro)) is auto-detected and loaded

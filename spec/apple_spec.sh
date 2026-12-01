@@ -1075,7 +1075,7 @@ deps = ["Twin"]
 [target.attrs]
 platform = "macos"
 minimum_os = "26.0"
-linkopts = ["-Xlinker", "-all_load", $search_flag $framework_flag]
+linkopts = ["-Xlinker", "-all_load", "-Xlinker", "-dead_strip", $search_flag $framework_flag]
 TOML
     cat > "$WORKSPACE/Twin.xcframework/Info.plist" <<PLIST
 <plist version="1.0"><dict><key>AvailableLibraries</key><array><dict><key>LibraryIdentifier</key><string>macos</string><key>LibraryPath</key><string>Twin.framework</string><key>SupportedArchitectures</key><array><string>$(uname -m)</string></array><key>SupportedPlatform</key><string>macos</string></dict></array></dict></plist>

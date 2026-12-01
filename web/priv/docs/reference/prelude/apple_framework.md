@@ -98,6 +98,7 @@ for mapped build settings and file-list variables.
 | Edge | Accepts | Description |
 | --- | --- | --- |
 | `deps` | `apple_linkable`, `apple_resource`, `apple_swift_plugin`, `native_linkable` | Libraries, resources, native linkables, and Swift compiler plugins linked or embedded by the framework |
+| `build_tools` | `apple_executable` | Host executables built before the framework without being linked into it |
 
 ## Providers
 

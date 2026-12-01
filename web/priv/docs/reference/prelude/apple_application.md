@@ -159,6 +159,7 @@ for mapped build settings and file-list variables.
 | Edge | Accepts | Description |
 | --- | --- | --- |
 | `deps` | `apple_linkable`, `apple_framework`, `apple_resource`, `apple_application`, `apple_swift_plugin`, `native_linkable`, `apple_generated_files` | Libraries, frameworks, resources, application extensions, native linkables, compiler plugins, or generated package files consumed by the app |
+| `build_tools` | `apple_executable` | Host executables built before the app without being linked into it |
 
 Transitive library resource bundles are embedded at the application root on
 iOS and in `Contents/Resources` on macOS.

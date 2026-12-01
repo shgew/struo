@@ -954,6 +954,7 @@ _XCODE_LIST_SETTINGS = {
     "HEADER_SEARCH_PATHS": True,
     "LIBRARY_SEARCH_PATHS": True,
     "LD_RUNPATH_SEARCH_PATHS": True,
+    "SWIFT_IMPLEMENTS_MACROS_FOR_MODULE_NAMES": True,
     "SYSTEM_FRAMEWORK_SEARCH_PATHS": True,
     "USER_HEADER_SEARCH_PATHS": True,
     "ALWAYS_SEARCH_USER_PATHS": True,
@@ -1935,7 +1936,7 @@ def _xcode_synced_project_headers(objects, path_maps, group_walk_cache):
         buckets = {"headers": [], "resources": [], "structured_resources": [], "asset_catalogs": []}
         for path in _xcode_synced_group_walk(base, group_walk_cache):
             if _xcode_is_header(path):
-                _xcode_classify_synced_path(path, buckets, explicit_folders)
+                _xcode_classify_synced_path(path, base, buckets, explicit_folders)
         for header in buckets["headers"]:
             key = _hmap_key(_basename(header))
             synced_names[key] = True
@@ -4467,7 +4468,7 @@ def _xcode_product_kind(product_type):
         return "watch_app"
     if product_type == "com.apple.product-type.bundle":
         return "bundle"
-    if product_type == "com.apple.product-type.tool":
+    if product_type in ["com.apple.product-type.tool", "com.apple.product-type.tool.host-build"]:
         return "tool"
     return ""
 
@@ -4750,9 +4751,9 @@ def _xcode_swift_compilation_flags(settings):
             flags.append("-enable-batch-mode")
     return flags
 
-def _xcode_clang_flags(settings, subs):
+def _xcode_clang_flags(settings, subs, include_cxx = True):
     flags = []
-    for key in ["OTHER_CFLAGS", "OTHER_CPLUSPLUSFLAGS"]:
+    for key in ["OTHER_CFLAGS"] + (["OTHER_CPLUSPLUSFLAGS"] if include_cxx else []):
         for flag in _xcode_setting_to_list(settings.get(key)):
             resolved = _xcode_resolve_vars(flag, subs)
             if resolved and resolved != "$(inherited)" and not resolved.startswith("$("):
@@ -4989,7 +4990,7 @@ def _xcode_families(settings):
 # Target kind lowering
 # ---------------------------------------------------------------------------
 
-def _xcode_common_attrs(ctx, target, settings, subs, platform, files):
+def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cxx = True):
     attrs = {"platform": platform}
     if ctx["attr"].get("explicit_modules") or _xcode_scalar(settings.get("SWIFT_ENABLE_EXPLICIT_MODULES")).upper() == "YES":
         attrs["explicit_modules"] = True
@@ -5013,7 +5014,7 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files):
     binary_swift_plugins = _xcode_binary_swift_plugins(settings, subs)
     if binary_swift_plugins:
         attrs["binary_swift_plugins"] = binary_swift_plugins
-    clang_flags = _xcode_clang_flags(settings, subs)
+    clang_flags = _xcode_clang_flags(settings, subs, include_cxx = include_cxx)
     if clang_flags:
         attrs["clang_flags"] = clang_flags
     if files["source_flags"]:
@@ -5260,7 +5261,7 @@ def _xcode_executable_attrs(ctx, target, settings, subs, platform, files):
     # catalogs, resources, or bundle identifier fields — the bare binary has no
     # bundle around it. Extension flags and app-icon selection are also
     # meaningless for a tool.
-    attrs = _xcode_common_attrs(ctx, target, settings, subs, platform, files)
+    attrs = _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cxx = False)
     product_name = _xcode_product_name(settings, target, subs)
     if product_name:
         attrs["product_name"] = product_name
@@ -5859,10 +5860,23 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
     # only links a target of the importer's own platform, so an edge inferred
     # from an import to another platform's target is dropped.
     spec_platforms = {spec["name"]: (spec.get("attrs") or {}).get("platform", "macos") for spec in specs}
+    host_tools = {spec["name"]: True for spec in specs if (spec.get("attrs") or {}).get("_xcode_host_build")}
     for spec in specs:
         platform = spec_platforms[spec["name"]]
         foreign = [dep for dep in import_deps.get(spec["name"]) or [] if spec_platforms.get(dep[2:], platform) != platform]
         spec["deps"] = [dep for dep in spec["deps"] if dep[2:] in emitted and dep not in foreign]
+        if spec["kind"] in ["apple_library", "apple_framework", "apple_application", "apple_executable", "apple_test_bundle"]:
+            tools = [dep for dep in spec["deps"] if dep[2:] in host_tools]
+            if tools:
+                spec["dependencies"] = dict(spec.get("dependencies") or {}, build_tools = tools)
+                spec["deps"] = [dep for dep in spec["deps"] if dep not in tools]
+                for field in ["exported_deps", "_declared_deps"]:
+                    if field in spec["attrs"]:
+                        spec["attrs"][field] = [dep for dep in spec["attrs"][field] if dep not in tools]
+        if spec["name"] in host_tools:
+            incompatible = [dep for dep in spec["deps"] if spec_platforms[dep[2:]] != "macos"]
+            if incompatible:
+                spec["attrs"]["_xcode_incompatible_host_deps"] = incompatible
         if foreign and "exported_deps" in (spec.get("attrs") or {}):
             spec["attrs"]["exported_deps"] = [dep for dep in spec["attrs"]["exported_deps"] if dep not in foreign]
         if spec["attrs"].get("watch_applications"):
@@ -5890,7 +5904,7 @@ def _xcode_package_platforms(ctx, project, configuration):
         config_list = project["objects"].get(target.get("buildConfigurationList")) or {}
         layers = _xcode_config_setting_layers(ctx, project["objects"], config_list, wanted, project["path_maps"])
         settings = _xcode_merge_setting_layers(project_settings, layers["settings"], overrides)
-        platform = _xcode_effective_platform(settings, project_settings)
+        platform = "macos" if target.get("productType") == "com.apple.product-type.tool.host-build" else _xcode_effective_platform(settings, project_settings)
         if platform not in platforms:
             platforms.append(platform)
     return platforms or ["macos"]
@@ -6021,7 +6035,7 @@ def _xcode_transitive_deps(objects, target, name_to_id, native_by_name, platform
         seen[dep_id] = True
         out.append(dep_id)
         dep_target = native_by_name.get(name)
-        if dep_target != None:
+        if dep_target != None and dep_target.get("productType") != "com.apple.product-type.tool.host-build":
             for transitive in _xcode_transitive_deps(objects, dep_target, name_to_id, native_by_name, platform, seen):
                 if transitive not in out:
                     out.append(transitive)
@@ -6060,7 +6074,8 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     target_name = target.get("name") or ""
     sanitized = _xcode_sanitized_target_name(target_name)
     sdkroot = _xcode_scalar(settings.get("SDKROOT")) or _xcode_scalar(project_settings["merged"].get("SDKROOT"))
-    platform = _xcode_effective_platform(settings, project_settings["merged"])
+    host_build = product_type == "com.apple.product-type.tool.host-build"
+    platform = "macos" if host_build else _xcode_effective_platform(settings, project_settings["merged"])
     sdk_variant = ctx["attr"].get("sdk_variant") or "simulator"
     sdk_name = {
         "ios": "iphonesimulator" if sdk_variant == "simulator" else "iphoneos",
@@ -6238,6 +6253,16 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     elif kind == "tool":
         attrs, product_name = _xcode_executable_attrs(ctx, target, settings, subs, platform, files)
         spec_kind = "apple_executable"
+        if host_build:
+            attrs["_xcode_host_build"] = True
+            declarations = _xcode_setting_to_list(settings.get("SWIFT_IMPLEMENTS_MACROS_FOR_MODULE_NAMES"))
+            macro_subs = dict(subs)
+            for key, value in settings.items():
+                if type(value) in ["list", "tuple"] and macro_subs.get(key) == _xcode_scalar(value):
+                    macro_subs[key] = " ".join(_xcode_setting_to_list(value))
+            modules = _unique(_xcode_clean_flags(_xcode_setting_to_list([_xcode_resolve_vars(value, macro_subs) for value in declarations])))
+            if modules:
+                attrs["_xcode_macro_modules"] = modules
     else:
         return None
 
