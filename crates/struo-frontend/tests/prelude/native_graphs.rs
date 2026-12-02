@@ -3462,6 +3462,124 @@ fn an_explicit_configuration_applies_to_tests() {
     );
 }
 
+fn shared_framework_configurations(target_fallback: bool, watch_helper: bool) -> String {
+    let mut objects = test_configuration_objects(false);
+    objects["ROOT"]["targets"] = serde_json::json!(["APP", "STORE", "OTHER_TESTS"]);
+    objects["OTHER_TESTS"]["dependencies"] = serde_json::json!(["APP_DEP_STORE"]);
+    for config in ["DEBUG", "TEST"] {
+        objects[&format!("APP_{config}")]["buildSettings"]["SDKROOT"] = "iphonesimulator".into();
+        objects[&format!("OTHER_TESTS_{config}")]["buildSettings"] =
+            serde_json::json!({"SDKROOT": "watchsimulator", "PRODUCT_NAME": "OtherTests"});
+        objects[&format!("STORE_{config}")]["buildSettings"] = serde_json::json!({
+            "SDKROOT": "auto", "SUPPORTED_PLATFORMS": "iphonesimulator watchsimulator",
+            "PRODUCT_NAME": "Store", "GENERATE_INFOPLIST_FILE": "YES",
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=watchsimulator*]": format!("$(inherited) WATCH_{config}"),
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]": "$(inherited) IOS"
+        });
+        objects[&format!("PROJECT_{config}")]["buildSettings"] = if target_fallback {
+            serde_json::json!({"SWIFT_ACTIVE_COMPILATION_CONDITIONS": format!("PROJECT_{config}")})
+        } else {
+            serde_json::json!({})
+        };
+    }
+    if target_fallback {
+        objects["STORE_CONFIGS"]["buildConfigurations"] = serde_json::json!(["STORE_DEBUG"]);
+    }
+    if watch_helper {
+        objects["OTHER_TESTS"]["dependencies"] = serde_json::json!([]);
+        objects.extend(native_target(
+            "HELPER",
+            "Helper",
+            "com.apple.product-type.framework",
+            &[],
+            &[],
+        ));
+        objects["ROOT"]["targets"]
+            .as_array_mut()
+            .unwrap()
+            .push("HELPER".into());
+        for config in ["DEBUG", "TEST"] {
+            objects[&format!("HELPER_{config}")]["buildSettings"] = serde_json::json!({"SDKROOT": "watchsimulator", "SWIFT_ACTIVE_COMPILATION_CONDITIONS": format!("HELPER_{config}")});
+        }
+        objects["STORE"]["buildPhases"]
+            .as_array_mut()
+            .unwrap()
+            .push("STORE_LINK".into());
+        objects.insert(
+            "STORE_LINK".into(),
+            serde_json::json!({"isa": "PBXFrameworksBuildPhase", "files": ["HELPER_LINK"]}),
+        );
+        objects.insert("HELPER_LINK".into(), serde_json::json!({"isa": "PBXBuildFile", "fileRef": "HELPER_PRODUCT", "platformFilter": "watchos"}));
+        objects.insert("HELPER_PRODUCT".into(), serde_json::json!({"isa": "PBXFileReference", "path": "Helper.framework", "sourceTree": "BUILT_PRODUCTS_DIR"}));
+    }
+    let project = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+    let attrs = if target_fallback {
+        r#"{"project": "Reader.xcodeproj", "configuration": "Test"}"#
+    } else {
+        r#"{"project": "Reader.xcodeproj"}"#
+    };
+    let source = package_source(&format!(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_which(name):
+    return name
+def host_arch():
+    return "arm64"
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return {project:?}
+def host_file_exists(path):
+    return path.endswith(".swift")
+def host_path_exists(path):
+    return False
+def host_path_is_within(path, parent):
+    return path.startswith(parent + "/")
+def host_file_read(path):
+    if path == "Reader.xcscheme":
+        return '<TestAction buildConfiguration="Test"><Testables><TestableReference><BuildableReference BlueprintName="OtherTests"></BuildableReference></TestableReference></Testables></TestAction>'
+    if {watch_helper} and path.endswith("/OtherTests.swift"):
+        return "import Store"
+    return ""
+def _xcode_scheme_paths(ctx):
+    return ["Reader.xcscheme"]
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {attrs}}}
+targets = {{spec["name"]: spec for spec in _xcode_workspace_resolver(ctx)["targets"]}}
+def inspect():
+    if {watch_helper}:
+        store = targets[targets["OtherTests"]["deps"][0][2:]]
+        return [[targets[dep[2:]]["attrs"]["platform"], targets[dep[2:]]["attrs"]["swift_defines"]] for dep in store["deps"]]
+    return [[targets[dep[2:]]["attrs"]["platform"], targets[dep[2:]]["attrs"]["swift_defines"]] for name in ["Reader", "OtherTests"] for dep in targets[name]["deps"]]
+result = repr(inspect())
+"#,
+        watch_helper = if watch_helper { "True" } else { "False" }
+    ));
+    eval_prelude_source_to_repr(source).unwrap()
+}
+
+#[test]
+fn xcode_test_configuration_preserves_watch_only_framework_settings() {
+    assert_eq!(
+        shared_framework_configurations(false, false),
+        r#"[["ios", ["IOS"]], ["watchos", ["WATCH_TEST"]]]"#
+    );
+}
+
+#[test]
+fn xcode_platform_copy_preserves_project_configuration_during_target_fallback() {
+    assert_eq!(
+        shared_framework_configurations(true, false),
+        r#"[["ios", ["PROJECT_TEST", "IOS"]], ["watchos", ["PROJECT_TEST", "WATCH_DEBUG"]]]"#
+    );
+}
+
+#[test]
+fn xcode_test_configuration_follows_watch_only_framework_dependencies() {
+    assert_eq!(
+        shared_framework_configurations(false, true),
+        r#"[["watchos", ["HELPER_TEST"]]]"#
+    );
+}
+
 #[test]
 fn scheme_configuration_copies_targets_with_different_resolved_module_maps() {
     assert_eq!(

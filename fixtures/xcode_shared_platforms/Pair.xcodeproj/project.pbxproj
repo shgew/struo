@@ -1,0 +1,41 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ objectVersion = 56;
+ objects = {
+  PROJECT = {isa = PBXProject; mainGroup = GROUP; productRefGroup = PRODUCTS; buildConfigurationList = PROJECT_CONFIGS; compatibilityVersion = "Xcode 14.0"; targets = (PHONE, WATCH, SHARED); };
+  GROUP = {isa = PBXGroup; sourceTree = "<group>"; children = (MAIN_FILE, SHARED_FILE, PRODUCTS); };
+  PRODUCTS = {isa = PBXGroup; name = Products; sourceTree = "<group>"; children = (PHONE_PRODUCT, WATCH_PRODUCT, SHARED_PRODUCT); };
+  MAIN_FILE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+  SHARED_FILE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared.swift; sourceTree = "<group>"; };
+  PHONE_PRODUCT = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Phone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  WATCH_PRODUCT = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Watch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  SHARED_PRODUCT = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = Shared.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+  PHONE = {isa = PBXNativeTarget; name = Phone; productName = Phone; productReference = PHONE_PRODUCT; productType = "com.apple.product-type.application"; buildConfigurationList = PHONE_CONFIGS; buildPhases = (PHONE_SOURCES, PHONE_FRAMEWORKS, WATCH_COPY); dependencies = (SHARED_DEP, WATCH_DEP); };
+  WATCH = {isa = PBXNativeTarget; name = Watch; productName = Watch; productReference = WATCH_PRODUCT; productType = "com.apple.product-type.application"; buildConfigurationList = WATCH_CONFIGS; buildPhases = (WATCH_SOURCES, WATCH_FRAMEWORKS); dependencies = (SHARED_DEP); };
+  SHARED = {isa = PBXNativeTarget; name = Shared; productName = Shared; productReference = SHARED_PRODUCT; productType = "com.apple.product-type.framework"; buildConfigurationList = SHARED_CONFIGS; buildPhases = (SHARED_SOURCES); dependencies = (); };
+  SHARED_DEP = {isa = PBXTargetDependency; target = SHARED; };
+  WATCH_DEP = {isa = PBXTargetDependency; target = WATCH; };
+  WATCH_COPY = {isa = PBXCopyFilesBuildPhase; dstSubfolderSpec = 16; dstPath = "$(CONTENTS_FOLDER_PATH)/Watch"; files = (WATCH_EMBED); };
+  WATCH_EMBED = {isa = PBXBuildFile; fileRef = WATCH_PRODUCT; };
+  PROJECT_CONFIGS = {isa = XCConfigurationList; buildConfigurations = (PROJECT_DEBUG); defaultConfigurationName = Debug; };
+  PHONE_CONFIGS = {isa = XCConfigurationList; buildConfigurations = (PHONE_DEBUG); defaultConfigurationName = Debug; };
+  WATCH_CONFIGS = {isa = XCConfigurationList; buildConfigurations = (WATCH_DEBUG); defaultConfigurationName = Debug; };
+  SHARED_CONFIGS = {isa = XCConfigurationList; buildConfigurations = (SHARED_DEBUG); defaultConfigurationName = Debug; };
+  PROJECT_DEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = YES; SWIFT_VERSION = 5.0; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0; }; };
+  PHONE_DEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphonesimulator; SUPPORTED_PLATFORMS = iphonesimulator; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_NAME = Phone; PRODUCT_BUNDLE_IDENTIFIER = dev.example.phone; TARGETED_DEVICE_FAMILY = 1; }; };
+  WATCH_DEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = watchsimulator; SUPPORTED_PLATFORMS = watchsimulator; WATCHOS_DEPLOYMENT_TARGET = 10.0; PRODUCT_NAME = Watch; PRODUCT_BUNDLE_IDENTIFIER = dev.example.phone.watchkitapp; TARGETED_DEVICE_FAMILY = 4; INFOPLIST_KEY_WKApplication = YES; INFOPLIST_KEY_WKCompanionAppBundleIdentifier = dev.example.phone; }; };
+  SHARED_DEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = auto; SUPPORTED_PLATFORMS = "iphonesimulator watchsimulator"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; WATCHOS_DEPLOYMENT_TARGET = 10.0; PRODUCT_NAME = Shared; PRODUCT_BUNDLE_IDENTIFIER = dev.example.shared; DEFINES_MODULE = YES; "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=watchsimulator*]" = WATCH_FRAMEWORK; }; };
+  PHONE_SOURCES = {isa = PBXSourcesBuildPhase; files = (PHONE_MAIN); };
+  WATCH_SOURCES = {isa = PBXSourcesBuildPhase; files = (WATCH_MAIN); };
+  SHARED_SOURCES = {isa = PBXSourcesBuildPhase; files = (SHARED_SOURCE); };
+  PHONE_FRAMEWORKS = {isa = PBXFrameworksBuildPhase; files = (PHONE_SHARED); };
+  WATCH_FRAMEWORKS = {isa = PBXFrameworksBuildPhase; files = (WATCH_SHARED); };
+  PHONE_MAIN = {isa = PBXBuildFile; fileRef = MAIN_FILE; };
+  WATCH_MAIN = {isa = PBXBuildFile; fileRef = MAIN_FILE; };
+  SHARED_SOURCE = {isa = PBXBuildFile; fileRef = SHARED_FILE; };
+  PHONE_SHARED = {isa = PBXBuildFile; fileRef = SHARED_PRODUCT; };
+  WATCH_SHARED = {isa = PBXBuildFile; fileRef = SHARED_PRODUCT; };
+ };
+ rootObject = PROJECT;
+}

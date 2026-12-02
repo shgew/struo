@@ -6433,6 +6433,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
     package_edges = []
     package_scopes = {}
     native_spec_names = {}
+    platform_variants = {}
     test_plan_settings = _xcode_test_plan_settings(ctx)
     scheme_test_configurations = _xcode_scheme_test_configurations(ctx)
     workspace_platforms = []
@@ -6472,7 +6473,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             products = _xcode_target_spm_products(objects, target, package_refs)
             per_target_products[target.get("name") or ""] = products
         package_graphs = {}
-        for package_platform in project["platforms"]:
+        for package_platform in workspace_platforms:
             package_minimum_os = _xcode_spm_min_os(ctx, objects, native_targets, package_platform, configuration, project_settings["merged"], path_maps)
             scope = content_sha256(_json_encode([project_path, package_platform]))[:16]
             package_scopes[scope] = {"platform": package_platform, "minimum_os": package_minimum_os, "local_paths": sorted({_xcode_normalize_path(_xcode_abs(_xcode_join(project_dir, package_refs[reference]["path"]))): True for reference in project["root_project"].get("packageReferences") or [] if package_refs[reference]["kind"] == "local"})}
@@ -6514,7 +6515,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                 inferred.append(module)
             return inferred
 
-        def add_spec(target, spec, rename = {}, source_specs = {}):
+        def add_single_spec(target, spec, rename = {}, source_specs = {}):
             package_platform = spec["attrs"].get("platform") or project["platforms"][0]
             package_graph = package_graphs[package_platform]
             xcframework_modules = framework_graphs[package_platform]["modules"]
@@ -6573,10 +6574,32 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
 
         settings_by_configuration = {configuration: project_settings}
 
-        def lower(target, target_configuration, output_name = ""):
+        def lower(target, target_configuration, output_name = "", platform = ""):
             if target_configuration not in settings_by_configuration:
                 settings_by_configuration[target_configuration] = _xcode_project_settings(ctx, objects, project["root"], target_configuration, path_maps)
-            return _xcode_lower_target(ctx, objects, target, settings_by_configuration[target_configuration], name_to_id, native_by_name, target_configuration, file_paths, project_dir, path_maps, test_plan_settings, group_walk_cache = group_walk_cache, project_name = project_name, output_name = output_name)
+            return _xcode_lower_target(ctx, objects, target, settings_by_configuration[target_configuration], name_to_id, native_by_name, target_configuration, file_paths, project_dir, path_maps, test_plan_settings, group_walk_cache = group_walk_cache, project_name = project_name, output_name = output_name, platform_override = platform)
+
+        def add_spec(target, spec, rename = {}, source_specs = {}):
+            platforms = spec.pop("_xcode_platforms", [])
+            target_configuration = spec.pop("_xcode_configuration", configuration)
+            add_single_spec(target, spec, rename, source_specs)
+            for platform in platforms:
+                if platform not in workspace_platforms or platform == spec["attrs"].get("platform", "macos"):
+                    continue
+                name = spec["name"] + "_" + platform
+                reserved = list(name_to_id.values()) + [value["name"] for value in all_specs]
+                if name in reserved:
+                    name += "_" + content_sha256(_json_encode([project_path, spec["name"], platform]))[:16]
+                variant = lower(target, target_configuration, output_name = name, platform = platform)
+                if variant == None:
+                    continue
+                variant.pop("_xcode_platforms", None)
+                variant.pop("_xcode_configuration", None)
+                if variant["kind"] in ["apple_library", "apple_framework"] and not variant["attrs"].get("module_name"):
+                    variant["attrs"]["module_name"] = variant["name"]
+                variant["name"] = name
+                platform_variants.setdefault(spec["name"], {})[platform] = name
+                add_single_spec(target, variant, rename, source_specs)
 
         base_specs = {}
         for target in native_targets:
@@ -6613,19 +6636,25 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                 if name not in lowered:
                     lowered[name] = lower(native_by_name[name], test_configuration)
                 spec = lowered[name]
+                copies = [spec] if spec != None else []
+                for platform in (spec or {}).get("_xcode_platforms", []):
+                    if platform in workspace_platforms and platform != spec["attrs"].get("platform", "macos"):
+                        variant = lower(native_by_name[name], test_configuration, platform = platform)
+                        if variant != None:
+                            copies.append(variant)
                 ids = []
-                if spec != None:
-                    ids = [dep[2:] for dep in spec["deps"] if dep.startswith("./")]
-                    platform = spec["attrs"].get("platform") or project["platforms"][0]
-                    frameworks = explicit_frameworks(native_by_name[name], spec)
-                    imports = _xcode_swift_imports(spec["srcs"])
+                for copy in copies:
+                    ids += [dep[2:] for dep in copy["deps"] if dep.startswith("./")]
+                    platform = copy["attrs"].get("platform") or project["platforms"][0]
+                    frameworks = explicit_frameworks(native_by_name[name], copy)
+                    imports = _xcode_swift_imports(copy["srcs"])
                     if frameworks:
                         for module in imports:
                             if module in native_by_name and module not in lowered:
                                 lowered[module] = lower(native_by_name[module], test_configuration)
                     imports = inferred_modules(platform, frameworks, imports, lowered)
                     ids = ids + [name_to_id.get(module) or "" for module in imports]
-                    ids = _unique([dep_id for dep_id in ids if dep_id in workspace_ids and dep_id != spec["name"]])
+                ids = _unique([dep_id for dep_id in ids if dep_id in workspace_ids and dep_id != (spec or {}).get("name")])
                 edge_cache[name] = ids
                 return ids
 
@@ -6663,10 +6692,13 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             ]
             members = _unique([dep_id for name in tests for dep_id in reach(name)])
             suffix = "_" + _xcode_sanitized_target_name(test_configuration)
-            def comparable(name, spec):
-                if not spec or "_build_products_modulemap_flags" not in spec:
+            def normalized_spec(name, spec):
+                if not spec:
                     return spec
                 comparable_spec = dict(spec)
+                comparable_spec.pop("_xcode_configuration", None)
+                if "_build_products_modulemap_flags" not in spec:
+                    return comparable_spec
                 candidates = comparable_spec.pop("_build_products_modulemap_flags")
                 attrs = dict(spec["attrs"])
                 platform = attrs.get("platform") or project["platforms"][0]
@@ -6675,7 +6707,15 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                     attrs["swift_flags"] = _xcode_remap_xcframework_modulemaps(attrs["swift_flags"], candidates, direct_imports, comparison_imports)
                 comparable_spec["attrs"] = attrs
                 return comparable_spec
-            changed = {dep_id: True for dep_id in members if comparable(names_by_id[dep_id], lowered[names_by_id[dep_id]]) != comparable(names_by_id[dep_id], base_specs[names_by_id[dep_id]])}
+
+            def comparable(name, spec, target_configuration):
+                copies = [normalized_spec(name, spec)]
+                for platform in (spec or {}).get("_xcode_platforms", []):
+                    if platform in workspace_platforms and platform != spec["attrs"].get("platform", "macos"):
+                        copies.append(normalized_spec(name, lower(native_by_name[name], target_configuration, platform = platform)))
+                return copies
+
+            changed = {dep_id: True for dep_id in members if comparable(names_by_id[dep_id], lowered[names_by_id[dep_id]], test_configuration) != comparable(names_by_id[dep_id], base_specs[names_by_id[dep_id]], configuration)}
             rename = {}
             for dep_id in members:
                 if lowered[names_by_id[dep_id]] != None and [changed_id for changed_id in [dep_id] + reach(names_by_id[dep_id]) if changed.get(changed_id)]:
@@ -6744,6 +6784,13 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
     modules_by_id = {spec["name"]: _apple_swift_module_name(spec["attrs"].get("module_name") or spec["attrs"].get("product_name") or spec["name"]) for spec in specs if spec["kind"] in ["apple_library", "apple_framework"]}
     for spec in specs:
         platform = spec_platforms[spec["name"]]
+        rename = {name: variants[platform] for name, variants in platform_variants.items() if platform in variants}
+        spec["deps"] = _xcode_renamed_deps(spec["deps"], rename)
+        for field in ["exported_deps", "_declared_deps"]:
+            if field in spec["attrs"]:
+                spec["attrs"][field] = _xcode_renamed_deps(spec["attrs"][field], rename)
+        if spec["name"] in import_deps:
+            import_deps[spec["name"]] = _xcode_renamed_deps(import_deps[spec["name"]], rename)
         foreign = [dep for dep in import_deps.get(spec["name"]) or [] if spec_platforms.get(dep[2:], platform) != platform]
         spec["deps"] = [dep for dep in spec["deps"] if dep[2:] in emitted and dep not in foreign]
         if spec["kind"] in ["apple_library", "apple_framework", "apple_application", "apple_executable", "apple_test_bundle"]:
@@ -6955,7 +7002,7 @@ def _xcode_roots(specs):
         return products
     return [spec["name"] for spec in specs]
 
-def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, native_by_name, configuration, file_paths, project_dir, path_maps, test_plan_settings = {}, group_walk_cache = None, project_name = "", output_name = ""):
+def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, native_by_name, configuration, file_paths, project_dir, path_maps, test_plan_settings = {}, group_walk_cache = None, project_name = "", output_name = "", platform_override = ""):
     product_type = target.get("productType") or ""
     kind = _xcode_product_kind(product_type)
     if not kind:
@@ -6976,7 +7023,7 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     sanitized = _xcode_sanitized_target_name(target_name)
     sdkroot = _xcode_scalar(settings.get("SDKROOT")) or _xcode_scalar(project_settings["merged"].get("SDKROOT"))
     host_build = product_type == "com.apple.product-type.tool.host-build"
-    platform = "macos" if host_build else _xcode_effective_platform(settings, project_settings["merged"])
+    platform = "macos" if host_build else platform_override or _xcode_effective_platform(settings, project_settings["merged"])
     sdk_variant = ctx["attr"].get("sdk_variant") or "simulator"
     sdk_name = {
         "ios": "iphonesimulator" if sdk_variant == "simulator" else "iphoneos",
@@ -7202,6 +7249,10 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         "srcs": [_xcode_target_input_path(ctx, path) for path in files["sources"]],
         "attrs": attrs,
     }
+    if sdkroot == "auto" and kind in ["framework", "library", "bundle"]:
+        sdk_platforms = {"iphonesimulator": "ios", "iphoneos": "ios", "watchsimulator": "watchos", "watchos": "watchos", "appletvsimulator": "tvos", "appletvos": "tvos", "xrsimulator": "visionos", "xros": "visionos", "macosx": "macos"}
+        spec["_xcode_platforms"] = _unique([sdk_platforms[sdk] for sdk in _xcode_setting_to_list(settings.get("SUPPORTED_PLATFORMS")) if sdk in sdk_platforms])
+        spec["_xcode_configuration"] = configuration
     if modulemaps:
         spec["_build_products_modulemap_flags"] = modulemaps
     return spec

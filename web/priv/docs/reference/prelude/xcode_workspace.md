@@ -13,6 +13,12 @@ settings, and file membership are read from it rather than restated in
 `PROJECT_NAME` expands to the owning project's name, including when a workspace
 contains several projects. Products using it retain their native module names.
 
+Shared frameworks and libraries with `SDKROOT = auto` are compiled separately
+for the consumer platforms listed in `SUPPORTED_PLATFORMS`. Each copy retains
+the framework's module and product names, evaluates SDK-specific settings, and
+uses separate generated-file and build-output directories. Direct builds of
+the original target keep its default platform.
+
 When resolving compiler settings such as `HEADER_SEARCH_PATHS`, `$(SRCROOT)`
 defaults to the directory containing the `.xcodeproj`. A relative `SRCROOT`
 override is resolved from that directory, while `$(PROJECT_DIR)` still names
