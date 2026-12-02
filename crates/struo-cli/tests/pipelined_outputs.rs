@@ -9,6 +9,31 @@ def _ancestor(ctx):
 
 def _producer(ctx):
     mode = ctx["attr"]["mode"]
+    if mode == "completed":
+        run_action(
+            argv = ["/bin/sh", "-c", "printf metadata > artifacts/metadata"],
+            inputs = ["seed"], outputs = ["artifacts/metadata"], create_dirs = ["artifacts"],
+            depends_on_prior_actions = False,
+        )
+        run_action(
+            argv = ["/bin/sh", "-c", """set -eu
+for i in $(seq 1 500); do
+    [ -f consumer-mode ] && break
+    sleep 0.01
+done
+test "$(cat consumer-mode)" = overlap
+printf linked > artifacts/full
+printf finished > producer-finished
+"""],
+            outputs = ["artifacts/full", "producer-finished"], create_dirs = ["artifacts"],
+            depends_on_prior_actions = False,
+        )
+        return {
+            "metadata": "artifacts/metadata",
+            "full": "artifacts/full",
+            "inherited": ctx["deps"][0]["inherited"],
+            "action_completion_outputs": ["artifacts/metadata"],
+        }
     script = """set -eu
 printf '%s\n' '{"kind":"diagnostic","text":"sample diagnostic"}' >&2
 printf 'plain diagnostic\n' >&2
@@ -176,6 +201,14 @@ fn metadata_overlaps_but_link_and_ordinary_analysis_wait_and_cache_restores() {
     success(&workspace.build(&[]));
     assert_eq!(workspace.read("consumer-mode"), "overlap");
     assert_eq!(workspace.read("artifacts/metadata"), "metadata");
+    assert_eq!(workspace.read("linked"), "linked");
+}
+
+#[test]
+fn completed_module_action_releases_consumer_before_sibling_codegen_finishes() {
+    let workspace = Workspace::new("completed");
+    success(&workspace.build(&[]));
+    assert_eq!(workspace.read("consumer-mode"), "overlap");
     assert_eq!(workspace.read("linked"), "linked");
 }
 

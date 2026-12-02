@@ -8808,6 +8808,58 @@ result = repr(provider["framework_path"])
         .argv
         .iter()
         .any(|arg| matches!(arg.as_str(), "-enable-batch-mode" | "-output-file-map")));
+    assert!(compile.depends_on_prior_actions);
+    let compile_index = store
+        .actions
+        .iter()
+        .position(|action| std::ptr::eq(action, compile))
+        .unwrap();
+    let writes = |suffix: &str| {
+        store
+            .actions
+            .iter()
+            .position(|action| action.outputs.iter().any(|output| output.ends_with(suffix)))
+            .unwrap()
+    };
+    let headers_index = writes("/Plugin.framework/Headers");
+    let modulemap_index = writes("/Plugin.framework/Modules/module.modulemap");
+    assert!(compile_index < headers_index && headers_index < modulemap_index);
+    let start = compile
+        .argv
+        .iter()
+        .position(|arg| arg == "-emit-library")
+        .unwrap();
+    let combined = &compile.argv[start..start + 19];
+    let (module_dir, module_file) = combined[5].rsplit_once('/').unwrap();
+    assert_eq!(
+        module_dir,
+        ".struo/out/framework/Plugin.framework/Modules/Plugin.swiftmodule"
+    );
+    assert!(module_file.ends_with("-apple-ios-simulator.swiftmodule"));
+    assert_eq!(
+        combined,
+        [
+            "-emit-library",
+            "-emit-module",
+            "-module-name",
+            "Plugin",
+            "-emit-module-path",
+            combined[5].as_str(),
+            "-avoid-emit-module-source-info",
+            "-target",
+            combined[8].as_str(),
+            "-parse-as-library",
+            "-Xlinker",
+            "-install_name",
+            "-Xlinker",
+            "@rpath/Plugin.framework/Plugin",
+            "-o",
+            ".struo/out/framework/Plugin.framework/Plugin",
+            "-emit-objc-header",
+            "-emit-objc-header-path",
+            ".struo/out/framework/Plugin/SwiftInterfaceHeader/Plugin-Swift.h",
+        ]
+    );
     let staged_macro = ".struo/out/framework/binary-swift-plugins/0/FixtureMacros.macro";
     assert!(
         compile.argv.windows(4).any(|args| {
@@ -8830,6 +8882,27 @@ result = repr(provider["framework_path"])
                     && destination == ".struo/out/framework/binary-swift-plugins/0"
         )
     }));
+}
+
+#[test]
+fn prelude_apple_framework_uses_combined_compile_for_codegen_options() {
+    let prelude = apple_prelude_source();
+    let source = format!(
+        r#"{prelude}
+result = repr([
+    _apple_swift_can_split_framework(["-j", "3"]),
+    _apple_swift_can_split_framework(["-num-threads", "4"]),
+    _apple_swift_can_split_framework(["-Xfrontend", "-num-threads", "-Xfrontend", "4"]),
+    _apple_swift_can_split_framework(["-Xcc", "-num-threads"]),
+    _apple_swift_can_split_framework(["-save-optimization-record=yaml"]),
+    _apple_swift_can_split_framework(["-save-optimization-record-path", "record.yaml"]),
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        "[True, False, False, True, False, False]"
+    );
 }
 
 #[cfg(unix)]

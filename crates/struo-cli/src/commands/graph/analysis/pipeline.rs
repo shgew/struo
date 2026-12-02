@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use struo_cas::Digest;
-use struo_frontend::analysis::{DeclaredAction, SharedProvider};
+use struo_frontend::analysis::{DeclaredAction, DeclaredActionOperation, SharedProvider};
 use tokio::sync::{mpsc, watch};
 
 use super::{AvailableInput, BuildOutcome};
@@ -52,7 +52,15 @@ impl Pipeline {
         available_inputs: &BTreeMap<String, AvailableInput>,
         workspace_local: bool,
     ) -> Result<()> {
+        let completion_paths = provider
+            .get("action_completion_outputs")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect::<HashSet<_>>();
         if !workspace_local
+            && completion_paths.is_empty()
             && !actions
                 .iter()
                 .any(|action| !action.ready_outputs.is_empty())
@@ -78,7 +86,7 @@ impl Pipeline {
                 Some(struo_frontend::analysis::DeclaredActionOperation::ExpandActions { .. })
             )
         });
-        if workspace_local && deferred {
+        if deferred && (workspace_local || !completion_paths.is_empty()) {
             return Ok(());
         }
         anyhow::ensure!(
@@ -109,29 +117,11 @@ impl Pipeline {
                 }
             }
         }
-        let completed_outputs = actions
-            .iter()
-            .enumerate()
-            .filter(|(_, action)| {
-                workspace_local
-                    && self.completed_producers.contains(id)
-                    && !action.intermediate
-                    && action.operation.is_none()
-            })
-            .flat_map(|(index, action)| {
-                action.outputs.iter().filter(move |output| {
-                    let output = std::path::Path::new(output);
-                    !actions.iter().enumerate().any(|(other_index, other)| {
-                        other_index != index
-                            && action_writes(other).any(|path| {
-                                let path = std::path::Path::new(path);
-                                path.starts_with(output) || output.starts_with(path)
-                            })
-                    })
-                })
-            })
-            .cloned()
-            .collect();
+        let completed_outputs = if self.completed_producers.contains(id) {
+            completion_outputs(actions, workspace_local, &completion_paths)
+        } else {
+            HashSet::new()
+        };
         let outputs = actions
             .iter()
             .flat_map(|action| &action.outputs)
@@ -312,4 +302,40 @@ fn action_writes(action: &DeclaredAction) -> impl Iterator<Item = &String> {
         .chain(action.stdout.iter())
         .chain(action.stderr.iter())
         .chain(action.arg_files.iter().map(|file| &file.path))
+}
+
+fn completion_outputs(
+    actions: &[DeclaredAction],
+    workspace_local: bool,
+    completion_paths: &HashSet<&str>,
+) -> HashSet<String> {
+    actions
+        .iter()
+        .enumerate()
+        .filter(|(_, action)| {
+            !action.intermediate
+                && matches!(
+                    action.operation,
+                    None | Some(DeclaredActionOperation::WriteFile { .. })
+                )
+        })
+        .flat_map(|(index, action)| {
+            action.outputs.iter().filter(move |output| {
+                let selected = completion_paths.contains(output.as_str())
+                    || (workspace_local && action.operation.is_none());
+                if !selected {
+                    return false;
+                }
+                let output = std::path::Path::new(output);
+                !actions.iter().enumerate().any(|(other_index, other)| {
+                    other_index != index
+                        && action_writes(other).any(|path| {
+                            let path = std::path::Path::new(path);
+                            path.starts_with(output) || output.starts_with(path)
+                        })
+                })
+            })
+        })
+        .cloned()
+        .collect()
 }
