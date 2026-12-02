@@ -4140,6 +4140,109 @@ fn scheme_configuration_copies_targets_with_different_resolved_module_maps() {
     );
 }
 
+#[test]
+fn xcode_searches_selected_xcframeworks_by_staged_product_path() {
+    let mut objects = test_configuration_objects(true);
+    let framework = "com.apple.product-type.framework";
+    let local = native_target("LOCAL", "BuildCore", framework, &["STORE"], &[]);
+    objects.extend(local);
+    objects.extend(native_target(
+        "FORWARDER",
+        "Forwarder",
+        framework,
+        &["LOCAL"],
+        &[],
+    ));
+    objects["LOCAL_DEBUG"]["buildSettings"]["PRODUCT_NAME"] = "Authored".into();
+    objects["ROOT"]["targets"]
+        .as_array_mut()
+        .unwrap()
+        .extend(["LOCAL".into(), "FORWARDER".into()]);
+    objects.insert(
+        "STORE_FORWARDER".into(),
+        serde_json::json!({"isa": "PBXTargetDependency", "target": "FORWARDER"}),
+    );
+    objects["STORE_DEBUG"]["buildSettings"]["HEADER_SEARCH_PATHS"] = serde_json::json!([
+        "$(BUILT_PRODUCTS_DIR)/Authored.framework/PrivateHeaders/Includes",
+        "$(TARGET_BUILD_DIR)/Authored.framework/Headers",
+        "$(BUILT_PRODUCTS_DIR)/Generated.framework/Headers",
+    ]);
+    objects["STORE_DEBUG"]["buildSettings"]["FRAMEWORK_SEARCH_PATHS"] =
+        "$(BUILT_PRODUCTS_DIR)/Authored.framework/Frameworks".into();
+    objects["STORE_DEBUG"]["buildSettings"]["OTHER_SWIFT_FLAGS"] =
+        "-Xcc -fmodule-map-file=$(BUILT_PRODUCTS_DIR)/Authored.framework/Modules/module.modulemap"
+            .into();
+    objects["STORE_DEBUG"]["buildSettings"]["OTHER_CFLAGS"] = serde_json::json!([
+        "-fmodule-map-file=\"$(BUILT_PRODUCTS_DIR)/Authored.framework/Modules/module.modulemap\"",
+        "-fmodule-map-file=$(TARGET_BUILD_DIR)/Authored.framework/Modules/module.modulemap",
+    ]);
+    objects["STORE_DEBUG"]["buildSettings"]["OTHER_CPLUSPLUSFLAGS"] = serde_json::json!(
+        r#"-fmodule-map-file="$(BUILT_PRODUCTS_DIR)/Authored.framework/Modules/module.modulemap""#
+    );
+    let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+    let source = package_source(&format!(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_arch():
+    return "arm64"
+def host_which(name):
+    return name
+def host_command(argv, **kwargs):
+    if argv[-1].endswith(".xcframework/Info.plist"):
+        return _json_encode({{"AvailableLibraries": [{{"SupportedPlatform": "macos", "SupportedArchitectures": ["arm64", "x86_64"], "LibraryIdentifier": "macos", "LibraryPath": "Authored.framework"}}]}})
+    if argv[0] == "find":
+        return "\n".join([path for path in SLICE_FILES if path == argv[2] or path.startswith(argv[2] + "/")])
+    return _json_encode({{"rootObject": "ROOT", "objects": objects}})
+def host_file_exists(path):
+    return path.endswith(".swift") or path.endswith("Vendor.xcframework/Info.plist") or path == SLICE + "/Modules/module.modulemap"
+def host_path_exists(path):
+    return path in [SLICE + "/PrivateHeaders/Includes", SLICE + "/Frameworks"]
+def host_symlink_target(path):
+    return None
+def host_path_is_within(path, parent):
+    return path.startswith(parent + "/")
+def host_file_read(path):
+    return ""
+SLICE = "/repo/Vendor.xcframework/macos/Authored.framework"
+SLICE_FILES = [SLICE + path for path in ["/Authored", "/Headers/Public.h", "/Frameworks/Child.framework/Headers/Child.h", "/Modules/module.modulemap", "/PrivateHeaders/Includes/Needed.h"]]
+NATIVE = ".struo/out/BuildCore/module.modulemap"
+objects = json_decode({pbxproj:?})["objects"]
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "Reader.xcodeproj", "configuration": "Debug"}}}}
+def inspect(use_native, unlinked = False, cycle = False, host_tool = False):
+    objects["STORE"]["dependencies"] = ["STORE_FORWARDER"] if use_native else []
+    if unlinked:
+        objects["LOCAL_DEBUG"]["buildSettings"]["PRODUCT_NAME"] = "SourceOnly"
+        objects["STORE_DEBUG"]["buildSettings"]["OTHER_SWIFT_FLAGS"] = "-Xcc -fmodule-map-file=$(BUILT_PRODUCTS_DIR)/SourceOnly.framework/Modules/module.modulemap"
+    objects["LOCAL"]["dependencies"] = ["LOCAL_DEP_STORE"] if cycle else []
+    if host_tool:
+        objects["STORE"]["productType"] = "com.apple.product-type.tool.host-build"
+    targets = _xcode_workspace_resolver(ctx)["targets"]
+    store = [target for target in targets if target["name"] == "Store"][0]
+    source = [target for target in targets if target["name"] == "BuildCore"][0]
+    attrs = store["attrs"]
+    refs = store.get("dependencies", {{}}).get("modulemap_products", [])
+    modulemap_products = [{{"label_id": "BuildCore", "_xcode_clang_interface": {{"modulemap": NATIVE, "files": [NATIVE], "search_dirs": [], "overlays": []}}}}] if "./BuildCore" in refs and source["attrs"].get("_xcode_provides_product_modulemap") else []
+    compile_ctx = dict(ctx, attr = attrs, deps = [], deps_by_role = {{"modulemap_products": modulemap_products}})
+    swift = _apple_xcode_compiler_flags(compile_ctx, attrs, "swift_flags")
+    clang = _apple_xcode_compiler_flags(compile_ctx, attrs, "clang_flags")
+    deps = _apple_native_deps(compile_ctx)
+    if host_tool:
+        return [source["dependencies"]["build_tools"], [flag for flag in swift if flag.startswith("-fmodule-map-file=")]]
+    return [store["deps"], attrs["private_header_dirs"], [f for f in swift if f.startswith("-fmodule-map-file=") or f.endswith("/Frameworks")], [f for f in clang if f.startswith("-fmodule-map-file=")], sorted([file for dep in deps for file in dep.get("transitive_framework_files", [])])]
+result = repr([inspect(False), inspect(True), inspect(False, unlinked = True)[2], inspect(False, unlinked = True, cycle = True)[2], inspect(False, unlinked = True, cycle = True, host_tool = True)])
+"#,
+    ));
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        concat!(
+            r#"[[[], ["Vendor.xcframework/macos/Authored.framework/PrivateHeaders/Includes", ".struo/out/Store/Authored.framework/Headers", ".struo/out/Store/Generated.framework/Headers"], ["-fmodule-map-file=Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap", "Vendor.xcframework/macos/Authored.framework/Frameworks"], ["-fmodule-map-file=Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap", "-fmodule-map-file=.struo/out/Store/Authored.framework/Modules/module.modulemap", "-fmodule-map-file=Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap"], ["Vendor.xcframework/macos/Authored.framework/Frameworks/Child.framework/Headers/Child.h", "Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap", "Vendor.xcframework/macos/Authored.framework/PrivateHeaders/Includes/Needed.h"]], "#,
+            r#"[["./Forwarder"], [".struo/out/Store/Authored.framework/PrivateHeaders/Includes", ".struo/out/Store/Authored.framework/Headers", ".struo/out/Store/Generated.framework/Headers"], ["-fmodule-map-file=.struo/out/BuildCore/module.modulemap"], ["-fmodule-map-file=.struo/out/BuildCore/module.modulemap", "-fmodule-map-file=.struo/out/Store/Authored.framework/Modules/module.modulemap", "-fmodule-map-file=.struo/out/BuildCore/module.modulemap"], [".struo/out/BuildCore/module.modulemap"]], "#,
+            r#"["-fmodule-map-file=.struo/out/BuildCore/module.modulemap", "Vendor.xcframework/macos/Authored.framework/Frameworks"], ["-fmodule-map-file=.struo/out/Store/SourceOnly.framework/Modules/module.modulemap", "Vendor.xcframework/macos/Authored.framework/Frameworks"], [["./Store"], ["-fmodule-map-file=.struo/out/Store/SourceOnly.framework/Modules/module.modulemap"]]]"#
+        )
+    );
+}
+
 fn binary_precedence_configuration_project(excluded_source: bool, explicit_source: bool) -> String {
     let mut objects = test_configuration_objects(true);
     objects["OTHER_TEST"]["buildSettings"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = "TEST".into();
