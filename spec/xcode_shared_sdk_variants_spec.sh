@@ -1,6 +1,6 @@
 #shellcheck shell=bash
 
-Describe 'Xcode shared framework SDK variants'
+Describe 'Xcode shared framework SDK inheritance'
   BeforeEach 'setup_workspace'
   AfterEach 'cleanup_workspace'
 
@@ -46,7 +46,7 @@ Describe 'Xcode shared framework SDK variants'
     check_link "$out/Watch/Watch.app/Watch" "$watch" WATCHOSSIMULATOR '_$s6Shared10watchValueSiyF'
   }
 
-  It 'links the framework built for each consumer’s SDK'
+  It 'links the framework for the watchOS SDK inherited from the project'
     Skip if 'requires the iOS and watchOS Simulator SDKs' simulator_sdks_unavailable
     When call build_sdk_variants
     The status should be success
