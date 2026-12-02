@@ -8726,6 +8726,9 @@ fn prelude_xcode_framework_loads_prebuilt_swift_macro_executables() {
 
     let source = format!(
         r#"{prelude}
+def host_os():
+    return "macos"
+
 def host_which(name):
     if name == "xcrun":
         return "/usr/bin/xcrun"
@@ -8766,6 +8769,7 @@ attrs = _xcode_common_attrs(
 )
 attrs["bundle_id"] = "dev.struo.Plugin"
 attrs["minimum_os"] = "17.0"
+attrs["swift_flags"] = ["-enable-batch-mode"]
 ctx = {{
     "label": {{
         "package": "framework",
@@ -8792,6 +8796,10 @@ result = repr(provider["framework_path"])
         r#"".struo/out/framework/Plugin/Plugin.framework""#
     );
     let compile = action_by_identifier(&store, "apple_framework_compile_Plugin");
+    assert!(!compile
+        .argv
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-enable-batch-mode" | "-output-file-map")));
     let staged_macro = ".struo/out/framework/binary-swift-plugins/0/FixtureMacros.macro";
     assert!(
         compile.argv.windows(4).any(|args| {
@@ -16346,17 +16354,26 @@ fn prelude_xcode_translates_swift_compilation_and_optimization_settings() {
     let source = format!(
         r#"{prelude}
 result = repr([
-    _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Owholemodule"}}),
+    _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Owholemodule"}}, 1700),
     _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Osize", "SWIFT_COMPILATION_MODE": "wholemodule"}}),
     _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Onone"}}),
-    _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Onone", "SWIFT_ENABLE_BATCH_MODE": "NO"}}),
+    _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Onone", "SWIFT_ENABLE_BATCH_MODE": "NO"}}, 1700),
     _xcode_swift_compilation_flags({{"SWIFT_WHOLE_MODULE_OPTIMIZATION": "YES"}}),
+    _xcode_swift_compilation_flags({{}}, 25),
+    _xcode_swift_compilation_flags({{}}, 26),
+    _xcode_swift_compilation_flags({{}}, 1700),
+    _xcode_swift_compilation_flags({{}}, 1700, ["-j", "3"]),
+    _xcode_swift_compilation_flags({{}}, 1700, ["-Xfrontend", "-j3"]),
+    _xcode_swift_compilation_flags({{}}, None, ["-j4"]),
+    _xcode_swift_compilation_flags({{"SWIFT_ENABLE_BATCH_MODE": "NO"}}, 1700, ["-j4"]),
+    _xcode_swift_compilation_flags({{}}, 1700, ["-wmo", "-j4"]),
+    _apple_framework_uses_mixed_lowering(["Lib/Swift.swift", "Lib/ObjC.m"], {{}}),
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["-O", "-whole-module-optimization"], ["-Osize", "-whole-module-optimization"], ["-Onone", "-j1", "-enable-batch-mode"], ["-Onone", "-j1", "-disable-batch-mode"], ["-whole-module-optimization"]]"#
+        r#"[["-O", "-whole-module-optimization"], ["-Osize", "-whole-module-optimization"], ["-Onone", "-j1", "-enable-batch-mode"], ["-Onone", "-j1", "-disable-batch-mode"], ["-whole-module-optimization"], ["-j1", "-enable-batch-mode"], ["-j2", "-enable-batch-mode"], ["-j8", "-enable-batch-mode"], ["-enable-batch-mode"], ["-j8", "-enable-batch-mode"], ["-j1", "-enable-batch-mode"], ["-j1", "-disable-batch-mode"], ["-j1", "-enable-batch-mode"], True]"#
     );
 }
 
