@@ -985,25 +985,6 @@ _XCODE_LIST_SETTINGS = {
     "ALWAYS_SEARCH_USER_PATHS": True,
 }
 
-_XCODE_LINKER_OPTION_ARITY = {
-    "-alias": 2,
-    "-compatibility_version": 1,
-    "-current_version": 1,
-    "-exported_symbols_list": 1,
-    "-filelist": 1,
-    "-force_load": 1,
-    "-install_name": 1,
-    "-order_file": 1,
-    "-rpath": 1,
-    "-sectcreate": 3,
-    "-segprot": 3,
-    "-u": 1,
-    "-undefined": 1,
-    "-unexported_symbols_list": 1,
-    "-weak_framework": 1,
-    "-weak_library": 1,
-}
-
 def _xcode_xcconfig_value(value):
     return value.get("xcconfig_value", value) if type(value) == "dict" else value
 
@@ -5701,10 +5682,18 @@ def _xcode_library_search_flags(settings, subs):
             flags.append("-L" + (directory or "."))
     return flags
 
-def _xcode_linkopts(settings, subs):
+def _xcode_resolved_linkopts(settings, subs, resolve_response_paths = False):
     resolved_flags = []
     for flag in _xcode_setting_to_list(settings.get("OTHER_LDFLAGS")):
         resolved = _xcode_resolve_vars(flag, subs)
+        if resolve_response_paths and _apple_linker_response_arg(resolved):
+            if "$(" in flag or "${" in flag:
+                path_subs = {key: _xcode_abs(value) if key in ["PROJECT_DIR", "SRCROOT"] else value for key, value in subs.items()}
+                resolved = _xcode_resolve_vars(flag, path_subs)
+            path = resolved[1:]
+            if not path.startswith("/"):
+                path = _xcode_abs(subs.get("PROJECT_DIR") or ".").rstrip("/") + "/" + path
+            resolved = "@" + _xcode_workspace_relative(path)
         if resolved and resolved != "$(inherited)" and not resolved.startswith("$("):
             resolved_flags.append(resolved)
         else:
@@ -5712,50 +5701,12 @@ def _xcode_linkopts(settings, subs):
             # cannot be removed from the middle of an arity-bearing linker
             # option and make that option consume the next unrelated flag.
             resolved_flags.append("")
-    flags = []
-    skip_remaining = 0
-    for index in range(len(resolved_flags)):
-        if skip_remaining > 0:
-            skip_remaining -= 1
-            continue
-        resolved = resolved_flags[index]
-        if not resolved:
-            continue
-        if resolved == "-Xlinker" and index + 1 < len(resolved_flags):
-            argument = resolved_flags[index + 1]
-            if argument:
-                flags.extend([resolved, argument])
-            skip_remaining = 1
-            continue
-        if resolved == "-fprofile-instr-generate":
-            # Xcode applies this Clang spelling to the final Swift driver
-            # link as well. Swift exposes the equivalent instrumentation
-            # through its own driver option.
-            flags.append("-profile-generate")
-            continue
-        arity = _XCODE_LINKER_OPTION_ARITY.get(resolved)
-        if arity != None:
-            arguments = []
-            for offset in range(arity):
-                argument_index = index + offset + 1
-                argument = resolved_flags[argument_index] if argument_index < len(resolved_flags) else ""
-                if argument:
-                    arguments.append(argument)
-            if len(arguments) == arity:
-                flags.extend(["-Xlinker", resolved])
-                for argument in arguments:
-                    flags.extend(["-Xlinker", argument])
-            skip_remaining = arity
-            continue
-        if resolved.startswith("-Wl,"):
-            for option in resolved[len("-Wl,"):].split(","):
-                if option:
-                    flags.extend(["-Xlinker", option])
-            continue
-        if resolved.startswith("-") and not resolved.startswith("-l") and not resolved.startswith("-L") and not resolved.startswith("-F") and resolved != "-framework":
-            flags.extend(["-Xlinker", resolved])
-            continue
-        flags.append(resolved)
+    return resolved_flags
+
+def _xcode_linkopts(settings, subs, resolved_flags = None):
+    if resolved_flags == None:
+        resolved_flags = _xcode_resolved_linkopts(settings, subs)
+    flags = _apple_xcode_normalize_linkopts(resolved_flags)
     # Dead-code stripping is part of the link contract, not an optimization
     # detail: with it the linker demotes duplicate definitions among lazily
     # loaded archive members to warnings and strips the redundant copy, which
@@ -5816,15 +5767,21 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
     product_type = target.get("productType") or ""
     kind = _xcode_product_kind(product_type)
     dynamic_framework = kind == "framework" and not _xcode_framework_is_static(settings, product_type)
-    linkopts = _xcode_linkopts(settings, subs)
-    if dynamic_framework or kind not in ["framework", "library"]:
-        linkopts = _xcode_library_search_flags(settings, subs) + linkopts
-    if [language for language in source_languages.values() if language.endswith("++")]:
-        linkopts = _apple_unique_linkopts(linkopts + ["-lc++"])
-    linkopts = _apple_unique_linkopts(linkopts + [_xcode_workspace_input_path(path) for path in files.get("vendored_archives") or []])
+    resolved_linkopts = _xcode_resolved_linkopts(settings, subs)
+    search_flags = _xcode_library_search_flags(settings, subs) if dynamic_framework or kind not in ["framework", "library"] else []
+    trailing_flags = ["-lc++"] if any([language.endswith("++") for language in source_languages.values()]) else []
+    trailing_flags.extend([_xcode_workspace_input_path(path) for path in files.get("vendored_archives") or []])
+    linkopts = _apple_unique_linkopts(search_flags + _xcode_linkopts(settings, subs, resolved_linkopts) + trailing_flags)
     if linkopts:
         attrs["_local_linkopts" if dynamic_framework else "linkopts"] = linkopts
     project_dir = subs.get("PROJECT_DIR") or "."
+    if dynamic_framework and any([_apple_linker_response_arg(flag) for flag in resolved_linkopts]):
+        # Preserve argv order and operand boundaries until the selected framework is analysed.
+        attrs["_xcode_linker_response"] = {
+            "flags": _xcode_resolved_linkopts(settings, subs, resolve_response_paths = True),
+            "prefix": search_flags,
+            "suffix": (["-Xlinker", "-dead_strip"] if _xcode_scalar(settings.get("DEAD_CODE_STRIPPING")).upper() == "YES" else []) + trailing_flags,
+        }
     header_subs = {name: _xcode_abs(value) if name != None and (name in ["PROJECT_DIR", "SRCROOT"] or value.startswith(".struo/out/")) else value for name, value in subs.items()}
     bridging_header = _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_OBJC_BRIDGING_HEADER")), header_subs).replace('"', "")
     if bridging_header and "$(" not in bridging_header and "${" not in bridging_header:
