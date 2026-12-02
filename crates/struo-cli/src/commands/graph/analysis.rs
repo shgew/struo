@@ -222,6 +222,7 @@ pub(super) struct BuildSession {
     /// Present when this session derived (or reused) a graph that is worth
     /// remembering. Absent for commands handed a graph they did not derive.
     resolution: Option<Resolution>,
+    bare_builds: BTreeMap<String, struo_frontend::BareBuild>,
     /// What a watcher says cannot have moved, so a stored analysis is not
     /// re-checked against packages nothing touched.
     unchanged: Arc<UnchangedWorkspace>,
@@ -359,13 +360,14 @@ impl BuildSession {
             .as_deref()
             .and_then(|key| resolution_cache.reuse_recorded(&analyzer, workspace, key, changes))
             .filter(|(_, record)| record.loading.is_some());
-        let (graph, derivation, loading, resolution_observations) =
+        let (graph, derivation, loading, resolution_observations, bare_builds) =
             if let Some((graph, record)) = reused {
                 (
                     graph,
                     None,
                     record.loading.context("missing cached loading evidence")?,
                     record.observations,
+                    record.bare_builds,
                 )
             } else {
                 let (graph, record) = analyzer
@@ -380,7 +382,8 @@ impl BuildSession {
                     .clone()
                     .context("missing graph loading evidence")?;
                 let observations = record.observations.clone();
-                (graph, Some(record), loading, observations)
+                let bare_builds = record.bare_builds.clone();
+                (graph, Some(record), loading, observations, bare_builds)
             };
         let admission = crate::commands::test_schedule::DiscoveryHandoff::default().admission(
             &struo_frontend::analysis::analysis_resource_pool(),
@@ -406,6 +409,7 @@ impl BuildSession {
         session.tool_cache_fingerprint = resolved_tools.fingerprint;
         session.tool_resolution_incomplete = resolved_tools.incomplete;
         session.cached_tool_commands = resolved_tools.commands.into();
+        session.bare_builds = bare_builds;
         session.resolution = Some(Resolution {
             cache: resolution_cache,
             key: resolution_key,
@@ -615,6 +619,7 @@ impl BuildSession {
             source_digest_cache,
             analysis_memo: AnalysisMemo::open(workspace, sets.clone()),
             resolution: None,
+            bare_builds: BTreeMap::new(),
             unchanged: Arc::new(UnchangedWorkspace::Unknown),
             changes: Arc::new(KnownChanges::Unknown),
             target_outcomes: Arc::new(TargetOutcomes::open(
@@ -1097,6 +1102,85 @@ impl BuildSession {
         .await
     }
 
+    pub(super) fn has_bare_build(&self, selected: &[String]) -> bool {
+        self.bare_builds.iter().any(|(owner, plan)| {
+            selected.contains(owner) || plan.roots.iter().any(|root| selected.contains(root))
+        })
+    }
+
+    pub(super) async fn build_bare_roots(
+        &self,
+        run_id: &str,
+        selected: &[String],
+    ) -> Result<Vec<(Arc<GraphTarget>, Option<BuildOutcome>)>> {
+        let mut targets = self.graph_targets();
+        let plans = self
+            .bare_builds
+            .iter()
+            .filter(|(owner, plan)| {
+                selected.contains(owner) || plan.roots.iter().any(|root| selected.contains(root))
+            })
+            .map(|(_, plan)| plan)
+            .collect::<Vec<_>>();
+        let mut roots = selected.to_vec();
+        for plan in plans {
+            for root in &plan.roots {
+                if !roots.contains(root) {
+                    roots.push(root.clone());
+                }
+            }
+            for (id, variant) in &plan.variants {
+                let target = targets
+                    .get_mut(id)
+                    .with_context(|| format!("missing variant target `{id}`"))?;
+                let target = Arc::make_mut(target);
+                target.attrs.extend(variant.attrs.clone());
+                for dep in &variant.after {
+                    if !target.dependency_ids().any(|id| id == dep) {
+                        target.definition_deps.push(dep.clone());
+                    }
+                }
+            }
+        }
+        let mut retained = HashSet::new();
+        for id in &roots {
+            let target = targets
+                .get(id)
+                .with_context(|| format!("missing bare build root `{id}`"))?;
+            if target.deferred.is_some() || self.analyzer.target_kind_has_impl(&target.kind) {
+                retained.insert(id.clone());
+            }
+        }
+        let reachable = self.reachable_in(retained.iter().cloned(), &targets)?;
+        let mut context = self.build_context();
+        context.replay = None;
+        context.reuse_target_outcomes = false;
+        let mut outcomes = BuildScheduler::new(
+            run_id,
+            context,
+            &targets,
+            &reachable,
+            &retained,
+            &self.uncached_work,
+        )
+        .run()
+        .await?;
+        let resolved = self.graph_targets();
+        let mut records = Vec::new();
+        for id in roots {
+            let outcome = outcomes.remove(&id);
+            if let Some(outcome) = &outcome {
+                materialize_cached_outputs(outcome, self.repair()).await?;
+            }
+            let target = resolved
+                .get(&id)
+                .with_context(|| format!("missing completed bare build root `{id}`"))?;
+            records.push((target.clone(), outcome));
+        }
+        self.persist_graph_tool_cache();
+        Ok(records)
+    }
+
     fn reachable_analysis_targets(&self, target: &GraphTarget) -> Result<HashSet<String>> {
         self.reachable_analysis_targets_from([target.label.id.clone()])
     }
@@ -1152,6 +1236,14 @@ impl BuildSession {
         roots: impl IntoIterator<Item = String>,
     ) -> Result<HashSet<String>> {
         let targets = self.graph_targets();
+        self.reachable_in(roots, &targets)
+    }
+
+    fn reachable_in(
+        &self,
+        roots: impl IntoIterator<Item = String>,
+        targets: &HashMap<String, Arc<GraphTarget>>,
+    ) -> Result<HashSet<String>> {
         let mut reachable = HashSet::new();
         let mut stack = roots.into_iter().collect::<Vec<_>>();
         while let Some(target_id) = stack.pop() {
@@ -1165,7 +1257,7 @@ impl BuildSession {
             let Some(target) = target else {
                 continue;
             };
-            self.ensure_dependencies_declared(&target, &targets)?;
+            self.ensure_dependencies_declared(&target, targets)?;
             for dep_id in target.dependency_ids() {
                 let Some(dep) = targets.get(dep_id) else {
                     continue;
@@ -1268,6 +1360,7 @@ impl BuildSession {
             unchanged: Arc::clone(&self.unchanged),
             changes: Arc::clone(&self.changes),
             target_outcomes: Arc::clone(&self.target_outcomes),
+            reuse_target_outcomes: true,
             sandbox: self.sandbox,
             resources: Arc::clone(&self.resources),
             output_observer: self.output_observer.clone(),
@@ -1406,6 +1499,7 @@ struct BuildContext {
     pub unchanged: Arc<UnchangedWorkspace>,
     pub changes: Arc<KnownChanges>,
     pub target_outcomes: Arc<TargetOutcomes>,
+    pub reuse_target_outcomes: bool,
     pub sandbox: SandboxMode,
     pub resources: Arc<ResourcePool>,
     pub output_observer: Option<Arc<dyn ActionOutputObserver>>,
@@ -1529,6 +1623,7 @@ async fn build_one(
         unchanged,
         changes,
         target_outcomes,
+        reuse_target_outcomes,
         sandbox,
         resources,
         output_observer,
@@ -1583,7 +1678,7 @@ async fn build_one(
     if let Some(key) = analysis_key
         .as_deref()
         .map(|key| target_outcomes::key(key, &action_digests, &available_inputs))
-        .filter(|_| !early_dependencies)
+        .filter(|_| reuse_target_outcomes && !early_dependencies)
     {
         let reused = match target_outcomes.reuse_with_inputs(
             &target,
@@ -1764,6 +1859,7 @@ async fn build_one(
     if let Some(key) = analysis_key
         .as_deref()
         .map(|key| target_outcomes::key(key, &action_digests, &available_inputs))
+        .filter(|_| reuse_target_outcomes)
     {
         if !requires_action_replay && discovered_complete && !early_dependencies {
             target_outcomes.record_with_inputs(

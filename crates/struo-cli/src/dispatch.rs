@@ -44,6 +44,14 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<ExitCode> {
         resource_limits.cpu_slots = cpu_limit.get();
     }
     let resources = Arc::new(ResourcePool::new(resource_limits.clone()));
+    let bare_build = matches!(
+        &command,
+        Cmd::Build {
+            target: None,
+            all: false,
+            ..
+        }
+    );
     let native =
         struo_frontend::analysis::with_analysis_resources_blocking(resources.clone(), || {
             crate::native_invocation::prepare(&directory, &mut command)
@@ -84,6 +92,7 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<ExitCode> {
                 &resource_limits,
                 command,
                 native.as_ref(),
+                bare_build,
             )),
         )
         .await?;
@@ -149,6 +158,7 @@ async fn run_command(
     resource_limits: &ResourceLimits,
     command: Cmd,
     native: Option<&struo_frontend::NativeInvocation>,
+    bare_build: bool,
 ) -> Result<ExitCode> {
     let resolve_configuration =
         |config: &[String]| -> Result<commands::graph::ResolvedConfiguration> {
@@ -274,6 +284,7 @@ async fn run_command(
                     srcs: graph_inventory_srcs,
                     attrs: graph_inventory_attrs,
                 }),
+                bare_build,
             )
             .await
         }
@@ -546,18 +557,43 @@ async fn dispatch_build(
     resource_limits: &ResourceLimits,
     resolved: commands::graph::ResolvedConfiguration,
     graph_inventory: Option<commands::graph::InventoryProjection>,
+    bare_build: bool,
 ) -> Result<ExitCode> {
     let targets = resolve_capability_targets(workspace, target, all, "build", &resolved)?;
     let cache = crate::cache_provider::resolve(workspace, xdg)?;
+    let roots = without_targets_built_by_selected_resolvers(workspace, targets.clone(), &resolved);
+    if bare_build
+        && commands::graph::build_bare(
+            workspace,
+            &cache,
+            output,
+            &roots,
+            sandbox,
+            resource_limits,
+            &resolved,
+            graph_inventory.as_ref(),
+        )
+        .await?
+    {
+        commands::artifacts::after_build(
+            workspace,
+            &cache,
+            &targets,
+            sandbox,
+            resource_limits.clone(),
+            &resolved,
+            output,
+        )
+        .await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     // `commands::graph::build` currently signals failure exclusively through
     // `Err`; a `?` here fails the fan-out fast. If that contract ever weakens
     // to "may return Ok(ExitCode::from(nonzero))", the loop needs to inspect
     // the exit code and short-circuit on the first non-success value.
     // Publishing still covers every requested target, including those the
     // resolver roots build.
-    for target in
-        &without_targets_built_by_selected_resolvers(workspace, targets.clone(), &resolved)
-    {
+    for target in &roots {
         let _ = Box::pin(commands::graph::build(
             workspace,
             &cache,
@@ -1567,7 +1603,7 @@ fn select_workspace_owned(
             .filter(|target| resolver_kinds.contains(&target.kind))
             .flat_map(|root| root.dependency_ids().map(String::as_str))
             .collect::<std::collections::BTreeSet<_>>();
-        enrich_seed_with_declared_test_roots(graph, &resolver_kinds, &by_id, &mut root_seed);
+        enrich_seed_with_declared_roots(graph, &resolver_kinds, &by_id, &mut root_seed);
         for target in graph
             .iter()
             .filter(|target| has_capability(target) && eligible(target))
@@ -1618,16 +1654,10 @@ fn select_workspace_owned(
     })
 }
 
-/// Extend `root_seed` with resolver-declared workspace test targets.
-///
-/// A resolver root may publish its workspace test targets under the
-/// `_default_test_roots` attribute (the same signal `struo test` consumes). Add
-/// each such target to the seed so a downstream reachability walk classifies
-/// it and its dep chain as workspace-owned, even when the chain does not
-/// otherwise reach a primary product (macro test bundles, for example). The
-/// `test` capability check is a soft guard against a resolver accidentally
-/// seeding a vendored id.
-fn enrich_seed_with_declared_test_roots<'graph>(
+/// Anchor workspace ownership at resolver-declared test roots and opt-in
+/// products too. An opt-in product does not need to be a default build target
+/// for its consumers to count as workspace-owned.
+fn enrich_seed_with_declared_roots<'graph>(
     graph: &'graph [struo_frontend::GraphTarget],
     resolver_kinds: &std::collections::BTreeSet<String>,
     by_id: &std::collections::BTreeMap<&'graph str, &'graph struo_frontend::GraphTarget>,
@@ -1637,28 +1667,32 @@ fn enrich_seed_with_declared_test_roots<'graph>(
         .iter()
         .filter(|target| resolver_kinds.contains(&target.kind))
     {
-        let Some(struo_frontend::AttrValue::List(values)) = root.attrs.get("_default_test_roots")
-        else {
-            continue;
-        };
-        for value in values {
-            let Some(name) = value.as_str() else {
+        for (attribute, capability) in [
+            ("_default_test_roots", "test"),
+            ("_workspace_owned_roots", "build"),
+        ] {
+            let Some(struo_frontend::AttrValue::List(values)) = root.attrs.get(attribute) else {
                 continue;
             };
-            let qualified = if root.label.package.is_empty() {
-                name.to_string()
-            } else {
-                format!("{}/{}", root.label.package, name)
-            };
-            let Some(target) = by_id.get(qualified.as_str()) else {
-                continue;
-            };
-            if target
-                .capabilities
-                .iter()
-                .any(|declared| declared.name == "test")
-            {
-                root_seed.insert(target.label.id.as_str());
+            for value in values {
+                let Some(name) = value.as_str() else {
+                    continue;
+                };
+                let qualified = if root.label.package.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{}/{}", root.label.package, name)
+                };
+                let Some(target) = by_id.get(qualified.as_str()) else {
+                    continue;
+                };
+                if target
+                    .capabilities
+                    .iter()
+                    .any(|declared| declared.name == capability)
+                {
+                    root_seed.insert(target.label.id.as_str());
+                }
             }
         }
     }

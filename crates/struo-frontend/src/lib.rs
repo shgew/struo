@@ -24,7 +24,7 @@ pub use native_project::{
     export_native_projects, native_invocation, ExportedNativeProject, NativeInvocation,
     NativeProjectExport,
 };
-pub use resolution::{ResolutionRecord, ResolverInputs};
+pub use resolution::{BareBuild, BareBuildVariant, ResolutionRecord, ResolverInputs};
 mod resolution;
 mod script;
 mod target;

@@ -2611,7 +2611,7 @@ separate update workflow.
   rather than one slot per source edit.
   `files` maps canonical relative paths to UTF-8 contents, with at most 4096 files
   and 16 MiB of combined names and contents. Before a cache miss launches, these
-  files are materialized under a private temporary root. Only explicitly supplied
+  files are materialized under a private temporary root. Command arguments and explicitly supplied
   environment values replace `{{struo.command_files}}` with that root; `HOME` is
   not changed implicitly. Names and contents select the cached answer, not the
   random root. Setup errors prevent launch, and cleanup follows supervised process

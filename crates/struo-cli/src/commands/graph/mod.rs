@@ -188,6 +188,61 @@ impl BuildReporters {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn build_bare(
+    workspace: &Path,
+    cache: &CacheProvider,
+    output: Output,
+    roots: &[String],
+    sandbox: SandboxMode,
+    limits: &ResourceLimits,
+    resolved: &ResolvedConfiguration,
+    projection: Option<&InventoryProjection>,
+) -> Result<bool> {
+    let Some(run_id) = roots.first() else {
+        return Ok(false);
+    };
+    let changes = analysis::known_changes(None, None);
+    let session = analysis::BuildSession::load_workspace_with_configuration(
+        workspace, cache, sandbox, resolved, &changes,
+    )
+    .await?;
+    if !session.has_bare_build(roots) {
+        return Ok(false);
+    }
+    let bus = RunEventBus::new(EVENT_BUS_CAPACITY);
+    let reporters = BuildReporters::start(&bus, workspace, output, run_id, resolved).await;
+    let session = session
+        .with_resource_limits(limits.clone())
+        .with_event_bus(bus.clone())
+        .with_output_observer(BusOutputObserver::new(bus.clone(), run_id.clone()));
+    let result = async {
+        let outcomes = session.build_bare_roots(run_id, roots).await?;
+        for (target, outcome) in outcomes {
+            let capability = ensure_capability(&target, "build")?;
+            let record = if let Some(outcome) = outcome {
+                capability::build_outcome_record(&target, capability, outcome).0
+            } else {
+                run_target_capability(workspace, cache, &target, "build", sandbox, &session).await?
+            };
+            if let Some(projection) = projection {
+                session
+                    .prepare_build_inventory(&record, projection)?
+                    .write()
+                    .await?;
+            } else {
+                write_record(output, &record).await?;
+            }
+            record_capability_run(workspace, &record).await;
+        }
+        Ok::<_, anyhow::Error>(true)
+    }
+    .await;
+    bus_events::run_completed(&bus, i32::from(result.is_err()));
+    reporters.finish().await;
+    result
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub async fn build(
     workspace: &Path,
