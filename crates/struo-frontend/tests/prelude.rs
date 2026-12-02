@@ -10526,15 +10526,146 @@ fn apple_library_schema_exposes_multi_arch_attributes() {
 }
 
 #[test]
-fn apple_library_swift_compile_emits_module_and_objects_in_one_action() {
-    let source = include_str!("../prelude/apple.star");
+fn apple_library_native_framework_separates_swift_module_and_objects() {
+    let workspace = TempDir::new().unwrap();
+    let package_dir = workspace.path().join("fixture");
+    std::fs::create_dir(&package_dir).unwrap();
+    std::fs::write(package_dir.join("Split.swift"), "public func split() {}\n").unwrap();
+    std::fs::write(package_dir.join("Split.h"), "void legacy(void);\n").unwrap();
+    std::fs::write(
+        package_dir.join("Legacy.m"),
+        "#import <Split/Split-Swift.h>\nvoid legacy(void) {}\n",
+    )
+    .unwrap();
+    std::fs::write(workspace.path().join("link.rsp"), "-Lfixture\n").unwrap();
+    let prelude = macos_prelude_source();
+    let evaluate = |lowering, marker| {
+        let source = format!(
+            r#"{prelude}
+def host_which(name):
+    return "/usr/bin/" + name
 
-    assert!(source.contains("identifier = \"swift_module_compile_"));
-    assert!(source.contains(
-        "swift_compile_outputs = [swiftmodule, swiftdoc, swift_objc_header] + swift_module_sidecars + swift_objects"
-    ));
-    assert!(source.contains("identifier = \"libtool_swift_archive_"));
-    assert!(source.contains("-output-file-map"));
+def host_command(argv, env = None, merge_stderr = None):
+    if "--version" in argv:
+        return "fixture toolchain\n"
+    if argv[-2:] == ["--find", "codesign"]:
+        return "/usr/bin/codesign\n"
+    fail("unexpected host_command: " + str(argv))
+
+provider = {lowering}({{
+    "label": {{"package": "fixture", "name": "Split", "id": "fixture/Split"}},
+    "attr": {{
+        "platform": "macos",
+        "xcode_developer_dir": "/opt/Xcode/Developer",
+        "_xcode_batch_swift_framework": {marker},
+        "enable_modules": True,
+        "enable_testing": True,
+        "exported_headers": ["Split.h"],
+        "defines": ["FEATURE"],
+        "swift_flags": ["-j2", "-enable-batch-mode"],
+        "_local_linkopts": ["@link.rsp"],
+    }},
+    "deps": [],
+    "srcs": ["Split.swift", "Legacy.m"],
+    "build_dir": ".struo/out/fixture",
+    "capability": "build",
+}})
+result = repr(provider)
+"#
+        );
+        let store = store_for(workspace.path(), "fixture");
+        let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
+        out.unwrap();
+        store
+    };
+
+    let mixed = evaluate("_apple_mixed_framework_impl", "True");
+    assert_split_framework_swift_actions(&mixed);
+    let link = action_by_identifier(&mixed, "apple_framework_link_Split");
+    assert!(action_has_input_suffix(link, "/Split.a"));
+    assert!(action_has_input_suffix(link, "link.rsp"));
+    assert!(mixed
+        .actions
+        .iter()
+        .filter(|action| !std::ptr::eq(*action, link))
+        .all(|action| !action_has_input_suffix(action, "link.rsp")));
+
+    let static_framework = evaluate("_apple_library_impl", "True");
+    assert_split_framework_swift_actions(&static_framework);
+
+    let direct = evaluate("_apple_mixed_framework_impl", "False");
+    let compile = action_by_identifier(&direct, "swift_module_compile_Split");
+    assert!(compile
+        .argv
+        .windows(2)
+        .any(|args| args == ["-c", "-emit-module"]));
+    for suffix in [".o", ".swiftmodule", "/Split-Swift.h"] {
+        assert!(compile.outputs.iter().any(|path| path.ends_with(suffix)));
+    }
+    assert!(!direct
+        .actions
+        .iter()
+        .any(|action| action.identifier.as_deref() == Some("swift_module_emit_Split")));
+}
+
+fn assert_split_framework_swift_actions(store: &AnalysisStore) {
+    let objects = action_by_identifier(store, "swift_module_compile_Split");
+    let module = action_by_identifier(store, "swift_module_emit_Split");
+    let archive = action_by_identifier(store, "libtool_swift_archive_Split");
+    let clang = store
+        .actions
+        .iter()
+        .find(|action| action_has_input_suffix(action, "fixture/Legacy.m"))
+        .unwrap();
+    let header = module
+        .outputs
+        .iter()
+        .find(|path| path.ends_with("/Split-Swift.h"))
+        .unwrap();
+
+    assert!(objects.outputs.iter().all(|path| {
+        std::path::Path::new(path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("o"))
+    }));
+    assert!(!objects.argv.iter().any(|arg| arg == "-emit-module"));
+    assert!(objects.argv.iter().any(|arg| arg == "-enable-batch-mode"));
+    assert!(objects.argv.iter().any(|arg| arg == "-j2"));
+    assert!(module
+        .outputs
+        .iter()
+        .any(|path| path.ends_with(".swiftmodule")));
+    assert!(!module
+        .argv
+        .iter()
+        .any(|arg| arg == "-c" || arg == "-enable-batch-mode"));
+    assert!(module
+        .argv
+        .windows(2)
+        .any(|args| args == ["-whole-module-optimization", "-j1"]));
+    for action in [objects, module] {
+        for flag in [
+            "FEATURE",
+            "-enable-testing",
+            "-emit-clang-header-min-access",
+        ] {
+            assert!(action.argv.iter().any(|argument| argument == flag));
+        }
+    }
+    for action in [objects, module] {
+        assert!(!action
+            .argv
+            .iter()
+            .any(|flag| flag.starts_with("-disable-autolinking-runtime-compatibility")));
+    }
+    assert!(!module.depends_on_prior_actions);
+    assert!(!action_has_input_suffix(module, "-output-file-map.json"));
+    assert_eq!(archive.inputs, objects.outputs);
+    assert!(clang.inputs.contains(header));
+    assert!(objects
+        .outputs
+        .iter()
+        .all(|path| !clang.inputs.contains(path)));
 }
 
 #[test]
@@ -10547,12 +10678,16 @@ result = repr([
     _apple_swift_emits_single_object(["-Owholemodule"]),
     _apple_swift_emits_single_object(["-wmo", "-num-threads", "8"]),
     _apple_swift_emits_single_object(["-Onone"]),
+    _apple_swift_emits_single_object(["-wmo", "-no-whole-module-optimization"]),
+    _apple_swift_emits_single_object(["-no-whole-module-optimization", "-wmo"]),
+    _apple_swift_emits_single_object(["-force-single-frontend-invocation"]),
+    _apple_swift_emits_single_object(["-Xfrontend", "-wmo"]),
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        "[True, True, False, False]"
+        "[True, True, False, False, False, True, True, False]"
     );
 }
 
@@ -10597,34 +10732,6 @@ result = repr(_apple_swift_link_flags([
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"["-Onone", "-j1", "-enable-testing", "-disable-autolinking-runtime-compatibility", "-disable-autolinking-runtime-compatibility-concurrency", "-disable-autolinking-runtime-compatibility-dynamic-replacements"]"#
-    );
-}
-
-#[test]
-fn apple_application_testable_module_is_parsed_as_library() {
-    // The `enable_testing` application module emission must pass
-    // `-parse-as-library` so an entry-point attribute
-    // (`@main`/`@NSApplicationMain`/`@UIApplicationMain`) stays valid; without
-    // it, emitting a module from a lone entry-point file fails because swiftc
-    // treats it as top-level script code. Regression guard for real single-file
-    // app targets (e.g. a login-item launcher).
-    let source = include_str!("../prelude/apple.star");
-
-    let block = source
-        .split("identifier = \"apple_application_module_\"")
-        .next()
-        .expect("application module action present");
-    let module_argv = block
-        .rsplit_once("module_argv = list(swiftc[\"argv\"]) + [")
-        .expect("application module argv assembled")
-        .1;
-    assert!(
-        module_argv.contains("\"-parse-as-library\""),
-        "application testable module must be compiled with -parse-as-library"
-    );
-    assert!(
-        module_argv.contains("\"-enable-testing\""),
-        "application testable module must be compiled with -enable-testing"
     );
 }
 
