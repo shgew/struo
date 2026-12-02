@@ -413,12 +413,18 @@ C
     printf '\nprint(greeting())\n' >> "$WORKSPACE/main.swift"
     perl -pi -e 's/children = \(/children = (SCRIPTS, / if /isa = PBXGroup/ && !$seen++; s/isa = PBXNativeTarget;/isa = PBXNativeTarget; fileSystemSynchronizedGroups = (SCRIPTS);/ if /isa = PBXNativeTarget/ && !$target++; s/com.apple.product-type.library.static/com.apple.product-type.application/; s/objects = \{/objects = { SCRIPTS = {isa = PBXFileSystemSynchronizedRootGroup; path = Scripts; sourceTree = "<group>"; };/;' "$WORKSPACE/Generated.xcodeproj/project.pbxproj" || return
     perl -pi -e 's/path = Hello.swift/path = main.swift/' "$WORKSPACE/Generated.xcodeproj/project.pbxproj" || return
-    graph_snapshot || return
-    jq -e '.Generated.attrs.resources | index("Scripts/probe.bash") != null and index("Scripts/probe.zsh") != null' "$WORKSPACE/graph.json" >/dev/null || return
-    graph_build Generated || return
-    local resources="$WORKSPACE/.struo/out/Generated/Generated.app/Contents/Resources"
-    cmp "$WORKSPACE/Scripts/probe.bash" "$resources/probe.bash" &&
-      cmp "$WORKSPACE/Scripts/probe.zsh" "$resources/probe.zsh"
+    perl -pi -e 's/"Hello.swift"/"main.swift"/' "$WORKSPACE/struo.toml" || return
+    STRUO_CHANGE_TRACKER=0 RUST_LOG=off struo --memory-limit 6GiB build generated --format json > "$WORKSPACE/build.json" || return
+    graph_struo query evidence Generated:build > "$WORKSPACE/evidence.json" || return
+    local contents=".struo/out/Generated/Generated.app/Contents" app_output
+    jq -e --arg resources "$contents/Resources" '
+      [.[] | (.outputs // {}) | keys[]] as $outputs |
+      all(($resources + "/probe.bash"), ($resources + "/probe.zsh"); . as $path | $outputs | index($path) != null)
+    ' "$WORKSPACE/evidence.json" >/dev/null || return
+    app_output=$("$WORKSPACE/$contents/MacOS/Generated") || return
+    [ "$app_output" = 'fixture generated' ] || return 1
+    cmp "$WORKSPACE/Scripts/probe.bash" "$WORKSPACE/$contents/Resources/probe.bash" &&
+      cmp "$WORKSPACE/Scripts/probe.zsh" "$WORKSPACE/$contents/Resources/probe.zsh"
   }
 
   exercise_netnewswire_graph() {
