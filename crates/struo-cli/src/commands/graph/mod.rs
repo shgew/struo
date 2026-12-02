@@ -147,6 +147,47 @@ pub struct GraphRunOptions {
     pub arguments: Vec<String>,
 }
 
+struct BuildReporters {
+    local: Reporters,
+    live: crate::live_run_reporter::LiveRunReporter,
+}
+
+impl BuildReporters {
+    async fn start(
+        bus: &RunEventBus,
+        workspace: &Path,
+        output: Output,
+        target_id: &str,
+        resolved: &ResolvedConfiguration,
+    ) -> Self {
+        let command_label = if let Some(execution) = &resolved.execution {
+            let provider = crate::terminal::captured_text(execution.provider.as_bytes());
+            let executor = execution.executor.as_deref().unwrap_or(&execution.provider);
+            let executor = crate::terminal::captured_text(executor.as_bytes());
+            format!("build {target_id} · {provider} ({executor})")
+        } else {
+            format!("build {target_id}")
+        };
+        let local = spawn_reporter(bus, output, &command_label, "build", target_id);
+        let live = crate::live_run_reporter::spawn(
+            bus,
+            workspace,
+            struo_core::Xdg::from_env(),
+            crate::cache_provider::account(workspace),
+            crate::cache_provider::project(workspace),
+            output,
+        )
+        .await;
+        bus_events::run_started(bus, target_id, bus_events::now_ms());
+        Self { local, live }
+    }
+
+    async fn finish(self) {
+        finish_live_reporter(self.live).await;
+        finish_reporter(self.local).await;
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub async fn build(
     workspace: &Path,
@@ -160,25 +201,7 @@ pub async fn build(
 ) -> Result<ExitCode> {
     let started_at = Instant::now();
     let bus = RunEventBus::new(EVENT_BUS_CAPACITY);
-    let command_label = if let Some(execution) = &resolved.execution {
-        let provider = crate::terminal::captured_text(execution.provider.as_bytes());
-        let executor = execution.executor.as_deref().unwrap_or(&execution.provider);
-        let executor = crate::terminal::captured_text(executor.as_bytes());
-        format!("build {target_id} · {provider} ({executor})")
-    } else {
-        format!("build {target_id}")
-    };
-    let reporter = spawn_reporter(&bus, output, &command_label, "build", target_id);
-    let live_reporter = crate::live_run_reporter::spawn(
-        &bus,
-        workspace,
-        struo_core::Xdg::from_env(),
-        crate::cache_provider::account(workspace),
-        crate::cache_provider::project(workspace),
-        output,
-    )
-    .await;
-    bus_events::run_started(&bus, target_id, bus_events::now_ms());
+    let reporters = BuildReporters::start(&bus, workspace, output, target_id, resolved).await;
     bus_events::target_cache_checking(&bus, target_id);
     // Publish captured child output as `LogChunk` events so the terminal
     // reporter and the server-side live reporter can render it.
@@ -218,8 +241,7 @@ pub async fn build(
             .unwrap_or(u64::MAX);
         bus_events::target_finished(&bus, target_id, duration_ms, &record.cache, 0);
         write_record(output, &record).await?;
-        finish_live_reporter(live_reporter).await;
-        finish_reporter(reporter).await;
+        reporters.finish().await;
         return Ok(ExitCode::SUCCESS);
     }
     let changes = analysis::known_changes(initial_snapshot.as_ref(), digest_position.as_ref());
@@ -239,8 +261,7 @@ pub async fn build(
                 .try_into()
                 .unwrap_or(u64::MAX);
             bus_events::target_failed(&bus, target_id, duration_ms);
-            finish_live_reporter(live_reporter).await;
-            finish_reporter(reporter).await;
+            reporters.finish().await;
             return Err(error);
         }
     };
@@ -256,8 +277,7 @@ pub async fn build(
                 .try_into()
                 .unwrap_or(u64::MAX);
             bus_events::target_failed(&bus, target_id, duration_ms);
-            finish_live_reporter(live_reporter).await;
-            finish_reporter(reporter).await;
+            reporters.finish().await;
             return Err(error);
         }
     };
@@ -272,8 +292,7 @@ pub async fn build(
                     .try_into()
                     .unwrap_or(u64::MAX);
                 bus_events::target_failed(&bus, target_id, duration_ms);
-                finish_live_reporter(live_reporter).await;
-                finish_reporter(reporter).await;
+                reporters.finish().await;
                 return Err(error);
             }
         };
@@ -282,8 +301,7 @@ pub async fn build(
             Ok(inventory) => Some(inventory),
             Err(error) => {
                 bus_events::run_completed(&bus, 1);
-                finish_live_reporter(live_reporter).await;
-                finish_reporter(reporter).await;
+                reporters.finish().await;
                 return Err(error);
             }
         }
@@ -315,8 +333,7 @@ pub async fn build(
         } else {
             bus_events::run_completed(&bus, 1);
         }
-        finish_live_reporter(live_reporter).await;
-        finish_reporter(reporter).await;
+        reporters.finish().await;
         written?;
         return Ok(ExitCode::SUCCESS);
     }
@@ -383,8 +400,7 @@ pub async fn build(
     } else {
         bus_events::run_completed(&bus, 1);
     }
-    finish_live_reporter(live_reporter).await;
-    finish_reporter(reporter).await;
+    reporters.finish().await;
     written?;
     Ok(ExitCode::SUCCESS)
 }
