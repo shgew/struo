@@ -2540,9 +2540,20 @@ def _xcode_target_input_path(ctx, path):
 
 def _xcode_lowered_attrs(ctx, attrs, kind, absolute_resource_bundles = {}):
     # Apple libraries and frameworks consume their authored map relative to
-    # the workspace; system modules consume it relative to the target package.
-    if kind == "apple_system_module" and attrs.get("modulemap"):
-        attrs["modulemap"] = _xcode_target_input_path(ctx, attrs["modulemap"])
+    # the workspace; system module inputs are relative to the target package.
+    if kind == "apple_system_module":
+        if attrs.get("modulemap"):
+            attrs["modulemap"] = _xcode_target_input_path(ctx, attrs["modulemap"])
+        if attrs.get("headers"):
+            package = ctx["label"]["package"]
+            headers = []
+            for path in attrs["headers"]:
+                relative = _xcode_target_input_path(ctx, path)
+                # A bare dot prefix denotes a workspace path to _package_relative.
+                if package and not path.startswith(".") and path.startswith(package + "/") and relative.startswith("."):
+                    relative = "../" + _basename(package) + "/" + relative
+                headers.append(relative)
+            attrs["headers"] = headers
     for key in ["bridging_header", "prefix_header", "info_plist", "entitlements"]:
         if attrs.get(key):
             attrs[key] = _xcode_target_input_path(ctx, attrs[key])

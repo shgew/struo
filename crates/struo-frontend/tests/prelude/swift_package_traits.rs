@@ -122,6 +122,35 @@ result = repr([lower(path) for path in [".", "Sources/.."]])
 }
 
 #[test]
+fn system_module_lowering_uses_package_relative_headers() {
+    let result = evaluate(
+        r#"
+def workspace_root():
+    return "/checkout"
+def lower(package, kind):
+    attrs = {"modulemap": "packages/nested/Sources/C/module.modulemap", "headers": ["packages/nested/Sources/C/include/api.h", "packages/shared/include/types.h", "packages/nested/.headers/shim.h", ".headers/root.h"]}
+    ctx = {"label": {"package": package}}
+    result = _xcode_lowered_attrs(ctx, dict(attrs), kind)
+    if kind == "apple_system_module" and [_package_relative(ctx, path) for path in result["headers"]] != attrs["headers"]:
+        fail("lowered headers do not round-trip to the original workspace paths: " + repr(result["headers"]))
+    return [result["modulemap"], result["headers"]]
+def check_hidden_owner():
+    ctx = {"label": {"package": ".hidden"}}
+    path = ".hidden/Sources/C/shim.h"
+    attrs = _xcode_lowered_attrs(ctx, {"headers": [path]}, "apple_system_module")
+    if _package_relative(ctx, attrs["headers"][0]) != path:
+        fail("already workspace-relative headers must stay workspace-relative")
+check_hidden_owner()
+result = repr([lower("packages/nested", "apple_system_module"), lower("", "apple_system_module"), lower("packages/nested", "apple_library")])
+"#,
+    );
+    assert_eq!(
+        result,
+        r#"[["Sources/C/module.modulemap", ["Sources/C/include/api.h", "../shared/include/types.h", "../nested/.headers/shim.h", ".headers/root.h"]], ["packages/nested/Sources/C/module.modulemap", ["packages/nested/Sources/C/include/api.h", "packages/shared/include/types.h", "packages/nested/.headers/shim.h", ".headers/root.h"]], ["packages/nested/Sources/C/module.modulemap", ["packages/nested/Sources/C/include/api.h", "packages/shared/include/types.h", "packages/nested/.headers/shim.h", ".headers/root.h"]]]"#,
+    );
+}
+
+#[test]
 fn unifies_dependency_traits_and_expands_nested_traits_until_stable() {
     let result = evaluate(
         r#"
