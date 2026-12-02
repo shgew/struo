@@ -140,7 +140,7 @@ resolver_inputs = ["go.mod", "go.sum", "go.work", "go.work.sum", "vendor/modules
 
 ## Limitations
 
-- Graph-owned package discovery is experimental. A bounded Linux native-installation
+- Graph-owned package discovery is experimental. A bounded Linux and macOS native-installation
   bootstrap supports read-only graph and affected-test replay with empty `GODEBUG`
   and a canonical workspace path. An unset `GOROOT` selects the canonical SDK
   containing the selected native driver; an explicit root must match that SDK.
@@ -150,6 +150,9 @@ resolver_inputs = ["go.mod", "go.sum", "go.work", "go.work.sum", "vendor/modules
   Private telemetry configuration disables bootstrap counter writes without changing
   the user's telemetry mode. Struo records configuration contents and absence,
   installation identity, compiler availability, and workspace discovery.
+  The default user configuration is `$XDG_CONFIG_HOME/go/env` or
+  `$HOME/.config/go/env` on Linux, and `$HOME/Library/Application Support/go/env`
+  on macOS. An absolute `GOENV` overrides that path; `GOENV=off` disables it.
   Other configurations retain uncached probes and reject
   replay, even after building or testing. An incomplete or stale graph fails
   explicitly instead of returning a partial test set. Executable access is rechecked

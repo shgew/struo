@@ -8,6 +8,11 @@ Describe 'Struo-owned Go graph loading'
     ! command -v go >/dev/null 2>&1
   }
 
+  go_owned_recorded_bootstrap_unavailable() {
+    case "$(uname -s)" in Linux|Darwin) return 1 ;; esac
+    return 0
+  }
+
   install_go_graph_guard() {
     real_go="$(command -v go)"
     mkdir -p "$SPEC_ROOT/bin"
@@ -53,6 +58,8 @@ SH
     struo --format json test --sandbox copied-inputs go_owned_test > "$SPEC_ROOT/test.json" 2> "$SPEC_ROOT/test.log" || { cat "$SPEC_ROOT/test.log"; return 1; }
     results="$(jq -er '.test_results' "$SPEC_ROOT/test.json")" || return
     jq -e 'any(.cases[]; .name == "TestNumber" and .status == "passed")' "$WORKSPACE/$results" >/dev/null || return
+    struo --format json query targets > "$SPEC_ROOT/after-test.json" || return
+    cmp "$SPEC_ROOT/targets.json" "$SPEC_ROOT/after-test.json" || return
     mv "$WORKSPACE/assets/message.txt" "$WORKSPACE/assets/actual.txt"
     ln -s actual.txt "$WORKSPACE/assets/message.txt"
     if struo --quiet build --sandbox copied-inputs --all > "$SPEC_ROOT/symlink.log" 2>&1; then return 1; fi
@@ -71,6 +78,64 @@ SH
     When call owned_go_graph_without_native_loader
     The status should be success
     The stdout should equal 'owned package graph built and tested without native graph commands'
+  End
+
+  owned_go_recorded_configuration_replay() {
+    export GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0
+    unset GODEBUG
+    printf 'module example.test/replay\n\ngo 1.24\n' > "$WORKSPACE/go.mod"
+    printf 'package replay\nconst Value = 17\n' > "$WORKSPACE/value.go"
+    printf 'package replay\nimport "testing"\nfunc TestValue(t *testing.T) { if Value != 17 { t.Fatal(Value) } }\n' > "$WORKSPACE/value_test.go"
+    case "$(uname -s)" in
+      Darwin) default_config="$HOME/Library/Application Support/go/env" ;;
+      Linux) default_config="$XDG_CONFIG_HOME/go/env" ;;
+      *) return 1 ;;
+    esac
+    mkdir -p "$(dirname "$default_config")"
+    ln -s "$WORKSPACE" "$SPEC_ROOT/workspace-alias"
+    for mode in default override disabled; do
+      case "$mode" in
+        default) unset GOENV; config="$default_config" ;;
+        override) export GOENV="$SPEC_ROOT/override.env"; config="$GOENV" ;;
+        disabled) export GOENV=off; config="$default_config" ;;
+      esac
+      rm -f "$config"
+      struo --quiet build --all > "$SPEC_ROOT/build.log" 2>&1 || { cat "$SPEC_ROOT/build.log"; return 1; }
+      struo --format json query targets > "$SPEC_ROOT/before.json" || return
+      "$STRUO_BIN" -C "$SPEC_ROOT/workspace-alias" --format json query targets > "$SPEC_ROOT/alias.json" || return
+      cmp "$SPEC_ROOT/before.json" "$SPEC_ROOT/alias.json" || return
+      struo --quiet test go_replay_test > "$SPEC_ROOT/test.log" 2>&1 || { cat "$SPEC_ROOT/test.log"; return 1; }
+      struo --format json query targets > "$SPEC_ROOT/after.json" || return
+      cmp "$SPEC_ROOT/before.json" "$SPEC_ROOT/after.json" || return
+      printf 'CGO_ENABLED=1\n' > "$config"
+      if [ "$mode" = disabled ]; then
+        struo --format json query targets > "$SPEC_ROOT/ignored.json" || return
+        cmp "$SPEC_ROOT/after.json" "$SPEC_ROOT/ignored.json" || return
+      else
+        if struo --format json query targets > "$SPEC_ROOT/stale.json" 2> "$SPEC_ROOT/stale.err"; then return 1; fi
+        grep -q deferred_graph_incomplete "$SPEC_ROOT/stale.err" || return
+        struo --quiet build --all > "$SPEC_ROOT/rebuild.log" 2>&1 || { cat "$SPEC_ROOT/rebuild.log"; return 1; }
+        struo --format json query targets > "$SPEC_ROOT/refreshed.json" || return
+        printf 'CGO_ENABLED=0\n' > "$config"
+        if struo --format json query targets > "$SPEC_ROOT/stale.json" 2> "$SPEC_ROOT/stale.err"; then return 1; fi
+        grep -q deferred_graph_incomplete "$SPEC_ROOT/stale.err" || return
+        struo --quiet build --all > "$SPEC_ROOT/rebuild.log" 2>&1 || { cat "$SPEC_ROOT/rebuild.log"; return 1; }
+      fi
+      if CC=struo-nonexistent-compiler struo --format json query targets > "$SPEC_ROOT/cc.json" 2> "$SPEC_ROOT/cc.err"; then return 1; fi
+      grep -q deferred_graph_incomplete "$SPEC_ROOT/cc.err" || return
+      if GOROOT="$SPEC_ROOT/missing-toolchain" struo --format json query targets > "$SPEC_ROOT/root.json" 2> "$SPEC_ROOT/root.err"; then return 1; fi
+      grep -q GOROOT "$SPEC_ROOT/root.err" || { cat "$SPEC_ROOT/root.err"; return 1; }
+      struo --format json query targets > "$SPEC_ROOT/restored.json" || return
+    done
+    printf 'configuration replay observes defaults, overrides, disabled files, environment and canonical cwd\n'
+  }
+
+  It 'invalidates recorded Go bootstrap only when its configuration inputs change'
+    Skip if 'Go toolchain unavailable on this host' go_owned_toolchain_unavailable
+    Skip if 'Recorded Go bootstrap requires Linux or macOS' go_owned_recorded_bootstrap_unavailable
+    When call owned_go_recorded_configuration_replay
+    The status should be success
+    The stdout should equal 'configuration replay observes defaults, overrides, disabled files, environment and canonical cwd'
   End
 
   owned_go_rejects_incompatible_sandbox() {

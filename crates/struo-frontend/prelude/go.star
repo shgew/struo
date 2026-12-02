@@ -293,7 +293,8 @@ def _go_configuration_policy(process, user, installation, selected_installation 
     }
 
 def _go_configuration_snapshot(executable, cwd = None):
-    if host_os() != "linux" or host_env("GODEBUG") or not host_file_exists(executable):
+    platform = host_os()
+    if platform not in ["linux", "macos"] or host_env("GODEBUG") or not host_file_exists(executable):
         return None
     directory = (cwd or workspace_root()).rstrip("/") or "/"
     if host_path_canonicalize(directory) != directory:
@@ -303,6 +304,8 @@ def _go_configuration_snapshot(executable, cwd = None):
         return None
     root = _parent_dir(_parent_dir(canonical))
     config_root = host_env("XDG_CONFIG_HOME") or (host_env("HOME") + "/.config" if host_env("HOME") else "")
+    if platform == "macos":
+        config_root = host_env("HOME") + "/Library/Application Support" if host_env("HOME") else ""
     config = host_env("GOENV") or (config_root + "/go/env" if config_root else "")
     if not config or (config != "off" and not config.startswith("/")):
         return None
