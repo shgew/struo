@@ -106,4 +106,46 @@ TOML
     The output should equal 'from-build-script
 from-build-script'
   End
+
+  fingerprint_cargo_checkouts() {
+    create_registry_fixture || return
+    rm "$WORKSPACE/struo.toml" "$WORKSPACE/Cargo.lock" || return
+    printf '\n[workspace]\nmembers = ["left/member"]\n' >> "$WORKSPACE/Cargo.toml"
+    mkdir -p "$WORKSPACE/left/member/src" || return
+    printf '[package]\nname = "member"\nversion = "0.1.0"\nedition = "2021"\n' > "$WORKSPACE/left/member/Cargo.toml"
+    printf 'pub fn value() -> u32 { 19 }\n' > "$WORKSPACE/left/member/src/lib.rs"
+    local first="$WORKSPACE" second="$SPEC_ROOT/other/path/second"
+    mkdir -p "$second" || return
+    cp -R "$first/." "$second/" || return
+    snapshot_cargo_checkout "$first" "$SPEC_ROOT/first" || return
+    snapshot_cargo_checkout "$second" "$SPEC_ROOT/second" || return
+    diff -q "$SPEC_ROOT/first.targets" "$SPEC_ROOT/second.targets" || return
+    diff -q "$SPEC_ROOT/first.gates" "$SPEC_ROOT/second.gates" || return
+    mv "$second/left" "$second/right" || return
+    sed 's|left/member|right/member|' "$second/Cargo.toml" > "$second/Cargo.toml.tmp"
+    mv "$second/Cargo.toml.tmp" "$second/Cargo.toml" || return
+    rm -rf "$second/.struo"
+    snapshot_cargo_checkout "$second" "$SPEC_ROOT/moved" || return
+    [ "$(comm -23 "$SPEC_ROOT/second.gates" "$SPEC_ROOT/moved.gates" | wc -l)" -eq 1 ] &&
+      [ "$(comm -13 "$SPEC_ROOT/second.gates" "$SPEC_ROOT/moved.gates" | wc -l)" -eq 1 ]
+  }
+
+  snapshot_cargo_checkout() (
+    WORKSPACE="$1"
+    local report="$2"
+    export XDG_CACHE_HOME="$report.cache" STRUO_CHANGE_TRACKER=0 LC_ALL=C
+    if struo --format json query graph-fingerprint > "$report.cold" 2>&1; then return 1; fi
+    grep -q 'deferred_graph_incomplete' "$report.cold" || return
+    struo build cargo --quiet >/dev/null || return
+    struo --format json query graph-fingerprint > "$report.fp" || return
+    jq -ec '[.components[] | select(.category == "target")] | select(length > 0)' "$report.fp" > "$report.targets" || return
+    struo --format json query targets > "$report.graph" || return
+    jq -er 'map(select(.kind == "cargo_graph_definitions").id) | select(length >= 3) | sort[]' "$report.graph" > "$report.gates"
+  )
+
+  It 'keeps native Cargo registry target hashes equal across checkout paths'
+    When call fingerprint_cargo_checkouts
+    The status should be success
+    The output should equal ''
+  End
 End

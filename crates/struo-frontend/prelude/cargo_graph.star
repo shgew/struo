@@ -232,11 +232,14 @@ def _cargo_graph_consumer_lowering(args, answer):
         required = _cargo_graph_closure(descendants, parents, budget)
         acquisitions = [item for item in args["acquisitions"] if tuple(item["identity"]) in required or _rust_attr(args["ctx"], "build_script_sources", {})]
         read = {"./" + item["producer"]: ["Cargo.toml"] + ([".cargo-checksum.json"] if prepared[tuple(item["identity"])].get("_graph_directory") else []) for item in acquisitions}
-        gate = _cargo_graph_name(args["ctx"], ["lower", consumer["identity"]])
+        identity = tuple(consumer["identity"])
+        source = identity[2]
+        if source.startswith("path+"):
+            source = "path+" + _cargo_workspace_relative_root(args["ctx"], source.removeprefix("path+"))
+        gate = _cargo_graph_name(args["ctx"], ["lower", [identity[0], identity[1], source]])
         completed.append("./" + gate)
         promises = dict(consumer["promises"])
         promises[gate] = "cargo_graph_definitions"
-        identity = tuple(consumer["identity"])
         demands = []
         if "ready" not in consumer:
             for edge in (units.get(identity) or {}).get("dependencies", []):
