@@ -153,7 +153,11 @@ SH
   }
 
   catalog_prefix() {
-    hash=$(printf '%s' "$1" | sha256sum) || return
+    if [ "$(uname -s)" = Darwin ]; then
+      hash=$(printf '%s' "$1" | shasum -a 256) || return
+    else
+      hash=$(printf '%s' "$1" | sha256sum) || return
+    fi
     printf '%sSwiftPackageGraph_%.16s' "${1%swift_package}" "$hash"
   }
 
@@ -279,13 +283,15 @@ TOML
   It 'builds and tests the package from the parent directory'
     Skip if 'requires Xcode' macos_toolchain_unavailable
     write_hello_package
+    catalog=$(catalog_prefix packages/hello/swift_package)
     build_and_test() {
-      STRUO_CHANGE_TRACKER=0 struo --memory-limit 2GiB build > "$SPEC_ROOT/build.out" 2>&1 || { cat "$SPEC_ROOT/build.out"; return 1; }
-      [ -d "$WORKSPACE/.struo/out/packages/hello/SwiftPackage_Hello_HelloKit" ] || [ -n "$(find "$WORKSPACE/.struo/out" -name 'HelloKit.swiftmodule' -print -quit)" ] || { cat "$SPEC_ROOT/build.out"; return 1; }
-      STRUO_CHANGE_TRACKER=0 struo --memory-limit 2GiB test 2>&1
+      STRUO_CHANGE_TRACKER=0 struo --memory-limit 6GiB build > "$SPEC_ROOT/build.out" 2>&1 || { cat "$SPEC_ROOT/build.out"; return 1; }
+      module="$WORKSPACE/.struo/out/${catalog}_hello_HelloKit/HelloKit.swiftmodule"
+      [ -f "$module" ] && [ -s "$module" ] || { cat "$SPEC_ROOT/build.out"; return 1; }
+      STRUO_CHANGE_TRACKER=0 struo --memory-limit 6GiB test -j 1 2>&1
     }
     When call build_and_test
     The status should be success
-    The output should include 'SwiftPackage_Hello_HelloTests: 1 passed, 0 failed'
+    The output should include "${catalog}_hello_HelloTests: 1 passed, 0 failed"
   End
 End
