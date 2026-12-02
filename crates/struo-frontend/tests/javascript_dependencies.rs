@@ -10,6 +10,125 @@ use tempfile::TempDir;
 const MANAGERS: [&str; 5] = ["pnpm", "npm", "bun", "yarn1", "berry"];
 
 #[test]
+fn frozen_yarn_layout_policies_are_not_silently_ignored() {
+    for (manager, path, contents) in [
+        (
+            "yarn1",
+            "package.json",
+            r#"{"private":true,"workspaces":{"packages":["packages/*"],"nohoist":["**/is-number"]}}"#,
+        ),
+        (
+            "yarn1",
+            "packages/a/package.json",
+            r#"{"name":"a","workspaces":{"nohoist":["is-number"]}}"#,
+        ),
+        (
+            "berry",
+            ".yarnrc.yml",
+            "nodeLinker: node-modules\nnmHoistingLimits: workspaces\n",
+        ),
+        (
+            "berry",
+            ".yarnrc.yml",
+            "nodeLinker: pnpm\nnmSelfReferences: false\n",
+        ),
+        (
+            "berry",
+            "packages/a/package.json",
+            r#"{"name":"a","installConfig":{"hoistingLimits":"dependencies"}}"#,
+        ),
+    ] {
+        let workspace = workspace(manager);
+        fs::write(workspace.path().join(path), contents).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        assert!(
+            graph
+                .iter()
+                .flat_map(|target| &target.diagnostics)
+                .any(|diagnostic| diagnostic.code == "javascript.yarn_layout"),
+            "{manager} {path}: {graph:?}"
+        );
+        assert!(!graph
+            .iter()
+            .any(|target| target.kind == "javascript_package"));
+    }
+}
+
+#[test]
+fn berry_unknown_conditions_are_not_unconditional_packages() {
+    for condition in [
+        "kernel=linux",
+        "os=",
+        "os==linux",
+        "os=linux&",
+        "os=linux&os=darwin",
+    ] {
+        let workspace = workspace("berry");
+        let path = workspace.path().join("yarn.lock");
+        let text = fs::read_to_string(&path).unwrap().replacen(
+            "  version: 7.0.5\n",
+            &format!("  version: 7.0.5\n  conditions: '{condition}'\n"),
+            1,
+        );
+        fs::write(path, text).unwrap();
+        let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
+        assert!(
+            graph
+                .iter()
+                .flat_map(|target| &target.diagnostics)
+                .any(|diagnostic| diagnostic.code == "javascript.yarn_conditions"),
+            "{condition}: {graph:?}"
+        );
+    }
+}
+
+#[test]
+fn frozen_yarn_default_layout_settings_remain_supported() {
+    for manager in ["yarn1", "berry"] {
+        let workspace = workspace(manager);
+        let path = workspace.path().join("package.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        if manager == "yarn1" {
+            manifest["workspaces"] = serde_json::json!({"packages":["packages/*"], "nohoist":[]});
+        } else {
+            manifest["installConfig"] =
+                serde_json::json!({"hoistingLimits":"none", "selfReferences":true});
+            fs::write(
+                workspace.path().join(".yarnrc.yml"),
+                "nodeLinker: node-modules\nnmHoistingLimits: none\nnmSelfReferences: true\n",
+            )
+            .unwrap();
+            let lock = workspace.path().join("yarn.lock");
+            let os = match std::env::consts::OS {
+                "macos" => "darwin",
+                "windows" => "win32",
+                other => other,
+            };
+            let arch = match std::env::consts::ARCH {
+                "x86_64" => "x64",
+                "aarch64" => "arm64",
+                other => other,
+            };
+            let text = fs::read_to_string(&lock).unwrap().replacen(
+                "  version: 7.0.5\n",
+                &format!("  version: 7.0.5\n  conditions: 'os={os}&cpu={arch}'\n"),
+                1,
+            );
+            fs::write(lock, text).unwrap();
+        }
+        fs::write(path, manifest.to_string()).unwrap();
+        assert_eq!(
+            load(&workspace)
+                .iter()
+                .filter(|target| target.kind == "javascript_package")
+                .count(),
+            13
+        );
+    }
+}
+
+#[test]
 fn stock_react_native_application_lifecycle_contexts_fit_the_budget() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("prelude/examples/react-native-application-minimal");

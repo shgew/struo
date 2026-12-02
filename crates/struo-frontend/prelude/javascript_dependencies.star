@@ -702,6 +702,10 @@ def _js_read_yarn_classic(ctx, text, registries, platform, manifest, members = N
         for descriptor in entry["descriptors"]:
             by_descriptor[descriptor] = key
     members = {member: _js_yarn_normalize(value) for member, value in (members if members != None else _js_yarn_members(ctx, manifest, "yarn")).items()}
+    for member, member_manifest in members.items():
+        workspaces = member_manifest.get("workspaces") or {}
+        if type(workspaces) == "dict" and workspaces.get("nohoist"):
+            _diagnostic_fail("javascript.yarn_layout", "lockfile", "Yarn Classic nohoist layouts in `" + (member or "the root package") + "` are not implemented by this graph reader.", ["Remove nohoist and regenerate the lock, or resolve this workspace outside Struo"])
     member_names = {(member_manifest or {}).get("name"): member for member, member_manifest in members.items() if member}
     for key, node in model["nodes"].items():
         for edges in [node.pop("edges"), node["optional"]]:
@@ -751,14 +755,17 @@ def _js_berry_cache_file(ctx, cache_files, name, version, checksum):
 
 def _js_berry_conditions(conditions):
     out = {}
+    if not conditions:
+        return out
     if any([character in str(conditions or "") for character in ["(", ")", "|", "!"]]):
         _diagnostic_fail("javascript.yarn_conditions", "lockfile", "Complex Yarn platform conditions require the native Yarn installer.", ["Use the native Yarn installer"])
     for clause in str(conditions or "").split("&"):
         key, _, value = clause.strip().partition("=")
         if key == "libc":
             _diagnostic_fail("javascript.libc", "lockfile", "Yarn libc platform conditions require the native Yarn installer.", ["Use the native Yarn installer"])
-        if key in ["os", "cpu"] and value:
-            out[key] = [value]
+        if key not in ["os", "cpu"] or not value or key in out or any([char not in "abcdefghijklmnopqrstuvwxyz0123456789_-" for char in value.elems()]):
+            _diagnostic_fail("javascript.yarn_conditions", "lockfile", "Unsupported Yarn platform condition `" + str(conditions) + "`.", ["Use simple os/cpu equalities joined by &, or resolve this workspace outside Struo"])
+        out[key] = [value]
     return out
 
 def _js_read_berry(ctx, text, registries, platform, manifest):
@@ -769,6 +776,12 @@ def _js_read_berry(ctx, text, registries, platform, manifest):
     linker = yarnrc.get("nodeLinker") or "pnp"
     if linker not in ["node-modules", "pnpm"]:
         _diagnostic_fail("javascript.yarn_linker", "lockfile", ctx["label"]["id"] + ": Yarn's `" + linker + "` linker writes `.pnp.cjs` at install time, which Struo cannot assemble from per-package fetches.", ["Set `nodeLinker: node-modules` (or `pnpm`) in .yarnrc.yml"])
+    if yarnrc.get("nmHoistingLimits", "none") != "none" or yarnrc.get("nmSelfReferences", True) != True:
+        _diagnostic_fail("javascript.yarn_layout", "lockfile", "Berry hoisting limits and disabled workspace self references are not implemented by this graph reader.", ["Use nmHoistingLimits: none and nmSelfReferences: true, or resolve this workspace outside Struo"])
+    for member, member_manifest in _js_yarn_members(ctx, manifest, "berry").items():
+        config = member_manifest.get("installConfig") or {}
+        if config.get("hoistingLimits", "none") != "none" or config.get("selfReferences", True) != True:
+            _diagnostic_fail("javascript.yarn_layout", "lockfile", "Berry installConfig layout overrides in `" + (member or "the root package") + "` are not implemented by this graph reader.", ["Remove installConfig hoistingLimits/selfReferences overrides, or resolve this workspace outside Struo"])
     cache_dir = yarnrc.get("cacheFolder") or ".yarn/cache"
     cache_files = host_read_dir(_js_owner_path(ctx, cache_dir))
     model = _js_new_model("berry", "isolated" if linker == "pnpm" else "hoisted")

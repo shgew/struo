@@ -21,6 +21,20 @@ formats are pnpm v9, npm v2/v3, Yarn Classic, Yarn Berry metadata v6/v8/v10,
 and Bun text v1/v2. Berry requires a committed cache and a `node-modules` or
 `pnpm` linker.
 
+Graph loading reads manifests, workspace patterns and lockfiles directly. It
+does not run a package manager to discover packages or dependency edges.
+Unsupported semantics produce diagnostics rather than a native-loader fallback.
+Classic `workspaces.nohoist` is unsupported. Berry requires default hoisting
+limits (`nmHoistingLimits: none`) and enabled workspace self references
+(`nmSelfReferences: true`), including corresponding per-package `installConfig`
+settings. Nondefault layouts produce `javascript.yarn_layout`.
+
+Frozen Berry platform conditions support one `os` equality and one `cpu`
+equality joined by `&`. Unknown fields, malformed or repeated clauses and
+complex Boolean expressions produce `javascript.yarn_conditions`; libc
+selection produces `javascript.libc`. They are never treated as unconditional
+packages.
+
 Berry layouts include a deterministic native `node_modules/.yarn-state.yml`
 locator map. It contains only sorted relative package locations, without
 checkout paths or timestamps, so native Yarn can find dependency binaries.
