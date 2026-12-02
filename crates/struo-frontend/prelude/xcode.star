@@ -6547,8 +6547,10 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                         public_linked_imports.append("./" + dependency)
             if public_linked_imports:
                 spec["attrs"]["exported_deps"] = _unique((spec["attrs"].get("exported_deps") or []) + public_linked_imports)
+            inferred_xcframeworks = []
             for module in dependency_modules:
-                dep_ids = name_to_id.get(module) or package_graph["modules"].get(module) or package_graph["products"].get(module) or xcframework_modules.get(_xcode_product_dependency_key(module))
+                xcframework_dep = xcframework_modules.get(_xcode_product_dependency_key(module))
+                dep_ids = name_to_id.get(module) or package_graph["modules"].get(module) or package_graph["products"].get(module) or xcframework_dep
                 if dep_ids and type(dep_ids) != "list":
                     dep_ids = [dep_ids]
                 for dep_id in dep_ids or []:
@@ -6557,11 +6559,15 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                     if dep_id != spec["name"] and "./" + dep_id not in spec["deps"]:
                         spec["deps"] = spec["deps"] + ["./" + dep_id]
                         import_deps[spec["name"]] = (import_deps.get(spec["name"]) or []) + ["./" + dep_id]
+                        if dep_id == xcframework_dep:
+                            inferred_xcframeworks.append("./" + dep_id)
                         if module in public_modules and module in name_to_id:
                             public_name_fallbacks[module] = _xcode_renamed_deps(["./" + dep_id], rename)[0]
+            if inferred_xcframeworks and spec["kind"] in ["apple_library", "apple_framework", "apple_application", "apple_executable", "apple_test_bundle"]:
+                spec["attrs"]["_xcode_inferred_xcframeworks"] = inferred_xcframeworks
             if spec["kind"] == "apple_library":
                 spec["attrs"]["exported_deps"] = list(spec["deps"])
-            for field in ["exported_deps", "_declared_deps", "watch_applications", "system_extensions"]:
+            for field in ["exported_deps", "_declared_deps", "_xcode_inferred_xcframeworks", "watch_applications", "system_extensions"]:
                 if field in spec["attrs"]:
                     spec["attrs"][field] = [dep for dep in _xcode_renamed_deps(spec["attrs"][field], rename) if dep != "./" + spec["name"]]
             if spec["attrs"].get("_xcode_test_host"):
