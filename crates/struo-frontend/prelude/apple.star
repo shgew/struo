@@ -5056,6 +5056,9 @@ def _apple_xcode_normalize_linkopts(resolved_flags):
             # through its own driver option.
             flags.append("-profile-generate")
             continue
+        if resolved in ["-profile-generate", "-profile-coverage-mapping"]:
+            flags.append(resolved)
+            continue
         arity = _XCODE_LINKER_OPTION_ARITY.get(resolved)
         if arity != None:
             arguments = []

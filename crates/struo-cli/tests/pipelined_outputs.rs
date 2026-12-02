@@ -9,7 +9,7 @@ def _ancestor(ctx):
 
 def _producer(ctx):
     mode = ctx["attr"]["mode"]
-    if mode == "completed":
+    if mode in ["completed", "completed-fail"]:
         run_action(
             argv = ["/bin/sh", "-c", "printf metadata > artifacts/metadata"],
             inputs = ["seed"], outputs = ["artifacts/metadata"], create_dirs = ["artifacts"],
@@ -22,9 +22,10 @@ for i in $(seq 1 500); do
     sleep 0.01
 done
 test "$(cat consumer-mode)" = overlap
+if [ "$1" = completed-fail ]; then exit 17; fi
 printf linked > artifacts/full
 printf finished > producer-finished
-"""],
+""", "sh", mode],
             outputs = ["artifacts/full", "producer-finished"], create_dirs = ["artifacts"],
             depends_on_prior_actions = False,
         )
@@ -266,14 +267,14 @@ fn later_actions_cannot_rewrite_announced_outputs() {
 
 #[test]
 fn producer_failure_or_changed_announced_bytes_cannot_succeed() {
-    for mode in ["fail", "mutate"] {
+    for mode in ["fail", "completed-fail", "mutate"] {
         let workspace = Workspace::new(mode);
         let output = workspace.build(&[]);
         assert!(!output.status.success(), "{mode}");
         assert_eq!(workspace.read("consumer-mode"), "overlap");
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(
-            error.contains(if mode == "fail" {
+            error.contains(if mode.ends_with("fail") {
                 "17"
             } else {
                 "changed after readiness"

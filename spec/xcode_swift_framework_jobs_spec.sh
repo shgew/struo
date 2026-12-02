@@ -75,6 +75,61 @@ PY
       "$WORKSPACE/.struo/out/Sample/Sample"
   }
 
+  build_covered_frameworks() {
+    local mode=$1
+    "$SPEC_PYTHON3" "$REPO_ROOT/fixtures/xcode_swift_framework_jobs/generate.py" "$WORKSPACE" spec --platform macos || return
+    "$SPEC_PYTHON3" - "$WORKSPACE" "$mode" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+flags = '-profile-generate -profile-coverage-mapping'
+if sys.argv[2] == 'response':
+    (root / 'Outer.rsp').write_text('@Inner.rsp\n')
+    (root / 'Inner.rsp').write_text(flags + '\n')
+    flags = '@Outer.rsp'
+project = root / 'Sample.xcodeproj/project.pbxproj'
+project.write_text(project.read_text().replace('PRODUCT_NAME = Catalog;', f'PRODUCT_NAME = Catalog; OTHER_LDFLAGS = "{flags}";'))
+PY
+    STRUO_CHANGE_TRACKER=0 struo --cpu-limit 5 --memory-limit 16GiB build Sample > "$SPEC_ROOT/coverage.log" 2>&1 || {
+      cat "$SPEC_ROOT/coverage.log" >&2
+      return 1
+    }
+    LLVM_PROFILE_FILE="$SPEC_ROOT/coverage-%m.profraw" \
+      DYLD_FRAMEWORK_PATH="$WORKSPACE/.struo/out/Catalog:$WORKSPACE/.struo/out/Metrics" \
+      "$WORKSPACE/.struo/out/Sample/Sample" || return
+    xcrun llvm-profdata merge -sparse "$SPEC_ROOT"/*.profraw -o "$SPEC_ROOT/coverage.profdata" || return
+    xcrun llvm-cov export "$WORKSPACE/.struo/out/Catalog/Catalog.framework/Catalog" \
+      -instr-profile="$SPEC_ROOT/coverage.profdata" > "$SPEC_ROOT/coverage.json" || return
+    "$SPEC_PYTHON3" - "$SPEC_ROOT/coverage.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+data = json.loads(Path(sys.argv[1]).read_text())['data']
+files = [file for unit in data for file in unit['files'] if Path(file['filename']).parts[-2:] == ('Catalog', 'Model0000.swift')]
+assert len(files) == 1, [file['filename'] for unit in data for file in unit['files']]
+assert files[0]['summary']['functions']['covered'] > 0, files
+assert files[0]['summary']['lines']['covered'] > 0, files
+PY
+  }
+
+  It 'preserves framework profile counters and coverage mappings from direct linker settings'
+    Skip if 'requires Xcode' xcode_unavailable
+    When call build_covered_frameworks inline
+    The status should be success
+    The output should equal '39'
+    The stderr should equal ''
+  End
+
+  It 'preserves framework profile counters and coverage mappings from nested linker response files'
+    Skip if 'requires Xcode' xcode_unavailable
+    When call build_covered_frameworks response
+    The status should be success
+    The output should equal '39'
+    The stderr should equal ''
+  End
+
   It 'builds the same framework-backed program while budgeting the larger target for two jobs'
     Skip if 'requires Xcode' xcode_unavailable
     When call build_frameworks 2
