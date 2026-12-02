@@ -57,7 +57,7 @@ def entries(*ids):
     return '(' + ', '.join(ids) + ')'
 
 
-def generate(root, modules, platform, *, detailed=False, catalog_jobs=None):
+def generate(root, modules, platform, *, detailed=False, catalog_jobs=None, chain=False):
     project = root / 'Sample.xcodeproj'
     project.mkdir(parents=True)
     objects = []
@@ -95,15 +95,17 @@ def generate(root, modules, platform, *, detailed=False, catalog_jobs=None):
                 product_type, file_type, suffix = 'application', 'wrapper.application', '.app'
             else:
                 product_type, file_type, suffix = 'tool', '"compiled.mach-o.executable"', ''
+        if dependencies:
             phases.append(obj('PBXFrameworksBuildPhase', files=entries(*[
                 obj('PBXBuildFile', fileRef=ref) for _, ref in dependencies
             ])))
+            dependency_refs = [obj('PBXTargetDependency', target=dep) for dep, _ in dependencies]
+        if app:
             if platform == 'ios':
                 phases.append(obj('PBXCopyFilesBuildPhase', dstPath='""', dstSubfolderSpec=10, name='"Embed Frameworks"', files=entries(*[
                     obj('PBXBuildFile', fileRef=ref, settings='{ATTRIBUTES = (RemoveHeadersOnCopy);}')
                     for _, ref in dependencies
                 ])))
-            dependency_refs = [obj('PBXTargetDependency', target=dep) for dep, _ in dependencies]
             settings['LD_RUNPATH_SEARCH_PATHS'] = '"@executable_path/Frameworks @executable_path"'
         else:
             product_type, file_type, suffix = 'framework', 'wrapper.framework', '.framework'
@@ -121,6 +123,7 @@ def generate(root, modules, platform, *, detailed=False, catalog_jobs=None):
         return target_id, product
 
     dependencies = []
+    previous_module = None
     for module, count in modules.items():
         (root / module).mkdir()
         swift_paths = []
@@ -131,12 +134,18 @@ def generate(root, modules, platform, *, detailed=False, catalog_jobs=None):
             source = MODEL.substitute(index=index, previous=previous, following=following, weight=index + 1)
             if details is not None:
                 source += details.substitute(index=index, previous=previous)
+            if chain and previous_module is not None and index == 0:
+                source = f'import {previous_module}\n' + source
+                source += f'\npublic func predecessorWeight() -> Int {{ {previous_module}.Model0.adjacentWeight() }}\n'
             (root / swift_path).write_text(source)
             swift_paths.append(swift_path)
-        dependencies.append(target(module, swift_paths))
+        dependencies.append(target(module, swift_paths, dependencies[-1:] if chain else ()))
+        previous_module = module
 
     imports = '\n'.join(f'import {module}' for module in modules)
     calls = ' + '.join(f'{module}.Model0.adjacentWeight()' for module in modules)
+    if chain and not detailed:
+        calls += f' + {previous_module}.predecessorWeight()'
     (root / 'main.swift').write_text(f'{imports}\n\nprint({calls})\n')
     app, _ = target('Sample', ['main.swift'], dependencies, app=True)
     products_group = obj('PBXGroup', name='Products', sourceTree='"<group>"', children=entries(*product_refs))
@@ -176,17 +185,19 @@ def generate(root, modules, platform, *, detailed=False, catalog_jobs=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
-    parser.add_argument('shape', choices=['spec', 'large', 'small'])
+    parser.add_argument('shape', choices=['spec', 'chain-spec', 'large', 'small', 'chain'])
     parser.add_argument('--platform', choices=['macos', 'ios'], default='ios')
     parser.add_argument('--catalog-jobs', type=int)
     args = parser.parse_args()
     modules = {
         'spec': {'Catalog': 33, 'Metrics': 2},
+        'chain-spec': {'Catalog': 33, 'Metrics': 26},
         'large': {'Catalog': 1700},
         'small': {f'Module{index:02}': 16 for index in range(24)},
+        'chain': {f'Layer{index:02}': 150 for index in range(5)},
     }[args.shape]
-    generate(args.destination, modules, args.platform, detailed=args.shape != 'spec',
-             catalog_jobs=args.catalog_jobs)
+    generate(args.destination, modules, args.platform, detailed=args.shape not in ['spec', 'chain-spec'],
+             catalog_jobs=args.catalog_jobs, chain=args.shape in ['chain', 'chain-spec'])
 
 
 if __name__ == '__main__':
