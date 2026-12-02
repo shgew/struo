@@ -8,17 +8,19 @@ work.
 
 ## Prerequisites
 
-Struo invokes Node.js and the workspace's turbo binary while loading the
-graph. Confirm both are available:
+Struo reads workspace manifests and Turborepo 2 configuration itself. It does
+not invoke `turbo query` or `turbo run --dry` while loading the graph, and a
+Turbo installation is not required for graph inspection. Node.js is used to
+read environment variable names and to run task scripts:
 
 ```sh
 node --version
-npx turbo --version
 ```
 
-Struo requires Turborepo 2. It prefers the workspace copy of turbo under
-`node_modules/turbo`, so install dependencies with your package manager
-(`npm install`, `pnpm install`, `yarn install`, or `bun install`).
+Install task dependencies with your package manager (`npm install`,
+`pnpm install`, `yarn install`, or `bun install`) before building or testing.
+Keep Turbo pinned when using it to compare the derived graph with the native
+task graph. Native Turbo is a compatibility reference, not a loading fallback.
 
 On Linux and macOS, pnpm's default executable shims embed the install path.
 For cache sharing across checkouts, install with
@@ -42,7 +44,34 @@ and task pair, named `<package>__<task>`: `turbo_test` for tasks named `test`
 and `turbo_task` for the rest. Characters other than letters, digits, and
 underscores become underscores, so `@acme/ui#build` becomes `_acme_ui__build`,
 and root tasks such as `//#format` become `root__format`. Dependencies follow
-turbo's own resolution of `dependsOn`.
+the configuration's `dependsOn`: `^task` selects direct workspace dependencies,
+`task` selects a task in the same package, and `package#task` selects an
+explicit package task.
+
+Workspace membership comes from `pnpm-workspace.yaml` for pnpm and from
+`package.json` workspaces for npm, Yarn, and Bun. Package names, aliases,
+catalogs, package paths, version ranges, and package-manager workspace-linking
+settings determine which dependencies are internal. A plain version range that does
+not match a local package stays external. Root tasks require `//#task` entries;
+a root script alone does not register a workspace task.
+
+Dependency edges follow Turbo's graph rules, not package-manager installation
+validation. When workspace linking is enabled, a `file:` or `link:` dependency
+uses the declared package name when its path stays within the workspace, even
+if that path names another package.
+The `workspace:` protocol does not check version compatibility. Its supported
+aliases select by name; path references try the consuming package first, then
+the workspace root, with normalized paths. Missing workspace aliases or paths
+remain external and do not produce a graph error.
+
+Package `turbo.json` and `turbo.jsonc` files extending `["//"]` inherit root
+task definitions. A package-qualified root definition replaces its generic
+definition; package overrides then merge individual fields. Arrays replace
+inherited arrays unless they contain `$TURBO_EXTENDS$`, and task-level
+`"extends": false` starts a fresh definition. Both JSON comments and trailing
+commas are accepted. The `globalConfiguration` future flag supports `global`
+inputs, environment variables, and pass-through variables; global inputs join
+each task's input patterns. The `affectedUsingTaskInputs` flag is also accepted.
 
 ### Build a task
 
@@ -88,10 +117,12 @@ resolver_inputs = ["turbo.json", "package.json", "**/package.json"]
 targets = ["build", "test", "lint", "typecheck"]
 ```
 
-Set `graph_file` to a checked-in snapshot to load the graph without Node.js or
-`node_modules/turbo`. The snapshot is a JSON object with `packages`, the
+Set `graph_file` to an explicitly reviewed snapshot to load the graph without
+Node.js. The snapshot is a JSON object with `packages`, the
 package items from `turbo query`, and `dry`, the output of
-`turbo run <tasks> --dry=json`.
+`turbo run <tasks> --dry=json`. This is an explicit alternate input, never an
+automatic fallback when configuration is unsupported. Regenerate snapshots
+when their source manifests change.
 
 ## How tasks run
 
@@ -186,6 +217,18 @@ still installs dependencies and updates lock files.
 
 ## Limitations
 
+- Unsupported configuration produces a structured `turbo.unsupported`
+  diagnostic with the affected attribute and a repair, not an approximate
+  graph. Unsupported cases include root configuration inheritance,
+  package configuration inheritance other than `["//"]`, nonempty `with`
+  sidecar tasks, structured task inputs, custom task commands, loose
+  environment mode, unknown future flags, escaped environment wildcards,
+  workspace extglobs and unsupported dependency ranges. A single-package
+  project without workspace declarations needs explicit root-task
+  configuration or a reviewed snapshot.
+- Cyclic package or task dependencies, missing task definitions, duplicate
+  package names, and dependencies on persistent tasks are diagnosed. Task
+  execution and dependency installation remain separate from graph loading.
 - Test suites do not support case listing, case filtering, or sharding.
   Individual assertions are not imported; native output stays in the log.
 - Turbo's task `inputs` do not narrow what Struo hashes, so a change can rerun

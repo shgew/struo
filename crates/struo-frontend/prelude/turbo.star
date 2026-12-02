@@ -1,5 +1,4 @@
 _TURBO_NODE_TOOL = tool("node", executables = ["node"])
-_TURBO_TOOL = tool("turbo", executables = ["turbo"])
 
 _TURBO_DEFAULT_TASKS = ["build", "test", "lint"]
 
@@ -35,107 +34,365 @@ def _turbo_node(ctx):
         fail(ctx["label"]["id"] + ": Node.js executable `" + requested + "` was not found")
     return resolved
 
-# Prefer the workspace-local install so the graph comes from the turbo version
-# pinned in package.json, then fall back to a turbo binary on PATH.
-def _turbo_command(ctx, node):
-    local = _resolve_host_executable("node_modules/turbo/bin/turbo")
-    if local:
-        return [node, local]
-    resolved = _resolve_host_executable("turbo")
-    if resolved:
-        return [resolved]
-    fail(ctx["label"]["id"] + ": turbo was not found; install it in the workspace (`npm install --save-dev turbo`) or make `turbo` available on PATH")
-
 def _turbo_env(node, cwd, host_path = False):
     return {"PATH": _javascript_task_path(node, cwd, host_path), "NO_COLOR": "1", "CI": "1"}
 
-# Asks turbo for its package graph and the resolved task graph of the
-# requested tasks. `turbo run` rejects task names that no package defines, so
-# the requested names are first intersected with the tasks `turbo query`
-# reports. The dry run keeps only the fields the resolver reads, because turbo
-# lists every hashed file of every task.
-_TURBO_GRAPH = """
-const { spawnSync } = require('node:child_process');
-const [turbo, requested] = JSON.parse(process.argv[1]);
-function spawn(args) {
-  const result = spawnSync(turbo[0], [...turbo.slice(1), ...args], {
-    encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  if (result.error) throw result.error;
-  return result;
-}
-function run(args, result = spawn(args)) {
-  if (result.status !== 0) {
-    process.stderr.write(result.stderr);
-    throw new Error('`turbo ' + args[0] + '` exited with status ' + result.status);
-  }
-  const start = result.stdout.search(/^\\{/m);
-  if (start < 0) throw new Error('`turbo ' + args[0] + '` printed no JSON: ' + result.stdout);
-  return JSON.parse(result.stdout.slice(start));
-}
-const query = run(['query', 'query { packages { items { name path tasks { items { name } } allDependencies { items { name } } } } }']);
-if (query.errors && query.errors.length) {
-  throw new Error('turbo query failed: ' + JSON.stringify(query.errors) + '; Struo requires Turborepo 2');
-}
-const packages = query.data.packages.items;
-const defined = new Set(packages.flatMap(item => item.tasks.items.map(task => task.name)));
-const tasks = requested.length ? requested.filter(task => defined.has(task)) : [...defined].sort();
-let dry = { tasks: [], globalCacheInputs: {} };
-// `turbo query` lists every package script, but `turbo run` accepts only the
-// tasks turbo.json configures, so drop each one it reports missing.
-let pending = tasks;
-while (pending.length) {
-  const args = ['run', ...pending, '--dry=json', '--cache=local:,remote:', '--output-logs=none'];
-  const result = spawn(args);
-  const missing = result.status === 0 ? [] : [...result.stderr.matchAll(/Could not find task\s+`([^`]+)`/g)]
-    .map(match => match[1]).filter(task => pending.includes(task));
-  if (missing.length) {
-    pending = pending.filter(task => !missing.includes(task));
-    continue;
-  }
-  dry = run(args, result);
-  break;
-}
-process.stdout.write(JSON.stringify({
-  packages,
-  dry: {
-    turboVersion: dry.turboVersion,
-    globalCacheInputs: {
-      files: dry.globalCacheInputs.files || {},
-      environmentVariables: dry.globalCacheInputs.environmentVariables || {},
-    },
-    tasks: dry.tasks.map(task => ({
-      taskId: task.taskId, task: task.task, package: task.package, command: task.command,
-      directory: task.directory, dependencies: task.dependencies,
-      resolvedTaskDefinition: task.resolvedTaskDefinition,
-      environmentVariables: task.environmentVariables,
-    })),
-  },
-}));
-"""
+def _turbo_error(attribute, message):
+    _diagnostic_fail("turbo.unsupported", attribute, message, "Use supported Turborepo 2 configuration or supply an explicitly reviewed graph_file snapshot")
+
+def _turbo_json(path):
+    decoded = json_decode(host_file_read(workspace_root() + "/" + path), comments = True, trailing_commas = True, capture_errors = True)
+    if decoded["error"] or type(decoded["value"]) != "dict":
+        _turbo_error(path, "Invalid Turborepo configuration: " + path)
+    return decoded["value"]
+
+def _turbo_config(directory):
+    prefix = directory + "/" if directory else ""
+    paths = [prefix + name for name in ["turbo.json", "turbo.jsonc"] if host_file_exists(workspace_root() + "/" + prefix + name)]
+    if len(paths) > 1:
+        _turbo_error("turbo.json", "Both turbo.json and turbo.jsonc exist in " + (directory or "."))
+    return _turbo_json(paths[0]) if paths else None
+
+def _turbo_validate_config(config, package):
+    root_fields = ["$schema", "tasks", "extends", "globalDependencies", "globalEnv", "globalPassThroughEnv", "global", "futureFlags", "ui", "remoteCache", "envMode", "packageManager", "noUpdateNotifier", "concurrency", "cacheDir", "daemon", "dangerouslyDisablePackageManagerCheck"]
+    package_fields = ["$schema", "tasks", "extends", "tags"]
+    for key in config:
+        if key not in (root_fields if package == "//" else package_fields):
+            _turbo_error(key, "Unsupported Turborepo configuration field `" + key + "` in " + package)
+    if config.get("envMode", "strict") != "strict":
+        _turbo_error("envMode", "Loose environment mode cannot be represented by declared task environments")
+    if type(config.get("tasks", {})) != "dict":
+        _turbo_error("tasks", "Turborepo tasks must be an object")
+    for name, definition in config.get("tasks", {}).items():
+        if type(definition) != "dict":
+            _turbo_error("tasks", "Task `" + name + "` must be an object")
+        if package != "//" and "#" in name:
+            _turbo_error("tasks", "Package configuration cannot contain qualified task `" + name + "`")
+        for key, value in definition.items():
+            if key in ["dependsOn", "outputs", "inputs", "env", "passThroughEnv", "tags"]:
+                if value == None and key == "passThroughEnv":
+                    continue
+                if type(value) != "list" or any([type(item) != "string" for item in value]):
+                    _turbo_error(key, "Task `" + name + "` requires string arrays; structured task settings are unsupported")
+            elif key in ["cache", "persistent", "interactive", "interruptible", "extends"]:
+                if type(value) != "bool":
+                    _turbo_error(key, "Task `" + name + "` requires a boolean " + key)
+            elif key in ["outputLogs", "description"]:
+                if type(value) != "string":
+                    _turbo_error(key, "Task `" + name + "` requires a string " + key)
+            elif key == "envMode" and value == "strict":
+                pass
+            elif key == "with" and value == []:
+                pass
+            else:
+                _turbo_error(key, "Unsupported task setting `" + key + "` in " + package + "#" + name)
+
+def _turbo_global_config(config):
+    flags = config.get("futureFlags") or {}
+    if type(flags) != "dict":
+        _turbo_error("futureFlags", "Future flags must be an object")
+    for key, value in flags.items():
+        if key not in ["globalConfiguration", "affectedUsingTaskInputs"] or type(value) != "bool":
+            _turbo_error("futureFlags", "Unsupported Turborepo future flag `" + key + "`")
+    global_config = config.get("global") or {}
+    if type(global_config) != "dict":
+        _turbo_error("global", "Global configuration must be an object")
+    if global_config and not flags.get("globalConfiguration"):
+        _turbo_error("global", "The global configuration object requires futureFlags.globalConfiguration")
+    for key in global_config:
+        if key not in ["inputs", "env", "passThroughEnv", "ui", "envMode", "cacheDir", "daemon", "concurrency", "noUpdateNotifier", "dangerouslyDisablePackageManagerCheck"]:
+            _turbo_error("global", "Unsupported global configuration field `" + key + "`")
+    if global_config.get("envMode", "strict") != "strict":
+        _turbo_error("envMode", "Loose environment mode cannot be represented by declared task environments")
+    for key in ["globalDependencies", "globalEnv", "globalPassThroughEnv"]:
+        if flags.get("globalConfiguration") and key in config:
+            _turbo_error(key, "Move `" + key + "` inside global when globalConfiguration is enabled")
+    for source, keys in [(config, ["globalDependencies", "globalEnv", "globalPassThroughEnv"]), (global_config, ["inputs", "env", "passThroughEnv"])]:
+        for key in keys:
+            value = source.get(key)
+            if value != None and (type(value) != "list" or any([type(item) != "string" for item in value])):
+                _turbo_error(key, "Global task inputs and environments require string arrays")
+    return global_config if flags.get("globalConfiguration") else {"env": config.get("globalEnv"), "passThroughEnv": config.get("globalPassThroughEnv")}
+
+def _turbo_merge_definition(base, override):
+    merged = dict(base) if override.get("extends", True) else {}
+    for key, value in override.items():
+        if type(value) == "list" and "$TURBO_EXTENDS$" in value:
+            merged[key] = (merged.get(key) or []) + [item for item in value if item != "$TURBO_EXTENDS$"]
+        else:
+            merged[key] = value
+    return merged
+
+def _turbo_workspace_packages(root):
+    manager = _javascript_package_manager()
+    if manager not in ["npm", "pnpm", "yarn", "bun"]:
+        _turbo_error("packageManager", "Unsupported workspace package manager: " + manager)
+    workspace = {}
+    if manager == "pnpm" and host_file_exists(workspace_root() + "/pnpm-workspace.yaml"):
+        workspace = yaml_decode(host_file_read(workspace_root() + "/pnpm-workspace.yaml")) or {}
+        patterns = workspace.get("packages") or []
+    else:
+        patterns = root.get("workspaces") or []
+        if type(patterns) == "dict":
+            patterns = patterns.get("packages") or []
+    if type(patterns) != "list" or any([type(pattern) != "string" for pattern in patterns]):
+        _turbo_error("workspaces", "Workspace packages must be declared by string globs")
+    includes = []
+    excludes = ["**/" + directory + "/**" for directory in _TURBO_IGNORED_DIRS] + [directory + "/**" for directory in _TURBO_IGNORED_DIRS]
+    for pattern in patterns:
+        if any([character in pattern for character in ["(", ")", "\\"]]) or pattern.startswith("/") or ".." in pattern.split("/"):
+            _turbo_error("workspaces", "Unsupported workspace glob: " + pattern)
+        for expanded in _turbo_expand_braces(pattern):
+            if expanded.startswith("!"):
+                excludes.append(expanded[1:].removesuffix("/") + "/package.json")
+            else:
+                includes.append(expanded.removesuffix("/") + "/package.json")
+    packages = {"//": {"path": "", "manifest": root}}
+    for file in sorted(glob(includes, exclude = excludes)) if includes else []:
+        if file == "package.json":
+            continue
+        manifest = json_decode(host_file_read(workspace_root() + "/" + file))
+        name = manifest.get("name")
+        if not name:
+            continue
+        if name in packages:
+            _turbo_error("workspaces", "Duplicate workspace package `" + name + "`")
+        packages[name] = {"path": file.removesuffix("/package.json"), "manifest": manifest}
+    return packages, workspace
+
+def _turbo_link_workspaces(workspace):
+    manager = _javascript_package_manager()
+    if manager == "pnpm":
+        configured = _turbo_config_flag(workspace_root() + "/.npmrc", "link-workspace-packages", "=")
+        major = _turbo_package_manager_major()
+        if not major.isdigit():
+            _turbo_error("packageManager", "A pinned pnpm version is required to determine workspace linking")
+        if int(major) >= 9 and "linkWorkspacePackages" in workspace:
+            value = workspace["linkWorkspacePackages"]
+            if value not in [True, False, "deep"]:
+                _turbo_error("linkWorkspacePackages", "Unsupported workspace linking setting")
+            configured = value != False
+        return configured if configured != None else int(major) < 9
+    if manager == "yarn" and host_file_exists(workspace_root() + "/.yarnrc.yml"):
+        return (yaml_decode(host_file_read(workspace_root() + "/.yarnrc.yml")) or {}).get("enableTransparentWorkspaces", True)
+    return True
+
+def _turbo_internal_dependency(name, spec, package, packages, workspace, link):
+    if spec.startswith("catalog:"):
+        catalog = spec.removeprefix("catalog:")
+        spec = (workspace.get("catalogs", {}).get(catalog, {}) if catalog else workspace.get("catalog", {})).get(name)
+        if not spec:
+            _turbo_error("dependencies", "Unresolved catalog dependency `" + name + "`")
+    if not link and not spec.startswith("workspace:"):
+        return None
+    if spec.startswith("workspace:"):
+        reference = spec.removeprefix("workspace:")
+        if reference.endswith("@*") or reference.endswith("@^") or reference.endswith("@~"):
+            name = reference.rsplit("@", 1)[0]
+        elif "/" in reference:
+            relative = _turbo_workspace_path(package["path"], reference)
+            if relative == None:
+                return None
+            for candidate in [relative, _turbo_workspace_path("", reference)]:
+                found = [key for key, item in packages.items() if item["path"] == candidate]
+                if found:
+                    return found[0]
+            return None
+        return name if name in packages else None
+    if name not in packages:
+        return None
+    if spec.startswith("file:") or spec.startswith("link:"):
+        return name if _turbo_workspace_path(package["path"], spec.split(":", 1)[1]) != None else None
+    if spec.startswith("npm:"):
+        spec = spec.removeprefix("npm:")
+        if spec == name:
+            return name if packages[name]["manifest"].get("version") else None
+        if "@" in spec.removeprefix("@"):
+            return None
+    elif ":" in spec:
+        return None
+    if spec == "*":
+        return name
+    version = packages[name]["manifest"].get("version") or ""
+    if not version:
+        return None
+    matches = _js_version_in_range(version, spec)
+    if matches == None:
+        _turbo_error("dependencies", "Unsupported workspace dependency range `" + name + "@" + spec + "`")
+    return name if matches else None
+
+def _turbo_environment(patterns, names):
+    include = [pattern for pattern in patterns or [] if not pattern.startswith("!")]
+    exclude = [pattern[1:] for pattern in patterns or [] if pattern.startswith("!")]
+    return [name for name in names if any([_turbo_env_matches(pattern, name) for pattern in include]) and not any([_turbo_env_matches(pattern, name) for pattern in exclude])]
+
+def _turbo_env_matches(pattern, name):
+    if "\\" in pattern:
+        _turbo_error("env", "Escaped environment wildcard patterns are unsupported")
+    parts = pattern.split("*")
+    if len(parts) == 1:
+        return pattern == name
+    if not name.startswith(parts[0]) or not name.endswith(parts[-1]):
+        return False
+    remaining = name[len(parts[0]):len(name) - len(parts[-1])] if parts[-1] else name[len(parts[0]):]
+    for part in parts[1:-1]:
+        index = remaining.find(part)
+        if index < 0:
+            return False
+        remaining = remaining[index + len(part):]
+    return len(name) >= len(parts[0]) + len(parts[-1])
+
+def _turbo_environment_record(definition, names, inferred = []):
+    configured = _turbo_environment(definition.get("env"), names)
+    excluded = [pattern[1:] for pattern in definition.get("env") or [] if pattern.startswith("!")]
+    inferred = [name for name in _turbo_environment(inferred, names) if not any([_turbo_env_matches(pattern, name) for pattern in excluded])]
+    return {"specified": {"env": definition.get("env"), "passThroughEnv": definition.get("passThroughEnv")}, "configured": configured, "inferred": inferred, "passthrough": _turbo_environment(definition.get("passThroughEnv"), names)}
+
+def _turbo_framework_env(manifest):
+    dependencies = dict(manifest.get("dependencies") or {})
+    dependencies.update(manifest.get("devDependencies") or {})
+    dependencies.update(manifest.get("optionalDependencies") or {})
+    frameworks = [
+        (["astro"], ["PUBLIC_*"]),
+        (["blitz"], ["NEXT_PUBLIC_*"]),
+        (["react-scripts", "react-dev-utils"], ["REACT_APP_*"]),
+        (["expo"], ["EXPO_PUBLIC_*"]),
+        (["gatsby"], ["GATSBY_*"]),
+        (["next"], ["NEXT_PUBLIC_*", "NEXT_DEPLOYMENT_ID"] + (["VERCEL_DEPLOYMENT_ID"] if host_env("VERCEL_SKEW_PROTECTION_ENABLED") == "1" else [])),
+        (["nitropack", "nitropack-nightly", "nitro", "nitro-nightly"], ["NITRO_*", "SERVER_*", "AWS_APP_ID", "INPUT_AZURE_STATIC_WEB_APPS_API_TOKEN", "CLEAVR", "CF_PAGES", "FIREBASE_APP_HOSTING", "NETLIFY", "STORMKIT", "NOW_BUILDER", "ZEABUR", "RENDER"]),
+        (["nuxt", "nuxt-edge", "nuxt3", "nuxt3-edge"], ["NUXT_*", "NUXT_ENV_*", "NITRO_*", "SERVER_*", "AWS_APP_ID", "INPUT_AZURE_STATIC_WEB_APPS_API_TOKEN", "CLEAVR", "CF_PAGES", "FIREBASE_APP_HOSTING", "NETLIFY", "STORMKIT", "NOW_BUILDER", "ZEABUR", "RENDER", "LAUNCH_EDITOR"]),
+        (["@redwoodjs/core"], ["REDWOOD_ENV_*"]),
+        (["@remix-run/dev", "@remix-run/react", "@remix-run/serve"], ["REMIX_*"]),
+        (["@sanity/cli"], ["SANITY_STUDIO_*"]),
+        (["solid-js", "solid-start"], ["VITE_*"]),
+        (["@sveltejs/kit"], ["VITE_*", "PUBLIC_*"]),
+        (["vite"], ["VITE_*"]),
+        (["@vue/cli-service"], ["VUE_APP_*", "LAUNCH_EDITOR"]),
+    ]
+    for packages, patterns in frameworks:
+        if (all([name in dependencies for name in packages]) if packages == ["solid-js", "solid-start"] else any([name in dependencies for name in packages])):
+            return patterns
+    return []
 
 def _turbo_load_graph(ctx):
-    # A checked-in snapshot skips the live turbo invocation, so bundled starters
-    # and CI-only workspaces load without Node.js or an installed turbo.
     graph_file = _turbo_attr(ctx, "graph_file", "")
     if graph_file:
         return json_decode(host_file_read(workspace_root() + "/" + graph_file))
-    node = _turbo_node(ctx)
-    turbo = _turbo_command(ctx, node)
-    requested = _turbo_attr(ctx, "targets", _TURBO_DEFAULT_TASKS)
-    # Turbo expands wildcard environment patterns against the caller's
-    # environment, so the derived graph depends on it.
+    root = _turbo_read_package_json("")
+    config = _turbo_config("") or {}
+    _turbo_validate_config(config, "//")
+    global_config = _turbo_global_config(config)
+    if config.get("extends"):
+        _turbo_error("extends", "Root configuration inheritance is unsupported")
+    packages, workspace = _turbo_workspace_packages(root)
+    for key in config.get("tasks", {}):
+        if "#" in key and (len(key.split("#")) != 2 or key.split("#")[0] not in packages or not key.split("#")[1]):
+            _turbo_error("tasks", "Qualified task names must identify an existing workspace package: " + key)
+    if len(packages) == 1 and not root.get("workspaces") and not workspace.get("packages") and any(["#" not in key for key in config.get("tasks", {})]):
+        _turbo_error("workspaces", "Single-package Turbo task graphs require an explicit root-task configuration or graph_file snapshot")
+    link = _turbo_link_workspaces(workspace)
+    direct = {}
+    definitions = {}
+    for name, package in packages.items():
+        manifest = package["manifest"]
+        dependencies = dict(manifest.get("devDependencies") or {})
+        dependencies.update(manifest.get("optionalDependencies") or {})
+        dependencies.update(manifest.get("dependencies") or {})
+        direct[name] = sorted(_unique([dep for dep in [_turbo_internal_dependency(key, value, package, packages, workspace, link) for key, value in dependencies.items()] if dep and dep != name]))
+        local = _turbo_config(package["path"]) if name != "//" else None
+        if local != None:
+            _turbo_validate_config(local, name)
+            if local.get("extends") != ["//"]:
+                _turbo_error("extends", "Package configuration must extend [\"//\"]: " + name)
+        tasks = {}
+        for key, value in config.get("tasks", {}).items():
+            if "#" not in key and name != "//":
+                tasks[key] = dict(value)
+        for key, value in config.get("tasks", {}).items():
+            if key.startswith(name + "#"):
+                tasks[key.split("#", 1)[1]] = dict(value)
+        for key, value in (local or {}).get("tasks", {}).items():
+            tasks[key] = _turbo_merge_definition(tasks.get(key, {}), value)
+        definitions[name] = tasks
+
     host_environment_sha256()
-    env = _turbo_env(node, ".", host_path = True)
-    env["TURBO_TELEMETRY_DISABLED"] = "1"
-    env["TURBO_NO_UPDATE_NOTIFIER"] = "1"
-    raw = host_command(
-        [node, "-e", _TURBO_GRAPH, _json_encode([turbo, requested])],
-        env = env,
-        cwd = workspace_root(),
-        max_output_bytes = 256 * 1024 * 1024,
-    )
-    return json_decode(raw)
+    names = json_decode(host_command([_turbo_node(ctx), "-e", "process.stdout.write(JSON.stringify(Object.keys(process.env).sort()))"], cwd = workspace_root(), max_output_bytes = 1024 * 1024))
+    requested = _turbo_attr(ctx, "targets", _TURBO_DEFAULT_TASKS)
+    defined = _unique([task for package in packages.values() for task in (package["manifest"].get("scripts") or {})])
+    selected = [task for task in requested if task in defined] if requested else sorted(defined)
+    pending = sorted([name + "#" + task for name, tasks in definitions.items() for task in tasks if task in selected])
+    tasks = {}
+    limit = len([task for value in definitions.values() for task in value]) + 1
+    for _ in range(limit):
+        if not pending:
+            break
+        next_pending = []
+        for task_id in pending:
+            if task_id in tasks:
+                continue
+            name, task = task_id.split("#", 1)
+            if name not in definitions or task not in definitions[name]:
+                _turbo_error("dependsOn", "Task dependency has no definition: " + task_id)
+            definition = dict(definitions[name][task])
+            if global_config.get("inputs"):
+                patterns = []
+                for pattern in global_config["inputs"]:
+                    negated = pattern.startswith("!")
+                    patterns.append(("!" if negated else "") + "$TURBO_ROOT$/" + (pattern[1:] if negated else pattern))
+                definition["inputs"] = patterns + (definition.get("inputs") if "inputs" in definition else ["$TURBO_DEFAULT$"])
+            dependencies = []
+            for dep in definition.get("dependsOn") or []:
+                if dep.startswith("^"):
+                    dependencies.extend([package + "#" + dep[1:] for package in direct[name]])
+                else:
+                    dependencies.append(dep if "#" in dep else name + "#" + dep)
+            dependencies = sorted(_unique(dependencies))
+            inferred = _turbo_framework_env(packages[name]["manifest"])
+            if host_env("TURBO_CI_VENDOR_ENV_KEY"):
+                inferred.append("!" + host_env("TURBO_CI_VENDOR_ENV_KEY") + "*")
+            inferred.extend([pattern for pattern in global_config.get("env") or [] if pattern.startswith("!")])
+            tasks[task_id] = {"taskId": task_id, "package": name, "task": task, "directory": packages[name]["path"], "command": (packages[name]["manifest"].get("scripts") or {}).get(task, "<NONEXISTENT>"), "dependencies": dependencies, "resolvedTaskDefinition": definition, "environmentVariables": _turbo_environment_record(definition, names, inferred)}
+            next_pending.extend(dependencies)
+        pending = next_pending
+    complete = {}
+    for _ in range(len(tasks) + 1):
+        for task_id, task in tasks.items():
+            if task_id not in complete and all([dep in complete for dep in task["dependencies"]]):
+                complete[task_id] = True
+                for dep in task["dependencies"]:
+                    definition = tasks[dep]["resolvedTaskDefinition"]
+                    if definition.get("persistent") and _turbo_runnable(tasks[task_id]):
+                        _turbo_error("dependsOn", "Runnable task depends on persistent task: " + dep)
+        if len(complete) == len(tasks):
+            break
+    if len(complete) != len(tasks):
+        _turbo_error("dependsOn", "Cyclic Turborepo task dependencies")
+    records = []
+    for name, package in packages.items():
+        closure = list(direct[name])
+        seen = {}
+        for _ in range(len(packages)):
+            next_closure = []
+            for dependency in closure:
+                if dependency not in seen:
+                    seen[dependency] = True
+                    next_closure.extend(direct[dependency])
+            closure = next_closure
+            if not closure:
+                break
+        if name in seen:
+            _turbo_error("dependencies", "Cyclic workspace dependencies: " + name)
+        records.append({"name": name, "path": package["path"], "allDependencies": {"items": [{"name": dependency} for dependency in sorted(seen)]}})
+    global_patterns = []
+    for pattern in config.get("globalDependencies") or []:
+        global_patterns.extend(_turbo_expand_braces(pattern))
+    global_files = glob([pattern for pattern in global_patterns if not pattern.startswith("!")], exclude = [pattern[1:] for pattern in global_patterns if pattern.startswith("!")]) if global_patterns else []
+    if host_file_exists(workspace_root() + "/.gitattributes"):
+        global_files.append(".gitattributes")
+    lockfiles = {"pnpm": ["pnpm-lock.yaml"], "npm": ["package-lock.json", "npm-shrinkwrap.json"], "yarn": ["yarn.lock"], "bun": ["bun.lock", "bun.lockb"]}.get(_javascript_package_manager(), [])
+    if not any([host_file_exists(workspace_root() + "/" + path) for path in lockfiles]):
+        global_files.append("package.json")
+    return {"packages": records, "dry": {"tasks": [tasks[key] for key in sorted(tasks)], "globalCacheInputs": {"files": {path: "" for path in global_files}, "environmentVariables": _turbo_environment_record(global_config, names)}}}
 
 def _turbo_sanitize(name):
     out = ""
@@ -280,7 +537,10 @@ def _turbo_config_flag(path, name, separator):
         text = parts[1].split(" #")[0].strip()
         if separator == "=":
             text = text.split(" ;")[0].strip()
-        value = text.strip("\"'").strip().lower() == "true"
+        text = text.strip("\"'").strip().lower()
+        if name == "link-workspace-packages" and text not in ["true", "false", "deep"]:
+            _turbo_error(name, "Unsupported workspace linking setting")
+        value = text == "true" or (name == "link-workspace-packages" and text == "deep")
     return value
 
 def _turbo_package_manager_major():
@@ -876,12 +1136,12 @@ def _turbo_test_impl(ctx):
     return _turbo_task_impl(ctx, is_test = True)
 
 turbo_workspace = target_kind(
-    docs = "Native Turborepo workspace seed. Its resolver asks turbo for the package graph and the resolved task graph, translates every runnable package task into a first-class Struo target, and hands scheduling, caching, and remote execution to Struo instead of `turbo run`.",
+    docs = "Turborepo workspace seed. Struo reads workspace manifests and Turborepo 2 configuration directly, translates every runnable package task into a first-class target, and owns scheduling, caching, and remote execution without invoking turbo during graph loading.",
     attrs = [
         attr("node", "string", default = "\"node\"", docs = "Node.js executable name, absolute path, or workspace-relative path.", configurable = False),
         attr("targets", "list<string>", default = "[\"build\", \"test\", \"lint\"]", docs = "Turborepo task names to emit, together with the tasks they depend on. Names that no package defines are skipped. Defaults to build, test, and lint. Set an empty list to include every task.", configurable = False),
         attr("resolver_inputs", "list<string>", default = "[]", docs = "Package-relative text globs supplied to native integration resolution. Defaults to srcs when empty.", configurable = False),
-        attr("graph_file", "string", default = "\"\"", docs = "Optional workspace-relative path to a checked-in graph snapshot: a JSON object whose `packages` holds the items of `turbo query` packages (with `name`, `path`, and `allDependencies`) and whose `dry` holds the output of `turbo run --dry=json`. Struo reads it directly instead of invoking turbo.", configurable = False),
+        attr("graph_file", "string", default = "\"\"", docs = "Optional workspace-relative path to an explicitly supplied graph snapshot: a JSON object whose `packages` holds the items of `turbo query` packages (with `name`, `path`, and `allDependencies`) and whose `dry` holds the output of `turbo run --dry=json`. Struo reads this snapshot instead of resolving configuration. It is never a fallback for unsupported configuration.", configurable = False),
         attr("coverage_per_test", "bool", default = "false", docs = "Forward isolated coverage opt-in to generated native Jest or Vitest test command targets.", configurable = False),
         attr("coverage_sources", "list<string>", default = "[]", docs = "Product source globs forwarded to generated coverage-enabled test targets.", configurable = False),
         attr("_default_build", "bool", default = "true", docs = "Resolver-owned eligibility for targetless builds. False if no package has a build task.", configurable = False),
@@ -893,7 +1153,7 @@ turbo_workspace = target_kind(
     deps = [dep("deps", ["turbo_task"], "Turborepo tasks emitted by native integration discovery.")],
     providers = ["turbo_workspace"],
     capabilities = [capability("build", [])],
-    tools = [_TURBO_NODE_TOOL, _TURBO_TOOL],
+    tools = [_TURBO_NODE_TOOL],
     examples = [
         example(
             "turbo-workspace-native-project",
