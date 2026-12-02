@@ -3015,6 +3015,12 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   evaluation on invalid TOML. TOML source is limited to 16 MiB, and exceeding
   that limit fails evaluation even with error capture enabled.
   `yaml_decode(src, capture_errors = True)` returns the same envelope for YAML.
+  `yaml_decode(src, mapping_entries = True)` requires a root mapping and returns
+  its entries as `[[key, value], ...]` in source order. Keys retain the default
+  scalar-to-string conversion; nested values retain the default decoding.
+  Duplicate and colliding keys, invalid input and alias-expansion limits follow
+  the same policies as default YAML decoding. Both options can be combined;
+  error capture wraps the ordered entry list on success.
   `hcl_decode(src)` decodes HCL into Starlark values, returning `None` for invalid
   HCL. It leaves expressions as interpolation strings rather than evaluating them.
   HCL source is limited to 16 MiB; exceeding that limit fails evaluation.
@@ -3100,7 +3106,11 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   input bytes and returns lowercase hexadecimal by default. Use
   `output_encoding = "base64"` for standard padded Base64 of the raw digest,
   not of its hexadecimal text. Supported algorithms are `sha1`, `sha256`, `sha384`,
-  `sha512`, and `blake3`. Input encoding is `utf8`, `utf16le` (without a byte
+  `sha512`, `blake3`, and `xxh3_64`. XXH3 uses the unseeded 64-bit variant;
+  hexadecimal and Base64 encode its eight bytes in big-endian order.
+  `output_encoding = "decimal"` is available only for `xxh3_64` and returns
+  its unsigned integer as decimal text. XXH3 is noncryptographic and must not
+  authenticate content. Input encoding is `utf8`, `utf16le` (without a byte
   order mark), or `hex` (strict hexadecimal byte pairs). Invalid encodings
   fail. This pure function performs no file reads or Unicode
   normalization. Use `unicode_normalize` first when a format requires it.
