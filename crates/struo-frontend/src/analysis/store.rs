@@ -446,6 +446,8 @@ pub enum Observation {
     Command {
         argv: Vec<String>,
         env: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        files: BTreeMap<String, String>,
         cwd: Option<String>,
         merge_stderr: bool,
         /// False when a non-zero exit status was an acceptable answer.
@@ -693,6 +695,7 @@ pub(super) fn observe_unrecordable() {
 struct CommandKey {
     argv: Vec<String>,
     env: BTreeMap<String, String>,
+    files: BTreeMap<String, String>,
     cwd: Option<PathBuf>,
     merge_stderr: bool,
     check: bool,
@@ -933,6 +936,7 @@ impl HostCache {
                 CommandKey {
                     argv: command.argv,
                     env: command.env,
+                    files: BTreeMap::new(),
                     cwd: command.cwd,
                     merge_stderr: command.merge_stderr,
                     check: true,
@@ -1188,6 +1192,7 @@ impl HostCache {
     /// discovery commands small; a command whose answer is inherently large
     /// (a build-system action graph, for example) raises it deliberately. The
     /// bound applies to each stream while capturing and to the merged result.
+    #[cfg(test)]
     pub(super) fn command_checked(
         &self,
         argv: &[String],
@@ -1197,17 +1202,47 @@ impl HostCache {
         check: bool,
         max_output_bytes: u64,
     ) -> Result<String> {
+        self.command_with_files(
+            argv,
+            env,
+            cwd,
+            merge_stderr,
+            check,
+            max_output_bytes,
+            &BTreeMap::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn command_with_files(
+        &self,
+        argv: &[String],
+        env: &BTreeMap<String, String>,
+        cwd: Option<&Path>,
+        merge_stderr: bool,
+        check: bool,
+        max_output_bytes: u64,
+        files: &BTreeMap<String, String>,
+    ) -> Result<String> {
+        super::globals::command_files::validate(files)?;
         let key = CommandKey {
             argv: argv.to_vec(),
             env: env.clone(),
+            files: files.clone(),
             cwd: cwd.map(Path::to_path_buf),
             merge_stderr,
             check,
             max_output_bytes,
         };
         let output = self.commands.get_or_compute(key, || {
-            self.run_command(argv, env, cwd, merge_stderr, check, max_output_bytes)
-                .map(|(output, _)| output)
+            if files.is_empty() {
+                self.run_command(argv, env, cwd, merge_stderr, check, max_output_bytes)
+            } else {
+                super::globals::command_files::with_files(files, env, |env| {
+                    self.run_command(argv, env, cwd, merge_stderr, check, max_output_bytes)
+                })
+            }
+            .map(|(output, _)| output)
         })?;
         // Merging can exceed the bound even when each stream fits separately.
         if output.len() as u64 > max_output_bytes {
@@ -1335,7 +1370,7 @@ impl HostCache {
     }
 
     fn is_cacheable_tool_command(&self, key: &CommandKey) -> bool {
-        if !key.env.is_empty() || key.cwd.is_some() {
+        if !key.env.is_empty() || !key.files.is_empty() || key.cwd.is_some() {
             return false;
         }
         let Some(program) = key.argv.first() else {

@@ -2456,7 +2456,7 @@ separate update workflow.
   primitive requires POSIX access checks and UTF-8 candidate paths; unsupported
   platforms fail evaluation and cannot validate stored observations. Observations re-run
   this search, including previously missing and newly earlier candidates.
-- `host_command(argv, env = {}, cwd = None, merge_stderr = False, check = True, max_output_bytes = None, read_only_workspace = False, allow_network_bind = False)`
+- `host_command(argv, env = {}, cwd = None, merge_stderr = False, check = True, max_output_bytes = None, read_only_workspace = False, allow_network_bind = False, files = {})`
   runs a discovery command and returns standard output. A non-zero exit status
   fails analysis unless `check = False`, which returns the captured output
   for idempotent setup that a later probe verifies. Arguments, environment
@@ -2475,6 +2475,12 @@ separate update workflow.
   the bound applies while capturing each stream and to the merged result,
   and is recorded with the observation so later validation re-runs the
   command under the same limit.
+  Use `files` to pass large text inputs without putting them in command-line
+  arguments. It maps relative paths to contents. In environment values,
+  `{{struo.command_files}}` expands to the temporary directory containing
+  those files. File contents are recorded verbatim for observation replay;
+  do not pass secrets. Files are limited to 4096 entries and 16 mebibytes total.
+  `files` cannot be combined with `read_only_workspace`.
   With `read_only_workspace = True`, the executable must be an absolute path
   (resolve it with `host_which`). The command reads original host paths but can
   write only a fresh private scratch directory, with network denied and no

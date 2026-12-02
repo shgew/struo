@@ -217,7 +217,7 @@ fn test_tasks_report_suite_success_and_failure_without_hashing_generated_outputs
                 .iter()
                 .map(|c| c.name.as_str())
                 .collect::<Vec<_>>(),
-            ["build", "test", "test-discovery"]
+            ["build", "test", "test-discovery", "affected-inputs"]
         );
         let seed = targets.iter().find(|t| t.label.id == "nx").unwrap();
         assert_eq!(

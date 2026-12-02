@@ -59,7 +59,8 @@ Nx output declarations are cache patterns, not required products. Struo stores
 a required snapshot and a manifest of existing matches, then restores those
 matches to their original workspace paths. An absent coverage directory is
 valid when coverage was not requested. Output patterns use the installed
-Nx version's native matcher. Ordinary Struo action outputs remain required.
+Nx version's native matcher, including brace alternatives such as
+`{projectRoot}/dist/**/*.{js,d.ts}`. Ordinary Struo action outputs remain required.
 Generated Vite caches under `node_modules/.vite` are not source inputs.
 
 ## Attributes

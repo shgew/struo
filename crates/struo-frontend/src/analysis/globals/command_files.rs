@@ -5,7 +5,7 @@ use anyhow::{ensure, Context, Result};
 
 const ROOT: &str = "{{struo.command_files}}";
 
-pub(super) fn validate(files: &BTreeMap<String, String>) -> Result<()> {
+pub(in crate::analysis) fn validate(files: &BTreeMap<String, String>) -> Result<()> {
     ensure!(
         files.len() <= 4096,
         "private command files exceed 4096 entries"
@@ -28,7 +28,7 @@ pub(super) fn validate(files: &BTreeMap<String, String>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn with_files<T>(
+pub(in crate::analysis) fn with_files<T>(
     files: &BTreeMap<String, String>,
     env: &BTreeMap<String, String>,
     run: impl FnOnce(&BTreeMap<String, String>) -> Result<T>,

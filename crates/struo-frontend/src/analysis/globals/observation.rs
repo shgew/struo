@@ -402,6 +402,7 @@ pub(super) fn command_observation_holds(
     let Observation::Command {
         argv,
         env,
+        files,
         cwd,
         merge_stderr,
         check,
@@ -420,13 +421,14 @@ pub(super) fn command_observation_holds(
         // binaries themselves, so that answer is not older than the
         // toolchain it describes.
         CommandPolicy::Rerun => host_cache
-            .command_checked(
+            .command_with_files(
                 argv,
                 env,
                 cwd.as_deref().map(Path::new),
                 *merge_stderr,
                 *check,
                 max_output_bytes.unwrap_or(HOST_COMMAND_OUTPUT_LIMIT),
+                files,
             )
             .is_ok_and(|output| sha256_hex(output.as_bytes()) == *output_sha256),
         // The caller cannot afford to ask again, so the most it can

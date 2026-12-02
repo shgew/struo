@@ -19,7 +19,7 @@ use super::values::{json_to_value, unpack_byte_list, unpack_string_list};
 
 mod actions;
 mod codecs;
-mod command_files;
+pub(super) mod command_files;
 mod deferred_graph;
 mod evaluation;
 mod expansion;

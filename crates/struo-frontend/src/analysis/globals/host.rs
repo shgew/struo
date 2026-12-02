@@ -381,6 +381,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         max_output_bytes: Option<Value<'v>>,
         #[starlark(require = named, default = false)] read_only_workspace: bool,
         #[starlark(require = named, default = false)] allow_network_bind: bool,
+        #[starlark(require = named)] files: Option<Value<'v>>,
     ) -> anyhow::Result<String> {
         if !analysis_active() {
             return Ok(String::new());
@@ -391,6 +392,14 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             "allow_network_bind requires read_only_workspace"
         );
         let argv = unpack_string_list(argv, "argv")?;
+        let files = files
+            .map(|value| unpack_string_dict(value, "files"))
+            .transpose()?
+            .unwrap_or_default();
+        anyhow::ensure!(
+            !read_only_workspace || files.is_empty(),
+            "files are not supported with read_only_workspace"
+        );
         let env = env
             .map(|value| unpack_string_dict(value, "env"))
             .transpose()?
@@ -472,13 +481,14 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                     return Err(anyhow!("host_command cwd must be absolute, got `{cwd}`"));
                 }
             }
-            store.host_cache.command_checked(
+            store.host_cache.command_with_files(
                 &argv,
                 &env,
                 cwd.map(Path::new),
                 merge_stderr,
                 check,
                 max_output_bytes,
+                &files,
             )
         })?;
         // The output digest rather than the output: a discovery command's
@@ -490,6 +500,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         observe(Observation::Command {
             argv,
             env,
+            files,
             cwd: cwd.map(ToOwned::to_owned),
             merge_stderr,
             check,

@@ -99,6 +99,146 @@ Describe 'nx native project'
     The path "$WORKSPACE/struo.toml" should not be exist
   End
 
+  It 'restores files matched by Nx output brace globs on a cache hit'
+    Skip if 'node and npm are required' nx_toolchain_unavailable
+    copy_fixture nx_hello
+
+    brace_outputs() (
+      set -o pipefail
+      export NX_DAEMON=false NX_NO_CLOUD=true
+      cd "$WORKSPACE" || return
+      project=apps/hello-world/project.json
+      mkdir -p generated/probe/manual || return
+      printf 'not an output\n' > generated/probe/manual/config.js || return
+      printf 'generated/probe/manual/\n' >> .gitignore || return
+      jq '.targets.build = {executor: "nx:run-commands",
+        options: {outputDir: "compat", command: "cp generated/probe/manual/config.js generated/probe/a.js && touch generated/probe/a.d.ts generated/probe/a.js.map && mkdir -p dist/compat && cp generated/probe/a.js dist/compat/bundle.js"},
+        outputs: ["{workspaceRoot}/generated/probe/**/*.{js,d.ts}{,.map}", "!{workspaceRoot}/probe/manual/**/*", "dist/{options.outputDir}/bundle.js"]} |
+        .targets.compat = {executor: "nx:run-commands", options: {command: "false"},
+          outputs: ["{projectRoot}/out/*.{js,ts}", "dist/compat"]}' "$project" > "$SPEC_ROOT/project.json" || return
+      mv "$SPEC_ROOT/project.json" "$project" || return
+      struo --format json build hello_world__build | jq -er .cache || return
+      struo --format json build hello_world__build | jq -er .cache || return
+      rm generated/probe/a.js generated/probe/a.d.ts generated/probe/a.js.map dist/compat/bundle.js || return
+      struo --format json build hello_world__build | jq -er .cache || return
+      test -f generated/probe/a.js && test -f generated/probe/a.d.ts && test -f generated/probe/a.js.map || return
+      cmp generated/probe/a.js dist/compat/bundle.js || return
+      printf 'changed input\n' > generated/probe/manual/config.js || return
+      struo --format json build hello_world__build | jq -er .cache || return
+      cmp generated/probe/manual/config.js generated/probe/a.js
+    )
+
+    When call with_locked_fixture brace_outputs
+    The status should be success
+    The stdout should equal 'miss
+hit
+hit
+miss'
+  End
+
+  It 'hashes ignored inputs of an output-free task from an offline graph with brace outputs'
+    Skip if 'node is required' missing_command node
+    mkdir -p "$WORKSPACE/app" "$WORKSPACE/other" "$WORKSPACE/dist/manual"
+    printf old > "$WORKSPACE/dist/manual/config.js"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"nodes":{"app":{"type":"app","data":{"root":"app","targets":{"build":{"executor":"nx:run-commands","options":{"command":"cat dist/manual/config.js"}}}}},"other":{"type":"lib","data":{"root":"other","targets":{"generate":{"executor":"nx:run-commands","options":{"command":"false"},"outputs":["{workspaceRoot}/dist/**/*.{js,ts}","!{workspaceRoot}/dist/{manual,fixtures}/**/*"]}}}}},"dependencies":{}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    offline_brace_outputs() (
+      struo --format json build app__build | jq -er .cache || return
+      struo --format json build app__build | jq -er .cache || return
+      printf new > "$WORKSPACE/dist/manual/config.js" || return
+      struo --format json build app__build | jq -er .cache
+    )
+
+    When call offline_brace_outputs
+    The status should be success
+    The stdout should include 'miss
+hit
+miss'
+  End
+
+  It 'matches brace outputs when the workspace lists more than one OS argument can carry'
+    Skip if 'node and npm are required' nx_toolchain_unavailable
+    copy_fixture nx_hello
+
+    large_brace_workspace() (
+      cd "$WORKSPACE" || return
+      mkdir -p generated || return
+      jq -n '[range(1400) | {key:("optional-" + tostring),value:{executor:"nx:run-commands", options:{command:"false"}, outputs:[("{workspaceRoot}/generated/" + ("a" * 85) + tostring + ".{js,ts}")]}}] | from_entries | {nodes:{app:{type:"app",data:{root:".",targets:(. + {build:{executor:"nx:run-commands",options:{command:"touch generated/actual.js"},outputs:["{workspaceRoot}/generated/actual.{js,ts}"]}})}}},dependencies:{}}' > graph.json || return
+      cat > struo.toml <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+      struo --format json build app__build >/dev/null || return
+      rm generated/actual.js || return
+      struo --format json build app__build | jq -er .cache || return
+      test -f generated/actual.js
+    )
+
+    When call with_locked_fixture large_brace_workspace
+    The status should be success
+    The stdout should equal 'hit'
+  End
+
+  It 'does not snapshot sources when only negative output patterns resolve'
+    Skip if 'node and npm are required' nx_toolchain_unavailable
+    copy_fixture nx_hello
+
+    negative_only_outputs() (
+      cd "$WORKSPACE" || return
+      project=apps/hello-world/project.json
+      jq '.targets.build = {executor:"nx:run-commands", options:{command:"true"},
+        outputs:["{options.unset}","!{workspaceRoot}/apps/{hello-world,missing}/**/*"]}' "$project" > "$SPEC_ROOT/project.json" || return
+      mv "$SPEC_ROOT/project.json" "$project" || return
+      struo --format json build hello_world__build | jq -er .cache || return
+      test ! -e .struo/out/hello_world__build/nx-outputs/manifest.json
+    )
+
+    When call with_locked_fixture negative_only_outputs
+    The status should be success
+    The stdout should equal 'miss'
+  End
+
+  It 'runs one task with a large output list and hashes its ignored negated input'
+    Skip if 'node and npm are required' nx_toolchain_unavailable
+    copy_fixture nx_hello
+
+    large_task_outputs() (
+      cd "$WORKSPACE" || return
+      mkdir -p generated/manual || return
+      printf old > generated/manual/config.js || return
+      printf 'generated/manual/\n' >> .gitignore || return
+      project=apps/hello-world/project.json
+      jq '.targets.build = {executor:"nx:run-commands", options:{command:"cp generated/manual/config.js generated/output.js"},
+        outputs: (["{workspaceRoot}/generated/*.{js,ts}","!{workspaceRoot}/generated/manual"] + [range(1400) | ("{workspaceRoot}/generated/" + ("a" * 85) + tostring)])}' "$project" > "$SPEC_ROOT/project.json" || return
+      mv "$SPEC_ROOT/project.json" "$project" || return
+      struo --format json build hello_world__build | jq -er .cache || return
+      rm generated/output.js || return
+      struo --format json build hello_world__build | jq -er .cache || return
+      cmp generated/manual/config.js generated/output.js || return
+      printf new > generated/manual/config.js || return
+      struo --format json build hello_world__build | jq -er .cache || return
+      cmp generated/manual/config.js generated/output.js
+    )
+
+    When call with_locked_fixture large_task_outputs
+    The status should be success
+    The stdout should equal 'miss
+hit
+miss'
+  End
+
   It 'restores Nx output fallbacks and runs the same workspace-linked test as native Nx'
     Skip if 'node and npm are required' nx_toolchain_unavailable
     copy_fixture nx_hello
@@ -982,7 +1122,11 @@ TOML
     rm -rf "$WORKSPACE/dist"
     result=$(struo --format json build app__build) || return
     printf '%s\n' "$result" | jq -er '.cache == "hit"' >/dev/null || return
-    (cd "$WORKSPACE" && node -e 'console.log(require("./dist/app/index.js").answer, require("./dist/app/package.json").dependencies.tslib)')
+    (cd "$WORKSPACE" && node -e 'console.log(require("./dist/app/index.js").answer, require("./dist/app/package.json").dependencies.tslib)') || return
+    struo --format json build app__bundle >/dev/null || return
+    rm "$WORKSPACE/generated/bundle.js" || return
+    struo --format json build app__bundle | jq -er .cache || return
+    test -f "$WORKSPACE/generated/bundle.js"
   }
 
   It 'retains external package dependencies for Nx 17 compiler actions and cache restoration'
@@ -1010,12 +1154,13 @@ JS
     printf '%s\n' 'export const answer: number = 42;' > "$WORKSPACE/packages/app/src/index.ts"
     printf '%s\n' '{"extends":"../../tsconfig.base.json","include":["src/**/*.ts"]}' > "$WORKSPACE/packages/app/tsconfig.lib.json"
     cat > "$WORKSPACE/packages/app/project.json" <<'JSON'
-{"name":"app","sourceRoot":"packages/app/src","projectType":"library","targets":{"build":{"executor":"@nx/js:tsc","outputs":["{options.outputPath}"],"options":{"outputPath":"dist/app","main":"packages/app/src/index.ts","rootDir":"packages/app/src","tsConfig":"packages/app/tsconfig.lib.json","assets":[],"updateBuildableProjectDepsInPackageJson":true}}}}
+{"name":"app","sourceRoot":"packages/app/src","projectType":"library","targets":{"build":{"executor":"@nx/js:tsc","outputs":["{options.outputPath}"],"options":{"outputPath":"dist/app","main":"packages/app/src/index.ts","rootDir":"packages/app/src","tsConfig":"packages/app/tsconfig.lib.json","assets":[],"updateBuildableProjectDepsInPackageJson":true}},"lint":{"dependsOn":["bundle"],"command":"true"},"bundle":{"executor":"nx:run-commands","outputs":["{workspaceRoot}/generated/*.{js,ts}","!{workspaceRoot}/generated/manual/**/*"],"options":{"command":"mkdir -p generated && touch generated/bundle.js"}}}}
 JSON
 
     When call compiler_dependency_outputs
     The status should be success
     The stderr should be blank
-    The stdout should equal '42 2.4.1'
+    The stdout should equal '42 2.4.1
+hit'
   End
 End

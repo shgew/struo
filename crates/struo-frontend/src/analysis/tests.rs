@@ -1676,6 +1676,43 @@ fn host_command_cache_enforces_the_stderr_limit_for_each_caller() {
 
 #[cfg(unix)]
 #[test]
+fn host_command_replays_private_files_and_validates_recorded_paths() {
+    let workspace = TempDir::new().unwrap();
+    let source = r#"
+argv = ["/bin/sh", "-c", 'cat "$INPUT"; : > "$MARKER"']
+env = {"INPUT": "{{struo.command_files}}/input", "MARKER": "ran"}
+first = host_command(argv, env = env, cwd = workspace_root(), files = {"input": "first"})
+second = host_command(argv, env = env, cwd = workspace_root(), files = {"input": "second"})
+value = first + ":" + second
+"#;
+    let (store, output) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_string(source).unwrap()
+    });
+    assert_eq!(output, "first:second");
+    let mut saved = serde_json::to_value(&store.observations).unwrap();
+    let holds = |saved| {
+        AnalysisEngine::from_source("").unwrap().observations_hold(
+            workspace.path(),
+            &serde_json::from_value(saved).unwrap(),
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        )
+    };
+    assert!(holds(saved.clone()));
+    let marker = workspace.path().join("ran");
+    std::fs::remove_file(&marker).unwrap();
+    let entries = saved["entries"].as_array_mut().unwrap();
+    entries.retain(|entry| entry.get("files").is_some());
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        entry["files"]["../outside"] = serde_json::json!("bad");
+    }
+    assert!(!holds(saved));
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn tool_command_cache_does_not_persist_answers_with_custom_output_limits() {
     use std::os::unix::fs::PermissionsExt;
 
