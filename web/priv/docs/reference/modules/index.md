@@ -479,7 +479,10 @@ optimization and debug information, not the build-script executable's profile.
 bounded Groovy and Kotlin DSL declarations directly, without invoking Gradle or
 Java to load the graph. Native build scripts, settings, properties, catalogs,
 locks and verification metadata are tracked as configuration text. Sources and
-resources are inventoried separately as bytes. The resolver publishes
+resources are inventoried separately as bytes. Gradle discovery defers to
+explicit `react_native_android_application` targets whose `srcs` cover a build
+script after subtracting `exclude_srcs`, without suppressing discovery of
+excluded or unrelated projects. The resolver publishes
 `compileJava` and its `compileClasspath` promise;
 [`gradle_java_compile`](/reference/prelude/gradle_java_compile) invokes `javac`
 directly once that classpath settles. Runtime-only dependencies do not block
@@ -1166,7 +1169,9 @@ native = native_project(
   take priority. The default is `[]`, preserving ordinary workspace discovery.
 - `claimed_by` lists target kinds that already describe the project. A target
   of one of these kinds whose sources or resolver inputs cover the first marker
-  suppresses the discovered seed. A native seed in the same package can make
+  suppresses the discovered seed. Source coverage subtracts the target's
+  `exclude_srcs` patterns; an explicit `resolver_inputs` match still claims the
+  marker independently. A native seed in the same package can make
   this claim regardless of discovery order. Only seeds that survive selection
   claim other seeds, and cyclic claims are rejected. Authored targets whose kind
   has a resolver claim covered markers without being listed.

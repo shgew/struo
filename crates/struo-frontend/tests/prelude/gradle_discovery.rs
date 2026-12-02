@@ -1127,6 +1127,43 @@ fn gradle_owned_public_loading_preserves_sources_edges_and_rejects_settings_chan
 }
 
 #[test]
+fn gradle_discovery_respects_explicit_android_application_inputs() {
+    for script in ["build.gradle", "build.gradle.kts"] {
+        for inputs in [
+            "android/**/*",
+            "android/build.gradle*",
+            "unrelated/**/*",
+            "**/*",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            for directory in ["android", "sibling"] {
+                std::fs::create_dir(root.path().join(directory)).unwrap();
+                std::fs::write(root.path().join(directory).join(script), "").unwrap();
+            }
+            std::fs::write(
+                root.path().join("struo.toml"),
+                format!(
+                    "[[target]]\nname='mobile'\nkind='react_native_android_application'\nsrcs=['{inputs}']\n[target.attrs]\nexclude_srcs=['sibling/**/*']\n"
+                ),
+            )
+            .unwrap();
+            let targets = struo_frontend::load_workspace(root.path()).unwrap();
+            let discovered = targets
+                .iter()
+                .filter(|target| target.kind == "gradle_workspace")
+                .map(|target| target.package.as_str())
+                .collect::<Vec<_>>();
+            let expected = if inputs == "unrelated/**/*" {
+                vec!["android", "sibling"]
+            } else {
+                vec!["sibling"]
+            };
+            assert_eq!(discovered, expected, "{script}: {inputs}");
+        }
+    }
+}
+
+#[test]
 fn gradle_owned_native_discovery_rejects_unsupported_plugins_without_partial_java_graphs() {
     for plugins in [
         "kotlin(\"jvm\") version \"2.4.21\"",
