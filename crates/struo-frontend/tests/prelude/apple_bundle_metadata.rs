@@ -253,6 +253,28 @@ const IOS_WATCH_DEPENDENCIES: &str = r#"[
 ]"#;
 
 #[test]
+fn testable_app_modules_allow_attribute_based_entry_points() {
+    // A module-only swiftc invocation on an @main source must not parse it as
+    // a top-level script. This applies to both app module-emission paths.
+    for native in ["False", "True"] {
+        let store = build_application(
+            &format!(
+                r#"{{"platform": "ios", "enable_testing": True, "_xcode_batch_swift_framework": {native}, "swift_flags": ["-enable-batch-mode"]}}"#
+            ),
+            None,
+            "[]",
+        );
+        let module = action_by_identifier(&store, "apple_application_module_App");
+        for flag in ["-emit-module", "-parse-as-library", "-enable-testing"] {
+            assert!(
+                module.argv.iter().any(|arg| arg == flag),
+                "{flag}: {native}"
+            );
+        }
+    }
+}
+
+#[test]
 fn ios_application_does_not_consume_watch_application_compile_inputs() {
     for (extension, explicit, dependency_check) in [
         ("False", "False", "off"),

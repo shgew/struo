@@ -2529,6 +2529,12 @@ def _apple_library_impl(ctx):
     # action combines them.
     swift_only = len(objc_srcs) == 0 and len(c_srcs) == 0 and len(cxx_srcs) == 0 and len(assembly_srcs) == 0
     clang_framework_files = _apple_clang_framework_inputs(deps, compile_framework_files) if not swift_only else []
+    split_swift_module = (
+        attrs.get("_xcode_batch_swift_framework") and
+        not attrs.get("explicit_modules") and
+        _apple_swift_link_uses_batch(swift_flags, swift_srcs) and
+        _apple_swift_can_split_framework(swift_flags)
+    )
     per_arch_archives = []
     swiftmodule_outputs = []
     swift_objc_header_holder = [""]
@@ -2625,8 +2631,6 @@ def _apple_library_impl(ctx):
                 swift_base_argv.extend(["-D", define])
             for define in clang_defines:
                 swift_base_argv.extend(["-Xcc", "-D" + define])
-            for flag in swift_flags:
-                swift_base_argv.append(flag)
 
             swift_inputs = list(swift_srcs)
             if bridging_header:
@@ -2687,24 +2691,25 @@ def _apple_library_impl(ctx):
                 swift_output_file_map = declare_output(module_name + arch_suffix + "-output-file-map.json")
                 write_path(swift_output_file_map, _json_encode(swift_object_map))
 
-            swift_compile_argv = list(swift_base_argv)
-            if not swift_only:
-                swift_compile_argv.extend([
-                    "-parse-as-library",
-                    "-Xfrontend",
-                    "-emit-clang-header-min-access",
-                    "-Xfrontend",
-                    "internal",
-                ])
-            swift_compile_argv.extend([
-                "-c",
+            interop_flags = [] if swift_only else [
+                "-parse-as-library",
+                "-Xfrontend",
+                "-emit-clang-header-min-access",
+                "-Xfrontend",
+                "internal",
+            ]
+            shared_compile = swift_base_argv + (_apple_swift_without_batch_mode(swift_flags) if split_swift_module else swift_flags) + interop_flags
+            swift_compile_argv = shared_compile + (["-enable-batch-mode"] if split_swift_module else []) + ["-c"]
+            module_output_flags = [
                 "-emit-module",
                 "-emit-module-path",
                 swiftmodule,
                 "-emit-objc-header",
                 "-emit-objc-header-path",
                 swift_objc_header,
-            ])
+            ]
+            if not split_swift_module:
+                swift_compile_argv.extend(module_output_flags)
             if swift_output_file_map:
                 swift_compile_argv.extend(["-output-file-map", swift_output_file_map])
             else:
@@ -2712,45 +2717,41 @@ def _apple_library_impl(ctx):
             for src in swift_srcs:
                 swift_compile_argv.append(src)
             swift_compile_inputs = list(swift_inputs) + ([swift_output_file_map] if swift_output_file_map else [])
-            swift_compile_outputs = [swiftmodule, swiftdoc, swift_objc_header] + swift_module_sidecars + swift_objects
+            swift_module_outputs = [swiftmodule, swiftdoc, swift_objc_header] + swift_module_sidecars
             obsolete_modulemaps = [
                 ctx["build_dir"] + "/module.modulemap",
                 ctx["build_dir"] + "/swift.modulemap",
                 ctx["build_dir"] + "/underlying.modulemap",
             ] if generated_framework_module else []
 
+            swift_action_attrs = {
+                "resources": {"memory_bytes": 4 * 1024 * 1024 * 1024},
+                "depends_on_prior_actions": False,
+                "env": swiftc["env"],
+                "toolchain_identity": swiftc["identity"],
+                "source_files": _action_source_files(swift_srcs),
+                "presentation": _apple_action_metadata(triple, platform, sdk_variant, arch),
+            }
             if authored_modulemap:
+                swift_action_attrs["sandbox"] = "off"
+            _apple_swift_action(ctx, attrs, swiftc, deps,
+                argv = swift_compile_argv,
+                inputs = swift_compile_inputs,
+                outputs = swift_objects if split_swift_module else swift_module_outputs + swift_objects,
+                clean_paths = obsolete_modulemaps,
+                create_dirs = [swift_object_dir],
+                identifier = "swift_module_compile_" + module_name + arch_suffix,
+                display_name = ("Compile Swift objects · " if split_swift_module else "Compile Swift module · ") + module_name + arch_suffix,
+                **swift_action_attrs
+            )
+            if split_swift_module:
                 _apple_swift_action(ctx, attrs, swiftc, deps,
-                    resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
-                    argv = swift_compile_argv,
-                    inputs = swift_compile_inputs,
-                    outputs = swift_compile_outputs,
-                    depends_on_prior_actions = False,
-                    clean_paths = obsolete_modulemaps,
-                    create_dirs = [swift_object_dir],
-                    env = swiftc["env"],
-                    sandbox = "off",
-                    toolchain_identity = swiftc["identity"],
-                    identifier = "swift_module_compile_" + module_name + arch_suffix,
-                    display_name = "Compile Swift module · " + module_name + arch_suffix,
-                    source_files = _action_source_files(swift_srcs),
-                    presentation = _apple_action_metadata(triple, platform, sdk_variant, arch),
-                )
-            else:
-                _apple_swift_action(ctx, attrs, swiftc, deps,
-                    resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
-                    argv = swift_compile_argv,
-                    inputs = swift_compile_inputs,
-                    outputs = swift_compile_outputs,
-                    depends_on_prior_actions = False,
-                    clean_paths = obsolete_modulemaps,
-                    create_dirs = [swift_object_dir],
-                    env = swiftc["env"],
-                    toolchain_identity = swiftc["identity"],
-                    identifier = "swift_module_compile_" + module_name + arch_suffix,
-                    display_name = "Compile Swift module · " + module_name + arch_suffix,
-                    source_files = _action_source_files(swift_srcs),
-                    presentation = _apple_action_metadata(triple, platform, sdk_variant, arch),
+                    argv = shared_compile + _apple_swift_module_only_flags() + module_output_flags + swift_srcs,
+                    inputs = swift_inputs,
+                    outputs = swift_module_outputs,
+                    identifier = "swift_module_emit_" + module_name + arch_suffix,
+                    display_name = "Emit Swift module · " + module_name + arch_suffix,
+                    **swift_action_attrs
                 )
 
             swift_libtool = _resolve_libtool(platform, sdk_variant, xcode_developer_dir)
@@ -2762,6 +2763,7 @@ def _apple_library_impl(ctx):
                 argv = list(swift_libtool["argv"]) + ["-static", "-o", swift_archive] + swift_objects,
                 inputs = list(swift_objects),
                 outputs = [swift_archive],
+                depends_on_prior_actions = not split_swift_module,
                 env = swift_libtool["env"],
                 toolchain_identity = swift_libtool["identity"],
                 identifier = "libtool_swift_archive_" + module_name + arch_suffix,
@@ -4760,6 +4762,9 @@ def _apple_mixed_framework_impl(ctx):
         if file not in link_inputs:
             link_inputs.append(file)
     linkopts = (attrs.get("_local_linkopts") or []) + (library.get("transitive_linkopts") or [])
+    if attrs.get("_xcode_batch_swift_framework"):
+        linkopts, response_inputs = _apple_xcode_linker_response(linkopts)
+        link_inputs = _unique(link_inputs + response_inputs)
     link_flags.extend(_apple_mixed_framework_linkopts(linkopts, framework_search_dirs, archives, link_inputs))
     link_argv.extend(link_flags)
     for path in _apple_link_option_inputs(link_flags):
@@ -5298,13 +5303,13 @@ def _apple_framework_impl(ctx):
         compile_inputs = _unique(swift_inputs + swiftmodule_inputs + [path for path in dep_framework_files if path not in binaries] + dep_vfs_overlays + private_header_files + swiftplugin_inputs)
         link_inputs = _unique(dep_archives + [path for path in dep_framework_files if path in binaries or path.endswith(".framework")] + link_option_inputs + response_inputs)
         module_outputs = [swiftmodule, swiftdoc, headers_dir] + swift_module_sidecars
-        shared_compile = list(swiftc["argv"]) + swift_identity + swift_target + ["-parse-as-library"] + testing_search + swift_search + swift_definitions + _apple_swift_link_flags(swift_flags)
-        # WMO makes the driver plan one module-only job, not per-file jobs.
-        # Use the same body-skipping policy as the driver's separate emit-module job.
-        module_argv = shared_compile + ["-emit-module"] + swift_module_output + [
-            "-whole-module-optimization", "-j1",
-            "-Xfrontend", "-experimental-skip-non-inlinable-function-bodies-without-types",
+        swift_link_compile_flags = [
+            flag for i, flag in enumerate(effective_linkopts)
+            if flag in ["-profile-generate", "-profile-coverage-mapping"] and
+            (i == 0 or effective_linkopts[i - 1] not in _APPLE_SWIFT_DRIVER_ONE_OPERAND)
         ]
+        shared_compile = list(swiftc["argv"]) + swift_identity + swift_target + ["-parse-as-library"] + testing_search + swift_search + swift_definitions + swift_link_compile_flags + _apple_swift_link_flags(swift_flags)
+        module_argv = shared_compile + ["-emit-module"] + swift_module_output + _apple_swift_module_only_flags()
         if header_name:
             module_argv.extend(["-emit-objc-header", "-emit-objc-header-path", headers_dir + "/" + header_name])
         codegen_argv = shared_compile + ["-c", "-enable-batch-mode"] + swift_srcs
@@ -6025,18 +6030,37 @@ def _apple_external_input(ctx, path):
         materialize_host_file(absolute, snapshot, display_name = "Snapshot " + _basename(path))
     return snapshot
 
-def _apple_swift_emits_single_object(flags):
+def _apple_swift_output_mode(flags):
+    batch = False
+    allows_batch_map = True
     whole_module = False
     thread_count = "0"
-    for index in range(len(flags)):
-        flag = flags[index]
-        if flag in ["-wmo", "-whole-module-optimization", "-Owholemodule"]:
-            whole_module = True
+    skip = 0
+    for index, flag in enumerate(flags):
+        if skip:
+            skip -= 1
+        elif flag.startswith("-output-file-map=") or flag in ["-output-file-map", "-save-temps", "-index-file"]:
+            allows_batch_map = False
+            skip = 1 if flag == "-output-file-map" else 0
+        elif flag in ["-enable-batch-mode", "-disable-batch-mode"]:
+            batch = flag == "-enable-batch-mode"
+        elif flag in ["-wmo", "-whole-module-optimization", "-force-single-frontend-invocation", "-Owholemodule", "-no-whole-module-optimization"]:
+            whole_module = flag != "-no-whole-module-optimization"
         elif flag == "-num-threads" and index + 1 < len(flags):
-            thread_count = str(flags[index + 1])
+            thread_count = flags[index + 1]
+            skip = 1
         elif flag.startswith("-num-threads="):
             thread_count = flag[len("-num-threads="):]
-    return whole_module and thread_count == "0"
+        elif flag in _APPLE_SWIFT_DRIVER_ONE_OPERAND or flag in ["-j", "-weak_framework"]:
+            skip = 1
+        elif flag == "-scanner-prefix-map-paths":
+            skip = 2
+    if whole_module and thread_count == "0":
+        return "single-object"
+    return "batch" if allows_batch_map and batch and not whole_module else "per-source"
+
+def _apple_swift_emits_single_object(flags):
+    return _apple_swift_output_mode(flags) == "single-object"
 
 def _apple_swift_link_has_response_file(flags):
     for index, flag in enumerate(flags):
@@ -6055,29 +6079,36 @@ def _apple_swift_link_has_response_file(flags):
     return False
 
 def _apple_swift_needs_batch_map(flags):
-    batch = False
-    whole_module = False
-    skip_value = False
-    for flag in flags:
-        if skip_value:
-            skip_value = False
-        elif flag in ["-Xcc", "-Xfrontend", "-Xlinker", "-Xllvm", "-Xclang-linker", "-file-compilation-dir", "-I", "-F", "-Fsystem", "-L", "-D", "-l", "-framework", "-weak_framework"]:
-            skip_value = True
-        elif flag.startswith("-output-file-map=") or flag in ["-output-file-map", "-save-temps", "-index-file"]:
-            return False
-        elif flag in ["-enable-batch-mode", "-disable-batch-mode"]:
-            batch = flag == "-enable-batch-mode"
-        elif flag in ["-wmo", "-whole-module-optimization", "-force-single-frontend-invocation", "-Owholemodule"]:
-            whole_module = True
-        elif flag == "-no-whole-module-optimization":
-            whole_module = False
-    return batch and not whole_module
+    return _apple_swift_output_mode(flags) == "batch"
 
-def _apple_swift_link_uses_batch(flags, swift_srcs):
+def _apple_swift_module_only_flags():
+    # WMO makes the driver plan one module-only frontend, not per-file jobs.
+    # Match the driver's separate emit-module job's body-skipping policy.
+    return [
+        "-whole-module-optimization", "-j1",
+        "-Xfrontend", "-experimental-skip-non-inlinable-function-bodies-without-types",
+    ]
+
+def _apple_swift_without_batch_mode(flags):
+    out = []
+    skip = 0
+    for flag in flags:
+        if skip:
+            skip -= 1
+        elif flag == "-enable-batch-mode":
+            continue
+        elif flag in _APPLE_SWIFT_DRIVER_ONE_OPERAND or flag == "-j":
+            skip = 1
+        elif flag == "-scanner-prefix-map-paths":
+            skip = 2
+        out.append(flag)
+    return out
+
+def _apple_swift_link_uses_batch(flags, swift_srcs, output_mode = None):
     return (
         _apple_execution_os() == "macos" and
         bool(swift_srcs) and
-        _apple_swift_needs_batch_map(flags) and
+        (output_mode == "batch" if output_mode != None else _apple_swift_needs_batch_map(flags)) and
         not _apple_swift_link_has_response_file(flags)
     )
 
@@ -6093,7 +6124,7 @@ def _apple_swift_can_split_framework(flags):
         codegen_option = flags[i + 1].split("=", 1)[0] if flag == "-Xfrontend" and i + 1 < len(flags) else option
         if codegen_option == "-num-threads" or codegen_option.startswith("-save-optimization-record"):
             return False
-        if option.startswith("-emit-") or option in ["-o", "-c", "-S", "-typecheck", "-incremental", "-lto", "-embed-bitcode", "-embed-bitcode-marker", "-driver-use-frontend-path", "--"]:
+        if option.startswith("-emit-") or option in ["-o", "-c", "-S", "-typecheck", "-incremental", "-lto", "-embed-bitcode", "-embed-bitcode-marker", "-driver-use-frontend-path", "-output-file-map", "-save-temps", "-index-file", "--"]:
             return False
         skip = flag in _APPLE_SWIFT_DRIVER_ONE_OPERAND or flag == "-j"
     return True
@@ -6198,11 +6229,12 @@ def _apple_application_impl(ctx):
     if not (swift_srcs or objc_srcs or c_srcs or cxx_srcs or assembly_srcs):
         fail("apple_application " + ctx["label"]["id"] + " has no compilable sources")
     private_header_files = _unique(private_header_files + _filter_by_extensions(generated_srcs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"]))
-    emits_swift_module = swift_srcs and (enable_testing or objc_srcs)
-    swiftmodule = declare_output(module_name + ".swiftmodule") if emits_swift_module else ""
-    swiftdoc = declare_output(module_name + ".swiftdoc") if emits_swift_module else ""
-    swift_module_sidecars = _apple_swift_module_sidecars(swiftmodule) if emits_swift_module else []
-    swift_objc_header = declare_output(module_name + "-Swift.h") if swift_srcs and objc_srcs else ""
+    native_swift = bool(swift_srcs) and attrs.get("_xcode_batch_swift_framework")
+    can_split_swift = native_swift and _apple_swift_can_split_framework(swift_flags)
+    native_output_mode = _apple_swift_output_mode(swift_flags) if native_swift else None
+    native_batch = native_swift and _apple_swift_link_uses_batch(swift_flags, swift_srcs, native_output_mode)
+    native_pipeline = can_split_swift and native_batch and not attrs.get("explicit_modules")
+    has_clang_sources = bool(objc_srcs or c_srcs or cxx_srcs or assembly_srcs)
 
     # Asset catalogs: generate the type-safe `ImageResource`/`ColorResource`
     # accessors so sources that reference them compile, and compile the catalog
@@ -6281,7 +6313,7 @@ def _apple_application_impl(ctx):
         )
 
     arch = _apple_default_arch(platform, sdk_variant)
-    clang = _resolve_clang(platform, sdk_variant, xcode_developer_dir) if objc_srcs or c_srcs or cxx_srcs or assembly_srcs else None
+    clang = _resolve_clang(platform, sdk_variant, xcode_developer_dir) if has_clang_sources else None
     swiftc = _resolve_swiftc(platform, sdk_variant, xcode_developer_dir) if swift_srcs else None
     compiler = swiftc or clang
     triple = _apple_triple(platform, target_sdk_version, sdk_variant, arch, False)
@@ -6413,10 +6445,9 @@ def _apple_application_impl(ctx):
     if not swift_linker and any([dep.get("transitive_archives") and dep.get("transitive_swiftmodule_inputs") for dep in deps]):
         swift_linker = _resolve_swiftc(platform, sdk_variant, xcode_developer_dir)
     link_tool = swift_linker or clang
-    swift_argv = list(swift_linker["argv"]) + ["-module-name", module_name] if swift_linker else [clang["clang_path"], "-isysroot", clang["sdk_path"]]
-    swift_argv += [
-        "-target",
-        triple,
+    swift_identity = list(swift_linker["argv"]) + ["-module-name", module_name] if swift_linker else [clang["clang_path"], "-isysroot", clang["sdk_path"]]
+    swift_identity.extend(["-target", triple])
+    swift_link_output = [
         "-Xlinker",
         "-rpath",
         "-Xlinker",
@@ -6424,123 +6455,121 @@ def _apple_application_impl(ctx):
         "-o",
         executable,
     ] + _apple_reproducible_link_flags()
-    if swiftc:
-        # Actions run with a cleared environment, so give the Clang importer an
-        # explicit, writable module cache under the build directory. Without it,
-        # importing a source-built module map (an Objective-C Swift package
-        # dependency) fails because the implicit cache has nowhere to go.
-        swift_argv.extend(["-module-cache-path", compile_module_cache])
+    # Give the Clang importer a writable module cache under the build directory.
+    swift_compile_cache = ["-module-cache-path", compile_module_cache] if swiftc else []
+    swift_entitlement_flags = []
     if embeds_simulator_entitlements:
-        swift_argv.extend([
-            "-Xlinker",
-            "-sectcreate",
-            "-Xlinker",
-            "__TEXT",
-            "-Xlinker",
-            "__entitlements",
-            "-Xlinker",
-            processed_entitlements,
-            "-Xlinker",
-            "-sectcreate",
-            "-Xlinker",
-            "__TEXT",
-            "-Xlinker",
-            "__ents_der",
-            "-Xlinker",
-            der_entitlements,
-        ])
-    if swiftc and not has_main_source:
-        swift_argv.append("-parse-as-library")
-    if application_extension:
-        # An app extension is not a normal executable: it is entered through
-        # `NSExtensionMain` (from Foundation) rather than `main`, and is built
-        # against the app-extension-safe API surface.
-        swift_argv.extend([
-            "-application-extension" if swift_linker else "-fapplication-extension",
-            "-Xlinker",
-            "-e",
-            "-Xlinker",
-            "_NSExtensionMain",
-        ])
+        swift_entitlement_flags = [
+            "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__entitlements", "-Xlinker", processed_entitlements,
+            "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__ents_der", "-Xlinker", der_entitlements,
+        ]
+    swift_parse = ["-parse-as-library"] if swiftc and not has_main_source else []
+    # Extensions use the application-extension API surface and entry point.
+    swift_extension = ["-application-extension" if swift_linker else "-fapplication-extension"] if application_extension else []
+    swift_extension_link = ["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"] if application_extension else []
+    swift_search_flags = []
     bridging_header_path = _apple_external_input(ctx, _package_relative(ctx, bridging_header))
     if swiftc:
         if bridging_header_path:
-            swift_argv.extend(["-import-objc-header", bridging_header_path])
+            swift_search_flags.extend(["-import-objc-header", bridging_header_path])
         for d in compile_swiftmodule_dirs:
-            swift_argv.extend(["-I", d])
-        swift_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
+            swift_search_flags.extend(["-I", d])
+        swift_search_flags.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
         for mmap in dep_modulemaps:
-            swift_argv.extend(["-Xcc", "-fmodule-map-file=" + mmap])
+            swift_search_flags.extend(["-Xcc", "-fmodule-map-file=" + mmap])
         for overlay in dep_vfs_overlays:
-            swift_argv.extend(["-Xcc", "-ivfsoverlay", "-Xcc", overlay])
+            swift_search_flags.extend(["-Xcc", "-ivfsoverlay", "-Xcc", overlay])
+    framework_search_flags = []
     for d in framework_search_dirs:
-        swift_argv.extend(["-F", d])
+        framework_search_flags.extend(["-F", d])
+    swift_search_flags.extend(framework_search_flags)
     if swiftc:
-        _apple_disable_static_framework_autolinking(swift_argv, _apple_collect_link_framework_bundles(deps))
-    for fw in framework_module_names:
-        swift_argv.extend(["-framework", fw])
-    for fw in sdk_frameworks_attr:
-        swift_argv.extend(["-framework", fw])
+        _apple_disable_static_framework_autolinking(swift_search_flags, _apple_collect_link_framework_bundles(deps))
+    swift_framework_flags = []
+    for fw in framework_module_names + sdk_frameworks_attr:
+        swift_framework_flags.extend(["-framework", fw])
     for fw in dep_sdk_frameworks:
         if fw not in sdk_frameworks_attr:
-            swift_argv.extend(["-framework", fw])
+            swift_framework_flags.extend(["-framework", fw])
     for fw in weak_sdk_frameworks:
-        _apple_append_weak_framework(swift_argv, fw)
+        _apple_append_weak_framework(swift_framework_flags, fw)
     link_flags = ["-l" + dy for dy in sdk_dylibs_attr + [dy for dy in dep_sdk_dylibs if dy not in sdk_dylibs_attr]] + _apple_unique_linkopts(linkopts + dep_linkopts)
+    response_inputs = []
+    if native_swift:
+        link_flags, response_inputs = _apple_xcode_linker_response(link_flags)
     link_input_flags = link_flags
     if not swiftc:
         link_input_flags = _apple_application_driver_linkopts(link_flags, clang = False)
         link_flags = link_input_flags if swift_linker else _apple_application_driver_linkopts(link_flags, clang = True)
-    swift_argv.extend(link_flags)
+    split_compile = can_split_swift and (bool(response_inputs) or (native_pipeline and has_clang_sources))
+    debug_info = [
+        flag for i, flag in enumerate(swift_flags)
+        if flag in ["-g", "-gdwarf-types", "-gline-tables-only", "-gnone"] and
+        (i == 0 or swift_flags[i - 1] not in _APPLE_SWIFT_DRIVER_ONE_OPERAND)
+    ] if split_compile else []
+    links_swift_ast = bool(debug_info) and debug_info[-1] == "-g"
+    emits_swift_module = swiftc and (enable_testing or bool(objc_srcs) or native_pipeline or links_swift_ast)
+    swiftmodule = declare_output(module_name + ".swiftmodule") if emits_swift_module else ""
+    swiftdoc = declare_output(module_name + ".swiftdoc") if emits_swift_module else ""
+    swift_module_sidecars = _apple_swift_module_sidecars(swiftmodule) if emits_swift_module else []
+    swift_objc_header = declare_output(module_name + "-Swift.h") if swiftc and objc_srcs else ""
+    swift_definition_flags = []
     if swiftc:
-        _apple_add_swift_plugin_args(swift_argv, plugin_dylibs, plugin_executables)
+        _apple_add_swift_plugin_args(swift_definition_flags, plugin_dylibs, plugin_executables)
         for define in swift_defines:
-            swift_argv.extend(["-D", define])
+            swift_definition_flags.extend(["-D", define])
         for define in clang_defines:
-            swift_argv.extend(["-Xcc", "-D" + define])
-    batch = _apple_swift_link_uses_batch(swift_argv[1:] + swift_flags, swift_srcs)
-    if swiftc:
-        swift_argv.extend(_apple_swift_link_flags(swift_flags, batch = batch))
-    for src in swift_srcs:
-        swift_argv.append(src)
-    _apple_append_archives(swift_argv, dep_archives, alwayslink_archives)
+            swift_definition_flags.extend(["-Xcc", "-D" + define])
     profile_runtime = _apple_clang_profile_runtime(platform, sdk_variant, xcode_developer_dir)
-    if profile_runtime:
-        swift_argv.append(profile_runtime)
 
-    swift_inputs = list(swift_srcs)
-    swift_object_dir = _apple_swift_link_batch_object_dir(swift_argv, swift_inputs, swift_srcs) if batch else ""
-    if embeds_simulator_entitlements:
-        swift_inputs.extend([processed_entitlements, der_entitlements])
-    if bridging_header_path and bridging_header_path not in swift_inputs:
-        swift_inputs.append(bridging_header_path)
-    for mmap in dep_modulemaps:
-        if mmap not in swift_inputs:
-            swift_inputs.append(mmap)
-    for hmap in dep_hmaps:
-        if hmap not in swift_inputs:
-            swift_inputs.append(hmap)
-    for header in private_header_files + (project_header_inputs if swift_quote_map else []):
-        if header not in swift_inputs:
-            swift_inputs.append(header)
-    for ar in dep_archives:
-        if ar not in swift_inputs:
-            swift_inputs.append(ar)
-    for swiftmodule_input in _apple_swiftmodule_inputs_for_arch(compile_swiftmodule_inputs, arch):
-        if swiftmodule_input not in swift_inputs:
-            swift_inputs.append(swiftmodule_input)
-    for f in dep_framework_files:
-        if f not in swift_inputs:
-            swift_inputs.append(f)
-    for overlay in dep_vfs_overlays:
-        if overlay not in swift_inputs:
-            swift_inputs.append(overlay)
-    for plugin_input in _apple_swift_plugin_inputs(plugin_dylibs, plugin_executables):
-        if plugin_input not in swift_inputs:
-            swift_inputs.append(plugin_input)
-    for path in _apple_link_option_inputs(link_input_flags, swift_flags):
-        if path not in swift_inputs:
-            swift_inputs.append(path)
+    compile_header_inputs = private_header_files + (project_header_inputs if swift_quote_map else [])
+    module_inputs_for_arch = _apple_swiftmodule_inputs_for_arch(compile_swiftmodule_inputs, arch)
+    swift_plugin_inputs = _apple_swift_plugin_inputs(plugin_dylibs, plugin_executables)
+    if native_pipeline or split_compile:
+        shared_compile = swift_parse + swift_extension + swift_search_flags + swift_definition_flags + _apple_swift_link_flags(swift_flags)
+        # A combined Swift driver invocation sees these flags in both
+        # phases. An instrumentation change still needs to recompile Swift.
+        for i, flag in enumerate(link_flags):
+            if flag in ["-profile-generate", "-profile-coverage-mapping"] and (i == 0 or link_flags[i - 1] not in _APPLE_SWIFT_DRIVER_ONE_OPERAND):
+                shared_compile.append(flag)
+        dep_framework_binaries = {path: True for path in _apple_framework_binary_inputs(deps)}
+        native_compile_inputs = _unique(
+            swift_srcs + ([bridging_header_path] if bridging_header_path else []) + dep_modulemaps + dep_hmaps + compile_header_inputs +
+            module_inputs_for_arch + [path for path in dep_framework_files if path not in dep_framework_binaries] +
+            dep_vfs_overlays + swift_plugin_inputs
+        )
+    if split_compile:
+        swift_argv = swift_identity + swift_compile_cache + shared_compile + ["-c"] + (["-enable-batch-mode"] if native_batch else []) + swift_srcs
+        swift_inputs = list(native_compile_inputs)
+        if native_output_mode == "single-object":
+            swift_object_dir = declare_output("Objects/Swift")
+            swift_objects = [swift_object_dir + "/0.o"]
+            swift_argv.extend(["-o", swift_objects[0]])
+        else:
+            swift_object_dir = _apple_swift_link_batch_object_dir(swift_argv, swift_inputs, swift_srcs)
+            swift_objects = [swift_object_dir + "/" + str(index) + ".o" for index in range(len(swift_srcs))]
+    else:
+        swift_argv = (
+            swift_identity + swift_link_output + swift_compile_cache + swift_entitlement_flags +
+            swift_parse + swift_extension + swift_extension_link + swift_search_flags + swift_framework_flags + link_flags + swift_definition_flags
+        )
+        if swiftc:
+            batch = _apple_swift_link_uses_batch(swift_argv[1:] + swift_flags, swift_srcs)
+            swift_argv.extend(_apple_swift_link_flags(swift_flags, batch = batch) + swift_srcs)
+        _apple_append_archives(swift_argv, dep_archives, alwayslink_archives)
+        if profile_runtime:
+            swift_argv.append(profile_runtime)
+        if swiftc:
+            swift_inputs = list(swift_srcs)
+            swift_object_dir = _apple_swift_link_batch_object_dir(swift_argv, swift_inputs, swift_srcs) if batch else ""
+            if embeds_simulator_entitlements:
+                swift_inputs.extend([processed_entitlements, der_entitlements])
+            if bridging_header_path and bridging_header_path not in swift_inputs:
+                swift_inputs.append(bridging_header_path)
+            swift_inputs = _unique(
+                swift_inputs + dep_modulemaps + dep_hmaps + compile_header_inputs + dep_archives + module_inputs_for_arch +
+                dep_framework_files + dep_vfs_overlays + swift_plugin_inputs + _apple_link_option_inputs(link_input_flags, swift_flags) + response_inputs
+            )
 
     # Emit the application module separately so hosted test bundles can
     # `@testable import` it and mixed-language targets can compile Objective-C
@@ -6550,7 +6579,39 @@ def _apple_application_impl(ctx):
     # action that reuses the same sources and search paths. Attribute-based
     # entry points require library parsing, while a conventional `main.swift`
     # must retain top-level statements.
-    if emits_swift_module:
+    swift_header_print_flags = []
+    if bridging_header_path and swift_objc_header and not bridging_header_path.startswith("/"):
+        overrides_bridge = _apple_swift_link_has_response_file(swift_flags) or any([
+            flag.split("=", 1)[0] in ["-import-objc-header", "-import-bridging-header", "-internal-import-bridging-header"]
+            for flag in swift_flags
+        ])
+        if not overrides_bridge:
+            # The output must find the bridge from its own directory, even when
+            # another checkout restores it. Swift appends the bridge's basename.
+            print_dir = "../" * len(_parent_dir(swift_objc_header).split("/"))
+            bridge_dir = _parent_dir(bridging_header_path)
+            if bridge_dir:
+                print_dir += bridge_dir + "/"
+            swift_header_print_flags = ["-Xfrontend", "-bridging-header-directory-for-print", "-Xfrontend", print_dir]
+    if emits_swift_module and native_pipeline:
+        module_argv = swift_identity + ["-module-cache-path", testable_module_cache] + shared_compile + [
+            "-emit-module", "-emit-module-path", swiftmodule, "-avoid-emit-module-source-info",
+        ] + _apple_swift_module_only_flags() + swift_header_print_flags
+        if swift_objc_header:
+            module_argv.extend(["-emit-objc-header", "-emit-objc-header-path", swift_objc_header])
+        _apple_swift_action(ctx, attrs, swiftc, deps,
+            argv = module_argv + swift_srcs,
+            inputs = native_compile_inputs,
+            outputs = [swiftmodule, swiftdoc] + swift_module_sidecars + ([swift_objc_header] if swift_objc_header else []),
+            resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
+            depends_on_prior_actions = False,
+            env = swiftc["env"],
+            toolchain_identity = swiftc["identity"],
+            identifier = "apple_application_module_" + product_name,
+            display_name = "Emit Swift application module · " + product_name,
+            source_files = _action_source_files(native_compile_inputs),
+        )
+    elif emits_swift_module:
         module_argv = list(swiftc["argv"]) + [
             "-module-name",
             module_name,
@@ -6576,19 +6637,7 @@ def _apple_application_impl(ctx):
             module_argv.append("-application-extension")
         if bridging_header_path:
             module_argv.extend(["-import-objc-header", bridging_header_path])
-            if swift_objc_header and not bridging_header_path.startswith("/"):
-                overrides_bridge = _apple_swift_link_has_response_file(swift_flags) or any([
-                    flag.split("=", 1)[0] in ["-import-objc-header", "-import-bridging-header", "-internal-import-bridging-header"]
-                    for flag in swift_flags
-                ])
-                if not overrides_bridge:
-                    # The output must find the bridge from its own directory, even when
-                    # another checkout restores it. Swift appends the bridge's basename.
-                    print_dir = "../" * len(_parent_dir(swift_objc_header).split("/"))
-                    bridge_dir = _parent_dir(bridging_header_path)
-                    if bridge_dir:
-                        print_dir += bridge_dir + "/"
-                    module_argv.extend(["-Xfrontend", "-bridging-header-directory-for-print", "-Xfrontend", print_dir])
+        module_argv.extend(swift_header_print_flags)
         for d in compile_swiftmodule_dirs:
             module_argv.extend(["-I", d])
         module_argv.extend(_apple_header_search_flags(compile_header_dirs + private_header_dirs, dep_hmaps, swift = True, quote_map = swift_quote_map))
@@ -6651,6 +6700,23 @@ def _apple_application_impl(ctx):
             identifier = "apple_application_module_" + product_name,
             display_name = "Compile Swift application · " + product_name,
             source_files = _action_source_files(module_inputs),
+        )
+
+    if split_compile:
+        # Put both Swift phases ahead of the Clang actions that need the header.
+        _apple_swift_action(ctx, attrs, swiftc, deps,
+            argv = swift_argv,
+            inputs = swift_inputs,
+            outputs = [swift_object_dir],
+            clean_paths = [swift_object_dir],
+            create_dirs = [swift_object_dir],
+            depends_on_prior_actions = False,
+            resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
+            env = swiftc["env"],
+            toolchain_identity = swiftc["identity"],
+            identifier = "apple_application_compile_" + product_name,
+            display_name = "Compile Swift application · " + product_name,
+            source_files = _action_source_files(swift_inputs),
         )
 
     clang_objects = []
@@ -6762,12 +6828,37 @@ def _apple_application_impl(ctx):
         for src in assembly_srcs:
             compile_application_source(src, "assembler-with-cpp")
 
-    for obj in clang_objects:
-        swift_argv.append(obj)
-        if obj not in swift_inputs:
-            swift_inputs.append(obj)
+    if split_compile:
+        link_argv = (
+            swift_identity + swift_link_output + swift_entitlement_flags + swift_extension + swift_extension_link +
+            framework_search_flags + swift_framework_flags + link_flags + _apple_swift_link_flags(swift_flags) + swift_objects
+        )
+        _apple_append_archives(link_argv, dep_archives, alwayslink_archives)
+        if profile_runtime:
+            link_argv.append(profile_runtime)
+        link_argv.extend(clang_objects)
+        link_inputs = [swift_object_dir] + clang_objects + dep_archives + dep_framework_files + _apple_link_option_inputs(link_flags, swift_flags) + response_inputs
+        if embeds_simulator_entitlements:
+            link_inputs.extend([processed_entitlements, der_entitlements])
+        if links_swift_ast:
+            link_argv.extend(["-Xlinker", "-add_ast_path", "-Xlinker", swiftmodule])
+            link_inputs.append(swiftmodule)
+        run_action(
+            argv = link_argv,
+            inputs = _unique(link_inputs),
+            outputs = [executable],
+            depends_on_prior_actions = False,
+            env = swiftc["env"],
+            toolchain_identity = swiftc["identity"],
+            identifier = "apple_application_link_" + product_name,
+            display_name = "Link Swift application · " + product_name,
+        )
+    elif swiftc:
+        for obj in clang_objects:
+            swift_argv.append(obj)
+            if obj not in swift_inputs:
+                swift_inputs.append(obj)
 
-    if swiftc:
         _apple_swift_action(ctx, attrs, swiftc, deps,
             argv = swift_argv,
             inputs = swift_inputs,
@@ -6783,6 +6874,7 @@ def _apple_application_impl(ctx):
             source_files = _action_source_files(swift_inputs),
         )
     else:
+        swift_argv.extend(clang_objects)
         if "c++" in clang_languages or "objective-c++" in clang_languages:
             if swift_linker:
                 swift_argv.append("-lc++")
@@ -8817,6 +8909,7 @@ apple_library = target_kind(
         attr("weak_sdk_frameworks", "list<string>", default = "[]", docs = "Apple SDK frameworks linked weakly"),
         attr("sdk_dylibs", "list<string>", default = "[]", docs = "Apple SDK dynamic libraries linked by name"),
         attr("linkopts", "list<string>", default = "[]", docs = "Extra linker flags, propagated transitively to consumers"),
+        attr("_xcode_batch_swift_framework", "bool", docs = "Resolver-owned marker for batch compilation of native Swift targets.", configurable = False),
         attr("swift_flags", "list<string>", default = "[]", docs = "Extra Swift compiler flags"),
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),
@@ -8969,7 +9062,7 @@ apple_framework = target_kind(
         attr("sdk_dylibs", "list<string>", default = "[]", docs = "Apple SDK dynamic libraries linked by name"),
         attr("linkopts", "list<string>", default = "[]", docs = "Extra linker flags"),
         attr("_local_linkopts", "list<string>", default = "[]", docs = "Resolver-owned framework link flags that are not propagated to consumers.", configurable = False),
-        attr("_xcode_batch_swift_framework", "bool", docs = "Resolver-owned marker for batch compilation of native Swift-only frameworks.", configurable = False),
+        attr("_xcode_batch_swift_framework", "bool", docs = "Resolver-owned marker for batch compilation of native Swift targets.", configurable = False),
         attr("_xcode_linker_response", "map<string,list<string>>", docs = "Resolver-owned unexpanded linker flags and surrounding options.", configurable = False),
         attr("swift_flags", "list<string>", default = "[]", docs = "Extra Swift compiler flags"),
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
@@ -9475,6 +9568,7 @@ apple_application = target_kind(
         attr("weak_sdk_frameworks", "list<string>", default = "[]", docs = "Apple SDK frameworks linked weakly"),
         attr("sdk_dylibs", "list<string>", default = "[]", docs = "Apple SDK dynamic libraries linked by name"),
         attr("linkopts", "list<string>", default = "[]", docs = "Extra linker flags"),
+        attr("_xcode_batch_swift_framework", "bool", docs = "Resolver-owned marker for batch compilation of native Swift targets.", configurable = False),
         attr("swift_flags", "list<string>", default = "[]", docs = "Extra Swift compiler flags"),
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),

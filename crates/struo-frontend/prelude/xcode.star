@@ -7352,9 +7352,10 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     modulemaps = {}
     if kind != "bundle":
         swift_source_count = None
-        if spec_kind == "apple_framework" and _apple_execution_os() == "macos" and not _apple_framework_uses_mixed_lowering(files["sources"], attrs):
+        if spec_kind in ["apple_application", "apple_framework", "apple_library"] and _apple_execution_os() == "macos":
             swift_source_count = len(_filter_swift_sources(files["sources"]))
-            attrs["_xcode_batch_swift_framework"] = True
+            if swift_source_count:
+                attrs["_xcode_batch_swift_framework"] = True
         swift_flags = _xcode_swift_flags(settings, subs, swift_list_settings, modulemaps) + _xcode_swift_language_flags(settings)
         swift_flags.extend(_xcode_swift_compilation_flags(settings, swift_source_count, swift_flags))
         if swift_flags:
