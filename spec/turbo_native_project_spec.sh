@@ -99,6 +99,24 @@ turbo_workspace turbo"
     The stderr should include 'hello__test'
     The stderr should include 'AssertionError'
   End
+
+  affected_cases() {
+    result=$(struo --format json query affected-tests "$@") || return
+    printf '%s\n' "$result" | jq -r '.[] | [.id, .reasons[]] | join(" ")'
+  }
+
+  It 'selects tests when an explicit input outside the package was deleted'
+    Skip if 'node is required' node_unavailable
+    copy_starter
+    jq '(.dry.tasks[] | select(.taskId == "hello#build")).resolvedTaskDefinition |=
+      (.inputs = ["$TURBO_DEFAULT$", "../../shared/config/**/*.txt", "!../../shared/config/private-*"] |
+       .outputs += ["../../shared/config/generated.txt"])' "$WORKSPACE/graph.json" > "$WORKSPACE/edited.json"
+    mv "$WORKSPACE/edited.json" "$WORKSPACE/graph.json"
+
+    When call affected_cases --changed-path shared/config/deleted.txt --changed-path shared/config/private-file.txt --changed-path shared/config/private-dir/deleted.txt --changed-path shared/config/generated.txt --changed-path shared/config/unrelated.json
+    The status should be success
+    The stdout should equal 'hello__test changed dependency `hello__build` input `shared/config/deleted.txt`'
+  End
 End
 
 # A pnpm monorepo that keeps the task graph patterns of public Turborepo

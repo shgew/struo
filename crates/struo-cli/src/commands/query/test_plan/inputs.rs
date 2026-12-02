@@ -53,6 +53,19 @@ pub(super) fn target_input_patterns(
                 .attrs
                 .contains_key("_affected_srcs")
                 .then(|| package_patterns(&string_list("_affected_srcs")));
+            let extra_sources = |key: &str| match target.attrs.get("_affected_extra_srcs") {
+                Some(AttrValue::Map(values)) => match values.get(key) {
+                    Some(AttrValue::List(patterns)) => patterns
+                        .iter()
+                        .filter_map(AttrValue::as_str)
+                        .filter_map(|pattern| {
+                            InputPattern::package_relative(&target.label.package, pattern)
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
             let mentions = string_list("_affected_mentions");
             let mentions_exclude = string_list("_affected_mentions_exclude");
             let excluded_trees = srcs_exclude
@@ -65,6 +78,8 @@ pub(super) fn target_input_patterns(
                 srcs: package_patterns(&target.srcs),
                 affected_srcs,
                 srcs_exclude: package_patterns(&srcs_exclude),
+                extra_srcs: extra_sources("include"),
+                extra_srcs_exclude: extra_sources("exclude"),
                 excluded_trees,
                 build_script_data: package_patterns(&build_script_data),
                 provider_inputs,
@@ -91,6 +106,8 @@ pub(super) struct TargetInputs {
     srcs: Vec<InputPattern>,
     affected_srcs: Option<Vec<InputPattern>>,
     srcs_exclude: Vec<InputPattern>,
+    extra_srcs: Vec<InputPattern>,
+    extra_srcs_exclude: Vec<InputPattern>,
     /// Directories `srcs_exclude` or `_affected_mentions_exclude` removes
     /// whole, which a search for mentions never enters.
     excluded_trees: Vec<InputPattern>,
@@ -110,6 +127,11 @@ impl TargetInputs {
 
     pub(super) fn matches(&self, path: &str) -> bool {
         (self.reads(path) && !self.excludes(path))
+            || (self.extra_srcs.iter().any(|pattern| pattern.matches(path))
+                && !self
+                    .extra_srcs_exclude
+                    .iter()
+                    .any(|pattern| pattern.matches(path)))
             || self
                 .build_script_data
                 .iter()

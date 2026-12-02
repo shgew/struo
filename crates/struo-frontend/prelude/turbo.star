@@ -355,6 +355,8 @@ def _turbo_workspace_resolver(ctx):
         package = task["package"]
         definition = task.get("resolvedTaskDefinition") or {}
         package_dir = _turbo_package_dir(task.get("directory") or "")
+        input_patterns = definition.get("inputs") or []
+        task_inputs = _turbo_task_inputs(package_dir, input_patterns)
         outputs = [output for output in [_turbo_output(package_dir, pattern) for pattern in definition.get("outputs") or []] if output]
         workspace_outputs.extend(_turbo_excludable_outputs(outputs, package_dir))
         if package == _TURBO_ROOT_PACKAGE:
@@ -381,11 +383,13 @@ def _turbo_workspace_resolver(ctx):
                 "srcs_respect_gitignore": True,
                 "other_packages": other_packages,
                 "global_inputs": global_files,
-                "task_inputs": _turbo_task_inputs(package_dir, definition.get("inputs") or []),
+                "task_inputs": task_inputs,
                 "env_inherit": _unique(global_env + _turbo_env_names(task.get("environmentVariables"))),
-                # Turbo's own notion of what affects a task: its package, the
-                # workspace packages it depends on, and shared configuration.
                 "_affected_srcs": [(directory + "/**") if directory else "**" for directory in source_dirs] + _TURBO_CONFIG + global_files,
+                "_affected_extra_srcs": {
+                    "include": task_inputs,
+                    "exclude": _turbo_glob_exclusions(_turbo_task_inputs(package_dir, [pattern[1:] for pattern in input_patterns if pattern.startswith("!")])),
+                },
             },
         })
         targets[-1]["attrs"].update(_turbo_lifecycle_scripts(task, lifecycle))
@@ -396,9 +400,12 @@ def _turbo_workspace_resolver(ctx):
             pattern for target in targets for pattern in target["attrs"]["task_inputs"]
         ],
     ))
+    extra_srcs_exclude = _turbo_source_exclusions(workspace_outputs)
     for target in targets:
         attrs = target["attrs"]
         attrs["workspace_outputs"] = workspace_outputs
+        if attrs["task_inputs"]:
+            attrs["_affected_extra_srcs"]["exclude"].extend(extra_srcs_exclude)
         package_dir = attrs["package_dir"]
         if package_dir:
             target["attrs"]["srcs_exclude"] = [package_dir + "/" + name + "/**" for name in ["node_modules", "**/node_modules", ".turbo"]] + [
@@ -637,6 +644,9 @@ def _turbo_glob_exclusions(patterns):
             out.append(pattern + "/**/*")
     return out
 
+def _turbo_source_exclusions(outputs):
+    return _turbo_glob_exclusions(outputs) + ["**/" + name + "/**/*" for name in _TURBO_IGNORED_DIRS] + [name + "/**/*" for name in _TURBO_IGNORED_DIRS]
+
 def _turbo_glob_literal(path):
     return "".join([("[" + character + "]") if character in "[]*?" else character for character in path.elems()])
 
@@ -668,7 +678,7 @@ def _turbo_tracked_but_ignored(source_dirs, excluded):
 
 def _turbo_inputs(ctx):
     outputs = _turbo_attr(ctx, "workspace_outputs", []) or _turbo_excludable_outputs(_turbo_attr(ctx, "outputs", []), _turbo_attr(ctx, "package_dir", ""))
-    excluded = _turbo_glob_exclusions(outputs) + ["**/" + name + "/**/*" for name in _TURBO_IGNORED_DIRS] + [name + "/**/*" for name in _TURBO_IGNORED_DIRS]
+    excluded = _turbo_source_exclusions(outputs)
     source_dirs = _turbo_attr(ctx, "source_dirs", [])
     sources = []
     for directory in source_dirs:
@@ -866,6 +876,7 @@ def _turbo_task_attrs():
         attr("srcs_exclude", "list<string>", default = "[]", docs = "Resolver-owned globs removed from `srcs`: the package's `node_modules` and `.turbo` directories and task outputs inside it. Test discovery and `struo query affected-tests` skip them.", configurable = False),
         attr("srcs_respect_gitignore", "bool", default = "false", docs = "Resolver-owned opt-in to filtering untracked sources through workspace .gitignore files in `struo query graph-fingerprint`, without changing source ownership.", configurable = False),
         attr("_affected_srcs", "list<string>", default = "[]", docs = "Resolver-owned globs of the files that select this task's tests in `struo query affected-tests`: the files of its package and of the workspace packages it depends on, the workspace configuration files, and turbo.json `globalDependencies`.", configurable = False),
+        attr("_affected_extra_srcs", "map<string, list<string>>", default = "{}", docs = "Resolver-owned include and exclude globs for explicit task inputs that select downstream tests, even when deleted.", configurable = False),
         attr("task_inputs", "list<string>", default = "[]", docs = "Resolver-owned workspace-relative globs from the task's turbo.json `inputs`, without negations, `$TURBO_DEFAULT$`, and globs outside the workspace; a literal directory also contributes every file in it. Their matches are inputs even when git ignores them, as turbo hashes them; they do not narrow the other inputs.", configurable = False),
         attr("global_inputs", "list<string>", default = "[]", docs = "Workspace-relative files from turbo.json `globalDependencies`.", configurable = False),
         attr("node", "string", default = "\"node\"", docs = "Node.js executable that runs the task wrapper.", configurable = False),

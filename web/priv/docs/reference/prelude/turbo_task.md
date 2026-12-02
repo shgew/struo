@@ -64,6 +64,7 @@ any execution provider can run it with `struo build --remote`.
 | `srcs_exclude` | list&lt;string&gt; | no | `[]` | Resolver-owned globs removed from `srcs`: the package's `node_modules` and `.turbo` and task outputs inside it. Test discovery, `graph-fingerprint`, and `affected-tests` skip them |
 | `srcs_respect_gitignore` | bool | no | `false` | For generated targets, filter untracked sources through workspace `.gitignore` files in `graph-fingerprint` without changing source ownership |
 | `_affected_srcs` | list&lt;string&gt; | no | `[]` | Resolver-owned globs that select this task's tests in `affected-tests`: its package, the workspace packages it depends on, configuration files, and `globalDependencies` |
+| `_affected_extra_srcs` | map&lt;string, list&lt;string&gt;&gt; | no | `{}` | Resolver-owned `include` and `exclude` globs for explicit task inputs that select downstream tests, even when deleted |
 | `task_inputs` | list&lt;string&gt; | no | `[]` | Resolver-owned workspace-relative globs from turbo.json `inputs`, without negations, `$TURBO_DEFAULT$`, and globs outside the workspace; a literal directory also contributes every file in it, and matches are inputs even when git ignores them |
 | `global_inputs` | list&lt;string&gt; | no | `[]` | Workspace-relative files from `globalDependencies` |
 | `node` | string | no | `node` | Node.js executable that runs the task wrapper |

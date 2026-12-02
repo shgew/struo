@@ -1664,6 +1664,12 @@ selection. Return additional workspace-relative `affected_inputs` or
 affected paths. This capability does not produce actions or change test
 discovery. Kinds without it can still supply those fields in metadata.
 
+A resolver can also declare `_affected_extra_srcs`, a non-configurable map
+with `include` and `exclude` lists of package-relative globs. A changed path
+matching `include` and not `exclude` is an additional input, even if it no
+longer exists. These exclusions do not change the target's ordinary source
+ownership. Turborepo uses this for explicit task inputs outside the package.
+
 A resolver can also connect tests to targets they do not build from. The
 non-configurable `_affected_deps` attribute, a `list<string>` of target names
 written like `deps` entries, makes a changed input of any named target select
