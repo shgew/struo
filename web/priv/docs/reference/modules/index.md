@@ -2708,6 +2708,11 @@ separate update workflow.
   digest as lowercase hexadecimal text.
 - `host_file_contains(path, needle)` checks host file text content and applies
   the same 16 mebibyte file limit.
+- `host_read_dir(path, *, exclude = [])` lists sorted names in a host directory.
+  Missing and non-directory paths return an empty list. With a nonempty
+  `exclude`, exact matching names are omitted and do not affect the recorded
+  listing. Build receipts still fingerprint the whole directory when analysis
+  runs an opaque host command.
 - `glob_matches(pattern, path)` matches a supplied path string without reading
   the filesystem. It uses the same case-sensitive rules as `glob`: `*` and `?`
   do not cross path separators, `**` may, and leading dots need no special escape.

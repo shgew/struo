@@ -5694,30 +5694,24 @@ def _apple_remove_undeclared_bundle_entries(ctx, bundle_path, declared, identifi
     are removed rather than emptied.
     """
     covered = {path: True for path in declared}
-    ancestors = {}
+    children = {bundle_path: {}}
+    prefix = bundle_path + "/"
     for path in declared:
-        parent = _parent_dir(path)
-        for _ in range(64):
-            if not parent.startswith(bundle_path + "/"):
+        if not path.startswith(prefix):
+            continue
+        directory = bundle_path
+        for name in path[len(prefix):].split("/"):
+            if directory in covered:
                 break
-            ancestors[parent] = True
-            parent = _parent_dir(parent)
+            if directory not in children:
+                children[directory] = {}
+            children[directory][name] = True
+            directory += "/" + name
     root = workspace_root() + "/"
-    frontier = [bundle_path]
-    for _ in range(64):
-        next_frontier = []
-        for directory in frontier:
-            for name in host_read_dir(root + directory):
-                entry = directory + "/" + name
-                if entry in covered:
-                    continue
-                if entry in ancestors:
-                    next_frontier.append(entry)
-                    continue
-                prepare_path(entry, kind = "remove", identifier = identifier_prefix + ":" + entry, display_name = "Remove stale bundle entry · " + name)
-        frontier = next_frontier
-        if not frontier:
-            break
+    for directory, declared_names in children.items():
+        for name in host_read_dir(root + directory, exclude = declared_names.keys()):
+            entry = directory + "/" + name
+            prepare_path(entry, kind = "remove", identifier = identifier_prefix + ":" + entry, display_name = "Remove stale bundle entry · " + name)
 
 def _apple_embed_application_bundles(ctx, deps, destination_dir, kind):
     outputs = []

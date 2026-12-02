@@ -994,26 +994,31 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         Ok(found)
     }
 
-    /// Return the sorted entry names of host directory `path`. Missing or
-    /// non-directory paths (and schema parsing) return an empty list.
-    /// Names are bare file names, letting rules enumerate host toolchains
-    /// (for example SDK version directories) without a host shell.
-    #[allow(clippy::unnecessary_wraps)]
+    /// Return sorted host directory names except exact `exclude` matches.
+    /// Missing or non-directory paths (and schema parsing) return an empty list.
     fn host_read_dir<'v>(
         path: &str,
+        #[starlark(require = named)] exclude: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let heap = eval.heap();
         if !analysis_active() {
             return Ok(heap.alloc(Vec::<String>::new()));
         }
-        let (names, complete) = read_host_dir_names(path);
+        let mut excluded = exclude
+            .map(|value| unpack_string_list(value, "exclude"))
+            .transpose()?
+            .unwrap_or_default();
+        excluded.sort_unstable();
+        excluded.dedup();
+        let (names, complete) = read_host_dir_names(path, &excluded);
         if !complete {
             observe_unrecordable();
         }
         observe(Observation::ReadDir {
             path: path.to_string(),
             names: names.clone(),
+            excluded,
         });
         Ok(heap.alloc(names))
     }

@@ -440,8 +440,8 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Search a host text file.",
             ),
             entry(
-                "host_read_dir(path)",
-                "List sorted names in a host directory.",
+                "host_read_dir(path, *, exclude = [])",
+                "List sorted names in a host directory, except exact names in exclude. Only returned names are observed for replay when exclude is nonempty.",
             ),
             entry(
                 "walk_workspace_files(root, excluded_paths = [], excluded_names = [])",

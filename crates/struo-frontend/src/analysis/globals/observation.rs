@@ -69,7 +69,7 @@ pub(super) fn observed_which(name: &str, caller: &str) -> Result<Option<String>>
     Ok(resolved)
 }
 
-pub(super) fn read_host_dir_names(path: &str) -> (Vec<String>, bool) {
+pub(super) fn read_host_dir_names(path: &str, excluded: &[String]) -> (Vec<String>, bool) {
     use std::io::ErrorKind;
     let mut names = Vec::new();
     let entries = match std::fs::read_dir(path) {
@@ -84,7 +84,16 @@ pub(super) fn read_host_dir_names(path: &str) -> (Vec<String>, bool) {
     let mut complete = true;
     for entry in entries {
         match entry {
-            Ok(entry) => names.push(entry.file_name().to_string_lossy().into_owned()),
+            Ok(entry) => {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if excluded
+                    .binary_search_by(|entry| entry.as_str().cmp(&name))
+                    .is_err()
+                {
+                    names.push(name.into_owned());
+                }
+            }
             Err(_) => complete = false,
         }
     }
@@ -482,8 +491,12 @@ pub(in crate::analysis) fn observe_recorded_paths(
 pub fn receipt_observation_holds(observation: &Observation) -> bool {
     use crate::analysis::store::which_on_path;
     match observation {
-        Observation::ReadDir { path, names } => {
-            let (actual, complete) = read_host_dir_names(path);
+        Observation::ReadDir {
+            path,
+            names,
+            excluded,
+        } => {
+            let (actual, complete) = read_host_dir_names(path, excluded);
             complete && &actual == names
         }
         Observation::Which { name, resolved } => {

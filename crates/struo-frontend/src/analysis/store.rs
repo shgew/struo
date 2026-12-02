@@ -537,6 +537,8 @@ pub enum Observation {
     ReadDir {
         path: String,
         names: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        excluded: Vec<String>,
     },
     Paths {
         expansion: String,

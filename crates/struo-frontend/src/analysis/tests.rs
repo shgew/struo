@@ -563,6 +563,37 @@ fn replayed_host_reads_remain_visible_to_build_receipts() {
 }
 
 #[test]
+fn filtered_directory_answer_ignores_declared_entries_but_not_strays() {
+    let workspace = TempDir::new().unwrap();
+    let directory = workspace.path().join("bundle");
+    let source = format!(
+        "value = repr(host_read_dir({:?}, exclude = ['declared']))",
+        directory.to_str().unwrap()
+    );
+    let (store, answer) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_string(&source).unwrap()
+    });
+    assert_eq!(answer, "[]");
+
+    std::fs::create_dir(&directory).unwrap();
+    std::fs::write(directory.join("declared"), b"produced during build").unwrap();
+    let engine = AnalysisEngine::from_source("").unwrap();
+    assert!(engine.observations_hold(
+        workspace.path(),
+        &store.observations,
+        CommandPolicy::Rerun,
+        &UnchangedWorkspace::Unknown,
+    ));
+    let receipt = engine.receipt_host_observations();
+    let [listing] = receipt.answers.entries() else {
+        panic!("receipt must have one directory answer");
+    };
+    assert!(receipt_observation_holds(listing));
+    std::fs::write(directory.join("unexpected"), b"unexpected").unwrap();
+    assert!(!receipt_observation_holds(listing));
+}
+
+#[test]
 fn host_observations_keep_distinct_path_spellings() {
     let workspace = TempDir::new().unwrap();
     let file = workspace.path().join("entry");

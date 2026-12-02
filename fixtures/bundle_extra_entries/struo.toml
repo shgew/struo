@@ -1,0 +1,16 @@
+[modules]
+paths = ["receipts.star"]
+
+[[target]]
+name = "Sample"
+kind = "apple_application"
+srcs = ["main.c"]
+
+[target.attrs]
+platform = "macos"
+bundle_id = "com.example.sample"
+resources = ["Resources/en.lproj/Greeting.txt"]
+
+[[target]]
+name = "filtered"
+kind = "filtered_directory"
