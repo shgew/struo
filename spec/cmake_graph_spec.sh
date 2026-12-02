@@ -63,6 +63,48 @@ Describe 'CTest graph target kind'
     The stdout should include '"status":"failed"'
   End
 
+  report_ctest_skip() {
+    cat > "$WORKSPACE/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.21)
+project(SkipCTest C)
+enable_testing()
+add_executable(check check.c)
+add_test(NAME skipped COMMAND check 2)
+set_tests_properties(skipped PROPERTIES SKIP_RETURN_CODE 2)
+add_test(NAME passing COMMAND check 0)
+string(REPEAT "x" 900 site_chunk)
+string(REPEAT "${site_chunk}\\\n" 10 site)
+file(WRITE "${CMAKE_BINARY_DIR}/CTestConfiguration.ini" "Site: ${site}end\n")
+CMAKE
+    printf 'int main(int argc, char **argv) { return argv[1][0] - '\''0'\''; }\n' > "$WORKSPACE/check.c"
+    struo --format json test > "$SPEC_ROOT/test.json" || return
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "mixed"
+kind = "cmake_test"
+srcs = ["CMakeLists.txt", "check.c"]
+TOML
+    struo --format json test mixed > "$SPEC_ROOT/mixed.json" || return
+    "$SPEC_PYTHON3" - "$WORKSPACE" <<'PY'
+import json, pathlib, sys
+from xml.etree import ElementTree
+for test, passed, skipped in [('ctest__passing', 1, 0), ('ctest__skipped', 0, 1), ('mixed', 1, 0)]:
+    path = pathlib.Path(sys.argv[1], '.struo/out', test, 'test')
+    assert len(ElementTree.parse(path / 'ctest.xml').getroot().attrib['hostname']) > 8192
+    result = json.loads((path / 'test_results.json').read_text())
+    status = 'skipped' if skipped else 'passed'
+    assert result['status'] == 'passed', result
+    assert result['summary'] == dict(total=1, passed=passed, failed=0, skipped=skipped, flaky=0), result
+    assert result['cases'][0]['status'] == result['cases'][0]['attempts'][0]['status'] == status, result
+PY
+  }
+
+  It 'reports a discovered CTest skip without failing the run'
+    Skip if 'CMake native toolchain unavailable' cmake_tools_unavailable
+    When call report_ctest_skip
+    The status should be success
+  End
+
   run_custom_cmake_suite() {
     mode="$1"
     write_ctest_workspace

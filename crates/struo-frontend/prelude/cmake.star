@@ -740,7 +740,22 @@ def _cmake_test_impl(ctx):
     if test_targets:
         test_argv = [cmake, "--build", "${STRUO_BUILD_DIR}"] + (["--config", build_type] if build_type else []) + ["--parallel", str(jobs), "--target"] + test_targets
     command = " ".join(['"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"' for arg in test_argv])
-    normalized = '{"schema":"struo.test_results.v1","target":' + _json_string(ctx["label"]["id"]) + ',"runner":{"type":"cmake_test","metadata":{}},"status":"@status@","summary":{"total":1,"passed":@passed@,"failed":@failed@,"skipped":0,"flaky":0},"cases":[{"id":' + _json_string(ctx["label"]["id"] + "::suite") + ',"name":' + _json_string(ctx["label"]["name"]) + ',"suite":' + _json_string(ctx["label"]["id"]) + ',"status":"@status@","attempts":[{"status":"@status@"}],"runner_metadata":{}}],"artifacts":{"logs":[' + _json_string(log) + '],"native_results":[' + ",".join([_json_string(path) for path in native_artifacts]) + ']}}'
+    normalized = '{"schema":"struo.test_results.v1","target":' + _json_string(ctx["label"]["id"]) + ',"runner":{"type":"cmake_test","metadata":{}},"status":"@status@","summary":{"total":1,"passed":@passed@,"failed":@failed@,"skipped":@skipped@,"flaky":0},"cases":[{"id":' + _json_string(ctx["label"]["id"] + "::suite") + ',"name":' + _json_string(ctx["label"]["name"]) + ',"suite":' + _json_string(ctx["label"]["id"]) + ',"status":"@case_status@","attempts":[{"status":"@case_status@"}],"runner_metadata":{}}],"artifacts":{"logs":[' + _json_string(log) + '],"native_results":[' + ",".join([_json_string(path) for path in native_artifacts]) + ']}}'
+    # CTest writes these counts on their own lines before any case output.
+    ctest_skip = """if(code EQUAL 0 AND EXISTS "${STRUO_JUNIT}")
+  file(STRINGS "${STRUO_JUNIT}" counts LENGTH_MAXIMUM 64 LIMIT_COUNT 3
+    REGEX "^[ \t]+(tests|disabled|skipped)=\\"[0-9]+\\"$")
+  if("${counts}" MATCHES "^[ \t]+tests=\\"([1-9][0-9]*)\\";[ \t]+disabled=\\"([0-9]+)\\";[ \t]+skipped=\\"([0-9]+)\\"$")
+    set(total "${CMAKE_MATCH_1}")
+    math(EXPR not_run "${CMAKE_MATCH_2} + ${CMAKE_MATCH_3}")
+    if(total EQUAL not_run)
+      set(case_status skipped)
+      set(passed 0)
+      set(skipped 1)
+    endif()
+  endif()
+endif()
+""" if not test_targets else ""
     timeout = " TIMEOUT " + str(timeout_ms) + "e-3" if timeout_ms != None else ""
     write_path(driver, _CMAKE_TEST_PATH_GUARD + """
 file(MAKE_DIRECTORY "${STRUO_TEST_DIR}")
@@ -758,6 +773,9 @@ else()
   set(failed 1)
   file(APPEND "${STRUO_LOG}" "\\nCMake test runner failed: ${code}\\n")
 endif()
+set(case_status "${status}")
+set(skipped 0)
+""" + ctest_skip + """
 set(normalized [====[""" + normalized + """ ]====])
 string(CONFIGURE "${normalized}" normalized @ONLY)
 file(WRITE "${STRUO_RESULTS}" "${normalized}\\n")

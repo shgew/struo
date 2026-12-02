@@ -121,6 +121,8 @@ undeclared external state cannot be silently replaced by an older passing result
 The target exposes `build`, `test`, and `struo_test_info`. Normalized results
 contain exactly one suite case, not one case per native CTest entry. The log
 and native JUnit report retain native case names, counts, failures, and output.
+When CTest succeeds but every selected test is skipped or disabled, the suite
+case is reported as skipped and the command still succeeds.
 Custom test targets retain `cmake-test.log` instead of `ctest.log` and expose no
 native JUnit artifact; their `native_results` list is empty.
 When `timeout_ms` expires, Struo retains a normalized failed suite and a timeout
