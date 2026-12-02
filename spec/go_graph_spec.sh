@@ -334,6 +334,67 @@ EOF_PY
     The path "$SPEC_ROOT/modcache/cache/download/example.com/unused/@v/v1.0.0.mod" should not be exist
   End
 
+  test_with_unneeded_parent_module() {
+    export GOTOOLCHAIN=local GOWORK=off GOSUMDB=off GONOPROXY=none CGO_ENABLED=0
+    export STRUO_CACHE_PROVIDER=local
+    export GOPROXY="file://$SPEC_ROOT/proxy" GOMODCACHE="$SPEC_ROOT/modcache"
+    mkdir -p "$WORKSPACE/_middle" "$WORKSPACE/unrelated" "$SPEC_ROOT/proxy/example.test/parent/child/@v" || return
+    local proxy="$SPEC_ROOT/proxy/example.test/parent/child/@v"
+    printf 'module example.test/parent/child\n\ngo 1.26.0\n' > "$proxy/v1.0.0.mod"
+    printf '{"Version":"v1.0.0","Time":"2026-01-01T00:00:00Z"}\n' > "$proxy/v1.0.0.info"
+    "$SPEC_PYTHON3" - "$proxy" <<'EOF_PY' || return
+import pathlib
+import sys
+import zipfile
+
+proxy = pathlib.Path(sys.argv[1])
+with zipfile.ZipFile(proxy / "v1.0.0.zip", "w") as module:
+    prefix = "example.test/parent/child@v1.0.0/"
+    module.write(proxy / "v1.0.0.mod", prefix + "go.mod")
+    module.writestr(prefix + "child.go", "package child\nconst Value = 17\n")
+EOF_PY
+    printf 'module example.test/app\n\ngo 1.26.0\n\nrequire (\n example.test/middle v1.0.0\n example.test/parent/child v1.0.0\n)\nreplace example.test/middle => ./_middle\n' > "$WORKSPACE/go.mod"
+    printf 'module example.test/middle\n\ngo 1.26.0\n\nrequire example.test/parent v1.0.0\n' > "$WORKSPACE/_middle/go.mod"
+    printf 'package middle\nconst Value = 3\n' > "$WORKSPACE/_middle/middle.go"
+    printf 'package app\nimport "example.test/middle"\nconst Value = middle.Value\n' > "$WORKSPACE/app.go"
+    cat > "$WORKSPACE/app_test.go" <<'EOF_GO'
+package app_test
+
+import (
+    "example.test/app"
+    "example.test/parent/child"
+    "testing"
+)
+
+func TestImportedValue(t *testing.T) {
+    if app.Value + child.Value != 20 { t.Fatal("unexpected imported value") }
+}
+EOF_GO
+    printf 'package unrelated\nconst Value = 5\n' > "$WORKSPACE/unrelated/value.go"
+    printf 'package unrelated\nimport "testing"\nfunc TestValue(t *testing.T) { if Value != 5 { t.Fatal(Value) } }\n' > "$WORKSPACE/unrelated/value_test.go"
+    (cd "$WORKSPACE" && GOFLAGS=-modcacherw go mod download example.test/parent/child && go test -mod=readonly ./...) >/dev/null || return
+    cp "$WORKSPACE/go.sum" "$SPEC_ROOT/original.sum" || return
+    struo --format json test > "$SPEC_ROOT/test.json" || return
+    jq -e '[.runs[] | select(.results.summary.passed == 1) | .target] | sort == ["go_app_test", "go_unrelated_test"]' "$SPEC_ROOT/test.json" >/dev/null || return
+    struo --format json query affected-tests --changed-path app_test.go |
+      jq -e 'map(.id) == ["go_app_test"]' >/dev/null || return
+    struo --format json query affected-tests --changed-path unrelated/value.go |
+      jq -e 'map(.id) == ["go_unrelated_test"]' >/dev/null || return
+    cmp "$WORKSPACE/go.sum" "$SPEC_ROOT/original.sum" || return
+
+    # The package actually imported must still have an authenticated archive.
+    grep '/go.mod ' "$SPEC_ROOT/original.sum" > "$WORKSPACE/go.sum" || return
+    if struo --format json test go_app_test > "$SPEC_ROOT/unpinned.json" 2> "$SPEC_ROOT/unpinned.err"; then return 1; fi
+    grep -q 'missing supported Go checksum for example.test/parent/child@v1.0.0' "$SPEC_ROOT/unpinned.err"
+  }
+
+  It 'runs Go tests without fetching an unneeded parent module'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+
+    When call test_with_unneeded_parent_module
+    The status should be success
+  End
+
   exercise_test_only_import() {
     mkdir -p "$WORKSPACE/lib" "$WORKSPACE/testdata/helper" "$WORKSPACE/testdata/variant" "$WORKSPACE/testdata_helper"
     printf 'module example.com/app\n\ngo 1.26.0\n' > "$WORKSPACE/go.mod"

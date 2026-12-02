@@ -84,6 +84,7 @@ def _go_package_state(args, resolved):
         "module": root_state[0]["module"],
         "work": (args["workspace"] or {}).get("_path", ""),
         "metadata": metadata,
+        "pruned_roots": {entry["path"]: True for entry in root_state[0]["requires"]} if not vendor and not args["workspace"] and _go_prunes_graph(root_state[0]) else None,
         "vendor": vendor,
         "vendor_manifest": args["packages"].get("vendor_manifest") or "",
         "selected": resolved["selected"],
@@ -276,6 +277,14 @@ def _go_package_round(state, records, initial = False):
     for imported in imports:
         for path, source in state["sources"].items():
             if (imported == path or imported.startswith(path + "/")) and source["version"]:
+                roots = state.get("pruned_roots")
+                if roots != None and path not in roots:
+                    # The native loader first looks only in root requirements.
+                    # An unsigned transitive prefix does not necessarily supply
+                    # the package. Leave any necessary fallback to go list.
+                    hash = "cache/download/" + _go_escape_module(source["path"]) + "/@v/" + _go_escape_module(source["version"]) + ".ziphash"
+                    if hash not in state["metadata"]:
+                        continue
                 needed[path] = True
     next_state = dict(state)
     next_state["modules"] = sorted(needed.keys())

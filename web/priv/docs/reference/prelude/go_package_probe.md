@@ -15,7 +15,10 @@ module versions; mismatches and unresolved package errors stop expansion.
 The initial probe discovers local packages without waiting for every source
 archive. Follow-up consumer probes request only selected modules needed by
 their imports. Once a consumer's package closure is ready, unrelated source
-downloads need not delay its build.
+downloads need not delay its build. In a standalone module with graph pruning,
+an import-path prefix that appears only in the transitive module graph does
+not trigger an archive download when that archive has no source checksum.
+If Go actually needs it for package lookup, offline evaluation still fails.
 
 ## Attributes
 
