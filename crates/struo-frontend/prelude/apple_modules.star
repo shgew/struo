@@ -112,11 +112,11 @@ _APPLE_SWIFT_DRIVER_ONE_OPERAND = {flag: True for flag in ("""
 -windows-sdk-version -working-directory
 """).replace("\n", " ").split(" ") if flag}
 
-def _apple_swift_driver_jobs(argv):
+def _apple_swift_driver_job_value(argv, start = 1):
     # SwiftDriver defines -j as joined-or-separate and reads its last value.
-    value = ""
+    value = None
     skip = 0
-    for i in range(1, len(argv)):
+    for i in range(start, len(argv)):
         arg = argv[i]
         if skip:
             skip -= 1
@@ -131,6 +131,10 @@ def _apple_swift_driver_jobs(argv):
             skip = 1
         elif arg.startswith("-j"):
             value = arg[2:]
+    return value
+
+def _apple_swift_driver_jobs(argv):
+    value = _apple_swift_driver_job_value(argv) or ""
     if value.startswith("+"):
         value = value[1:]
     if not value or not all([digit in "0123456789" for digit in value.elems()]):

@@ -4937,10 +4937,15 @@ def _apple_mixed_framework_impl(ctx):
         "transitive_resource_bundles": library.get("transitive_resource_bundles") or [],
     }
 
+def _apple_framework_uses_mixed_lowering(sources, attrs):
+    return (
+        bool(_filter_objc_sources(sources) or _filter_c_sources(sources) or _filter_cxx_sources(sources)) or
+        any([attrs.get(key) for key in ["headers", "exported_headers", "resources", "asset_catalogs", "privacy_manifest", "modulemap", "bridging_header"]])
+    )
+
 def _apple_framework_impl(ctx):
     framework_sources = _unique(glob(ctx["srcs"]) + _apple_declared_source_paths(ctx))
-    framework_attrs = ctx["attr"]
-    if _filter_objc_sources(framework_sources) or _filter_c_sources(framework_sources) or _filter_cxx_sources(framework_sources) or framework_attrs.get("headers") or framework_attrs.get("exported_headers") or framework_attrs.get("resources") or framework_attrs.get("asset_catalogs") or framework_attrs.get("privacy_manifest") or framework_attrs.get("modulemap") or framework_attrs.get("bridging_header"):
+    if _apple_framework_uses_mixed_lowering(framework_sources, ctx["attr"]):
         return _apple_mixed_framework_impl(ctx)
     attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["product_name"])
     _reject_unsupported_attrs(attrs, ctx["label"]["id"], ["headers", "exported_headers", "resources", "asset_catalogs", "privacy_manifest"])
@@ -5102,14 +5107,15 @@ def _apple_framework_impl(ctx):
         swift_argv.extend(["-D", define])
     for define in clang_defines:
         swift_argv.extend(["-Xcc", "-D" + define])
-    for flag in _apple_swift_link_flags(swift_flags):
-        swift_argv.append(flag)
+    batch = attrs.get("_xcode_batch_swift_framework") and _apple_swift_link_uses_batch(swift_argv[1:] + swift_flags, swift_srcs)
+    swift_argv.extend(_apple_swift_link_flags(swift_flags, batch = batch))
     for src in swift_srcs:
         swift_argv.append(src)
     # Keep archive paths out of explicit module scans even when they have no .a suffix.
     _apple_append_archives(swift_argv, dep_archives, alwayslink_archives, linker_only = True)
 
     swift_inputs = _unique(swift_srcs + dep_modulemaps + dep_hmaps)
+    swift_object_dir = _apple_swift_link_batch_object_dir(swift_argv, swift_inputs, swift_srcs) if batch else ""
     for ar in dep_archives:
         if ar not in swift_inputs:
             swift_inputs.append(ar)
@@ -5135,7 +5141,9 @@ def _apple_framework_impl(ctx):
     _apple_swift_action(ctx, attrs, swiftc, deps,
         argv = swift_argv,
         inputs = swift_inputs,
-        outputs = compile_outputs + ([staged_header] if staged_header else []),
+        outputs = compile_outputs + ([staged_header] if staged_header else []) + ([swift_object_dir] if swift_object_dir else []),
+        clean_paths = [swift_object_dir] if swift_object_dir else [],
+        create_dirs = [swift_object_dir] if swift_object_dir else [],
         resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
         env = swiftc["env"],
         toolchain_identity = swiftc["identity"],
@@ -5834,6 +5842,29 @@ def _apple_swift_needs_batch_map(flags):
             whole_module = False
     return batch and not whole_module
 
+def _apple_swift_link_uses_batch(flags, swift_srcs):
+    return (
+        _apple_execution_os() == "macos" and
+        bool(swift_srcs) and
+        _apple_swift_needs_batch_map(flags) and
+        not _apple_swift_link_has_response_file(flags)
+    )
+
+def _apple_swift_link_batch_object_dir(argv, inputs, swift_srcs):
+    # The driver can disagree with itself about temporary object paths
+    # when batching and linking in one invocation. Let Swift choose the
+    # output type (objects or LTO bitcode), and track the directory as a unit.
+    swift_object_dir = declare_output("Objects/Swift")
+    swift_object_map = {src: {
+        "object": swift_object_dir + "/" + str(index) + ".o",
+        "llvm-bc": swift_object_dir + "/" + str(index) + ".bc",
+    } for index, src in enumerate(swift_srcs)}
+    output_file_map = declare_output("Objects/output-file-map.json")
+    write_path(output_file_map, _json_encode(swift_object_map))
+    argv.extend(["-output-file-map", output_file_map])
+    inputs.append(output_file_map)
+    return swift_object_dir
+
 def _apple_swift_link_flags(flags, batch = False):
     # The linking driver already injects these archives. Object autolinks
     # would load them a second time when the target uses -all_load.
@@ -6218,13 +6249,7 @@ def _apple_application_impl(ctx):
             swift_argv.extend(["-D", define])
         for define in clang_defines:
             swift_argv.extend(["-Xcc", "-D" + define])
-    swift_link_args = swift_argv[1:] + swift_flags
-    batch = (
-        _apple_execution_os() == "macos" and
-        bool(swift_srcs) and
-        _apple_swift_needs_batch_map(swift_link_args) and
-        not _apple_swift_link_has_response_file(swift_link_args)
-    )
+    batch = _apple_swift_link_uses_batch(swift_argv[1:] + swift_flags, swift_srcs)
     if swiftc:
         swift_argv.extend(_apple_swift_link_flags(swift_flags, batch = batch))
     for src in swift_srcs:
@@ -6235,20 +6260,7 @@ def _apple_application_impl(ctx):
         swift_argv.append(profile_runtime)
 
     swift_inputs = list(swift_srcs)
-    swift_object_dir = ""
-    if batch:
-        # The driver can disagree with itself about temporary object paths
-        # when batching and linking in one invocation. Let Swift choose the
-        # output type (objects or LTO bitcode), and track the directory as a unit.
-        swift_object_dir = declare_output("Objects/Swift")
-        swift_object_map = {src: {
-            "object": swift_object_dir + "/" + str(index) + ".o",
-            "llvm-bc": swift_object_dir + "/" + str(index) + ".bc",
-        } for index, src in enumerate(swift_srcs)}
-        output_file_map = declare_output("Objects/output-file-map.json")
-        write_path(output_file_map, _json_encode(swift_object_map))
-        swift_argv.extend(["-output-file-map", output_file_map])
-        swift_inputs.append(output_file_map)
+    swift_object_dir = _apple_swift_link_batch_object_dir(swift_argv, swift_inputs, swift_srcs) if batch else ""
     if embeds_simulator_entitlements:
         swift_inputs.extend([processed_entitlements, der_entitlements])
     if bridging_header_path and bridging_header_path not in swift_inputs:
@@ -8708,6 +8720,7 @@ apple_framework = target_kind(
         attr("sdk_dylibs", "list<string>", default = "[]", docs = "Apple SDK dynamic libraries linked by name"),
         attr("linkopts", "list<string>", default = "[]", docs = "Extra linker flags"),
         attr("_local_linkopts", "list<string>", default = "[]", docs = "Resolver-owned framework link flags that are not propagated to consumers.", configurable = False),
+        attr("_xcode_batch_swift_framework", "bool", docs = "Resolver-owned marker for batch compilation of native Swift-only frameworks.", configurable = False),
         attr("swift_flags", "list<string>", default = "[]", docs = "Extra Swift compiler flags"),
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),

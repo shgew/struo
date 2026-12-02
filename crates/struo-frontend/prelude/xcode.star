@@ -5541,7 +5541,7 @@ def _xcode_swift_language_flags(settings):
     flags.extend(_xcode_swift_feature_flags(settings))
     return flags
 
-def _xcode_swift_compilation_flags(settings):
+def _xcode_swift_compilation_flags(settings, swift_source_count = None, swift_flags = []):
     flags = []
     optimization = _xcode_scalar(settings.get("SWIFT_OPTIMIZATION_LEVEL"))
     if optimization == "-Owholemodule":
@@ -5556,11 +5556,16 @@ def _xcode_swift_compilation_flags(settings):
     if whole_module:
         flags.append("-whole-module-optimization")
     else:
-        flags.append("-j1")
-        if _xcode_scalar(settings.get("SWIFT_ENABLE_BATCH_MODE")).upper() == "NO":
-            flags.append("-disable-batch-mode")
-        else:
-            flags.append("-enable-batch-mode")
+        batch = _xcode_scalar(settings.get("SWIFT_ENABLE_BATCH_MODE")).upper() != "NO"
+        if not batch or swift_source_count == None or not _apple_swift_needs_batch_map(swift_flags + ["-enable-batch-mode"]):
+            flags.append("-j1")
+        elif _apple_swift_driver_job_value(swift_flags, start = 0) == None:
+            # Match the driver's default batch size without putting the host's
+            # CPU count in the command line (and therefore the shared cache key).
+            files_per_batch = 25
+            jobs = max(1, min(8, (swift_source_count + files_per_batch - 1) // files_per_batch))
+            flags.append("-j" + str(jobs))
+        flags.append("-enable-batch-mode" if batch else "-disable-batch-mode")
     return flags
 
 def _xcode_clang_flags(settings, subs, include_cxx = True):
@@ -7389,7 +7394,12 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         attrs["_literal_resources"] = True
     modulemaps = {}
     if kind != "bundle":
-        swift_flags = _xcode_swift_flags(settings, subs, swift_list_settings, modulemaps) + _xcode_swift_language_flags(settings) + _xcode_swift_compilation_flags(settings)
+        swift_source_count = None
+        if spec_kind == "apple_framework" and _apple_execution_os() == "macos" and not _apple_framework_uses_mixed_lowering(files["sources"], attrs):
+            swift_source_count = len(_filter_swift_sources(files["sources"]))
+            attrs["_xcode_batch_swift_framework"] = True
+        swift_flags = _xcode_swift_flags(settings, subs, swift_list_settings, modulemaps) + _xcode_swift_language_flags(settings)
+        swift_flags.extend(_xcode_swift_compilation_flags(settings, swift_source_count, swift_flags))
         if swift_flags:
             attrs["swift_flags"] = swift_flags
 
