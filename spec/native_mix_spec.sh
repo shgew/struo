@@ -459,9 +459,9 @@ defmodule Second.MixProject do
 end
 EX
     for environment in dev prod test; do
-      native_struo -C "$WORKSPACE" build "app/mix_dependencies_$environment" > "$SPEC_ROOT/settled-$environment.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err"; return 1; }
+      native_struo -C "$WORKSPACE" build "app/mix-$environment-resolved" > "$SPEC_ROOT/settled-$environment.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err" >&2; return 1; }
     done
-    native_struo -C "$WORKSPACE" query 'MATCH (t:Target)-[:DEPENDS_ON]->(d:Target) WHERE t.id CONTAINS "/mix-" RETURN t.id, d.id' > "$SPEC_ROOT/edges.json" 2> "$SPEC_ROOT/edges.err" || { cat "$SPEC_ROOT/edges.err"; return 1; }
+    native_struo -C "$WORKSPACE" query 'MATCH (t:Target)-[:DEPENDS_ON]->(d:Target) WHERE t.id CONTAINS "/mix-" AND t.kind = "mix_package" RETURN t.id, d.id' > "$SPEC_ROOT/edges.json" 2> "$SPEC_ROOT/edges.err" || { cat "$SPEC_ROOT/edges.err" >&2; return 1; }
     grep -q '"rows":\[\["app/mix-test-first","app/mix-test-second"\]\]' "$SPEC_ROOT/edges.json" || { cat "$SPEC_ROOT/edges.json"; return 1; }
     native_struo -C "$WORKSPACE" query targets > "$SPEC_ROOT/targets.json" 2>> "$SPEC_ROOT/edges.err" || { cat "$SPEC_ROOT/edges.err"; return 1; }
     grep -q '"id":"app/mix-dev-first"' "$SPEC_ROOT/targets.json" || { cat "$SPEC_ROOT/targets.json"; return 1; }
@@ -647,7 +647,9 @@ assert result["status"] == "passed" and result["summary"]["passed"] == 2, result
 PY
     # Mix builds an in-umbrella sibling in the parent's environment.
     [ -d "$WORKSPACE/.struo/out/app/apps/helper/mix_application_test" ] || { echo "the sibling was not built for the test environment" >&2; return 1; }
-    native_struo build mix_dependencies_prod > "$SPEC_ROOT/settled-prod.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err" >&2; return 1; }
+    for environment in dev prod test; do
+      native_struo build "mix-$environment-resolved" > "$SPEC_ROOT/settled-$environment.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err" >&2; return 1; }
+    done
     (cd "$WORKSPACE/app/apps/greeter" && "$STRUO_BIN" --format json test > "$SPEC_ROOT/child-test.json" 2> "$SPEC_ROOT/child-test.err") || { cat "$SPEC_ROOT/child-test.err" >&2; return 1; }
     (cd "$WORKSPACE/app/apps/helper" && "$STRUO_BIN" --format json query test-plan > /dev/null 2> "$SPEC_ROOT/child-plan.err") || { cat "$SPEC_ROOT/child-plan.err" >&2; return 1; }
     native_struo query test-plan > /dev/null 2> "$SPEC_ROOT/plan.err" || { cat "$SPEC_ROOT/plan.err" >&2; return 1; }
@@ -700,8 +702,8 @@ import json, sys
 result = json.load(open(sys.argv[1]))
 assert result["status"] == "passed" and result["summary"]["passed"] == 3, result
 PY
-    for environment in dev prod; do
-      native_struo build "mix_dependencies_$environment" > "$SPEC_ROOT/settled-$environment.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err" >&2; return 1; }
+    for environment in dev prod test; do
+      native_struo build "mix-$environment-resolved" > "$SPEC_ROOT/settled-$environment.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err" >&2; return 1; }
     done
     native_struo query targets > /dev/null 2> "$SPEC_ROOT/targets.err" || { cat "$SPEC_ROOT/targets.err" >&2; return 1; }
     selected="$(native_struo query affected-tests --changed-path libs/shared/lib/shared.ex 2> "$SPEC_ROOT/affected.err" | "$SPEC_PYTHON3" -c 'import json, sys; print(" ".join(test["id"] for test in json.load(sys.stdin)))')"
@@ -733,7 +735,7 @@ PY
   End
 
   test_binding() {
-    native_struo query test-plan > "$SPEC_ROOT/plan.json" 2> "$SPEC_ROOT/plan.err" || { cat "$SPEC_ROOT/plan.err"; return 1; }
+    native_struo query test-plan > "$SPEC_ROOT/plan.json" 2> "$SPEC_ROOT/plan.err" || { cat "$SPEC_ROOT/plan.err" >&2; return 1; }
     "$SPEC_PYTHON3" -c 'import json, sys; print(json.load(open(sys.argv[1]))["bindings"][0]["fingerprint"])' "$SPEC_ROOT/plan.json"
   }
 
@@ -829,7 +831,7 @@ path = pathlib.Path(sys.argv[1])
 path.write_text(path.read_text().replace('elixir: "~> 1.15"', 'elixir: "~> 1.15",\n      deps: [{:locked_greeting, path: "deps/locked_greeting"}]'))
 PY
     for environment in dev prod test; do
-      native_struo build "mix_dependencies_$environment" > "$SPEC_ROOT/settled-$environment.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err"; return 1; }
+      native_struo build "mix-$environment-resolved" > "$SPEC_ROOT/settled-$environment.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err" >&2; return 1; }
     done
     before="$(test_binding)" || return
     # Mix and Rebar leave build directories inside local dependencies too.

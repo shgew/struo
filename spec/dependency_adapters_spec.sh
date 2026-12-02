@@ -129,7 +129,7 @@ Describe 'locked dependency adapters'
 
   query_settled_mix_packages() {
     seed_locked_mix_package "$WORKSPACE/deps/locked_greeting" "$WORKSPACE/mix.lock" || return
-    struo --format json build mix_dependencies > "$SPEC_ROOT/settled.json" || return
+    struo --format json build mix-resolved > "$SPEC_ROOT/settled.json" || return
     struo --format json query targets
   }
 
@@ -137,7 +137,7 @@ Describe 'locked dependency adapters'
     Skip if 'Elixir toolchain unavailable on this host' elixir_adapter_tools_unavailable
     copy_dependency_example elixir-library-with-mix-dependency
     mv "$WORKSPACE/mix-dependencies.json" "$WORKSPACE/mix-dependencies.snapshot.json"
-    sed -i.bak '/graph_file =/d' "$WORKSPACE/struo.toml"
+    sed -i.bak -e '/graph_file =/d' -e 's/, "mix-dependencies.json"//' -e '/^  "mix-dependencies.json",$/d' "$WORKSPACE/struo.toml"
 
     When call query_settled_mix_packages
     The status should be success
@@ -149,7 +149,7 @@ Describe 'locked dependency adapters'
     Skip if 'Elixir toolchain unavailable on this host' elixir_adapter_tools_unavailable
     copy_dependency_example elixir-library-with-mix-dependency
     mv "$WORKSPACE/mix-dependencies.json" "$WORKSPACE/mix-dependencies.snapshot.json"
-    sed -i.bak '/graph_file =/d' "$WORKSPACE/struo.toml"
+    sed -i.bak -e '/graph_file =/d' -e 's/, "mix-dependencies.json"//' -e '/^  "mix-dependencies.json",$/d' "$WORKSPACE/struo.toml"
 
     When call struo --format json query targets
     The status should be failure

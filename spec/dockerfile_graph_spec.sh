@@ -467,7 +467,7 @@ target "web" {
 }
 EOF_BAKE
     cat > "$WORKSPACE/docker-bake.override.json" <<'EOF_BAKE'
-{"target":{"web":{"context":null}}}
+{"target":{"web":{"context":"."}}}
 EOF_BAKE
     export DOCKER_CONFIG="${DOCKER_CONFIG:-$SPEC_ORIGINAL_HOME/.docker}"
     struo --format json build "$package/image" > "$SPEC_ROOT/result.json" || return
