@@ -3493,6 +3493,28 @@ result = repr(_xcode_resolve_vars("$(OTHER_SWIFT_FLAGS)", subs))
 }
 
 #[test]
+fn xcode_testing_support_requires_exact_swift_imports() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return "/repo"
+def host_file_read(path):
+    return {
+        "/repo/Overlay.swift": "import XCTestDynamicOverlay\nimport TestingSupport\n",
+        "/repo/Unrelated.swift": '// import XCTest\n/* import Testing */\nlet message = "please import Testing first"\n',
+        "/repo/Assertions.swift": "@preconcurrency import XCTest; // keep the real XCTest import\n",
+        "/repo/Expectations.swift": "import struct Testing.Test\n",
+    }[path]
+result = repr([_xcode_detect_xctest_usage([source]) for source in ["Overlay.swift", "Unrelated.swift", "Assertions.swift", "Expectations.swift"]])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[{"xctest": False, "swift_testing": False}, {"xctest": False, "swift_testing": False}, {"xctest": True, "swift_testing": False}, {"xctest": False, "swift_testing": True}]"#,
+    );
+}
+
+#[test]
 fn xcode_host_tool_expands_list_valued_macro_modules() {
     let mut objects = native_target(
         "TOOL",
