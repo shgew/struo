@@ -393,6 +393,8 @@ def _turbo_workspace_resolver(ctx):
             },
         })
         targets[-1]["attrs"].update(_turbo_lifecycle_scripts(task, lifecycle))
+        if package == _TURBO_ROOT_PACKAGE:
+            targets[-1]["attrs"]["workspace_package_dirs"] = sorted(_unique([directory for directory in package_dirs.values() if directory]))
 
     workspace_outputs = sorted(_unique(workspace_outputs))
     fingerprint_exceptions = sorted(_unique(
@@ -676,6 +678,46 @@ def _turbo_tracked_but_ignored(source_dirs, excluded):
             out.extend(glob(inside, exclude = excluded))
     return out
 
+def _turbo_manifest_inputs(directories):
+    root = workspace_root()
+    windows = host_os() == "windows"
+    canonical_root = host_path_canonicalize(root)
+    if windows:
+        canonical_root = canonical_root.replace("\\", "/")
+    canonical_root = canonical_root.rstrip("/")
+    inputs = []
+    for directory in directories:
+        manifest = _turbo_workspace_path(directory, "package.json")
+        if not manifest or not host_file_exists(root + "/" + manifest):
+            continue
+        current = manifest
+        for _ in range(41):
+            parent = current.rpartition("/")[0]
+            resolved_parent = host_path_canonicalize(root + "/" + parent)
+            if windows:
+                resolved_parent = resolved_parent.replace("\\", "/")
+            expected_parent = canonical_root + "/" + parent
+            if resolved_parent.rstrip("/") != expected_parent.rstrip("/"):
+                fail("Turborepo manifest must not traverse a symbolic link directory: " + manifest)
+            inputs.append(current)
+            link = host_symlink_target(root + "/" + current)
+            if not link:
+                break
+            if windows:
+                link = link.replace("\\", "/")
+            if link.startswith("/") or "\\" in link or (windows and ":" in link):
+                fail("Turborepo manifest needs a portable workspace-relative symbolic link: " + manifest)
+            entered_directory = False
+            for part in link.split("/"):
+                if part == ".." and entered_directory:
+                    fail("Turborepo manifest symbolic link cannot backtrack through a directory: " + manifest)
+                if part not in ["", ".", ".."]:
+                    entered_directory = True
+            current = _turbo_workspace_path(parent, "./" + link)
+            if not current:
+                fail("Turborepo manifest symbolic link leaves the workspace: " + manifest)
+    return inputs
+
 def _turbo_inputs(ctx):
     outputs = _turbo_attr(ctx, "workspace_outputs", []) or _turbo_excludable_outputs(_turbo_attr(ctx, "outputs", []), _turbo_attr(ctx, "package_dir", ""))
     excluded = _turbo_source_exclusions(outputs)
@@ -707,6 +749,9 @@ def _turbo_inputs(ctx):
         glob(sources, exclude = excluded, ignore_files = [] if tracked_but_ignored == None else [".gitignore"]) +
         (tracked_but_ignored or []) +
         _file_globs(_turbo_attr(ctx, "task_inputs", []), exclude = excluded) +
+        # Turbo always hashes the package manifest, even when a build also
+        # regenerates it and declares it as an output.
+        _turbo_manifest_inputs(_unique([_turbo_attr(ctx, "package_dir", "")] + source_dirs + _turbo_attr(ctx, "workspace_package_dirs", []))) +
         _file_globs(_turbo_attr(ctx, "config", _TURBO_CONFIG)) +
         _file_globs(_turbo_attr(ctx, "global_inputs", [])) +
         glob(dependencies, exclude = dependency_excludes) +
@@ -871,6 +916,7 @@ def _turbo_task_attrs():
         attr("outputs", "list<string>", default = "[]", docs = "Workspace-relative output globs, with `!` negations. Existing matches are cached and restored; absent outputs are valid.", configurable = False),
         attr("cache", "bool", default = "true", docs = "False when turbo.json disables caching for the task. The action then always runs and its outputs are not restored.", configurable = False),
         attr("source_dirs", "list<string>", default = "[]", docs = "Workspace-relative directories whose files are action inputs: the package and its internal workspace dependencies. An empty string means the whole workspace.", configurable = False),
+        attr("workspace_package_dirs", "list<string>", default = "[]", docs = "Resolver-owned package directories whose manifests remain inputs to root tasks even when declared as outputs.", configurable = False),
         attr("other_packages", "list<string>", default = "[]", docs = "Workspace packages outside `source_dirs`. Their `node_modules` links are left out of the inputs so no input links to undeclared files.", configurable = False),
         attr("workspace_outputs", "list<string>", default = "[]", docs = "Resolver-owned output globs of every task, excluded from source inputs. A pattern rooted at its package directory that a negated output of the same task carves into, such as `*/**` beside `!src/**`, is left out, so the files it matches stay inputs.", configurable = False),
         attr("srcs_exclude", "list<string>", default = "[]", docs = "Resolver-owned globs removed from `srcs`: the package's `node_modules` and `.turbo` directories and task outputs inside it. Test discovery and `struo query affected-tests` skip them.", configurable = False),

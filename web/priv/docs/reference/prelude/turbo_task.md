@@ -26,7 +26,8 @@ not covered by the `turbo` native project.
 
 Inputs are the files of every directory in `source_dirs`, excluding every
 task's declared outputs, `node_modules`, `.turbo`, and untracked files git
-ignores; committed files an ignore rule matches and the matches of
+ignores; each source directory's `package.json` (all discovered packages for
+a root task), even if declared as an output; committed files an ignore rule matches and the matches of
 `task_inputs`; the workspace configuration files in `config` and
 `global_inputs`; the installed
 packages in `dependencies` and in each source directory's `node_modules`,
@@ -59,6 +60,7 @@ any execution provider can run it with `struo build --remote`.
 | `outputs` | list&lt;string&gt; | no | `[]` | Workspace-relative output globs, with `!` negations. Existing matches are cached and restored; absent outputs are valid |
 | `cache` | bool | no | `true` | False when turbo.json disables caching; the action always runs and its outputs are not restored |
 | `source_dirs` | list&lt;string&gt; | no | `[]` | Workspace-relative directories whose files are inputs: the package and its internal workspace dependencies. An empty string selects the whole workspace |
+| `workspace_package_dirs` | list&lt;string&gt; | no | `[]` | Resolver-owned package directories whose manifests are inputs to root tasks even if declared as outputs |
 | `other_packages` | list&lt;string&gt; | no | `[]` | Workspace packages outside `source_dirs`; their `node_modules` links are left out of the inputs |
 | `workspace_outputs` | list&lt;string&gt; | no | `[]` | Resolver-owned output globs of every task, excluded from source inputs; a pattern rooted at its package that a negated output carves into, such as `*/**` beside `!src/**`, is left out |
 | `srcs_exclude` | list&lt;string&gt; | no | `[]` | Resolver-owned globs removed from `srcs`: the package's `node_modules` and `.turbo` and task outputs inside it. Test discovery, `graph-fingerprint`, and `affected-tests` skip them |

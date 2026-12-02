@@ -66,6 +66,120 @@ turbo_workspace turbo"
     The stdout should equal 'miss hit miss Hi, Turborepo!'
   End
 
+  rebuild_with_manifest_output() {
+    cp "$WORKSPACE/apps/hello/package.json" "$SPEC_ROOT/original.json" || return
+    result=$(STRUO_CHANGE_TRACKER=0 struo --format json build hello__build) || return
+    printf '%s\n' "$result" | jq -e '.cache == "miss"' >/dev/null || return
+    cp "$SPEC_ROOT/original.json" "$WORKSPACE/apps/hello/package.json" || return
+    rm "$WORKSPACE/apps/hello/dist/version.txt" || return
+    result=$(STRUO_CHANGE_TRACKER=0 struo --format json build hello__build) || return
+    printf '%s\n' "$result" | jq -e '.cache == "hit"' >/dev/null || return
+    jq -e '.generated' "$WORKSPACE/apps/hello/package.json" >/dev/null || return
+    test "$(cat "$WORKSPACE/apps/hello/dist/version.txt")" = '0.0.0' || return
+    greeting_before=$(STRUO_CHANGE_TRACKER=0 struo --format json build _example_greeting__build) || return
+    printf '%s\n' "$greeting_before" | jq -e '.cache == "hit"' >/dev/null || return
+    cp "$WORKSPACE/packages/greeting/dist/index.js" "$SPEC_ROOT/greeting.js" || return
+    sed -i.bak 's/0\.0\.0/1.2.3/' "$WORKSPACE/apps/hello/package.json"
+    rm "$WORKSPACE/apps/hello/package.json.bak"
+    rm "$WORKSPACE/packages/greeting/dist/index.js" || return
+    greeting_after=$(STRUO_CHANGE_TRACKER=0 struo --format json build _example_greeting__build) || return
+    printf '%s\n' "$greeting_after" | jq -e --argjson before "$greeting_before" \
+      '.cache == "hit" and .action_digest == $before.action_digest' >/dev/null || return
+    cmp "$SPEC_ROOT/greeting.js" "$WORKSPACE/packages/greeting/dist/index.js" || return
+    result=$(STRUO_CHANGE_TRACKER=0 struo --format json build hello__build) || return
+    printf '%s\n' "$result" | jq -r .cache
+    cat "$WORKSPACE/apps/hello/dist/version.txt"
+  }
+
+  It 'rebuilds when a package manifest listed as an output changes'
+    Skip if 'node is required' node_unavailable
+    copy_starter
+    jq '(.dry.tasks[] | select(.taskId == "hello#build").resolvedTaskDefinition.outputs) += ["package.json"]' \
+      "$WORKSPACE/graph.json" > "$WORKSPACE/graph.tmp"
+    mv "$WORKSPACE/graph.tmp" "$WORKSPACE/graph.json"
+    cat >> "$WORKSPACE/apps/hello/build.js" <<'JS'
+const manifest = require('./package.json');
+fs.writeFileSync('dist/version.txt', manifest.version + '\n');
+fs.writeFileSync('package.json', JSON.stringify({ ...manifest, generated: true }) + '\n');
+JS
+
+    When call rebuild_with_manifest_output
+    The status should be success
+    The stdout should equal 'miss
+1.2.3'
+  End
+
+  root_manifest_input() {
+    result=$(struo --format json build root__build) || return
+    printf '%s\n' "$result" | jq -e '.cache == "miss"' >/dev/null || return
+    result=$(struo --format json build root__build) || return
+    printf '%s\n' "$result" | jq -e '.cache == "hit"' >/dev/null || return
+    sed -i.bak 's/0\.0\.0/1.2.3/' "$WORKSPACE/apps/hello/package.json"
+    rm "$WORKSPACE/apps/hello/package.json.bak"
+    result=$(struo --format json build root__build) || return
+    printf '%s\n' "$result" | jq -r .cache
+    cat "$WORKSPACE/root-version.txt"
+  }
+
+  It 'rebuilds a root task when a nested manifest listed as an output changes'
+    Skip if 'node is required' node_unavailable
+    copy_starter
+    jq '(.dry.tasks[] | select(.taskId == "hello#build").resolvedTaskDefinition.outputs) += ["package.json"] |
+        .dry.tasks += [{taskId: "//#build", package: "//", task: "build", directory: "", command: "node root.js",
+                        resolvedTaskDefinition: {outputs: ["root-version.txt"]}}]' \
+      "$WORKSPACE/graph.json" > "$WORKSPACE/graph.tmp"
+    mv "$WORKSPACE/graph.tmp" "$WORKSPACE/graph.json"
+    printf 'require("node:fs").writeFileSync("root-version.txt", require("./apps/hello/package.json").version + "\\n");\n' \
+      > "$WORKSPACE/root.js"
+
+    When call root_manifest_input
+    The status should be success
+    The stdout should equal 'miss
+1.2.3'
+  End
+
+  linked_manifest_input() {
+    result=$(struo --format json build --sandbox copied-inputs hello__build) || return
+    printf '%s\n' "$result" | jq -e '.cache == "miss"' >/dev/null || return
+    result=$(struo --format json build --sandbox copied-inputs hello__build) || return
+    printf '%s\n' "$result" | jq -e '.cache == "hit"' >/dev/null || return
+    sed -i.bak 's/0\.0\.0/1.2.3/' "$WORKSPACE/shared/version.json"
+    rm "$WORKSPACE/shared/version.json.bak"
+    result=$(struo --format json build --sandbox copied-inputs hello__build) || return
+    printf '%s\n' "$result" | jq -r .cache
+    cat "$WORKSPACE/apps/hello/dist/version.txt"
+  }
+
+  It 'rebuilds when the referent of a linked manifest changes'
+    Skip if 'node is required' node_unavailable
+    copy_starter
+    mkdir "$WORKSPACE/shared"
+    mv "$WORKSPACE/apps/hello/package.json" "$WORKSPACE/shared/version.json"
+    ln -s ../../shared/current.json "$WORKSPACE/apps/hello/package.json"
+    ln -s version.json "$WORKSPACE/shared/current.json"
+    printf '\nfs.writeFileSync("dist/version.txt", require("./package.json").version + "\\n");\n' \
+      >> "$WORKSPACE/apps/hello/build.js"
+
+    When call linked_manifest_input
+    The status should be success
+    The stdout should equal 'miss
+1.2.3'
+  End
+
+  It 'rejects a linked manifest that backtracks through a directory'
+    Skip if 'node is required' node_unavailable
+    copy_starter
+    mkdir -p "$WORKSPACE/shared/real/nested"
+    cp "$WORKSPACE/apps/hello/package.json" "$WORKSPACE/shared/version.json"
+    mv "$WORKSPACE/apps/hello/package.json" "$WORKSPACE/shared/real/version.json"
+    ln -s real/nested "$WORKSPACE/shared/alias"
+    ln -s ../../shared/alias/../version.json "$WORKSPACE/apps/hello/package.json"
+
+    When call struo build hello__build
+    The status should be failure
+    The stderr should include 'Turborepo manifest symbolic link cannot backtrack through a directory'
+  End
+
   It 'runs only build tasks by default, like turbo run build'
     Skip if 'node is required' node_unavailable
     copy_starter

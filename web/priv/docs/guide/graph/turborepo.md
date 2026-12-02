@@ -118,6 +118,10 @@ task can also run on a fresh remote machine. A package task receives:
   An `inputs` glob outside the workspace is dropped, so a change there does
   not rerun the task. When git cannot read the checkout, ignored files stay
   inputs too
+- `package.json` in each package above, even when a task lists it as an
+  output because the task regenerates it. Manifest inputs may follow relative
+  file links within the workspace, but not directory links, and linked
+  manifests are not supported as restorable outputs
 - the root `package.json`, lockfiles, `turbo.json`, `.npmrc`, root
   `tsconfig*.json` files, and the files from `globalDependencies`
 - the installed `node_modules` of the workspace root and of those packages,
