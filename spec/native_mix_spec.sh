@@ -730,6 +730,81 @@ PY
     native_struo query affected-tests --changed-path "$1" 2> "$SPEC_ROOT/affected.err" | "$SPEC_PYTHON3" -c 'import json, sys; print(" ".join(test["id"] for test in json.load(sys.stdin)))'
   }
 
+  exercise_manifest_selection() {
+    mkdir -p "$WORKSPACE/app"
+    cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/mix-workspace-native-project/." "$WORKSPACE/app/"
+    rm "$WORKSPACE/app/struo.toml"
+    [ "$(selected_tests mix.exs)" = mix_tests ] || { cat "$SPEC_ROOT/affected.err" >&2; return 1; }
+    source="$(find "$WORKSPACE/app/lib" -name '*.ex' -print -quit)"
+    [ "$(selected_tests "${source#"$WORKSPACE/app/"}")" = mix_tests ] || { cat "$SPEC_ROOT/affected.err" >&2; return 1; }
+  }
+
+  It 'selects native Mix tests when mix.exs changes'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    When call exercise_manifest_selection
+    The status should be success
+  End
+
+  selected_umbrella_tests() {
+    native_struo test --jobs 1 --memory-limit 4608MiB --changed-path "$1" > "$SPEC_ROOT/test.json" 2> "$SPEC_ROOT/test.err" || {
+      cat "$SPEC_ROOT/test.err" "$SPEC_ROOT/test.json" >&2
+      return 1
+    }
+    "$SPEC_PYTHON3" -c 'import json, sys; print(" ".join(test["id"] for test in json.load(sys.stdin)["plan"]["selection"]["tests"]))' < "$SPEC_ROOT/test.json"
+  }
+
+  exercise_umbrella_manifest_selection() {
+    mkdir -p "$WORKSPACE/.git" "$WORKSPACE/app"
+    printf 'defmodule Root.MixProject do\n  use Mix.Project\n  def project, do: [apps_path: "components/apps"]\nend\n' > "$WORKSPACE/app/mix.exs"
+    for module in Consumer Helper Standalone; do
+      child="$(printf '%s' "$module" | tr '[:upper:]' '[:lower:]')"
+      dir="$WORKSPACE/app/components/apps/$child"
+      mkdir -p "$dir/lib" "$dir/test"
+      deps='[]'
+      [ "$child" != consumer ] || deps='[{:helper, in_umbrella: true}]'
+      cat > "$dir/mix.exs" <<EX
+defmodule Umbrella.$module do
+  use Mix.Project
+  def project, do: [app: :$child, version: "0.1.0", lockfile: "../../../mix.lock", deps: $deps]
+end
+EX
+      printf 'defmodule Umbrella.%s do\nend\n' "$module" > "$dir/lib/$child.ex"
+      printf 'ExUnit.start()\n' > "$dir/test/test_helper.exs"
+      cat > "$dir/test/smoke_test.exs" <<EX
+defmodule Umbrella.${module}Test do
+  use ExUnit.Case
+  test "runs" do
+    assert true
+  end
+end
+EX
+    done
+    selected="$(selected_umbrella_tests app/mix.exs)" || return 1
+    [ "$selected" = 'app/components/apps/consumer/mix_tests app/components/apps/helper/mix_tests app/components/apps/standalone/mix_tests' ] || {
+      echo "umbrella root manifest selected '$selected'" >&2
+      return 1
+    }
+    for path in mix.exs lib/helper.ex; do
+      selected="$(selected_umbrella_tests "app/components/apps/helper/$path")" || return 1
+      [ "$selected" = 'app/components/apps/consumer/mix_tests app/components/apps/helper/mix_tests' ] || {
+        echo "sibling $path selected '$selected'" >&2
+        return 1
+      }
+    done
+    selected="$(selected_umbrella_tests app/components/apps/standalone/test/smoke_test.exs)" || return 1
+    [ "$selected" = 'app/components/apps/standalone/mix_tests' ] || {
+      echo "standalone test edit selected '$selected'" >&2
+      return 1
+    }
+  }
+
+  It 'selects umbrella tests for the root manifest and only consumers for a sibling manifest'
+    Skip if 'Mix toolchain unavailable on this host' mix_tools_unavailable
+    When call exercise_umbrella_manifest_selection
+    The stderr should equal ''
+    The status should be success
+  End
+
   exercise_dependency_build_directories() {
     mkdir -p "$WORKSPACE/.git" "$WORKSPACE/app/deps"
     example="$REPO_ROOT/crates/struo-frontend/prelude/examples"

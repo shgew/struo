@@ -3796,7 +3796,8 @@ def _mix_workspace_resolver(ctx):
     config = ["config/**/*.exs"]
     if umbrella != None:
         package = ctx["label"]["package"]
-        lockfile = "../" * len(package.split("/")) + ("" if umbrella == "." else umbrella + "/") + _basename(metadata["dev"]["lockfile"])
+        umbrella_dir = "../" * len(package.split("/")) + ("" if umbrella == "." else umbrella + "/")
+        lockfile = umbrella_dir + _basename(metadata["dev"]["lockfile"])
         config_dir = _parent_dir((metadata["dev"].get("config_path") or "config/config.exs").replace("\\", "/"))
         if not config_dir.startswith("/"):
             config = [(config_dir + "/" if config_dir else "") + "**/*.exs"]
@@ -3835,6 +3836,7 @@ def _mix_workspace_resolver(ctx):
 
     for environment in sorted(metadata.keys()):
         environment_metadata = metadata[environment]
+        application_sources = _mix_workspace_project_sources(environment_metadata)
         active_dependencies = [dependency for dependency in environment_metadata["deps"] if dependency.get("active")]
         external_dependencies = [dependency for dependency in active_dependencies if dependency.get("path") == None]
         path_dependencies = [dependency for dependency in active_dependencies if dependency.get("path") != None]
@@ -3859,17 +3861,17 @@ def _mix_workspace_resolver(ctx):
             applications[environment] = application_target
             dependency_targets[environment] = ""
             umbrella_application_deps[environment] = application_deps
+            # The child compiles against the root's config and lockfile.
+            application_sources += [pattern for pattern in config if glob([pattern])]
+            if host_file_exists(workspace_root() + "/" + _package_relative(ctx, lockfile)):
+                application_sources.append(lockfile)
             targets.append({
                 "name": application_target,
                 "kind": "mix_project",
                 "deps": application_deps,
-                # The child compiles against the root's config and lockfile.
-                "srcs": (
-                    _mix_workspace_project_sources(environment_metadata) +
-                    [pattern for pattern in config if glob([pattern])] +
-                    ([lockfile] if host_file_exists(workspace_root() + "/" + _package_relative(ctx, lockfile)) else [])
-                ),
+                "srcs": application_sources,
                 "attrs": {
+                    "_affected_srcs": application_sources + [manifest, umbrella_dir + "mix.exs"],
                     "app_name": environment_metadata["app"],
                     "mix_env": environment,
                     "manifest": manifest,
@@ -3924,8 +3926,9 @@ def _mix_workspace_resolver(ctx):
             "name": application_target,
             "kind": "mix_project",
             "deps": application_deps,
-            "srcs": _mix_workspace_project_sources(environment_metadata),
+            "srcs": application_sources,
             "attrs": {
+                "_affected_srcs": application_sources + [manifest],
                 "app_name": environment_metadata["app"],
                 "mix_env": environment,
                 "manifest": manifest,
@@ -4072,6 +4075,7 @@ _ELIXIR_TEST_ATTRS = [
 ]
 
 _MIX_PROJECT_ATTRS = [
+    attr("_affected_srcs", "list<string>", docs = "Resolver-owned package-relative inputs for affected tests: the application sources, its Mix manifest, and the umbrella manifest when applicable.", configurable = False),
     attr("_mix_unlocked", "bool", default = "false", docs = "Resolver-owned marker for a nested project whose external dependencies only an enclosing project locks; building it on its own fails as it does in Mix.", configurable = False),
     attr("app_name", "string", docs = "Mix application name. Defaults to the target name with `-` and `.` rewritten as `_`.", configurable = False),
     attr("mix_env", "string", default = "prod", docs = "Mix environment used to load configuration and run the compiler pipeline.", configurable = False),
