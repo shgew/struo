@@ -383,6 +383,7 @@ fn changed_host_paths(receipt: &BuildReceipt) -> Vec<String> {
             .filter(|observation| !receipt_observation_holds(observation))
             .map(|observation| match observation {
                 Observation::ReadDir { path, .. } => path.clone(),
+                Observation::FindPaths { root, .. } => root.clone(),
                 Observation::Which { name, .. }
                 | Observation::PathExecutable { name, .. }
                 | Observation::EnvState { name, .. } => name.clone(),
