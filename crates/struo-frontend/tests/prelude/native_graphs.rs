@@ -59,6 +59,130 @@ fn host_lock_returns_callback_value_and_releases_on_failure() {
     );
 }
 
+#[cfg(unix)]
+fn eval_xcode_linker_response(workspace: &Path, setting: &str) -> Result<String, String> {
+    let workspace = workspace.canonicalize().unwrap();
+    let source = format!(
+        r#"{}
+flags = _xcode_resolved_linkopts(
+    {{"OTHER_LDFLAGS": {setting:?}}},
+    {{"PROJECT_DIR": "Project", "SRCROOT": "Project"}},
+    resolve_response_paths = True,
+)
+expanded, inputs = _apple_xcode_linker_response(flags)
+result = _json_encode([_apple_xcode_normalize_linkopts(expanded), inputs])
+"#,
+        xcode_prelude_source(),
+    );
+    let store = AnalysisStore::new(workspace, String::new(), String::new());
+    with_active_store(store, || eval_prelude_source_to_repr(source)).1
+}
+
+#[cfg(unix)]
+#[test]
+fn xcode_linker_response_expands_before_linker_option_parsing() {
+    let workspace = TempDir::new().unwrap();
+    let project = workspace.path().join("Project");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(
+        project.join("Link Flags.resp"),
+        "// -emit-objc-header\r\n\"@loader_path/Extra Frameworks\"\r\n\
+         -F'Framework Space'\u{a0}-lEscaped\\ Library\r\n",
+    )
+    .unwrap();
+    for argument in [r#""@Link Flags.resp""#, r#""@$(SRCROOT)/Link Flags.resp""#] {
+        let setting = format!("-rpath {argument}");
+        let result = eval_xcode_linker_response(workspace.path(), &setting).unwrap();
+        let result: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(
+            result,
+            serde_json::json!([
+                [
+                    "-Xlinker",
+                    "-rpath",
+                    "-Xlinker",
+                    "@loader_path/Extra Frameworks",
+                    "-FFramework Space",
+                    "-lEscaped Library",
+                ],
+                ["Project/Link Flags.resp"]
+            ])
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn xcode_linker_response_expands_nested_files_in_order() {
+    let workspace = TempDir::new().unwrap();
+    let project = workspace.path().join("Project");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(
+        project.join("outer.resp"),
+        "-lBefore @inner.resp -lBetween @inner.resp -lAfter",
+    )
+    .unwrap();
+    std::fs::write(project.join("inner.resp"), "-lWrongDirectory").unwrap();
+    std::fs::write(workspace.path().join("inner.resp"), "-lInner @deep.resp").unwrap();
+    std::fs::write(workspace.path().join("deep.resp"), "-lDeep").unwrap();
+    let result = eval_xcode_linker_response(workspace.path(), "@outer.resp").unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&result).unwrap(),
+        serde_json::json!([
+            [
+                "-lBefore",
+                "-lInner",
+                "-lDeep",
+                "-lBetween",
+                "-lInner",
+                "-lDeep",
+                "-lAfter",
+            ],
+            ["Project/outer.resp", "inner.resp", "deep.resp"],
+        ])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn xcode_linker_response_rejects_missing_non_file_external_and_cyclic_paths() {
+    let workspace = TempDir::new().unwrap();
+    let project = workspace.path().join("Project");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(project.join("not-a-file")).unwrap();
+    std::fs::write(project.join("nested.resp"), "@second.resp").unwrap();
+    std::fs::write(workspace.path().join("second.resp"), "@alias.resp").unwrap();
+    std::os::unix::fs::symlink(
+        project.join("nested.resp"),
+        workspace.path().join("alias.resp"),
+    )
+    .unwrap();
+    for (setting, message) in [
+        ("@missing.resp", "Linker response file is missing"),
+        ("@not-a-file", "must be a readable regular file"),
+        ("@../../external.resp", "must be inside the workspace"),
+        ("@nested.resp", "Cyclic linker response file"),
+    ] {
+        let error = eval_xcode_linker_response(workspace.path(), setting).unwrap_err();
+        assert!(error.contains("invalid_attr"), "{error}");
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn xcode_linker_response_rejects_outside_symlink() {
+    let workspace = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let project = workspace.path().join("Project");
+    std::fs::create_dir(&project).unwrap();
+    let external_response = outside.path().join("flags.resp");
+    std::fs::write(&external_response, "-FFrameworks").unwrap();
+    std::os::unix::fs::symlink(external_response, project.join("linker.resp")).unwrap();
+    let error = eval_xcode_linker_response(workspace.path(), "@linker.resp").unwrap_err();
+    assert!(error.contains("must be inside the workspace"), "{error}");
+}
+
 #[test]
 fn yaml_decode_reads_structured_values_without_echoing_invalid_input() {
     let source = r#"result = repr(yaml_decode("choice: ['item # literal', false] # comment"))"#;

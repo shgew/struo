@@ -8597,13 +8597,16 @@ fn prelude_apple_thinned_package_rejects_multiple_applications() {
     clippy::too_many_lines,
     reason = "the inline Starlark fixture keeps this provider contract in one test"
 )]
-fn prelude_apple_swift_framework_uses_private_header_search_paths() {
+fn prelude_apple_swift_framework_preserves_header_and_linker_flags() {
     let prelude = macos_prelude_source();
     let workspace = TempDir::new().unwrap();
     let sources = workspace.path().join("framework/Sources");
     let headers = workspace.path().join("framework/Vendor/include/yoga");
     std::fs::create_dir_all(&sources).unwrap();
     std::fs::create_dir_all(&headers).unwrap();
+    let runtime_path_collision = workspace.path().join("loader_path");
+    std::fs::create_dir(&runtime_path_collision).unwrap();
+    std::fs::write(runtime_path_collision.join("Frameworks"), b"").unwrap();
     std::fs::write(sources.join("Plugin.swift"), "public struct Plugin {}\n").unwrap();
     std::fs::write(headers.join("YGEnums.h"), "typedef int YGEnum;\n").unwrap();
     let source = format!(
@@ -8645,6 +8648,7 @@ ctx = {{
         "defines": ["SHARED"],
         "swift_defines": ["SWIFT_ONLY"],
         "clang_defines": ["CLANG_ONLY"],
+        "_local_linkopts": _apple_xcode_normalize_linkopts(["-Wl,-rpath,@loader_path/Frameworks"]),
     }},
     "deps": [{{
         "label_id": "vendor/Binary",
@@ -8686,6 +8690,10 @@ result = repr([
         .windows(2)
         .any(|pair| pair == ["-Xlinker", archive]));
     assert!(!compile.argv.iter().any(|arg| arg == "-force_load"));
+    assert!(compile
+        .argv
+        .windows(4)
+        .any(|args| args == ["-Xlinker", "-rpath", "-Xlinker", "@loader_path/Frameworks"]));
     assert!(compile
         .argv
         .windows(4)

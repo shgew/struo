@@ -4943,6 +4943,156 @@ def _apple_framework_uses_mixed_lowering(sources, attrs):
         any([attrs.get(key) for key in ["headers", "exported_headers", "resources", "asset_catalogs", "privacy_manifest", "modulemap", "bridging_header"]])
     )
 
+_XCODE_LINKER_OPTION_ARITY = {
+    "-alias": 2,
+    "-compatibility_version": 1,
+    "-current_version": 1,
+    "-exported_symbols_list": 1,
+    "-filelist": 1,
+    "-force_load": 1,
+    "-install_name": 1,
+    "-order_file": 1,
+    "-rpath": 1,
+    "-sectcreate": 3,
+    "-segprot": 3,
+    "-u": 1,
+    "-undefined": 1,
+    "-unexported_symbols_list": 1,
+    "-weak_framework": 1,
+    "-weak_library": 1,
+}
+
+def _apple_xcode_normalize_linkopts(resolved_flags):
+    flags = []
+    skip_remaining = 0
+    for index in range(len(resolved_flags)):
+        if skip_remaining > 0:
+            skip_remaining -= 1
+            continue
+        resolved = resolved_flags[index]
+        if not resolved:
+            continue
+        if resolved == "-Xlinker" and index + 1 < len(resolved_flags):
+            argument = resolved_flags[index + 1]
+            if argument:
+                flags.extend([resolved, argument])
+            skip_remaining = 1
+            continue
+        if resolved == "-fprofile-instr-generate":
+            # Xcode applies this Clang spelling to the final Swift driver
+            # link as well. Swift exposes the equivalent instrumentation
+            # through its own driver option.
+            flags.append("-profile-generate")
+            continue
+        arity = _XCODE_LINKER_OPTION_ARITY.get(resolved)
+        if arity != None:
+            arguments = []
+            for offset in range(arity):
+                argument_index = index + offset + 1
+                argument = resolved_flags[argument_index] if argument_index < len(resolved_flags) else ""
+                if argument:
+                    arguments.append(argument)
+            if len(arguments) == arity:
+                flags.extend(["-Xlinker", resolved])
+                for argument in arguments:
+                    flags.extend(["-Xlinker", argument])
+            skip_remaining = arity
+            continue
+        if resolved.startswith("-Wl,"):
+            for option in resolved[len("-Wl,"):].split(","):
+                if option:
+                    flags.extend(["-Xlinker", option])
+            continue
+        if resolved.startswith("-") and not resolved.startswith("-l") and not resolved.startswith("-L") and not resolved.startswith("-F") and resolved != "-framework":
+            flags.extend(["-Xlinker", resolved])
+            continue
+        flags.append(resolved)
+    return flags
+
+def _apple_linker_response_arg(flag):
+    return flag.startswith("@") and flag.split("/", 1)[0] not in ["@rpath", "@loader_path", "@executable_path"]
+
+def _apple_tokenize_linker_response(contents):
+    # Match the Swift driver's Unix response tokenizer: quoting and escaping
+    # are local to a line, and only leading // starts a comment.
+    flags = []
+    lines = contents.split("\n")
+    for index, line in enumerate(lines):
+        if line.startswith("//"):
+            continue
+        if index + 1 < len(lines):
+            line = line.removesuffix("\r")
+        token = []
+        quoted = False
+        escaped = False
+        for ch in line.elems():
+            if escaped:
+                token.append(ch)
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch in ["'", "\""]:
+                quoted = not quoted
+            elif not quoted and ch in " \t\r\x0b\x0c\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000":
+                if token:
+                    flags.append("".join(token))
+                    token = []
+            else:
+                token.append(ch)
+        if token:
+            flags.append("".join(token))
+    return flags
+
+def _apple_xcode_linker_response(flags):
+    if not any([_apple_linker_response_arg(flag) for flag in flags]):
+        return flags, []
+    expanded = []
+    contents = {}
+    active = {}
+    repair = "Pass the linker flags directly or use a readable response file inside the workspace"
+    root = workspace_root()
+    prefix = root.rstrip("/") + "/"
+    # Starlark has no while loop. Use an explicit stack and bound the total
+    # expansion work, including repeated includes in an acyclic graph.
+    frames = [[flags, 0, ""]]
+    for _ in range(1000000):
+        frame = frames[-1]
+        arguments, index, response = frame
+        if index == len(arguments):
+            frames.pop()
+            if not frames:
+                return expanded, list(contents.keys())
+            active.pop(response)
+            continue
+        flag = arguments[index]
+        frame[1] = index + 1
+        if not _apple_linker_response_arg(flag):
+            expanded.append(flag)
+            continue
+        # Like swiftc, resolve all includes from the command's working
+        # directory, not from the containing response file.
+        path = flag[1:]
+        absolute = _apple_workspace_absolute(path)
+        if not _apple_normalize_absolute_path(absolute).startswith(prefix):
+            _diagnostic_fail("invalid_attr", "linkopts", "Linker response file must be inside the workspace: " + path, repair)
+        if not host_file_exists(absolute):
+            if host_path_exists(absolute):
+                _diagnostic_fail("invalid_attr", "linkopts", "Linker response path must be a readable regular file: " + path, repair)
+            _diagnostic_fail("invalid_attr", "linkopts", "Linker response file is missing: " + path, repair)
+        if not host_path_is_within(absolute, root):
+            _diagnostic_fail("invalid_attr", "linkopts", "Linker response file must be inside the workspace: " + path, repair)
+        canonical = _apple_workspace_relative(host_path_canonicalize(absolute))
+        if canonical in active:
+            _diagnostic_fail("invalid_attr", "linkopts", "Cyclic linker response file: " + path, repair)
+        if canonical not in contents:
+            text = host_file_read(absolute, capture_errors = True, optional = True)
+            if text["value"] == None or "\x00" in text["value"]:
+                _diagnostic_fail("invalid_attr", "linkopts", "Linker response file must contain readable UTF-8 text: " + path, repair)
+            contents[canonical] = _apple_tokenize_linker_response(text["value"])
+        active[canonical] = True
+        frames.append([contents[canonical], 0, canonical])
+    _diagnostic_fail("invalid_attr", "linkopts", "Linker response expansion exceeds the argument limit", repair)
+
 def _apple_framework_impl(ctx):
     framework_sources = _unique(glob(ctx["srcs"]) + _apple_declared_source_paths(ctx))
     if _apple_framework_uses_mixed_lowering(framework_sources, ctx["attr"]):
@@ -5022,11 +5172,16 @@ def _apple_framework_impl(ctx):
     dep_swiftmodule_inputs = _apple_collect_swiftmodule_inputs(deps)
     alwayslink_archives = _apple_collect_alwayslink_archives(deps)
     runtime_framework_bundles = _apple_collect_runtime_framework_bundles(deps)
-    effective_linkopts = _apple_unique_linkopts((attrs.get("_local_linkopts") or []) + linkopts + dep_linkopts)
+    local_linkopts = attrs.get("_local_linkopts") or []
+    response_inputs = []
+    response = attrs.get("_xcode_linker_response")
+    if response:
+        response_flags, response_inputs = _apple_xcode_linker_response(response["flags"])
+        local_linkopts = response["prefix"] + _apple_xcode_normalize_linkopts(response_flags) + response["suffix"]
+    effective_linkopts = _apple_unique_linkopts(local_linkopts + linkopts + dep_linkopts)
     for attribute, flags in [("swift_flags", swift_flags), ("linkopts", effective_linkopts)]:
         for flag in flags:
-            response_file = flag.startswith("@") and flag.split("/", 1)[0] not in ["@rpath", "@loader_path", "@executable_path"]
-            if response_file or flag == "-emit-objc-header" or flag.split("=", 1)[0] == "-emit-objc-header-path":
+            if _apple_linker_response_arg(flag) or flag == "-emit-objc-header" or flag.split("=", 1)[0] == "-emit-objc-header-path":
                 _diagnostic_fail("invalid_attr", attribute, "Swift header output flags and response files can override the framework's managed header", "Pass flags directly and use swift_objc_header_name to name or omit the public header")
 
     enable_testing = attrs.get("enable_testing") or False
@@ -5114,7 +5269,7 @@ def _apple_framework_impl(ctx):
     # Keep archive paths out of explicit module scans even when they have no .a suffix.
     _apple_append_archives(swift_argv, dep_archives, alwayslink_archives, linker_only = True)
 
-    swift_inputs = _unique(swift_srcs + dep_modulemaps + dep_hmaps)
+    swift_inputs = _unique(swift_srcs + dep_modulemaps + dep_hmaps + response_inputs)
     swift_object_dir = _apple_swift_link_batch_object_dir(swift_argv, swift_inputs, swift_srcs) if batch else ""
     for ar in dep_archives:
         if ar not in swift_inputs:
@@ -8721,6 +8876,7 @@ apple_framework = target_kind(
         attr("linkopts", "list<string>", default = "[]", docs = "Extra linker flags"),
         attr("_local_linkopts", "list<string>", default = "[]", docs = "Resolver-owned framework link flags that are not propagated to consumers.", configurable = False),
         attr("_xcode_batch_swift_framework", "bool", docs = "Resolver-owned marker for batch compilation of native Swift-only frameworks.", configurable = False),
+        attr("_xcode_linker_response", "map<string,list<string>>", docs = "Resolver-owned unexpanded linker flags and surrounding options.", configurable = False),
         attr("swift_flags", "list<string>", default = "[]", docs = "Extra Swift compiler flags"),
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),
