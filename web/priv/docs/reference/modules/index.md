@@ -1371,6 +1371,10 @@ including peeled annotated tags, followed by immutable commit acquisition.
 The generated source target exposes `mix_metadata` and `mix_source` providers;
 its compile target depends on that source and its direct compiled dependencies.
 Mix and Rebar manifests are evaluated privately without resolving their children.
+Mix project configuration compares regex patterns and options, not the runtime's
+compiled regex representation. Distinct regex values with the same pattern and
+options in one configuration are rejected. Manually assembled or modified regex
+structs and regex dependency requirements are unsupported.
 Generated source metadata targets carry `_mix_source_app` and
 `_mix_source_manager` for both local and acquired sources, including Rebar-only
 path dependencies. Both native and projected evaluations use this identity.

@@ -960,7 +960,7 @@ fn mix_manifest_comparison_preserves_native_configuration_types() {
         let mut command = std::process::Command::new("elixir");
         command
             .arg("reader.exs")
-            .args(["mix.exs", "mix.lock", "prod"])
+            .args(["mix.exs", "mix.lock", "dev", "prod"])
             .env("ERL_FLAGS", "+S 2:2")
             .current_dir(temp.path());
         if expected {
@@ -978,6 +978,15 @@ fn mix_manifest_comparison_preserves_native_configuration_types() {
         ("{:enabled}", "[:enabled]"),
         ("%{:enabled => true}", "%{\"enabled\" => true}"),
         ("1", "1.0"),
+        (
+            "[groups: [Checks: ~r/^Credo[.]Check/i]]",
+            "[groups: [Checks: ~r/^Credo[.]Plugin/i]]",
+        ),
+        ("[~r/fixtures/i]", "[~r/fixtures/]"),
+        (
+            "[Regex.compile!(\"fixtures\", [newline: :cr])]",
+            "[Regex.compile!(\"fixtures\", [newline: :lf])]",
+        ),
     ] {
         std::fs::write(temp.path().join("mix.exs"), format!("defmodule Types.Project do\n use Mix.Project\n def project, do: [app: :types, version: \"1.0.0\", mode: if(File.exists?(\"marker\"), do: {native}, else: {projected})]\nend\n")).unwrap();
         std::fs::write(temp.path().join("marker"), "present").unwrap();
@@ -1006,4 +1015,27 @@ fn mix_manifest_comparison_preserves_native_configuration_types() {
             String::from_utf8_lossy(&changed.stderr)
         );
     }
+
+    std::fs::write(
+        temp.path().join("mix.exs"),
+        r#"defmodule Types.Project do
+  use Mix.Project
+  def project do
+    a = Regex.compile!("fixtures")
+    b = Regex.compile!("fixtures")
+    # Older OTP releases can give equal terms for independent compilations.
+    b = if a === b, do: %{b | re_pattern: Regex.re_pattern(~r/other/)}, else: b
+    [app: :types, version: "1.0.0", docs: %{selected: a, rules: %{a => :enabled, b => :disabled}}]
+  end
+end
+"#,
+    )
+    .unwrap();
+    let ambiguous = read(false);
+    assert!(!ambiguous.status.success());
+    assert!(
+        String::from_utf8_lossy(&ambiguous.stderr).contains("ambiguous compiled regex"),
+        "{}",
+        String::from_utf8_lossy(&ambiguous.stderr)
+    );
 }

@@ -392,17 +392,34 @@ normalize = fn value, recur ->
   end
 end
 
-project_value = fn value, recur ->
+project_value = fn value, recur, seen ->
+  encode = &recur.(&1, recur, seen)
   cond do
     is_atom(value) -> ["atom", Atom.to_string(value)]
     is_binary(value) -> ["binary", Base.encode64(value)]
     is_integer(value) -> ["integer", Integer.to_string(value)]
     is_float(value) -> ["float", :erlang.float_to_binary(value)]
-    is_tuple(value) -> ["tuple", value |> Tuple.to_list() |> Enum.map(&recur.(&1, recur))]
-    is_list(value) -> ["list", Enum.map(value, &recur.(&1, recur))]
+    is_tuple(value) -> ["tuple", value |> Tuple.to_list() |> Enum.map(encode)]
+    is_list(value) -> ["list", Enum.map(value, encode)]
+    is_struct(value, Regex) ->
+      encoded = ["regex", encode.(Regex.source(value)), encode.(Regex.opts(value))]
+      regexes = Process.get(seen, %{})
+      if Map.get(regexes, encoded, value) !== value,
+        do: raise("Unsupported ambiguous compiled regex in Mix project configuration: #{inspect(value)}")
+      Process.put(seen, Map.put(regexes, encoded, value))
+      encoded
     is_map(value) and not is_struct(value) ->
-      ["map", value |> Enum.map(fn {key, item} -> [recur.(key, recur), recur.(item, recur)] end) |> Enum.sort()]
+      ["map", value |> Enum.map(fn {key, item} -> [encode.(key), encode.(item)] end) |> Enum.sort()]
     true -> raise "Unsupported nonserializable Mix project configuration: #{inspect(value)}"
+  end
+end
+
+project_config = fn value ->
+  seen = make_ref()
+  try do
+    project_value.(value, project_value, seen)
+  after
+    Process.delete(seen)
   end
 end
 
@@ -453,7 +470,7 @@ loaded = Map.new(environments, fn environment ->
       {:ok, [{:application, ^app, properties}]} = :file.consult(String.to_charlist(app_file))
       %{
         "app" => source_app, "version" => to_string(properties[:vsn]),
-        "project" => project_value.(config, project_value),
+        "project" => project_config.(config),
         "declarations" => Enum.map(Mix.Rebar.deps(config), fn dep ->
           value = declaration.(dep)
           if value["git"] || value["github"], do: Map.put(value, "_mix_parent_manager", "rebar3"), else: value
@@ -469,7 +486,7 @@ loaded = Map.new(environments, fn environment ->
       "app" => normalize.(config[:app], normalize),
       "version" => config[:version],
       "manager" => "mix",
-      "project" => project_value.(Keyword.drop(config, [:deps]), project_value),
+      "project" => project_config.(Keyword.drop(config, [:deps])),
       "declarations" => Enum.map(config[:deps] || [], declaration),
       "apps_paths" => normalize.(Mix.Project.apps_paths(config) || %{}, normalize),
       "deps_path" => config[:deps_path] || "deps",
