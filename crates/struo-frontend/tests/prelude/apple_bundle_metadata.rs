@@ -41,6 +41,8 @@ def host_command(argv, env = None, merge_stderr = None):
         return "Swift version test\n"
     if "-print-resource-dir" in argv:
         return "/toolchain/resource\n"
+    if argv[0] == "/usr/bin/find" and argv[1].endswith("/Interface.storyboard"):
+        return ""
     fail("unexpected host_command: " + str(argv))
 "#;
 
@@ -48,6 +50,7 @@ fn build_application(attrs: &str, template: Option<&str>, deps: &str) -> Analysi
     let workspace = TempDir::new().unwrap();
     std::fs::create_dir_all(workspace.path().join("app/Sources")).unwrap();
     std::fs::write(workspace.path().join("app/Sources/App.swift"), "").unwrap();
+    std::fs::write(workspace.path().join("app/Interface.storyboard"), "").unwrap();
     let template = template.map_or_else(String::new, |contents| {
         let path = workspace.path().join("app/Info.plist");
         format!("_HOST_FILES[{:?}] = {contents:?}", path.to_str().unwrap())
@@ -134,6 +137,43 @@ fn ios_application_bundle_matches_xcode_pkginfo_and_build_keys() {
         .contains(&".struo/out/app/App.app/PkgInfo".to_string()));
     let plist = written(&store, ".struo/out/app/App.app/Info.plist").unwrap();
     assert_xcode_build_keys(&plist, "iphonesimulator", "18.2", "22C146");
+}
+
+#[test]
+fn watch_application_seals_linked_storyboards_while_ios_seals_compiled_storyboards() {
+    for (platform, expected, other) in [
+        (
+            "watchos",
+            "Intermediates/LinkedWatchStoryboards",
+            "App.app/Interface.storyboardc",
+        ),
+        (
+            "ios",
+            "App.app/Interface.storyboardc",
+            "Intermediates/LinkedWatchStoryboards",
+        ),
+    ] {
+        let store = build_application(
+            &format!(
+                r#"{{"platform": "{platform}", "sdk_variant": "simulator", "resources": ["Interface.storyboard"]}}"#
+            ),
+            None,
+            "[]",
+        );
+        let expected = format!(".struo/out/app/{expected}");
+        let other = format!(".struo/out/app/{other}");
+        assert!(store
+            .actions
+            .iter()
+            .any(|action| action.outputs.contains(&expected)));
+        assert!(store
+            .actions
+            .iter()
+            .all(|action| !action.outputs.contains(&other)));
+        let codesign = action_by_identifier(&store, "apple_application_codesign_App");
+        assert!(codesign.inputs.contains(&expected));
+        assert!(!codesign.inputs.contains(&other));
+    }
 }
 
 #[test]

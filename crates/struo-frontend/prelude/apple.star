@@ -4088,11 +4088,19 @@ _WATCH_STORYBOARD_PLISTS = ["Interface.plist", "Interface-glance.plist", "Interf
 def _apple_watch_path_key(path):
     return unicode_normalize(path.lower())
 
-def apple_watch_storyboards_link_plan(ctx):
-    args = ctx["args"]
-    bundle = ctx["outputs"][0]
-    resources = {path: _apple_watch_path_key(path) for path in args["files"]}
-    for relative in args["reserved"]:
+def _apple_watch_storyboard_prefixes(storyboards):
+    directories = [_basename(_parent_dir(storyboard)) for storyboard in storyboards]
+    return _unique([directory + "/" if directory.endswith(".lproj") else "" for directory in directories])
+
+def _apple_watch_storyboard_link_argv(ibtool, minimum_os, destination, storyboards, module = ""):
+    return [ibtool["path"], "--errors", "--warnings", "--notices"] + (["--module", module] if module else []) + [
+        "--target-device", "watch", "--minimum-deployment-target", minimum_os,
+        "--output-format", "human-readable-text", "--link", execution_path(destination),
+    ] + [execution_path(storyboard) for storyboard in storyboards]
+
+def _apple_check_watch_storyboard_collisions(ctx, bundle, files, reserved):
+    resources = {path: _apple_watch_path_key(path) for path in files}
+    for relative in reserved:
         output = bundle + "/" + relative
         output_key = _apple_watch_path_key(output)
         absolute = _apple_workspace_absolute(output)
@@ -4101,20 +4109,42 @@ def apple_watch_storyboards_link_plan(ctx):
             obscures = output_key.startswith(resource_key + "/") and (not _apple_is_directory(resource) or host_path_exists(absolute) or host_symlink_target(absolute))
             if overlaps or obscures:
                 fail(ctx["label"]["id"] + ": resource output collision for `" + relative + "` with the WatchKit storyboard linker")
+
+def apple_watch_storyboards_link_plan(ctx):
+    args = ctx["args"]
+    bundle = ctx["outputs"][0]
+    _apple_check_watch_storyboard_collisions(ctx, bundle, args["files"], args["reserved"])
     ibtool = args["ibtool"]
     # The linker can omit plists. Publish the sandbox's bundle tree so omitted
     # outputs cannot survive from an old build.
     run_action(
         display_name = "Link WatchKit storyboards · " + args["module"],
-        argv = [ibtool["path"], "--errors", "--warnings", "--notices", "--target-device", "watch",
-                "--minimum-deployment-target", args["minimum_os"], "--output-format", "human-readable-text",
-                "--link", execution_path(bundle)] + [execution_path(storyboard) for storyboard in args["storyboards"]],
+        argv = _apple_watch_storyboard_link_argv(ibtool, args["minimum_os"], bundle, args["storyboards"]),
         inputs = ctx["inputs"],
         outputs = [bundle],
         sandbox = "copied-inputs",
         env = ibtool["env"],
         toolchain_identity = ibtool["identity"],
         identifier = "apple_resource_bundle_link_storyboards_" + args["module"],
+    )
+
+def apple_watch_application_storyboards_plan(ctx):
+    args = ctx["args"]
+    bundle = args["bundle"]
+    linked = args["linked"]
+    _apple_check_watch_storyboard_collisions(ctx, bundle, args["files"], args["reserved"])
+    emitted = [relative for relative in args["reserved"] if host_file_exists(_apple_workspace_absolute(linked + "/" + relative))]
+    if args["cleanup_files"] != None:
+        _apple_remove_undeclared_bundle_entries(ctx, bundle, args["cleanup_files"] + [bundle + "/" + relative for relative in emitted], args["cleanup_identifier"])
+    if emitted:
+        copy_path([linked + "/" + relative for relative in emitted], bundle, kind = "files", strip_prefix = linked, display_name = "Install linked WatchKit storyboards")
+
+def _apple_install_watch_application_storyboards(plan, resource_files, cleanup_files = None, cleanup_identifier = ""):
+    expand_actions(
+        implementation = "apple_watch_application_storyboards_plan",
+        inputs = resource_files + [plan["linked"]],
+        outputs = [],
+        args = dict(plan, cleanup_files = cleanup_files, cleanup_identifier = cleanup_identifier),
     )
 
 def _apple_watch_cleanup_protected(stale, protected):
@@ -4212,8 +4242,7 @@ def _apple_create_resource_bundle(ctx, resources, structured_resources, bundle_n
         files = _unique(files)
     if watch_storyboards:
         bundle = declare_output(name)
-        directories = [_basename(_parent_dir(storyboard)) for storyboard in watch_storyboards]
-        prefixes = _unique([directory + "/" if directory.endswith(".lproj") else "" for directory in directories])
+        prefixes = _apple_watch_storyboard_prefixes(watch_storyboards)
         for prefix in prefixes:
             for output in script_outputs:
                 if _apple_watch_path_key(bundle + "/" + prefix).startswith(_apple_watch_path_key(output) + "/"):
@@ -6604,6 +6633,7 @@ def _apple_application_impl(ctx):
         bundle_metadata.append(pkg_info)
 
     prepackage_outputs = _apple_run_prepackage_actions(ctx, attrs, [executable] + bundle_metadata, app_path)
+    watch_storyboards = [] if platform == "watchos" and not application_extension else None
     resource_files = _apple_materialize_resources(
         ctx,
         resources,
@@ -6614,8 +6644,40 @@ def _apple_application_impl(ctx):
         module_name,
         "apple_application_resource_" + module_name,
         structured_resources,
+        watch_storyboards = watch_storyboards,
     )
     resource_files = _unique(resource_files + prepackage_outputs)
+    watch_install = None
+    linked_watch_storyboards = None
+    has_packaging_scripts = attrs.get("prepackage_actions") or attrs.get("postbuild_actions")
+    if watch_storyboards:
+        reserved = [prefix + plist for prefix in _apple_watch_storyboard_prefixes(watch_storyboards) for plist in _WATCH_STORYBOARD_PLISTS]
+        linked_watch_storyboards = declare_output("Intermediates/LinkedWatchStoryboards")
+        ibtool = _resolve_ibtool(xcode_developer_dir)
+        # Link in a separate tree because ibtool can omit plists. Install only
+        # its actual files without copying or replacing the rest of the app.
+        run_action(
+            display_name = "Link WatchKit storyboards · " + module_name,
+            argv = _apple_watch_storyboard_link_argv(ibtool, minimum_os, linked_watch_storyboards, sorted(watch_storyboards), module_name),
+            inputs = watch_storyboards,
+            outputs = [linked_watch_storyboards],
+            create_dirs = [linked_watch_storyboards],
+            sandbox = "copied-inputs",
+            env = ibtool["env"],
+            toolchain_identity = ibtool["identity"],
+            depends_on_prior_actions = False,
+            intermediate = True,
+            identifier = "apple_application_link_storyboards_" + module_name,
+        )
+        script_resources = _apple_resource_script_outputs(ctx, attrs, ["prebuild_actions", "prepackage_actions", "postbuild_actions"])
+        watch_install = {
+            "bundle": app_path,
+            "linked": linked_watch_storyboards,
+            "reserved": reserved,
+            "files": [file for file in resource_files + script_resources if file.startswith(app_path + "/")],
+        }
+        if has_packaging_scripts:
+            _apple_install_watch_application_storyboards(watch_install, resource_files)
 
     codesign = _apple_codesign_with_signing(_resolve_codesign(xcode_developer_dir), signing, ctx["label"]["id"])
     embedded_frameworks = _apple_embed_framework_bundles(
@@ -6654,14 +6716,26 @@ def _apple_application_impl(ctx):
         cs_inputs.append(stamp)
     cs_inputs.extend(embedded_resource_bundles["paths"])
     cs_inputs.extend(embedded_apps)
-    script_outputs = _apple_run_postbuild_actions(ctx, attrs, _unique(cs_inputs + embedded_frameworks["files"] + embedded_resource_bundles["files"]), app_path)
+    postbuild_inputs = _unique(cs_inputs + embedded_frameworks["files"] + embedded_resource_bundles["files"])
+    if watch_storyboards and attrs.get("postbuild_actions"):
+        postbuild_inputs = [app_path] + [path for path in postbuild_inputs if path != app_path and not path.startswith(app_path + "/")]
+    script_outputs = _apple_run_postbuild_actions(ctx, attrs, postbuild_inputs, app_path)
     cs_inputs = _unique(cs_inputs + script_outputs)
+    if linked_watch_storyboards:
+        # ibtool can omit plists; hash the declared tree of the files it emitted.
+        cs_inputs.append(linked_watch_storyboards)
     resource_files = _unique(resource_files + script_outputs)
     signing_entitlements = processed_entitlements if processed_entitlements and not embeds_simulator_entitlements else ""
     bundle_files = [executable, app_cs_stamp] + bundle_metadata + embedded_profile + resource_files + embedded_frameworks["files"] + embedded_resource_bundles["files"] + embedded_apps + ([asset_car] if asset_car else [])
     # Build scripts may leave undeclared files in the bundle on purpose.
-    if not attrs.get("prepackage_actions") and not attrs.get("postbuild_actions"):
-        _apple_remove_undeclared_bundle_entries(ctx, app_path, bundle_files + [ctx["build_dir"] + "/" + contents_dir + "/_CodeSignature"], "apple_application_stale_" + product_name)
+    if not has_packaging_scripts:
+        cleanup_files = bundle_files + [ctx["build_dir"] + "/" + contents_dir + "/_CodeSignature"]
+        cleanup_identifier = "apple_application_stale_" + product_name
+        if watch_install:
+            # Only the linker can tell which plist outputs to keep.
+            _apple_install_watch_application_storyboards(watch_install, resource_files, cleanup_files, cleanup_identifier)
+        else:
+            _apple_remove_undeclared_bundle_entries(ctx, app_path, cleanup_files, cleanup_identifier)
     codesign_argv = _apple_codesign_argv(codesign, ctx["build_dir"] + "/" + app_dir, signing_entitlements)
     if signing_entitlements:
         cs_inputs.append(signing_entitlements)
