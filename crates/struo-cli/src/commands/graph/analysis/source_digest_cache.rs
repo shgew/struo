@@ -25,27 +25,38 @@ const SCHEMA: &str = "struo.source-digests.v5";
 /// for every path at once.
 #[derive(Debug, Default, Clone)]
 pub(crate) enum KnownChanges {
-    /// No watcher, a watcher that started after this cache was written, or one
-    /// that lost track. Every path is looked at.
+    /// There is no watcher covering either journal.
     #[default]
     Unknown,
-    /// Exactly these paths changed since the cache was written; nothing else
-    /// did. Paths are workspace-relative.
+    /// Workspace-relative changes since the cache was written, for each
+    /// journal that still covers that window.
     Since {
-        sources: BTreeSet<String>,
-        outputs: BTreeSet<String>,
+        sources: Option<BTreeSet<String>>,
+        outputs: Option<BTreeSet<String>>,
     },
 }
 
 impl KnownChanges {
+    pub(super) fn sources(&self) -> Option<&BTreeSet<String>> {
+        match self {
+            Self::Unknown => None,
+            Self::Since { sources, .. } => sources.as_ref(),
+        }
+    }
+
+    pub(super) fn outputs(&self) -> Option<&BTreeSet<String>> {
+        match self {
+            Self::Unknown => None,
+            Self::Since { outputs, .. } => outputs.as_ref(),
+        }
+    }
+
     /// The same statement, in the form the analysis layer takes.
     pub(super) fn unchanged_workspace(&self) -> struo_frontend::analysis::UnchangedWorkspace {
-        match self {
-            Self::Unknown => struo_frontend::analysis::UnchangedWorkspace::Unknown,
-            Self::Since { sources, .. } => {
-                struo_frontend::analysis::UnchangedWorkspace::Except(sources.clone())
-            }
-        }
+        self.sources().map_or(
+            struo_frontend::analysis::UnchangedWorkspace::Unknown,
+            |sources| struo_frontend::analysis::UnchangedWorkspace::Except(sources.clone()),
+        )
     }
 
     /// Whether the watcher positively says this path is untouched.
@@ -70,17 +81,13 @@ impl KnownChanges {
     }
 
     fn source_is_untouched(&self, relative: &str) -> bool {
-        match self {
-            Self::Unknown => false,
-            Self::Since { sources, .. } => Self::settles(sources, relative),
-        }
+        self.sources()
+            .is_some_and(|sources| Self::settles(sources, relative))
     }
 
     fn output_is_untouched(&self, relative: &str) -> bool {
-        match self {
-            Self::Unknown => false,
-            Self::Since { outputs, .. } => Self::settles(outputs, relative),
-        }
+        self.outputs()
+            .is_some_and(|outputs| Self::settles(outputs, relative))
     }
 }
 
