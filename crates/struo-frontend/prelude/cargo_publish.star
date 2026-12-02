@@ -39,7 +39,7 @@ def _cargo_lock_snapshot(ctx, local, previous):
                 _cargo_lock_literal_path(dependency["path"])
     reads = {_cargo_lock_workspace_path(path): _cargo_lock_state(text) for path, text in local["documents"].items()}
     for path in _CARGO_CONFIG_PATHS + ["struo.toml"]:
-        relative = _package_relative(ctx, path)
+        relative = _cargo_manifest_path(ctx["label"]["package"], path)
         absolute = _workspace_absolute(relative)
         text = (ctx.get("files") or {}).get(path)
         if text == None and host_file_exists(absolute):
@@ -47,7 +47,8 @@ def _cargo_lock_snapshot(ctx, local, previous):
                 fail("Cargo lock publication requires `" + path + "` in resolver inputs")
             text = host_file_read(absolute)
         reads[relative] = _cargo_lock_state(text)
-    destination = _package_relative(ctx, _rust_attr(ctx, "lockfile", "Cargo.lock"))
+    destination = _cargo_manifest_path(ctx["label"]["package"], _rust_attr(ctx, "lockfile", "Cargo.lock"))
+    destination = _cargo_lock_workspace_path(_cargo_lock_literal_path(_workspace_absolute(destination)))
     reads[destination] = _cargo_lock_state(previous)
     return {"destination": destination, "previous": previous, "reads": [{"path": path, "expected": reads[path]} for path in sorted(reads)]}
 
@@ -66,6 +67,8 @@ def _cargo_graph_lock_output(args, answer):
     snapshot = args["publication"]
     text = _cargo_lock_encode(packages, previous = snapshot["previous"])
     proposal = {"updates": [{"destination": snapshot["destination"], "expected": _cargo_lock_state(snapshot["previous"]), "change": {"kind": "output", "path": "Cargo.lock", "digest": content_digest(text, "blake3")}}], "reads": snapshot["reads"]}
+    if snapshot.get("directories"):
+        proposal["directories"] = snapshot["directories"]
     return {"targets": [{"name": args["ctx"]["label"]["name"] + "_proposal", "kind": "cargo_lock_output", "attrs": {"content": text, "proposal": _json_encode(proposal)}}]}
 
 def _cargo_lock_output_impl(ctx):
@@ -86,7 +89,7 @@ def _cargo_lockfile_resolver(ctx):
     _cargo_require_resolver_file(ctx, "manifest", "Cargo.toml")
     files = dict(ctx.get("files") or {})
     for path in _CARGO_CONFIG_PATHS + [_rust_attr(ctx, "lockfile", "Cargo.lock")]:
-        absolute = _workspace_absolute(_package_relative(ctx, path))
+        absolute = _workspace_absolute(_cargo_manifest_path(ctx["label"]["package"], path))
         if path not in files and host_file_exists(absolute):
             files[path] = host_file_read(absolute)
     return _cargo_graph_resolver(dict(ctx, files = files), publish = True)

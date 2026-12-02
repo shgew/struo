@@ -10,6 +10,8 @@ def _cargo_graph_input(ctx, name):
     fail("missing declared Cargo producer `" + name + "`")
 
 def _cargo_registry_metadata_impl(ctx):
+    if ctx["attr"].get("directory") != None:
+        return _cargo_directory_metadata_impl(ctx)
     options = {"git_revision": ctx["attr"]["git_revision"]} if ctx["attr"].get("git_revision") != None else {}
     if ctx["attr"].get("git_object_prefix", False):
         options["git_object_prefix"] = True
@@ -18,6 +20,8 @@ def _cargo_registry_metadata_impl(ctx):
 
 def _cargo_source_impl(ctx):
     output = declare_output("source")
+    if ctx["attr"].get("directory") != None:
+        return _cargo_directory_source_impl(ctx, output)
     if ctx["attr"].get("revision"):
         git_acquire(url = ctx["attr"]["url"], revision = ctx["attr"]["revision"], destination = output, submodules = "recursive")
     else:
@@ -26,7 +30,7 @@ def _cargo_source_impl(ctx):
 
 cargo_registry_metadata = target_kind(
     docs = "Bounded registry metadata observation used by Cargo graph resolution.",
-    attrs = [attr("url", "string", required = True, configurable = False), attr("refresh", "string", default = "retained-v1", configurable = False), attr("git_revision", "string", docs = "Cargo-admissible historical Git expression, resolved to an exact commit before source acquisition.", configurable = False), attr("git_object_prefix", "bool", default = "false", docs = "Resolve a hexadecimal revision base as a unique object prefix without reference-name fallback.", configurable = False)],
+    attrs = [attr("url", "string", required = True, configurable = False), attr("directory", "string", docs = "Workspace-relative Cargo directory source, instead of a registry URL.", configurable = False), attr("package_name", "string", docs = "Package name requested from a directory source.", configurable = False), attr("refresh", "string", default = "retained-v1", configurable = False), attr("git_revision", "string", docs = "Cargo-admissible historical Git expression, resolved to an exact commit before source acquisition.", configurable = False), attr("git_object_prefix", "bool", default = "false", docs = "Resolve a hexadecimal revision base as a unique object prefix without reference-name fallback.", configurable = False)],
     providers = ["cargo_registry_metadata"],
     capabilities = [capability("build", [])],
     examples = [example("cargo-registry-package", name = "Cargo registry package graph", use_when = "Observe registry metadata and acquire a checksum-pinned crate before compiling its consumer.")],
@@ -35,7 +39,7 @@ cargo_registry_metadata = target_kind(
 
 cargo_source = target_kind(
     docs = "One Cargo source acquired by its native archive checksum or exact Git commit.",
-    attrs = [attr("url", "string", required = True, configurable = False), attr("checksum", "string", required = True, configurable = False), attr("revision", "string", docs = "Exact Git commit instead of an archive checksum, including recursively pinned Git submodules.", configurable = False)],
+    attrs = [attr("url", "string", required = True, configurable = False), attr("checksum", "string", required = True, configurable = False), attr("directory", "string", docs = "Workspace-relative selected package directory to snapshot for deferred checksum validation.", configurable = False), attr("revision", "string", docs = "Exact Git commit instead of an archive checksum, including recursively pinned Git submodules.", configurable = False)],
     providers = ["cargo_source"],
     capabilities = [capability("build", [])],
     examples = [example("cargo-registry-package", name = "Cargo registry package graph", use_when = "Acquire a checksum-pinned crate as an explicit compiler input.")],
@@ -79,6 +83,8 @@ def _cargo_graph_registry(ctx, source):
         entry = sources.get(name) or {}
         replacement = entry.get("replace-with")
         if not replacement:
+            if "directory" in entry:
+                return "directory+" + _cargo_manifest_path(ctx["label"]["package"], entry["directory"])
             unsupported = [selector for selector in ["directory", "local-registry", "git"] if selector in entry]
             if unsupported:
                 fail("unsupported Cargo source replacement `" + name + "`: " + ", ".join(unsupported) + "; Cargo graph acquisition currently requires a sparse registry")
@@ -129,6 +135,8 @@ def _cargo_graph_round(args):
     for key in sorted(requests):
         request = requests[key]
         repository = request["source"] if request.get("git", False) else _cargo_graph_registry(original, request["source"])
+        if repository.startswith("directory+"):
+            return _cargo_directory_round(args, answer["request"], repository.removeprefix("directory+"))
         if repository.startswith("git+"):
             return _cargo_git_round(args, dict(request, key = key), repository)
     targets = []
@@ -223,7 +231,7 @@ def _cargo_graph_consumer_lowering(args, answer):
         # Incoming contexts and shared features depend on every ancestor of the emitted closure.
         required = _cargo_graph_closure(descendants, parents, budget)
         acquisitions = [item for item in args["acquisitions"] if tuple(item["identity"]) in required or _rust_attr(args["ctx"], "build_script_sources", {})]
-        read = {"./" + item["producer"]: ["Cargo.toml"] for item in acquisitions}
+        read = {"./" + item["producer"]: ["Cargo.toml"] + ([".cargo-checksum.json"] if prepared[tuple(item["identity"])].get("_graph_directory") else []) for item in acquisitions}
         gate = _cargo_graph_name(args["ctx"], ["lower", consumer["identity"]])
         completed.append("./" + gate)
         promises = dict(consumer["promises"])
@@ -248,6 +256,7 @@ def _cargo_graph_acquire(args, answer):
     packages = [_cargo_registry_unpack(package) for package in args["packages"] if _cargo_solver_identity(package) in selected]
     targets = []
     acquisitions = []
+    units = {tuple(unit["package"]): True for unit in answer["units"]}
     locked = {_cargo_solver_identity(package): package for package in args["locked"]}
     for package in packages:
         if package.get("workspace_member", False) or package["source"].startswith("path+"):
@@ -257,7 +266,13 @@ def _cargo_graph_acquire(args, answer):
         pin = locked.get(_cargo_solver_identity(package))
         if pin != None and pin.get("checksum") != None and pin["checksum"] != package["checksum"]:
             fail("Cargo registry checksum disagrees with Cargo.lock for `" + package["name"] + "@" + package["version"] + "`")
+        if _cargo_solver_identity(package) not in units:
+            continue
         name = _cargo_graph_name(args["ctx"], ["source", list(_cargo_solver_identity(package)), package["checksum"]])
+        if package.get("_graph_directory"):
+            targets.append({"name": name, "kind": "cargo_source", "attrs": {"url": "", "directory": package["_graph_directory"], "checksum": package["checksum"]}})
+            acquisitions.append({"producer": name, "identity": list(_cargo_solver_identity(package))})
+            continue
         registry = args["registries"][package["source"]]
         url = registry["dl"]
         if "{" not in url:
@@ -283,6 +298,8 @@ def cargo_graph_lower(ctx):
         source = acquired.get(_cargo_solver_identity(package))
         if source != None:
             output, producer = source
+            if package.get("_graph_directory"):
+                _cargo_directory_validate(output, package)
             document = toml_decode(output["files"]["Cargo.toml"])
             root = _workspace_absolute(output["output"])
             registries = {name: value["index"] for name, value in (_cargo_config_document(args["ctx"]).get("registries") or {}).items() if value.get("index")}
@@ -295,6 +312,8 @@ def cargo_graph_lower(ctx):
             producers[_cargo_solver_identity(package)] = producer
         packages.append(package)
     answer = _cargo_graph_solve(args, packages)
+    active = {tuple(unit["package"]): True for unit in answer["units"]}
+    packages = [package for package in packages if _cargo_solver_identity(package) in active]
     ids = {_cargo_solver_identity(package): _json_encode(list(_cargo_solver_identity(package))) for package in packages}
     units = {(tuple(unit["package"]), unit["context"]): unit for unit in answer["units"]}
     variants = _cargo_host_variants(units, [4000000])
@@ -313,7 +332,7 @@ def cargo_graph_lower(ctx):
         if producer:
             target.setdefault("dependencies", {})["source_deps"] = ["./" + producer]
     if args.get("emit") != None:
-        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"]}
+        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"] if tuple(identity) in ids}
         names = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): True for package in metadata["packages"] if package["id"] in emitted_ids and package["id"] not in members}
         targets = [target for target in emitted["targets"] if target["attrs"].get("cargo_package") == args["consumer"] or target["name"].removesuffix("-host") in names]
         for target in targets:

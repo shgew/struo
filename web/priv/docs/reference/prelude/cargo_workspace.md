@@ -18,7 +18,13 @@ leaves native manifests and lockfiles unchanged. Use `cargo_lockfile` to generat
 a native lockfile proposal, then apply it with `struo edit sources`.
 Importing a pre-existing vendor directory through `vendor_dir` requires a
 provenance-bound `metadata_file` snapshot. Configured directory source
-replacement is not yet supported by graph resolution.
+replacement for registry packages uses graph-owned manifest discovery and
+per-package source snapshots. Struo preserves the original registry identity
+and compatible lockfile pins. Before compilation, it validates the captured
+manifest and checksum metadata against the selection and checks declared file
+checksums for files present in the snapshot. Directory sources must stay inside
+the workspace and cannot contain symlinks. Hidden package directories do not
+participate in selection, matching Cargo.
 Legacy lockfiles retain their checksum metadata without requiring a lockfile
 format upgrade. Registry source acquisition requires a package checksum.
 Feature resolution ignores Cargo terminal coloring, so presentation settings

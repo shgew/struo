@@ -9,6 +9,8 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[path = "cargo_graph_resolution/directory_sources.rs"]
+mod directory_sources;
 #[path = "cargo_graph_resolution/git_history.rs"]
 mod git_history;
 #[path = "cargo_graph_resolution/git_sources.rs"]
@@ -782,7 +784,6 @@ fn registry_scenario(mode: &str) {
             "[[target]]\nname='lock'\nkind='cargo_lockfile'\nsrcs=['**/Cargo.toml']\n",
         );
         for selector in [
-            "directory='vendor'",
             "local-registry='vendor'",
             "git='https://example.invalid/vendor'",
         ] {

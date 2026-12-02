@@ -805,6 +805,8 @@ mod tests {
             "vendor/shim/Cargo.toml",
             "[package]\nname = \"shim\"\n",
         );
+        let checksum = r#"{"files":{},"package":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#;
+        write(root, "vendor/shim/.cargo-checksum.json", checksum);
         write(root, "target/debug/app", "binary");
         write(root, ".git/HEAD", "ref: refs/heads/main\n");
 
@@ -815,6 +817,11 @@ mod tests {
         assert!(export
             .copied
             .contains(&"vendor/shim/Cargo.toml".to_string()));
+        assert_eq!(
+            std::fs::read_to_string(output.path().join("vendor/shim/.cargo-checksum.json"))
+                .unwrap(),
+            checksum
+        );
         assert_eq!(export.redacted, ["crates/app/src/main.rs"]);
         assert_eq!(
             std::fs::read(output.path().join("crates/app/src/main.rs")).unwrap(),

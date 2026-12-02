@@ -97,7 +97,7 @@ Describe 'cargo native project'
     cargo_toolchain_unavailable && Skip 'cargo and rustc are required'
     copy_fixture cargo_bat
 
-    When call target_ids
+    When call /bin/sh -c '"$1" -C "$2" build cargo_bat --quiet >/dev/null && "$1" -C "$2" --format json query targets | jq -r ".[] | .kind + \" \" + .id"' sh "$STRUO_BIN" "$WORKSPACE"
     The status should be success
     The stdout should include 'rust_crate itoa-1.0.18'
     The stdout should include 'rust_library cargo_bat'

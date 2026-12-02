@@ -1400,7 +1400,16 @@ workspace. Workspace-owner manifests and their discovery observations remain
 part of graph invalidation.
 
 This path supports configured sparse registries, sparse source replacements,
-and commit-pinned Git registry indexes. Experimental Git package acquisition
+commit-pinned Git registry indexes, and workspace-local directory replacements
+for registry packages. Directory metadata producers use `directory` and
+`package_name` with an empty `url`; source producers use `directory` with the
+selected native package `checksum`. They snapshot each selected package before
+deferred lowering checks its manifest and checksum metadata against selection,
+verifies present declared files, and rejects symlinks. Lock proposals retain
+directory membership and positive and negative manifest observations, so a
+new candidate invalidates an older proposal. Disabled optional packages still
+participate in lock selection but do not acquire sources or compile.
+Experimental Git package acquisition
 retains native v4 lock pins, resolves repository path siblings and workspace
 inheritance, and binds later-discovered edges to the same pinned source.
 Internal Git reference identities use the native v4 lockfile's form encoding,

@@ -57,7 +57,11 @@ A cold read-only query reports an incomplete graph when it needs metadata
 actions; build the required targets to settle their definitions before querying
 them. Importing a pre-existing vendor directory through `vendor_dir` requires a
 provenance-bound `metadata_file` snapshot. Configured directory source replacement
-is not yet supported by graph resolution.
+for registry packages also works through graph resolution. Struo reads each
+requested package's manifests from the configured directory, retains its
+registry identity, and checks the captured sources against native checksum
+metadata before compiling them. Directory sources must stay inside the workspace
+and cannot contain symlinks.
 
 ### Inspect the derived graph
 
