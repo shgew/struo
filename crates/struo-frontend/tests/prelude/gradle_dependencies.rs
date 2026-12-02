@@ -244,30 +244,30 @@ fn verification_updates_preserve_policy_and_require_explicit_nonconflicting_pins
 #[test]
 fn gradle_lock_state_becomes_one_fetch_target_per_module_and_one_classpath_per_configuration() {
     let resolved = locked(&json!({})).unwrap();
-    let guava = target(&resolved, "com.google.guava:guava:33.4.8-jre");
+    let guava = target(&resolved, "com.google.guava:guava:33.7.2-jre");
     assert_eq!(guava["kind"], "maven_artifact");
-    assert_eq!(guava["attrs"]["version"], "33.4.8-jre");
-    assert_eq!(guava["attrs"]["file"], "guava-33.4.8-jre.jar");
+    assert_eq!(guava["attrs"]["version"], "33.7.2-jre");
+    assert_eq!(guava["attrs"]["file"], "guava-33.7.2-jre.jar");
     assert_eq!(
         guava["attrs"]["integrity"],
-        json!({"sha256": "f3d7f57f67fd622f4d468dfdd692b3a5e3909246c28017ac3263405f0fe617ed"})
+        json!({"sha256": "b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c"})
     );
     assert_eq!(
         guava["attrs"]["urls"],
         json!([
-            "https://repo.maven.apache.org/maven2/com/google/guava/guava/33.4.8-jre/guava-33.4.8-jre.jar",
-            "https://dl.google.com/dl/android/maven2/com/google/guava/guava/33.4.8-jre/guava-33.4.8-jre.jar",
+            "https://repo.maven.apache.org/maven2/com/google/guava/guava/33.7.2-jre/guava-33.7.2-jre.jar",
+            "https://dl.google.com/dl/android/maven2/com/google/guava/guava/33.7.2-jre/guava-33.7.2-jre.jar",
         ])
     );
     // okio publishes Gradle module metadata that redirects the JVM variant to
     // okio-jvm, so the lock lists both and only okio-jvm has an archive.
     assert_eq!(
-        target(&resolved, "com.squareup.okio:okio:3.9.1")["attrs"]["file"],
+        target(&resolved, "com.squareup.okio:okio:3.18.2")["attrs"]["file"],
         ""
     );
     assert_eq!(
-        target(&resolved, "com.squareup.okio:okio-jvm:3.9.1")["attrs"]["file"],
-        "okio-jvm-3.9.1.jar"
+        target(&resolved, "com.squareup.okio:okio-jvm:3.18.2")["attrs"]["file"],
+        "okio-jvm-3.18.2.jar"
     );
     // Parent POMs Gradle verified but did not lock are not fetched.
     assert!(resolved["targets"]
@@ -642,7 +642,7 @@ fn maven_fetch_declarations_are_checkout_independent() {
     let mut declarations = Vec::new();
     for workspace in [first.path(), second.path()] {
         let resolved = locked(&json!({"configurations": ["compileClasspath"]})).unwrap();
-        let artifact = target(&resolved, "com.google.guava:guava:33.4.8-jre");
+        let artifact = target(&resolved, "com.google.guava:guava:33.7.2-jre");
         let id = format!("lib/{}", artifact["name"].as_str().unwrap());
         let build_dir = format!(".struo/out/{id}");
         let ctx = json!({
@@ -667,11 +667,11 @@ fn maven_fetch_declarations_are_checkout_independent() {
             .contains(workspace.to_str().unwrap()));
         assert_eq!(
             declaration["downloads"][0]["destination"],
-            format!("{build_dir}/guava-33.4.8-jre.jar")
+            format!("{build_dir}/guava-33.7.2-jre.jar")
         );
         assert_eq!(
             declaration["downloads"][0]["integrity"],
-            json!({"sha256": "f3d7f57f67fd622f4d468dfdd692b3a5e3909246c28017ac3263405f0fe617ed"})
+            json!({"sha256": "b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c"})
         );
         declarations.push(declaration);
     }
