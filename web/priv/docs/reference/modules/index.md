@@ -475,10 +475,12 @@ optimization and debug information, not the build-script executable's profile.
 ## Gradle dependency graphs
 
 [`gradle_workspace`](/reference/prelude/gradle_workspace) discovers the main
-`compileJava` target of a supported single-project Java-library build. Native
-build scripts, settings, properties, catalogs, locks, verification metadata and
-Java sources are captured for the uncached declaration producer. The deferred
-continuation publishes `compileJava` and its `compileClasspath` promise;
+`compileJava` target of a supported single-project Java build. Struo evaluates
+bounded Groovy and Kotlin DSL declarations directly, without invoking Gradle or
+Java to load the graph. Native build scripts, settings, properties, catalogs,
+locks and verification metadata are tracked as configuration text. Sources and
+resources are inventoried separately as bytes. The resolver publishes
+`compileJava` and its `compileClasspath` promise;
 [`gradle_java_compile`](/reference/prelude/gradle_java_compile) invokes `javac`
 directly once that classpath settles. Runtime-only dependencies do not block
 compilation. The result is a deterministic classes-only archive, not the
@@ -492,13 +494,15 @@ dependency configuration needs no verification file; any activating external
 requirement still requires native artifact trust. Custom task actions,
 annotation processors, modular sources, compiler argument providers, forked or
 different compilers and custom source paths fail explicitly. Generated sources
-must be modeled as graph actions instead. Java sources must be captured UTF-8
-files; non-UTF-8 sources fail rather than producing an incomplete source set.
+must be modeled as graph actions instead. Non-UTF-8 source membership is
+preserved, with interpretation left to the native compiler.
 Native Java compilation rejects selected AARs instead of extracting their
 nested classes. Explicit Android graphs retain their separate AAR support.
-This does not establish complete
-executable-input authority: native evaluation stays uncached, affected queries
-fail closed, and native-derived lock publication remains unsupported.
+Kotlin and Android plugins, mixed supported/unsupported plugins, multiproject
+builds and unsupported executed configuration report structured diagnostics
+instead of returning partial Java graphs or falling back to Gradle. Kotlin DSL
+support does not include Kotlin's general static name/type validation.
+Script-derived lock publication remains unsupported.
 
 [`gradle_dependencies`](/reference/prelude/gradle_dependencies) imports native
 lock state or selects dependencies in Starlark from declared or acquired Maven
