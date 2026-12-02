@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn xcode_rejects_unsupported_native_products_instead_of_omitting_targets() {
+    let source = package_source(
+        r#"
+def host_which(name):
+    return name
+def host_command(argv, **kwargs):
+    if argv[0] == "plutil":
+        return '{"rootObject":"ROOT","objects":{"ROOT":{"isa":"PBXProject","targets":["APP"]},"APP":{"isa":"PBXNativeTarget","name":"ReproApp","productType":"com.apple.product-type.future-product"}}}'
+    fail("unexpected host command: " + repr(argv))
+ctx = {"label": {"id": "app/xcode", "name": "xcode", "package": "app"}, "attr": {"project": "Repro.xcodeproj"}}
+result = repr(_xcode_workspace_resolver(ctx))
+"#,
+    );
+    let error = eval_prelude_source_to_repr(source).unwrap_err();
+    for expected in [
+        "struo.diagnostic.v1",
+        "xcode_product_type_unsupported",
+        "ReproApp",
+        "com.apple.product-type.future-product",
+        "project",
+        "repairs",
+    ] {
+        assert!(error.contains(expected), "missing {expected}: {error}");
+    }
+}
+
+#[test]
 fn host_lock_returns_callback_value_and_releases_on_failure() {
     let workspace = TempDir::new().unwrap();
     let store = AnalysisStore::new(workspace.path().to_path_buf(), String::new(), String::new());

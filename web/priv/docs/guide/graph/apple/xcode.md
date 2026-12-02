@@ -346,6 +346,12 @@ settings set target.source-map . /path/to/workspace
 The seed itself is an [`xcode_workspace`](/reference/prelude/xcode_workspace)
 target.
 
+An unrecognized native product type stops graph loading with
+`xcode_product_type_unsupported`, naming the target and product type. Struo does
+not silently omit that target or present the remaining graph as complete.
+Use an explicitly declared graph instead of native discovery, or add support
+for the Xcode product type.
+
 ## Next steps
 
 - [Apple](/guide/graph/apple): declare the same target kinds directly and ship

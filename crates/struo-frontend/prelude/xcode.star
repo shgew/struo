@@ -6959,7 +6959,12 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     product_type = target.get("productType") or ""
     kind = _xcode_product_kind(product_type)
     if not kind:
-        return None
+        _diagnostic_fail(
+            "xcode_product_type_unsupported",
+            "project",
+            "Xcode target `" + (target.get("name") or "") + "` has unsupported product type `" + product_type + "`; its graph cannot be loaded completely",
+            "Use an explicitly declared target kind for this product or add support for its Xcode product type",
+        )
 
     config_list = objects.get(target.get("buildConfigurationList")) or {}
     target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
