@@ -667,6 +667,61 @@ JSON
     The output should equal ''
   End
 
+  exercise_anchored_xcconfig() {
+    mkdir -p "$WORKSPACE/App.xcodeproj" "$WORKSPACE/Configurations" "$WORKSPACE/Other/Configurations" "$SPEC_ROOT/tools"
+    printf '#!/bin/sh\nexit 0\n' > "$SPEC_ROOT/tools/xcrun"
+    chmod +x "$SPEC_ROOT/tools/xcrun"
+    printf '#include "Shared.xcconfig"\n' > "$WORKSPACE/Configurations/App.xcconfig"
+    printf 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = FROM_ANCHOR\n' > "$WORKSPACE/Configurations/Shared.xcconfig"
+    printf 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) FROM_PROJECT\n' > "$WORKSPACE/Configurations/Project.xcconfig"
+    printf 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) FROM_LEAF\n' > "$WORKSPACE/Configurations/Leaf.xcconfig"
+    printf 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = FROM_WRONG_ANCHOR\n' > "$WORKSPACE/Other/Configurations/Project.xcconfig"
+    printf 'print("app")\n' > "$WORKSPACE/main.swift"
+    cat > "$WORKSPACE/App.xcodeproj/project.xcproj" <<'JSON'
+{
+  "default-configuration": "Debug",
+  "configurations": [{"name": "Debug", "file": {"anchor": "<PROJECT>", "relative-path": "Configurations/Project.xcconfig"}}],
+  "files": [
+    {"kind": "folder", "path": "Configurations"},
+    {"path": "Configurations/Leaf.xcconfig"},
+    {"kind": "group", "path": "Other", "children": [
+      {"kind": "folder", "path": "Configurations"}, {"kind": "folder", "path": "Configurations/Leaf.xcconfig"}
+    ]},
+    {"path": "main.swift", "target-membership": ["App/compile-sources", "Leaf/compile-sources", "Nested/compile-sources"]}
+  ],
+  "targets": [{
+    "name": "App",
+    "product-type": "application",
+    "specialized-configurations": [{"name": "Debug", "file": {"anchor": "Configurations", "relative-path": "App.xcconfig"}}],
+    "build-phases": ["compile-sources"]
+  }, {
+    "name": "Leaf",
+    "product-type": "application",
+    "specialized-configurations": [{"name": "Debug", "file": "Configurations/Leaf.xcconfig"}],
+    "build-phases": ["compile-sources"]
+  }, {
+    "name": "Nested",
+    "product-type": "application",
+    "specialized-configurations": [{"name": "Debug", "file": {"anchor": "<PROJECT>/Other/./Configurations", "relative-path": "Project.xcconfig"}}],
+    "build-phases": ["compile-sources"]
+  }],
+  "build-settings": {"SDKROOT": "macosx", "MACOSX_DEPLOYMENT_TARGET": "14.0"}
+}
+JSON
+    PATH="$SPEC_ROOT/tools:$PATH" graph_snapshot || return
+    jq -e '.App.attrs.swift_defines == ["FROM_ANCHOR"] and .Nested.attrs.swift_defines == ["FROM_WRONG_ANCHOR"] and
+      (.Leaf.attrs.swift_defines | sort) == ["FROM_LEAF", "FROM_PROJECT"]' "$WORKSPACE/graph.json" >/dev/null || {
+      jq 'map_values(.attrs.swift_defines)' "$WORKSPACE/graph.json"
+      return 1
+    }
+  }
+
+  It 'reads an anchored xcconfig and its relative include from a synchronized folder'
+    When call exercise_anchored_xcconfig
+    The status should be success
+    The output should equal ''
+  End
+
   It 'accepts local package spelling aliases without duplicating a native package target'
     Skip if 'requires Xcode' native_graph_toolchain_unavailable
     When call exercise_package_path_alias

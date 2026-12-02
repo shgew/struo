@@ -426,6 +426,18 @@ def _xcode_xcproj_emit_file_tree(project, state):
         if child_id:
             top_children.append(child_id)
 
+    group_paths = {}
+    files = {}
+    headers = []
+    seen = {}
+    for child_id in top_children:
+        _xcode_walk_group(objects, child_id, "", "", files, group_paths, headers, seen)
+    anchors = {}
+    for group_id, group_path in group_paths.items():
+        if objects[group_id].get("isa") in ["PBXGroup", "PBXFileSystemSynchronizedRootGroup"]:
+            anchors.setdefault(_xcode_normalize_path(group_path), group_id)
+            anchors["id:" + group_id] = group_id
+
     return {
         "objects": objects,
         "top_children": top_children,
@@ -433,6 +445,7 @@ def _xcode_xcproj_emit_file_tree(project, state):
         "synced_owners": synced_owners,
         "exception_sets": exception_sets,
         "file_id_by_ref": file_id_by_ref,
+        "anchors": anchors,
     }
 
 def _xcode_xcproj_record_membership(memberships, entry_id, target_memberships):
@@ -467,7 +480,7 @@ def _xcode_xcproj_emit_file_node(entry, objects, state, memberships, synced_owne
     path = entry.get("path") or ""
     if kind == "group":
         # Classic PBXGroup.
-        group_id = _xcode_xcproj_new_id(state, "GRP_" + (name or path or "grp"))
+        group_id = entry.get("id") or _xcode_xcproj_new_id(state, "GRP_" + (name or path or "grp"))
         source_tree, resolved_path = _xcode_xcproj_source_tree_and_path(path)
         node = {"isa": "PBXGroup", "sourceTree": source_tree, "children": []}
         if name:
@@ -485,7 +498,7 @@ def _xcode_xcproj_emit_file_node(entry, objects, state, memberships, synced_owne
         return group_id
     if kind == "folder":
         # File-system synchronized root group (Xcode 16+).
-        group_id = _xcode_xcproj_new_id(state, "SYNCED_" + (name or path or "grp"))
+        group_id = entry.get("id") or _xcode_xcproj_new_id(state, "SYNCED_" + (name or path or "grp"))
         source_tree, resolved_path = _xcode_xcproj_source_tree_and_path(path)
         node = {"isa": "PBXFileSystemSynchronizedRootGroup", "sourceTree": source_tree}
         if name:
@@ -594,6 +607,23 @@ def _xcode_xcproj_lookup_xcconfig(file_id_by_ref, xcconfig_path):
             return file_id_by_ref[trimmed]
     return None
 
+def _xcode_xcproj_set_base_configuration(config, tree_info, reference):
+    if type(reference) == "dict":
+        anchor_ref = reference.get("anchor")
+        relative_path = reference.get("relative-path")
+        if type(anchor_ref) != "string":
+            return
+        source_tree, path = _xcode_xcproj_source_tree_and_path(anchor_ref)
+        anchor_key = path if path.startswith("id:") else _xcode_normalize_path(path)
+        anchor = tree_info["anchors"].get(anchor_key) if source_tree in ["<group>", "SOURCE_ROOT", "<absolute>"] else None
+        if anchor and relative_path:
+            config["baseConfigurationReferenceAnchor"] = anchor
+            config["baseConfigurationReferenceRelativePath"] = relative_path
+    elif type(reference) == "string":
+        base = _xcode_xcproj_lookup_xcconfig(tree_info["file_id_by_ref"], reference)
+        if base:
+            config["baseConfigurationReference"] = base
+
 def _xcode_xcproj_emit_target_configs(state, target, tree_info, project_configurations, project_default_config, objects):
     default_config = project_default_config
     configurations = project_configurations
@@ -605,16 +635,15 @@ def _xcode_xcproj_emit_target_configs(state, target, tree_info, project_configur
         cname = spec.get("name")
         cfile = spec.get("file")
         if cname and cfile:
-            file_id = _xcode_xcproj_lookup_xcconfig(tree_info["file_id_by_ref"], cfile)
-            if file_id:
-                xcconfig_by_config[cname] = file_id
+            fields = {}
+            _xcode_xcproj_set_base_configuration(fields, tree_info, cfile)
+            if fields:
+                xcconfig_by_config[cname] = fields
     build_config_ids = []
     for name in configurations:
         bc_id = _xcode_xcproj_new_id(state, "BC_" + (target.get("name") or "T") + "_" + name)
         obj = {"isa": "XCBuildConfiguration", "name": name, "buildSettings": per_config_settings.get(name) or {}}
-        base_ref = xcconfig_by_config.get(name)
-        if base_ref:
-            obj["baseConfigurationReference"] = base_ref
+        obj.update(xcconfig_by_config.get(name) or {})
         objects[bc_id] = obj
         build_config_ids.append(bc_id)
     config_list_id = _xcode_xcproj_new_id(state, "CFGLIST_" + (target.get("name") or "T"))
@@ -811,6 +840,8 @@ def _xcode_xcproj_to_pbxproj(project, project_dir = ""):
     tree_info = _xcode_xcproj_emit_file_tree(project, state)
     for oid, obj in tree_info["objects"].items():
         objects[oid] = obj
+    main_group_id = _xcode_xcproj_new_id(state, "GRP_MAIN")
+    tree_info["anchors"][""] = main_group_id
 
     # Project-level build settings.
     proj_settings = project.get("build-settings") or {}
@@ -819,11 +850,7 @@ def _xcode_xcproj_to_pbxproj(project, project_dir = ""):
     for name in configurations:
         bc_id = _xcode_xcproj_new_id(state, "BC_PROJ_" + name)
         obj = {"isa": "XCBuildConfiguration", "name": name, "buildSettings": proj_per_config[name]}
-        xcconfig_file = proj_xcconfig_by_config.get(name)
-        if xcconfig_file:
-            base_ref = _xcode_xcproj_lookup_xcconfig(tree_info["file_id_by_ref"], xcconfig_file)
-            if base_ref:
-                obj["baseConfigurationReference"] = base_ref
+        _xcode_xcproj_set_base_configuration(obj, tree_info, proj_xcconfig_by_config.get(name))
         objects[bc_id] = obj
         proj_build_config_ids.append(bc_id)
     proj_config_list_id = _xcode_xcproj_new_id(state, "CFGLIST_PROJ")
@@ -913,7 +940,6 @@ def _xcode_xcproj_to_pbxproj(project, project_dir = ""):
 
     # Synthesize a mainGroup that owns every top-level file entry so the
     # existing group walker resolves package-relative paths.
-    main_group_id = _xcode_xcproj_new_id(state, "GRP_MAIN")
     objects[main_group_id] = {
         "isa": "PBXGroup",
         "sourceTree": "<group>",
