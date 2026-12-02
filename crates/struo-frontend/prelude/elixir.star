@@ -2912,10 +2912,11 @@ def _mix_package_impl(ctx):
     compile_script = script_dir + "/compile.exs"
     compile_log = ctx["build_dir"] + "/mix-compile.log"
     compile_warnings = ctx["build_dir"] + "/mix-compile-warnings.log"
-    srcs = _mix_package_files(ctx, source_root, ctx["srcs"], exclude = _mix_generated_source_excludes(ctx, source_root))
+    source_excludes = _mix_generated_source_excludes(ctx, source_root)
+    srcs = _mix_package_files(ctx, source_root, ctx["srcs"], exclude = source_excludes)
     workspace_view = _elixir_attr(ctx, "_mix_immutable", False) and local_package
-    if workspace_view:
-        srcs = _mix_workspace_source_inputs(ctx)
+    if local_package:
+        srcs = [path for path in _mix_workspace_source_inputs(ctx) if not any([glob_matches(pattern, _elixir_from_package(ctx, path)) for pattern in source_excludes])]
     root_config = _elixir_config_inputs(ctx)
     root_config_entry = _package_relative(ctx, _elixir_attr(ctx, "_mix_root_config_entry", ""))
     root_config_env = _elixir_attr(ctx, "_mix_root_config_env", mix_env)
