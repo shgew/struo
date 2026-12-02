@@ -73,6 +73,37 @@ EOF
     The status should be success
   End
 
+  fingerprint_with_installed_gradle_projects() {
+    struo query graph-fingerprint --format json > "$SPEC_ROOT/before" || return
+    mkdir -p "$WORKSPACE/node_modules/dep/android" "$WORKSPACE/example/node_modules/another/android" || return
+    printf 'plugins {}\n' > "$WORKSPACE/node_modules/dep/android/build.gradle" || return
+    printf 'plugins {}\n' > "$WORKSPACE/example/node_modules/another/android/build.gradle.kts" || return
+    struo query graph-fingerprint --format json > "$SPEC_ROOT/after" || return
+    cmp "$SPEC_ROOT/before" "$SPEC_ROOT/after"
+  }
+
+  It 'keeps Gradle projects from installed packages out of the workspace graph'
+    When call fingerprint_with_installed_gradle_projects
+    The status should be success
+  End
+
+  validate_first_party_gradle_inputs() {
+    mkdir -p "$WORKSPACE/app/src/main/java/pkg/node_modules" "$WORKSPACE/other/src" || return
+    printf 'plugins {}\n' > "$WORKSPACE/app/build.gradle" || return
+    printf 'plugins {}\n' > "$WORKSPACE/other/build.gradle.kts" || return
+    printf '\377' > "$WORKSPACE/app/src/main/java/pkg/node_modules/Owned.java" || return
+    printf '\377' > "$WORKSPACE/other/src/Owned.java" || return
+    struo query validate-workspace --format json > "$SPEC_ROOT/validation" || return
+    jq -r '.diagnostics[] | select(.target | endswith("/gradle")) | [.target, .code] | join(":")' "$SPEC_ROOT/validation" | sort
+  }
+
+  It 'still discovers both Gradle DSLs and validates first-party Java sources'
+    When call validate_first_party_gradle_inputs
+    The status should be success
+    The line 1 of stdout should equal 'app/gradle:gradle_compile_sources_unsupported'
+    The line 2 of stdout should equal 'other/gradle:gradle_compile_sources_unsupported'
+  End
+
   It 'changes the digest when the Mise toolchain declaration changes'
     cat > "$WORKSPACE/struo.toml" <<'EOF'
 [workspace]

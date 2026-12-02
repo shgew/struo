@@ -6,6 +6,8 @@ Discover the main Java compilation of a supported single-project Gradle Java-lib
 
 With Gradle 8.14.3, Java 17 and `javac` available, native `build.gradle` or `build.gradle.kts` discovery exposes `compileJava`. Run `struo build compileJava` from the project directory. Native wrappers and user-home init scripts are not invoked.
 
+When scanning from an enclosing workspace, automatic Gradle discovery does not create independent targets for build scripts under `node_modules`.
+
 An explicit seed can supply toolchain homes or an authorized metadata refresh:
 
 ```toml
