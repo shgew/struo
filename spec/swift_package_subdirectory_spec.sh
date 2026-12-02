@@ -73,21 +73,20 @@ SWIFT
 JSON
   }
 
-  # A Linux host with a registered Darwin SDK, reduced to what graph loading
-  # asks of it: compiler discovery, SDK and native configuration, and the manifest dump
-  # the real `swift package dump-package` would print for the Package.swift
-  # the package writer created.
+  # Inventory builds the selected products after evaluating their manifests.
+  # Stub the tool outputs so the assertions exercise graph lowering, not compilation.
   install_stub_darwin_toolchain() {
     toolchain="$SPEC_ROOT/toolchain"
     sdk="$toolchain/sdk/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
     resources="$toolchain/sdk/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift"
-    jq_bin="$(command -v jq)"
+    jq_bin="$(command -v jq)" || return
     mkdir -p "$toolchain/bin" "$toolchain/lib/swift" "$sdk" "$resources" "$toolchain/sdk/toolset/bin"
+    ln -s "$jq_bin" "$toolchain/bin/jq" || return
     cat > "$toolchain/bin/swift" <<SH
 #!/bin/sh
 case "\$1 \$2" in
   '-print-target-info '*) printf '{"paths":{"runtimeResourcePath":"%s"}}\n' '$toolchain/lib/swift' ;;
-  '--version '*) echo 'Stub Swift version 6.3' ;;
+  '--version '*) echo 'Stub Swift version 6.3.0' ;;
   'sdk list') echo darwin ;;
   'sdk configure') printf 'sdkRootPath: %s\nswiftResourcesPath: %s\n' '$sdk' '$resources' ;;
   '-module-cache-path '*)
@@ -99,42 +98,122 @@ case "\$1 \$2" in
          files: ((.fallback.files + .common_files) | missing),
          directories: (.fallback.directories | missing)}'
     ;;
-  'package '*) cat '$SPEC_ROOT/dump-package.json' ;;
+  'package '*) cat '$SPEC_ROOT/dump-package.json' || exit 42 ;;
   *) echo "unexpected swift invocation: \$*" >&2; exit 1 ;;
 esac
 SH
     chmod +x "$toolchain/bin/swift"
-    cp "$toolchain/bin/swift" "$toolchain/bin/swiftc"
     cp "$toolchain/bin/swift" "$toolchain/bin/swift-frontend"
+    cat > "$toolchain/bin/stub-build-tool" <<'SH'
+#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --version) echo 'Stub Swift version 6.3.0'; exit 0 ;;
+    -o|-emit-objc-header-path|--output-partial-info-plist) mkdir -p "$(dirname "$2")"; : > "$2"; shift ;;
+    -emit-module-path)
+      mkdir -p "$(dirname "$2")"
+      : > "$2"
+      : > "${2%.swiftmodule}.swiftdoc"
+      : > "${2%.swiftmodule}.swiftsourceinfo"
+      : > "${2%.swiftmodule}.abi.json"
+      shift ;;
+    -output-file-map)
+      objects=$(jq -r '.[] | .object | strings' "$2")
+      while IFS= read -r object; do
+        [ -n "$object" ] || continue
+        mkdir -p "$(dirname "$object")"
+        : > "$object"
+      done <<OBJECTS
+$objects
+OBJECTS
+      shift ;;
+    --compile) mkdir -p "$2"; : > "$2/Assets.car"; shift ;;
+    *.app)
+      mkdir -p "$1/Contents/_CodeSignature"
+      : > "$1/Contents/_CodeSignature/CodeResources" ;;
+  esac
+  shift
+done
+SH
+    chmod +x "$toolchain/bin/stub-build-tool"
+    cp "$toolchain/bin/stub-build-tool" "$toolchain/bin/swiftc"
+    cp "$toolchain/bin/stub-build-tool" "$toolchain/bin/clang"
+    cp "$toolchain/bin/stub-build-tool" "$toolchain/sdk/toolset/bin/libtool"
+    cp "$toolchain/bin/stub-build-tool" "$toolchain/bin/actool"
+    cp "$toolchain/bin/stub-build-tool" "$toolchain/bin/rcodesign"
     PATH="$toolchain/bin:$PATH"
+  }
+
+  build_inventory() {
+    resolver="$1"
+    shift
+    STRUO_CHANGE_TRACKER=0 struo --memory-limit 5GiB --format json build "$resolver" --graph-inventory "$@" > "$SPEC_ROOT/inventory.json" || return
+    jq -e '.graph_inventory.complete == true' "$SPEC_ROOT/inventory.json" >/dev/null
+  }
+
+  catalog_prefix() {
+    hash=$(printf '%s' "$1" | sha256sum) || return
+    printf '%sSwiftPackageGraph_%.16s' "${1%swift_package}" "$hash"
+  }
+
+  manifest_action_trace() {
+    jq -se --arg target "$(catalog_prefix packages/hello/swift_package)_Manifest" \
+      '(length > 0) and (any(.[]; .fields.message == "running declared graph actions" and .fields.target == $target) == $expected)' \
+      --argjson expected "$1" "$(struo_log_dir)"/*.log >/dev/null
   }
 
   parent_graph() {
     write_hello_package
     install_stub_darwin_toolchain
-    STRUO_CHANGE_TRACKER=0 struo --format json query 'MATCH (t:Target) RETURN t.id, t.kind, t.srcs' > "$SPEC_ROOT/query.json" || return
-    jq -c '[.rows[] | select(.[0] | startswith("packages/hello/SwiftPackage_Hello_")) | select(.[0] | endswith("_MacroHost") | not)] | sort' "$SPEC_ROOT/query.json"
+    STRUO_LOG=trace build_inventory packages/hello/swift_package --graph-inventory-srcs || return
+    manifest_action_trace true || return
+    jq -c --arg prefix "${catalog}_hello_" '[.graph_inventory.targets[] | select(.id | startswith($prefix) and (endswith("_MacroHost") | not)) | [.id, .kind, .srcs]] | sort' "$SPEC_ROOT/inventory.json"
   }
 
   It 'lowers the package targets under the subdirectory when loaded from the parent'
     Skip if 'stubs the Linux Darwin SDK toolchain' linux_host_unavailable
+    catalog=$(catalog_prefix packages/hello/swift_package)
     When call parent_graph
     The status should be success
-    The output should equal '[["packages/hello/SwiftPackage_Hello_Hello","apple_application",["Sources/Hello/main.swift"]],["packages/hello/SwiftPackage_Hello_HelloKit","apple_library",["Sources/HelloKit/HelloKit.swift"]],["packages/hello/SwiftPackage_Hello_HelloTests","apple_test_bundle",["Tests/HelloTests/HelloTests.swift"]]]'
+    The output should equal "[[\"${catalog}_hello_Hello\",\"apple_application\",[\"Sources/Hello/main.swift\"]],[\"${catalog}_hello_HelloKit\",\"apple_library\",[\"Sources/HelloKit/HelloKit.swift\"]],[\"${catalog}_hello_HelloTests\",\"apple_test_bundle\",[\"Tests/HelloTests/HelloTests.swift\"]]]"
+  End
+
+  cold_parent_query() {
+    write_hello_package
+    install_stub_darwin_toolchain
+    rm "$SPEC_ROOT/dump-package.json"
+    STRUO_LOG=trace STRUO_CHANGE_TRACKER=0 struo --format json query 'MATCH (t:Target) RETURN t.id, t.kind, t.srcs' || status=$?
+    manifest_action_trace false || return 1
+    return "${status:-0}"
+  }
+
+  It 'reports an incomplete cold graph without dispatching the declared manifest action'
+    Skip if 'stubs the Linux Darwin SDK toolchain' linux_host_unavailable
+    When call cold_parent_query
+    The status should equal 2
+    The stdout should equal ''
+    The stderr should include '"code":"deferred_graph_incomplete"'
+    The stderr should not include 'dump-package.json'
   End
 
   sqlite_graph() {
     write_sqlite_package
     install_stub_darwin_toolchain
-    STRUO_CHANGE_TRACKER=0 struo --format json query 'MATCH (t:Target) RETURN t.id, t.kind, t.srcs, t.deps' > "$SPEC_ROOT/query.json" || return
-    jq -c '[.rows[] | select(.[0] | startswith("sqlite/SwiftPackage_SQLiteKit_")) | select(.[0] | endswith("_MacroHost") | not)] | sort' "$SPEC_ROOT/query.json"
+    build_inventory sqlite/swift_package --graph-inventory-srcs || return
+    jq -c --arg catalog "$catalog" '
+      [.graph_inventory.targets[]
+       | select(.id | startswith($catalog + "_sqlite_") and (endswith("_MacroHost") | not))
+       | [.id, .kind, .srcs, [.deps[] | select(. != $catalog + "_Manifest" and . != $catalog + "_Selection")]]] | sort
+    ' "$SPEC_ROOT/inventory.json"
   }
 
   It 'resolves a system library module map under the subdirectory when loaded from the parent'
     Skip if 'stubs the Linux Darwin SDK toolchain' linux_host_unavailable
+    catalog=$(catalog_prefix sqlite/swift_package)
     When call sqlite_graph
     The status should be success
-    The output should equal '[["sqlite/SwiftPackage_SQLiteKit_SQLiteKit","apple_library",["Sources/SQLiteKit/SQLiteKit.swift"],["sqlite/SwiftPackage_SQLiteKit_SQLiteKitSQLite3"]],["sqlite/SwiftPackage_SQLiteKit_SQLiteKitSQLite3","apple_system_module",["Sources/SQLiteKitSQLite3/module.modulemap","Sources/SQLiteKitSQLite3/shim.h"],[]]]'
+    The output should equal "[[\"${catalog}_sqlite_SQLiteKit\",\"apple_library\",[\"Sources/SQLiteKit/SQLiteKit.swift\"],[\"${catalog}_sqlite_SQLiteKitSQLite3\"]],[\"${catalog}_sqlite_SQLiteKitSQLite3\",\"apple_system_module\",[\"Sources/SQLiteKitSQLite3/module.modulemap\",\"Sources/SQLiteKitSQLite3/shim.h\"],[]]]"
   End
 
   root_resources_graph() {
@@ -150,8 +229,8 @@ SH
 "targets":[{"name":"Assets","type":"regular","dependencies":[],"exclude":[],"resources":[{"path":"Resources","rule":{"process":{}}},{"path":"Copied/raw.txt","rule":{"copy":{}}}],"settings":[]}]}
 JSON
     install_stub_darwin_toolchain
-    STRUO_CHANGE_TRACKER=0 struo --format json query 'MATCH (t:Target) RETURN t.id, t.attrs.resources' > "$SPEC_ROOT/query.json" || return
-    jq -c '.rows[] | select(.[0] == "SwiftPackage_Root_Assets") | .[1]' "$SPEC_ROOT/query.json"
+    build_inventory swift_package --graph-inventory-attr resources || return
+    jq -ec --arg id "$(catalog_prefix swift_package)_Root_Assets" '.graph_inventory.targets[] | select(.id == $id) | .attrs.resources' "$SPEC_ROOT/inventory.json"
   }
 
   It 'keeps resource paths workspace-relative for a package at the workspace root'
