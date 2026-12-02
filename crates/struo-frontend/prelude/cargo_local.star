@@ -91,8 +91,11 @@ def _cargo_local_packages(ctx, manifest, external = False):
         return None
     workspace = document.get("workspace") or {}
     owner_root = _cargo_owner_relative_path(ctx, root)
-    if owner_root == None:
-        fail("Cargo workspace manifest is outside its Struo package")
+    workspace_relative = owner_root == None
+    if workspace_relative:
+        owner_root = _cargo_workspace_relative_path(ctx, root)
+        if owner_root == None:
+            fail("Cargo workspace manifest is outside the Struo workspace")
     for field in ["members", "default-members"]:
         for member in workspace.get(field, []):
             if not any([character in member for character in ["*", "?", "["]]) and not host_file_exists(_cargo_local_host_path(_cargo_manifest_path(root, member + "/Cargo.toml"))):
@@ -102,12 +105,12 @@ def _cargo_local_packages(ctx, manifest, external = False):
         members[root] = True
     patterns = [_cargo_local_member_pattern(owner_root, member) for member in workspace.get("members", [])]
     excludes = [_cargo_layout_path_key(owner_root, member + "/Cargo.toml") for member in workspace.get("exclude", [])]
-    excluded = {_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path))): True for path in glob(excludes)}
+    excluded = {_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path))): True for path in glob(excludes, workspace_relative = workspace_relative)}
     for member in workspace.get("exclude", []):
         if not any([character in member for character in ["*", "?", "["]]):
             directory = ("//" if root.startswith("//") else ("/" if root.startswith("/") else "")) + _cargo_layout_path_key(root, member)
             excluded[directory.rstrip("/")] = True
-    for path in glob(patterns, exclude = excludes):
+    for path in glob(patterns, exclude = excludes, workspace_relative = workspace_relative):
         members[_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path)))] = True
     pending = sorted(members)
     seen = {}
@@ -117,7 +120,7 @@ def _cargo_local_packages(ctx, manifest, external = False):
             defaults = sorted(members) if document.get("package") == None else [root]
             if "default-members" in workspace:
                 default_patterns = [_cargo_local_member_pattern(owner_root, member) for member in workspace["default-members"]]
-                defaults = [_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path))) for path in glob(default_patterns)]
+                defaults = [_parent_dir(_cargo_local_canonical_path(_workspace_absolute(path))) for path in glob(default_patterns, workspace_relative = workspace_relative)]
                 if any([path not in members for path in defaults]):
                     fail("Cargo default-members must name workspace members")
             package = ctx["label"]["package"]

@@ -336,6 +336,10 @@ packages that depend on it, when one of these changes:
 
 The root `Cargo.toml` of a virtual workspace, which belongs to no package,
 selects the tests of every workspace member.
+An individual member's manifest selects that package and its dependents,
+without selecting unrelated workspace members.
+Observed manifests of nonmember path dependencies and their inherited
+workspaces conservatively select every workspace member's tests.
 
 Any other file selects a target's tests only when that target's Rust files
 name it: its path, relative to the workspace, the package, or a directory

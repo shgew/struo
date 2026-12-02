@@ -98,7 +98,7 @@ def host_file_exists(path):
     return checked_host_path(path) in documents
 def host_read_dir(path):
     return ["entry.rs", "nested"] if checked_host_path(path) == {root:?} + "/src/bin" else []
-def glob(patterns, exclude = []):
+def glob(patterns, exclude = [], workspace_relative = False):
     result = []
     for path in documents:
         relative = path.removeprefix({root:?} + "/")
@@ -165,7 +165,7 @@ def host_file_read(path):
     fail("Unexpected manifest read: " + path)
 def host_read_dir(path):
     return []
-def glob(patterns, exclude = []):
+def glob(patterns, exclude = [], workspace_relative = False):
     return []
 ctx = {{"label": {{"id": "cargo", "package": ""}}, "files": {{"Cargo.toml": "[package]\nname='standalone'\nversion='1.0.0'\n"}}}}
 local = _cargo_local_packages(ctx, "Cargo.toml")

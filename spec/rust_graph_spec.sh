@@ -247,9 +247,12 @@ TOML
       struo --format json query affected-tests --changed-path "$path" |
         jq -ec '[.[].id] | sort' || return
     done
+    [ ! -e "$WORKSPACE/Cargo.lock" ] || return 1
+    cargo generate-lockfile --offline --manifest-path "$WORKSPACE/Cargo.toml" >/dev/null 2>&1 || return
+    cp "$WORKSPACE/Cargo.lock" "$SPEC_ROOT/native.lock"
 
     mkdir "$WORKSPACE/app"
-    mv "$WORKSPACE/Cargo.toml" "$WORKSPACE/Cargo.lock" "$WORKSPACE/lib.rs" "$WORKSPACE/member" "$WORKSPACE/app/"
+    mv "$WORKSPACE/Cargo.toml" "$WORKSPACE/Cargo.lock" "$WORKSPACE/lib.rs" "$WORKSPACE/member" "$WORKSPACE/app/" || return
     cat > "$WORKSPACE/struo.toml" <<'TOML'
 [[target]]
 name = "cargo"
@@ -264,7 +267,7 @@ TOML
 
     sed '/^\[workspace\]/,$d' "$WORKSPACE/app/Cargo.toml" > "$WORKSPACE/app/package.toml"
     mv "$WORKSPACE/app/package.toml" "$WORKSPACE/app/Cargo.toml"
-    mv "$WORKSPACE/app/Cargo.lock" "$WORKSPACE/Cargo.lock"
+    mv "$WORKSPACE/app/Cargo.lock" "$WORKSPACE/Cargo.lock" || return
     cat > "$WORKSPACE/Cargo.toml" <<'TOML'
 [workspace]
 members = ["app", "app/member"]
@@ -315,8 +318,61 @@ TOML
     cp "$WORKSPACE/Cargo.lock" "$WORKSPACE/app/lock.snapshot"
     rm "$WORKSPACE/app/lock.snapshot"
     struo --format json query affected-tests --changed-path app/lock.snapshot |
-      jq -ec '[.[].id] | sort'
+      jq -ec '[.[].id] | sort' || return
+    cat >> "$WORKSPACE/app/Cargo.toml" <<'TOML'
+
+[dependencies]
+member = { path = "member" }
+TOML
+    struo --format json query affected-tests --changed-path app/member/Cargo.toml |
+      jq -ec '[.[].id] | sort' || return
+    cmp "$SPEC_ROOT/native.lock" "$WORKSPACE/Cargo.lock"
   }
+
+  cargo_nonmember_manifest_selection() {
+    mkdir -p "$WORKSPACE/src" "$WORKSPACE/member/src" "$WORKSPACE/vendor/dep/src"
+    cat > "$WORKSPACE/Cargo.toml" <<'TOML'
+[package]
+name = "app"
+version = "1.0.0"
+edition = "2021"
+
+[workspace]
+members = ["member"]
+exclude = ["vendor"]
+resolver = "2"
+
+[dependencies]
+dep = { path = "vendor/dep" }
+TOML
+    cat > "$WORKSPACE/vendor/Cargo.toml" <<'TOML'
+[workspace]
+members = ["dep"]
+
+[workspace.package]
+version = "1.0.0"
+TOML
+    printf '[package]\nname = "dep"\nversion.workspace = true\n' > "$WORKSPACE/vendor/dep/Cargo.toml"
+    printf 'pub fn version() -> &'"'"'static str { env!("CARGO_PKG_VERSION") }\n' > "$WORKSPACE/vendor/dep/src/lib.rs"
+    printf '#[test]\nfn version() { assert_eq!(dep::version(), "1.0.0"); }\n' > "$WORKSPACE/src/lib.rs"
+    printf '[package]\nname = "member"\nversion = "1.0.0"\n' > "$WORKSPACE/member/Cargo.toml"
+    printf '#[test]\nfn unit() {}\n' > "$WORKSPACE/member/src/lib.rs"
+    for path in vendor/dep/Cargo.toml vendor/Cargo.toml member/Cargo.toml Cargo.toml; do
+      struo --format json query affected-tests --changed-path "$path" |
+        jq -ec '[.[].id] | sort' || return
+    done
+  }
+
+  It 'retains nonmember dependency and inherited workspace manifests as shared inputs'
+    Skip if 'Rust toolchain is unavailable' rust_toolchain_unavailable
+
+    When call cargo_nonmember_manifest_selection
+    The status should be success
+    The line 1 of stdout should equal '["cargo_app_unit_tests","cargo_member_unit_tests"]'
+    The line 2 of stdout should equal '["cargo_app_unit_tests","cargo_member_unit_tests"]'
+    The line 3 of stdout should equal '["cargo_member_unit_tests"]'
+    The line 4 of stdout should equal '["cargo_app_unit_tests","cargo_member_unit_tests"]'
+  End
 
   It 'selects all Cargo members for workspace inputs but not for a member manifest'
     Skip if 'Rust toolchain is unavailable' rust_toolchain_unavailable
@@ -334,5 +390,6 @@ TOML
     The line 9 of stdout should equal '["app/cargo_root_unit_tests"]'
     The line 10 of stdout should equal '["app/cargo_member_unit_tests","app/cargo_root_unit_tests"]'
     The line 11 of stdout should equal '["app/cargo_member_unit_tests","app/cargo_root_unit_tests"]'
+    The line 12 of stdout should equal '["app/cargo_member_unit_tests","app/cargo_root_unit_tests"]'
   End
 End

@@ -4799,7 +4799,8 @@ def _cargo_workspace_emit(ctx, resolved):
     cargo_root = metadata.get("workspace_root")
     relative_root = _cargo_workspace_relative_root(ctx, cargo_root) if cargo_root else ""
     workspace_inputs = [cwd_prefix + path for path in _CARGO_CONFIG_PATHS + ["rust-toolchain", "rust-toolchain.toml"]]
-    workspace_inputs.extend(metadata.get("_struo_workspace_inputs") or [])
+    member_manifests = {cwd_prefix + _cargo_workspace_relative_root(ctx, package["manifest_path"]): True for package in workspace_packages}
+    workspace_inputs.extend([path for path in metadata.get("_struo_workspace_inputs") or [] if path not in member_manifests])
     resolver_patterns = _rust_attr(ctx, "resolver_inputs", []) or (ctx.get("srcs") or [])
     if package:
         for path in _CARGO_CONFIG_PATHS:
