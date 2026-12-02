@@ -507,6 +507,11 @@ pub enum Observation {
         #[serde(default)]
         no_follow: bool,
     },
+    DirectoryExists {
+        path: String,
+        exists: bool,
+        no_follow: bool,
+    },
     /// Whether anything is at the path, of any kind. Distinct from
     /// `FileExists`, which asks whether a regular file is.
     PathExists {

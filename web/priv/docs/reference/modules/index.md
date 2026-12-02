@@ -2620,6 +2620,9 @@ separate update workflow.
 - `host_file_exists(path, no_follow = False)` checks whether a host path is a
   regular file. Set `no_follow = True` to reject symbolic links at that path.
   Replay uses the same link-following policy.
+- `host_directory_exists(path, no_follow = False)` checks whether a host path
+  is a directory. Set `no_follow = True` to reject a symbolic link at the final
+  path component. The answer is recorded and rechecked with the same policy.
 - `host_path_exists(path)` checks whether a host path currently exists,
   including directories and symbolic links. Use it when a resolver probes a
   source tree rather than reads a regular file.

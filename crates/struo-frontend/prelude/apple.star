@@ -3776,10 +3776,7 @@ def _apple_workspace_absolute(path):
     return path if path.startswith("/") else workspace_root() + "/" + path
 
 def _apple_is_directory(path):
-    absolute = _apple_host_path(path)
-    if not host_path_exists(absolute):
-        return False
-    return bool(host_command([host_which("find"), absolute, "-maxdepth", "0", "-type", "d"]).strip())
+    return host_directory_exists(_apple_host_path(path), no_follow = True)
 
 def _apple_resource_tree_files(path):
     files = [file for file in glob([path + "/**"]) if file != path]
