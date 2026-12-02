@@ -1074,7 +1074,7 @@ def _javascript_dependencies_resolver(ctx):
         graph["roots"] = []
     return graph
 
-def _js_resolve_dependencies(ctx):
+def _js_resolve_dependencies(ctx, modeled_root_prepare = ""):
     files = dict(ctx.get("files") or {})
     attrs = ctx.get("attrs") or {}
     native_attrs = sorted([name for name in _JS_NATIVE_INSTALL_ATTRS if name in attrs])
@@ -1135,9 +1135,9 @@ def _js_resolve_dependencies(ctx):
     if model["unsupported"]:
         _diagnostic_fail("javascript.unsupported_source", "lockfile", ctx["label"]["id"] + ": these locked packages come from sources Struo cannot fetch by content hash yet (git, local file, or no integrity): " + ", ".join(sorted(model["unsupported"])[:10]), ["Depend on supported registry releases or resolve this workspace outside Struo"])
     _js_validate_edges(ctx, model)
-    return (_js_dependency_targets(ctx, model, lockfile), model)
+    return (_js_dependency_targets(ctx, model, lockfile, modeled_root_prepare = modeled_root_prepare), model)
 
-def _js_dependency_targets(ctx, model, lockfile, only_member = None):
+def _js_dependency_targets(ctx, model, lockfile, only_member = None, modeled_root_prepare = ""):
     targets = []
     roots = []
     used = {}
@@ -1156,6 +1156,8 @@ def _js_dependency_targets(ctx, model, lockfile, only_member = None):
             if model["manager"] == "pnpm" and not linked_member:
                 hooks.append("pnpm:devPreinstall")
             declared_hooks = [name for name in hooks if scripts.get(name)]
+            if len(model["importers"]) == 1 and not linked_member and "prepare" in declared_hooks and scripts["prepare"] == modeled_root_prepare:
+                declared_hooks.remove("prepare")
             if declared_hooks:
                 _diagnostic_fail("javascript.lifecycle_scripts", "lockfile", "Workspace lifecycle scripts in `" + _js_join(linked_member, "package.json") + "` are not implemented by graph-owned package materialization: " + ", ".join(declared_hooks) + ".", ["Model the required build as an explicit target or resolve this workspace outside Struo"])
             binding = _js_join(linked_member, "binding.gyp")

@@ -566,10 +566,13 @@ Struo stages declared products for consumers and restores them from cache in
 the target's output directory, not in the source checkout. Each `test` script
 runs as one suite with cached normalized results and logs. Struo does not
 guess product paths or fall back to uncached script execution. Turborepo, Nx,
-and React Native Builder Bob keep ownership of their workspaces. An explicitly
-declared `javascript_dependencies` target takes precedence over automatic pnpm
-discovery in the same directory. An explicit `pnpm_workspace` can coexist with
-it and uses that target's dependency layouts.
+and React Native Builder Bob keep ownership of their workspaces. The React
+Native library resolver can represent a matching root Bob `prepare` script
+as the separate library build rather than a dependency materialization hook.
+
+An explicitly declared `javascript_dependencies` target takes precedence over
+automatic pnpm discovery in the same directory. An explicit `pnpm_workspace`
+can coexist with it and uses that target's dependency layouts.
 
 `javascript_dependencies` is an experimental frozen-lock dependency reader.
 Declare it next to the workspace's `package.json` and native lockfile:

@@ -3,8 +3,10 @@
 Discovers build and test targets for a React Native library from its native
 package files. No Struo manifest is required.
 
-Struo looks for `react-native-builder-bob` and a `prepack` script of `bob build`
-in `package.json`. With a supported lockfile, the discovered workspace target
+Struo looks for `react-native-builder-bob` and a `prepack` or `build` script of
+`bob build` in `package.json`, preferring `prepack` when both match. A matching
+root `prepare` is represented by the library build, not by dependency
+materialization. With a supported lockfile, the discovered workspace target
 builds the library and exports eligible workspace apps that use Expo and static
 `app.json` configuration. Expo exports JavaScript bundles and assets, not Hermes
 bytecode or native binaries. The dependency install can fetch packages missing

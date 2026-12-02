@@ -135,6 +135,95 @@ fn seal_tree(root: &std::path::Path, manager: &str, members: &[&str]) {
 }
 
 #[test]
+fn builds_bob_library_with_build_and_prepare_scripts() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    std::fs::create_dir(root.join("implementation")).unwrap();
+    std::fs::write(
+        root.join("implementation/entry.js"),
+        "module.exports = 42\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"@example/geometry","version":"1.0.0","scripts":{"build":"bob build","prepare":"bob build"},"react-native-builder-bob":{"source":"implementation","output":"dist"}}"#,
+    )
+    .unwrap();
+    write_package(
+        root,
+        "react-native-builder-bob",
+        "0.18.3",
+        &[
+            (
+                "package.json",
+                r#"{"name":"react-native-builder-bob","version":"0.18.3","bin":{"bob":"cli.js"}}"#,
+            ),
+            (
+                "cli.js",
+                "#!/usr/bin/env node\nif (process.env.npm_lifecycle_event !== 'build') throw new Error('expected build');\nconst fs = require('fs'); const bob = require(process.cwd() + '/package.json')['react-native-builder-bob']; fs.mkdirSync(bob.output); fs.copyFileSync(bob.source + '/entry.js', bob.output + '/index.js');\n",
+            ),
+        ],
+    );
+    seal_tree(root, "npm", &[]);
+
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_struo"))
+            .current_dir(root)
+            .args(["--format", "json", "build", "react-native"])
+            .env("XDG_CACHE_HOME", root.join(".cache"))
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env("STRUO_CHANGE_TRACKER", "0")
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        std::fs::read_to_string(root.join(".struo/out/library/project/dist/index.js")).unwrap(),
+        "module.exports = 42\n"
+    );
+
+    let path = root.join("package.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["scripts"]["prebuild"] = "node generate.js".into();
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let output = run();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("javascript.lifecycle_scripts"),
+        "{output:?}"
+    );
+
+    manifest["scripts"]
+        .as_object_mut()
+        .unwrap()
+        .remove("prebuild");
+    manifest.as_object_mut().unwrap().remove("dependencies");
+    manifest["packageManager"] = "pnpm@10.0.0".into();
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    std::fs::remove_file(root.join("package-lock.json")).unwrap();
+    std::fs::write(root.join("pnpm-workspace.yaml"), "ignoreScripts: true\n").unwrap();
+    std::fs::create_dir(root.join("member")).unwrap();
+    std::fs::write(
+        root.join("member/package.json"),
+        r#"{"name":"member","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("pnpm-lock.yaml"),
+        "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  member: {}\n",
+    )
+    .unwrap();
+    let output = run();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("javascript.lifecycle_scripts"),
+        "{output:?}"
+    );
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "Discovery, execution and affected selection are checked against the same workspace fixture."

@@ -28,7 +28,8 @@ distribution, or Gradle artifacts.
 ## Build a Bob library without a Struo manifest
 
 Struo discovers a library configured with `react-native-builder-bob` and a
-`prepack` script of `bob build`. With a supported React Native lockfile,
+`prepack` or `build` script of `bob build`, preferring `prepack` when both
+match. With a supported React Native lockfile,
 `struo build react-native` builds the Bob output and exports declared Expo
 workspace apps that use static `app.json` configuration. Build only the
 library with `struo build library`. Expo exports JavaScript bundles and assets,

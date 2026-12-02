@@ -1285,7 +1285,8 @@ def _react_native_workspace_resolver(ctx):
     manifest = json_decode(files["package.json"])
     bob = manifest.get("react-native-builder-bob") or {}
     scripts = manifest.get("scripts") or {}
-    if type(bob) != "dict" or not bob or (scripts.get("prepack") or "").strip() != "bob build":
+    build_script = "prepack" if (scripts.get("prepack") or "").strip() == "bob build" else "build"
+    if type(bob) != "dict" or not bob or (scripts.get(build_script) or "").strip() != "bob build":
         return []
     source = bob.get("source") or "src"
     output = bob.get("output") or "lib"
@@ -1336,11 +1337,16 @@ def _react_native_workspace_resolver(ctx):
             elif host_file_exists(root + pattern):
                 manifests.append(pattern)
         manifests = sorted(_unique([path for path in manifests if path != "package.json" and path not in excluded and host_path_is_within(root + path, root)]))
-        targets.append({"name": "react-native-dependencies", "kind": "javascript_dependencies", "srcs": manifests, "attrs": {
-            "lockfile": lockfile,
-            "resolver_inputs": ["package.json", lockfile] + config,
-        }})
-        targets.append({"name": "library", "kind": "javascript_build", "deps": ["./node_modules"], "srcs": source_files, "attrs": {"script": "prepack", "outputs": [output], "export_products": True, "data": root_config + ["scripts/**/*"], "srcs_exclude": ["**/node_modules/**", "**/.git/**", "**/.struo/**"], "ignore_source_symlinks": True}})
+        prepare = scripts.get("prepare") or ""
+        if not workspaces and build_script == "build" and prepare.strip() == "bob build" and not any([scripts.get(hook) for hook in ["prebuild", "postbuild", "preprepare", "postprepare"]]):
+            dependency_graph, _ = _js_resolve_dependencies(dict(ctx, attrs = {"lockfile": lockfile}), modeled_root_prepare = prepare)
+            targets.extend(dependency_graph["targets"])
+        else:
+            targets.append({"name": "react-native-dependencies", "kind": "javascript_dependencies", "srcs": manifests, "attrs": {
+                "lockfile": lockfile,
+                "resolver_inputs": ["package.json", lockfile] + config,
+            }})
+        targets.append({"name": "library", "kind": "javascript_build", "deps": ["./node_modules"], "srcs": source_files, "attrs": {"script": build_script, "outputs": [output], "export_products": True, "data": root_config + ["scripts/**/*"], "srcs_exclude": ["**/node_modules/**", "**/.git/**", "**/.struo/**"], "ignore_source_symlinks": True}})
         roots.append("library")
         for path in manifests:
             directory = _parent_dir(path)
