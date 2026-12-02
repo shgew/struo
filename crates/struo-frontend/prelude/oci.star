@@ -457,7 +457,7 @@ def _oci_image_impl(ctx):
     return {
         "container_image": True,
         "oci_image": True,
-        "onbuild": bool(base and base.get("onbuild")),
+        "onbuild": base.get("onbuild") if base else False,
         "onbuild_source": onbuild_source,
         "label_id": ctx["label"]["id"],
         "target_kind": "oci_image",

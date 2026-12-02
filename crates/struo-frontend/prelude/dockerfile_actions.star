@@ -36,12 +36,42 @@ def _dockerfile_follow_links(root, selected, inputs, symlinks):
         frontier = added
     return None
 
-def _dockerfile_declares_onbuild(docker, base):
-    local = host_command([docker, "image", "inspect", "--format", "{{json .Config.OnBuild}}", base], check = False).strip()
-    if local:
-        return local not in ["null", "[]"]
-    remote = host_command([docker, "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", base], check = False)
-    return '"OnBuild":["' in remote.replace(" ", "").replace("\n", "")
+def _dockerfile_onbuild_value(value):
+    if value == None:
+        return False
+    if type(value) == "list" and all([type(trigger) == "string" for trigger in value]):
+        return bool(value)
+    return None
+
+def _dockerfile_image_onbuild(source):
+    image = json_decode(source, capture_errors = True)["value"]
+    if type(image) != "dict" or type(image.get("config")) != "dict":
+        return None
+    return _dockerfile_onbuild_value(image["config"].get("OnBuild"))
+
+def _dockerfile_declares_onbuild(ctx, entry):
+    base = entry["base"]
+    digest = base.split("@sha256:")
+    if len(digest) != 2 or len(digest[1]) != 64 or any([char not in "0123456789abcdef" for char in digest[1].elems()]):
+        return None
+    words = _dockerfile_words(entry["instruction"]["argument"])
+    platform = words[0][len("--platform="):] if words[0].startswith("--platform=") else _dockerfile_attr(ctx, "platform", "")
+    if not platform or "$" in platform:
+        return None
+    expected = _dockerfile_platform(platform)
+    crane = _resolve_host_executable("crane")
+    if not crane:
+        return None
+    manifest = json_decode(host_command([crane, "manifest", base], check = False), capture_errors = True)["value"]
+    if type(manifest) != "dict" or manifest.get("mediaType") not in ["application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"]:
+        return None
+    source = host_command([crane, "config", "--platform", platform, base], check = False)
+    image = json_decode(source, capture_errors = True)["value"]
+    if type(image) != "dict" or image.get("os") != expected["os"] or image.get("architecture") != expected["architecture"]:
+        return None
+    if expected["variant"] and image.get("variant", "") != expected["variant"]:
+        return None
+    return _dockerfile_image_onbuild(source)
 
 def _dockerfile_copy_inputs(instruction, context, inputs, symlinks = {}):
     if instruction["opcode"] not in ["COPY", "ADD", "RUN"]:
@@ -188,16 +218,30 @@ def _dockerfile_context_name(ctx, provider):
 
 def _dockerfile_pulled_image_declares_onbuild(ctx, image):
     source = image.get("onbuild_source") or ({"reference": image["reference"], "platforms": image.get("platforms") or []} if image.get("reference") else None)
+    if not source:
+        return image.get("onbuild")
     crane = _resolve_host_executable("crane")
-    if not crane or not source:
-        return False
+    if not crane:
+        return None
     platform = (source.get("platforms") or [""])[0] or _dockerfile_attr(ctx, "platform", "")
     argv = [crane, "config"] + (["--platform", platform] if platform else []) + [source["reference"]]
-    return '"OnBuild":["' in host_command(argv, check = False).replace(" ", "").replace("\n", "")
+    return _dockerfile_image_onbuild(host_command(argv, check = False))
 
-def _dockerfile_onbuild_contexts(ctx):
+def _dockerfile_onbuild_contexts(ctx, base_names):
     roles = ctx.get("deps_by_role") or {}
-    return [_dockerfile_context_name(ctx, image) for image in roles.get("images") or [] if image.get("onbuild") or _dockerfile_pulled_image_declares_onbuild(ctx, image)]
+    contexts = []
+    for image in roles.get("images") or []:
+        if _dockerfile_context_name(ctx, image) not in base_names:
+            continue
+        triggers = image.get("onbuild") or _dockerfile_pulled_image_declares_onbuild(ctx, image)
+        if triggers == None:
+            _dockerfile_unknown_base_config(_dockerfile_context_name(ctx, image))
+        if triggers:
+            contexts.append(_dockerfile_context_name(ctx, image))
+    return contexts
+
+def _dockerfile_unknown_base_config(base):
+    _dockerfile_fail("dockerfile_base_config_unknown", "execution_mode", "Cannot determine ONBUILD semantics for base image " + base + "; image configuration is unavailable or cannot be bound to the immutable execution identity and platform", "For direct bases use a single-image manifest name@sha256:<digest>, an explicit literal platform, and make crane configuration acquisition available; or explicitly set execution_mode = \"buildkit\" to build the whole image without instruction translation")
 
 def _dockerfile_has_onbuild(instructions):
     return any([instruction["opcode"] == "ONBUILD" for instruction in _dockerfile_commands(instructions)])
@@ -254,11 +298,16 @@ def _dockerfile_instruction_impl(ctx, dockerfile, context, auto = False):
         _dockerfile_fail("dockerfile_builder_unsupported", "builder", "Instruction execution requires a docker-container or remote builder; select builder or execution_mode = \"buildkit\"", "Set builder to a docker-container or remote Buildx builder, or set execution_mode = \"buildkit\"")
     if _dockerfile_attr(ctx, "cache_to", []) or _dockerfile_attr(ctx, "export_cache", False) or (ctx.get("deps_by_role") or {}).get("caches", []):
         _dockerfile_fail("dockerfile_option_needs_whole_file", "execution_mode", "Instruction snapshots are cached by Struo; cache_to, export_cache, and caches dependencies require execution_mode = \"buildkit\"", "Set execution_mode = \"buildkit\" (or \"auto\"), or remove cache_to, export_cache, and caches dependencies")
-    onbuild_contexts = _dockerfile_onbuild_contexts(ctx)
-    for entry in _dockerfile_image_references(ctx, instructions):
+    references = _dockerfile_image_references(ctx, instructions)
+    if _dockerfile_attr(ctx, "cacheable", False):
+        _dockerfile_require_pinned_bases(ctx, instructions, required_stages)
+    onbuild_contexts = _dockerfile_onbuild_contexts(ctx, [entry["base"] for entry in references if entry["role"] == "base" and entry["stage"] in required_stages])
+    for entry in references:
         if entry["role"] != "base" or entry["stage"] not in required_stages:
             continue
-        triggers = entry["base"] in onbuild_contexts or (entry.get("external") and _dockerfile_declares_onbuild(docker, entry["base"]))
+        triggers = entry["base"] in onbuild_contexts or (entry.get("external") and _dockerfile_declares_onbuild(ctx, entry))
+        if triggers == None:
+            _dockerfile_unknown_base_config(entry["base"])
         if triggers:
             if auto:
                 return _dockerfile_buildkit_impl(ctx, dockerfile, context, "line " + str(entry["instruction"]["line"]) + " uses a base image with ONBUILD triggers", True)
@@ -268,8 +317,6 @@ def _dockerfile_instruction_impl(ctx, dockerfile, context, auto = False):
     pull = _dockerfile_attr(ctx, "pull", True)
     if cacheable and (pull or not platform):
         _dockerfile_fail("dockerfile_cacheable_requirements", "cacheable", "Cacheable instruction execution requires pull = false and an explicit platform", "Set pull = false and platform = \"linux/<architecture>\", or set cacheable = false")
-    if cacheable:
-        _dockerfile_require_pinned_bases(ctx, instructions, required_stages)
     _dockerfile_platform(platform)
     epoch = _dockerfile_attr(ctx, "source_date_epoch", 0)
     if epoch < 0:

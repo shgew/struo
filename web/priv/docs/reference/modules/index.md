@@ -4032,6 +4032,17 @@ analyzes a build so the toolchain identity can include the builder driver and
 BuildKit version. Metadata and affected-file queries infer context inputs
 without contacting Docker.
 
+Instruction snapshots require known base-image `ONBUILD` semantics. For direct
+bases, use a single-image manifest `name@sha256:<digest>` and an explicit literal
+platform, either in `FROM --platform=...` or the target's `platform`. Struo uses
+`crane manifest` to reject multi-platform indexes and `crane config --platform`
+to verify the configuration's operating system, architecture and requested
+variant. Mutable tags, implicit or dynamic platforms, unavailable configuration
+and mismatches fail with `dockerfile_base_config_unknown` before snapshots,
+including in `auto` mode. Select `execution_mode = "buildkit"` explicitly when
+these requirements cannot be met. A local tag inspection is not evidence of
+the image a remote builder will consume.
+
 ```toml
 [[target]]
 name = "service_image"

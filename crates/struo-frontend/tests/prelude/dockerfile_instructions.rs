@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn native_dockerfile_contexts_require_resolvable_compose_and_bake_hints() {
+    use struo_frontend::analysis::{AnalysisEngine, AnalysisOptions};
+    let workspace = TempDir::new().unwrap();
+    let root = workspace.path();
+    std::fs::create_dir(root.join("recipes")).unwrap();
+    std::fs::create_dir(root.join("payload")).unwrap();
+    std::fs::write(
+        root.join("recipes/build.Dockerfile"),
+        "FROM scratch\nCOPY data.txt /data\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("payload/data.txt"), "payload").unwrap();
+    for (path, source, supported) in [
+        ("compose.yaml", "services:\n  app:\n    build:\n      context: payload\n      dockerfile: ../recipes/build.Dockerfile\n", true),
+        ("docker-bake.json", r#"{"target":{"app":{"context":"payload","dockerfile":"../recipes/build.Dockerfile"}}}"#, true),
+        ("docker-bake.hcl", "target \"app\" {\n context = \"payload\"\n dockerfile = \"../recipes/build.Dockerfile\"\n}\n", true),
+        ("compose.yaml", "services:\n  app:\n    build:\n      context: ${BUILD_CONTEXT}\n      dockerfile: ../recipes/build.Dockerfile\n", false),
+        ("compose.yaml", "services:\n  app:\n    build:\n      context: payload\n      dockerfile_inline: FROM scratch\n", false),
+        ("docker-bake.json", r#"{"target":{"defaults":{"context":"payload"},"app":{"inherits":["defaults"],"dockerfile":"../recipes/build.Dockerfile"}}}"#, false),
+        ("docker-bake.json", r#"{"target":{"app":{"context":"payload","matrix":{"arch":["amd64","arm64"]}}}}"#, false),
+        ("docker-bake.hcl", "target \"app\" { context = CONTEXT }", false),
+    ] {
+        std::fs::write(root.join(path), source).unwrap();
+        let graph = struo_frontend::load_graph_workspace(root).unwrap();
+        assert_eq!(graph.len(), 1);
+        assert_eq!(graph[0].label.id, "recipes/build_image");
+        let engine = AnalysisEngine::for_target_kinds(root, AnalysisOptions::default(), &["dockerfile_image".into()].into()).unwrap()
+            .with_tool_paths(BTreeMap::from([("docker".into(), "/forbidden/native-docker-loader".into())]));
+        let result = engine.analyze_target_capability(&graph[0], root, &[], "metadata");
+        if supported {
+            let result = result.unwrap();
+            assert!(result.actions.is_empty());
+            assert!(result.provider["affected_inputs"].as_array().unwrap().contains(&serde_json::json!("payload/data.txt")), "{path}: {}", result.provider);
+        } else {
+            let error = result.unwrap_err();
+            let diagnostic = &struo_frontend::analysis::AnalysisFailure::find(&error).unwrap().diagnostic;
+            assert_eq!(diagnostic.code, "dockerfile_context_unsupported", "{path}: {error}");
+            assert!(diagnostic.repairs.iter().any(|repair| repair.contains("explicit dockerfile and context")), "{diagnostic:?}");
+            std::fs::write(root.join("struo.toml"), "[[target]]\nname = \"chosen\"\nkind = \"dockerfile_image\"\n[target.attrs]\ndockerfile = \"recipes/build.Dockerfile\"\ncontext = \"payload\"\n").unwrap();
+            let repaired = struo_frontend::load_graph_workspace(root).unwrap();
+            let chosen = repaired.iter().find(|t| t.label.id == "chosen").unwrap();
+            let result = engine.analyze_target_capability(chosen, root, &[], "metadata").unwrap();
+            assert!(result.provider["affected_inputs"].as_array().unwrap().contains(&serde_json::json!("payload/data.txt")));
+            std::fs::remove_file(root.join("struo.toml")).unwrap();
+        }
+        assert!(engine.cacheable_tool_commands().is_empty());
+        std::fs::remove_file(root.join(path)).unwrap();
+    }
+}
+
+#[test]
 fn default_docker_builder_provisions_a_container_builder() {
     let workspace = TempDir::new().unwrap();
     let source = format!(
@@ -58,10 +109,20 @@ fn analyze_with(
     let source = format!(
         r#"{}
 def _dockerfile_toolchain(ctx, auto_builder = False):
+    if {capability:?} == "metadata":
+        fail("metadata must not acquire the toolchain or base configuration")
     return ("/tools/docker", "docker-test", "remote", "remote-builder")
+def host_which_optional(name):
+    return "/tools/" + name
 def host_which(name):
     return "/tools/" + name
 def host_command(argv, merge_stderr = False, check = True):
+    if {capability:?} == "metadata":
+        fail("metadata must not execute native commands")
+    if argv[1:2] == ["manifest"]:
+        return '{{"mediaType":"application/vnd.oci.image.manifest.v1+json"}}'
+    if argv[1:2] == ["config"]:
+        return '{{"os":"linux","architecture":"arm64","config":{{}}}}'
     return "Python 3.14"
 ctx = {{
     "label": {{"package": "", "name": "image", "id": "image"}},
@@ -223,6 +284,7 @@ fn dockerfile_parser_reports_unsupported_syntax_with_exact_fallback() {
         ),
         ("FROM scratch\nARG a=1 b=2\n", "multiple ARG"),
         ("ARG v=1\nARG w=${v:-2}\nFROM scratch\n", "extended ARG"),
+        ("FROM ${BASE:-scratch}\n", "extended FROM"),
         ("# escape=`\nFROM scratch\n", "escape character"),
         ("FROM\n", "without an image"),
         ("# check=error=true\nFROM scratch\n", "check directive"),
@@ -448,6 +510,28 @@ fn dockerfile_continuations_keep_inner_whitespace() {
 }
 
 const PINNED: &str = r#"{"platform": "linux/arm64", "pull": False, "cacheable": True}"#;
+
+#[test]
+fn dockerfile_global_arguments_do_not_guess_base_images() {
+    for recipe in [
+        "ARG BASE=scratch\nFROM $BASE_SUFFIX\n",
+        "ARG A=scratch\nARG Z='$A'\nFROM $Z\n",
+    ] {
+        let (_, metadata) = analyze_with(recipe, "metadata", "{}").unwrap();
+        assert!(
+            metadata.contains("cannot resolve from global ARG"),
+            "{metadata}"
+        );
+        let error =
+            analyze_with(recipe, "build", r#"{"execution_mode": "instructions"}"#).unwrap_err();
+        assert!(error.contains("cannot resolve from global ARG"), "{error}");
+    }
+    let (store, _) = analyze(
+        "ARG BASE=wrong\nARG BASE_SUFFIX=scratch\nFROM $BASE_SUFFIX\n",
+        "build",
+    );
+    assert!(written(&store, "instructions/3/Dockerfile").contains("ARG BASE_SUFFIX=scratch"));
+}
 
 #[test]
 fn dockerfile_later_global_defaults_win_for_pinning_and_supplied_arguments_win_over_both() {
@@ -760,7 +844,7 @@ fn dockerfile_auto_mode_selects_whole_file_execution_for_bases_with_onbuild_trig
     let workspace = TempDir::new().unwrap();
     std::fs::write(
         workspace.path().join("Dockerfile"),
-        "FROM legacy:1\nCOPY a.txt /a\n",
+        format!("FROM legacy@sha256:{}\nCOPY a.txt /a\n", "a".repeat(64)),
     )
     .unwrap();
     std::fs::write(workspace.path().join("a.txt"), "alpha").unwrap();
@@ -770,12 +854,16 @@ fn dockerfile_auto_mode_selects_whole_file_execution_for_bases_with_onbuild_trig
 def _dockerfile_toolchain(ctx, auto_builder = False):
     return ("/tools/docker", "docker-test", "remote", "remote-builder")
 def host_command(argv, merge_stderr = False, check = True):
-    if argv[1:3] == ["image", "inspect"]:
-        return '["COPY . /app"]'
+    if argv[1:2] == ["manifest"]:
+        return '{{"mediaType":"application/vnd.oci.image.manifest.v1+json"}}'
+    if argv[1:2] == ["config"]:
+        return '{{"os":"linux","architecture":"amd64","config":{{"OnBuild":["COPY . /app"]}}}}'
     return ""
+def _resolve_host_executable(name):
+    return "/tools/" + name
 ctx = {{
     "label": {{"package": "", "name": "image", "id": "image"}},
-    "attr": {{"execution_mode": "{mode}", "pull": False}},
+    "attr": {{"execution_mode": "{mode}", "pull": False, "platform": "linux/amd64"}},
     "srcs": [],
     "build_dir": ".struo/out/image",
     "scratch_dir": ".struo/tmp/image",
@@ -801,6 +889,190 @@ result = repr(_dockerfile_image_impl(ctx))
         } else {
             let error = result.unwrap_err();
             assert!(error.contains("dockerfile_onbuild_base"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn dockerfile_direct_base_configuration_requires_immutable_platform_binding() {
+    let workspace = TempDir::new().unwrap();
+    let pinned = format!("parent@sha256:{}", "a".repeat(64));
+    let pinned = pinned.as_str();
+    let amd64 = r#"{"os":"linux","architecture":"amd64","config":{}}"#;
+    let arm64 = r#"{"os":"linux","architecture":"arm64","config":{}}"#;
+    let windows = r#"{"os":"windows","architecture":"amd64","config":{}}"#;
+    let arm_v6 = r#"{"os":"linux","architecture":"arm","variant":"v6","config":{}}"#;
+    let arm_v7 = r#"{"os":"linux","architecture":"arm","variant":"v7","config":{}}"#;
+    let arm_from = "--platform=linux/arm64 ";
+    let dynamic_from = "--platform=$BUILDPLATFORM ";
+    for (base, from_platform, platform, config, supported) in [
+        ("parent:latest", "", "linux/amd64", amd64, false),
+        (pinned, "", "", amd64, false),
+        (pinned, dynamic_from, "linux/amd64", amd64, false),
+        (pinned, "", "linux/amd64", "index", false),
+        (pinned, "", "linux/amd64", arm64, false),
+        (pinned, "", "linux/amd64", r#"{"config":{}}"#, false),
+        (pinned, "", "linux/amd64", amd64, true),
+        (pinned, arm_from, "linux/amd64", arm64, true),
+        (pinned, arm_from, "linux/amd64", amd64, false),
+        ("parent@sha256:abc", "", "linux/amd64", amd64, false),
+        (pinned, "", "linux/amd64", windows, false),
+        (pinned, "", "linux/arm/v7", arm_v6, false),
+        (pinned, "", "linux/arm/v7", arm_v7, true),
+    ] {
+        std::fs::write(
+            workspace.path().join("Dockerfile"),
+            format!("FROM {from_platform}{base}\nRUN true\n"),
+        )
+        .unwrap();
+        for mode in ["auto", "instructions", "buildkit"] {
+            let expected_platform = if from_platform == "--platform=linux/arm64 " {
+                "linux/arm64"
+            } else {
+                platform
+            };
+            let source = format!(
+                r#"{}
+def _dockerfile_toolchain(ctx, auto_builder = False):
+    return ("/tools/docker", "docker-test", "remote", "remote-builder")
+def _resolve_host_executable(name):
+    return "/tools/" + name
+def host_command(argv, merge_stderr = False, check = True):
+    if argv[1:3] == ["image", "inspect"]:
+        return "[]"
+    if argv[1:2] == ["manifest"]:
+        return '{{"mediaType":"application/vnd.oci.image.index.v1+json"}}' if {config:?} == "index" else '{{"mediaType":"application/vnd.oci.image.manifest.v1+json"}}'
+    if argv[1:2] == ["config"]:
+        if argv != ["/tools/crane", "config", "--platform", {expected_platform:?}, {base:?}]:
+            fail("unbound configuration acquisition: " + repr(argv))
+        return {config:?}
+    return "Python 3.14"
+ctx = {{"label": {{"package": "", "name": "image", "id": "image"}},
+    "attr": {{"execution_mode": {mode:?}, "platform": {platform:?}}},
+    "srcs": [], "build_dir": ".struo/out/image", "scratch_dir": ".struo/tmp/image", "capability": "build"}}
+result = repr(_dockerfile_image_impl(ctx))
+"#,
+                dockerfile_prelude_source()
+            );
+            let store = AnalysisStore::new(
+                workspace.path().to_path_buf(),
+                String::new(),
+                ".struo/out/image".into(),
+            );
+            let (store, result) = with_active_store(store, || eval_prelude_source_to_repr(source));
+            if supported || mode == "buildkit" {
+                assert!(
+                    result.is_ok(),
+                    "{mode}: {base}: {from_platform}: {platform}: {result:?}"
+                );
+                assert!(!store.actions.is_empty());
+                if supported && mode != "buildkit" {
+                    let recipe = written(&store, "instructions/1/Dockerfile");
+                    assert!(
+                        recipe.contains(&format!("FROM {from_platform}{base}")),
+                        "{recipe}"
+                    );
+                    let build = action_by_identifier(&store, "image:1:from");
+                    assert!(build
+                        .argv
+                        .windows(2)
+                        .any(|pair| pair == ["--platform", platform]));
+                }
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains("dockerfile_base_config_unknown"), "{error}");
+                assert!(
+                    store.actions.is_empty(),
+                    "unbound configuration must not declare snapshots"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn dockerfile_unknown_base_configuration_is_not_an_empty_onbuild_list() {
+    let workspace = TempDir::new().unwrap();
+    std::fs::write(
+        workspace.path().join("Dockerfile"),
+        format!("FROM parent@sha256:{}\nCOPY . /app\n", "a".repeat(64)),
+    )
+    .unwrap();
+    for (mode, registry) in [
+        ("auto", false),
+        ("instructions", false),
+        ("auto", true),
+        ("instructions", true),
+    ] {
+        for output in [
+            "",
+            "registry unavailable",
+            "layout without configuration provenance",
+            r#"{"error":"denied"}"#,
+            "[]",
+            "null",
+            r#"{"os":"linux","architecture":"amd64","config":{}}"#,
+        ] {
+            let deps = if registry && output == "layout without configuration provenance" {
+                r#"{"images": [{"label_id": "base", "layout": "base/layout"}]}"#
+            } else if registry {
+                r#"{"images": [{"label_id": "base", "layout": "base/layout", "reference": "registry/parent@sha256:digest", "platforms": ["linux/amd64"]}]}"#
+            } else {
+                "{}"
+            };
+            std::fs::write(
+                workspace.path().join("Dockerfile"),
+                if registry {
+                    "FROM base\nCOPY . /app\n".to_string()
+                } else {
+                    format!("FROM parent@sha256:{}\nCOPY . /app\n", "a".repeat(64))
+                },
+            )
+            .unwrap();
+            let source = format!(
+                r#"{}
+def _dockerfile_toolchain(ctx, auto_builder = False):
+    return ("/tools/docker", "docker-test", "remote", "remote-builder")
+def _resolve_host_executable(name):
+    return "/tools/" + name
+def host_command(argv, merge_stderr = False, check = True):
+    if argv[1:2] == ["manifest"]:
+        return '{{"mediaType":"application/vnd.oci.image.manifest.v1+json"}}'
+    return {output:?}
+ctx = {{
+    "label": {{"package": "", "name": "image", "id": "image"}},
+    "attr": {{"execution_mode": {mode:?}, "platform": "linux/amd64"}},
+    "deps_by_role": {deps},
+    "srcs": [], "build_dir": ".struo/out/image", "scratch_dir": ".struo/tmp/image",
+    "capability": "build",
+}}
+result = repr(_dockerfile_image_impl(ctx))
+"#,
+                dockerfile_prelude_source()
+            );
+            let store = AnalysisStore::new(
+                workspace.path().to_path_buf(),
+                String::new(),
+                ".struo/out/image".into(),
+            );
+            let (store, result) = with_active_store(store, || eval_prelude_source_to_repr(source));
+            if output == r#"{"os":"linux","architecture":"amd64","config":{}}"# {
+                assert!(result
+                    .unwrap()
+                    .contains("\"execution_mode\": \"instructions\""));
+                assert!(!store.actions.is_empty());
+            } else {
+                let error = result.unwrap_err();
+                assert!(
+                    error.contains("dockerfile_base_config_unknown"),
+                    "{mode}: {output:?}: {error}"
+                );
+                assert!(error.contains("struo.diagnostic.v1"), "{error}");
+                assert!(
+                    store.actions.is_empty(),
+                    "unknown base must not declare snapshots"
+                );
+            }
         }
     }
 }
@@ -936,7 +1208,7 @@ ctx = {{
     "label": {{"package": "", "name": "image", "id": "image"}},
     "attr": {{"execution_mode": "instructions", "pull": False}},
     "deps_by_role": {{"images": [
-        {{"label_id": "base", "layout": ".struo/out/base/layout", "tags": ["base:v1", "base:v2"], "target_kind": "oci_image"}},
+        {{"label_id": "base", "layout": ".struo/out/base/layout", "tags": ["base:v1", "base:v2"], "target_kind": "oci_image", "onbuild": False}},
     ]}},
     "srcs": [],
     "build_dir": ".struo/out/image",

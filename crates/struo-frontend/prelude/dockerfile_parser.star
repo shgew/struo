@@ -50,6 +50,8 @@ def _dockerfile_unsupported_reason(opcode, argument, escape):
         return "ONBUILD instructions"
     if opcode == "FROM" and not _dockerfile_words(argument):
         return "a FROM instruction without an image"
+    if opcode == "FROM" and _dockerfile_extended_expansion(argument):
+        return "extended FROM expansion"
     if opcode in ["RUN", "COPY", "ADD"] and "<<" in argument:
         return "heredoc syntax"
     if opcode in ["RUN", "COPY", "ADD"]:
@@ -130,10 +132,8 @@ def _dockerfile_flags(argument):
     return flags
 
 def _dockerfile_expand(value, arguments):
-    for name in sorted(arguments.keys(), reverse = True):
-        value = value.replace("${" + name + "}", arguments[name])
-        value = value.replace("$" + name, arguments[name])
-    return value
+    expanded, resolved = _dockerfile_resolve(value, arguments, preserve_unknown = True)
+    return expanded if resolved else value
 
 def _dockerfile_arg_value(raw, scope):
     value = raw.strip()
@@ -161,7 +161,7 @@ def _dockerfile_global_arguments(ctx, instructions):
 def _dockerfile_quote_arg(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
 
-def _dockerfile_resolve(value, scope):
+def _dockerfile_resolve(value, scope, preserve_unknown = False):
     if "\\" in value:
         return (None, False)
     pieces = value.split("$")
@@ -183,6 +183,9 @@ def _dockerfile_resolve(value, scope):
             name = piece[:length]
             rest = piece[length:]
         if not name or name not in scope:
+            if preserve_unknown:
+                text += "$" + piece
+                continue
             return (None, False)
         text += scope[name] + rest
     return (text, True)
@@ -245,6 +248,8 @@ def _dockerfile_annotate(ctx, instructions):
             words = _dockerfile_words(instruction["argument"])
             base_index = 1 if words and words[0].startswith("--platform=") else 0
             base = _dockerfile_expand(words[base_index], global_values) if len(words) > base_index else ""
+            if "$" in base or "\\" in base:
+                instruction["unsupported"] = instruction.get("unsupported") or "a base image the translator cannot resolve from global ARG values"
             parent = aliases.get(base.lower())
             if parent != None:
                 inherited = states[parent]

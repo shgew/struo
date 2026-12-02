@@ -164,6 +164,42 @@ def _dockerfile_declared_contexts(recipe, builds):
                 contexts[candidate] = True
     return contexts.keys()
 
+def _dockerfile_context_hint_error(path, source):
+    name = _basename(path)
+    if name in _DOCKERFILE_COMPOSE_NAMES:
+        document = yaml_decode(source, capture_errors = True)["value"]
+        if type(document) != "dict":
+            return "unreadable or unsupported Compose data"
+        if document.get("include"):
+            return "Compose includes"
+        services = document.get("services") or {}
+        if type(services) != "dict":
+            return "unsupported Compose services"
+        builds = []
+        for service in services.values():
+            if type(service) != "dict" or service.get("extends"):
+                return "unsupported or inherited Compose services"
+            if service.get("build") != None:
+                builds.append(service["build"])
+    else:
+        document = json_decode(source, capture_errors = True)["value"]
+        if document == None:
+            document = hcl_decode(source)
+        if type(document) != "dict" or type(document.get("target", {})) != "dict":
+            return "unreadable or unsupported Bake data"
+        builds = document.get("target", {}).values()
+    directory = _dockerfile_dirname(path)
+    for entry in builds:
+        build = {"context": entry} if type(entry) == "string" else entry
+        if type(build) != "dict":
+            return "an unsupported build declaration"
+        if build.get("inherits") or "matrix" in build or "dockerfile_inline" in build or "dockerfile-inline" in build:
+            return "inherited, matrix, or inline build declarations"
+        context = _dockerfile_project_path(directory, build.get("context", "."))
+        if context == None or _dockerfile_project_path(context, build.get("dockerfile", "Dockerfile")) == None:
+            return "a nonliteral, remote, or out-of-workspace context or Dockerfile path"
+    return None
+
 def _dockerfile_context(ctx, dockerfile):
     configured = _dockerfile_attr(ctx, "context", None)
     fallback = _dockerfile_workspace_path(ctx, _dockerfile_local_path("." if configured == None else configured, "context"))
@@ -171,7 +207,12 @@ def _dockerfile_context(ctx, dockerfile):
         return fallback
     recipe = _dockerfile_workspace_path(ctx, dockerfile)
     paths = glob(_DOCKERFILE_CONTEXT_MANIFESTS, exclude = ["**/" + name + "/**" for name in _DOCKERFILE_DISCOVERY_EXCLUDE], ignore_symlinks = True, workspace_relative = True)
-    contexts = _dockerfile_declared_contexts(recipe, _dockerfile_declared_builds({path: _dockerfile_context_source(path) for path in paths}))
+    sources = {path: _dockerfile_context_source(path) for path in paths}
+    for path, source in sources.items():
+        reason = _dockerfile_context_hint_error(path, source)
+        if reason:
+            _dockerfile_fail("dockerfile_context_unsupported", "context", "Cannot infer a Dockerfile context safely: " + path + " contains " + reason, "Declare a dockerfile_image target with explicit dockerfile and context paths in a common parent directory")
+    contexts = _dockerfile_declared_contexts(recipe, _dockerfile_declared_builds(sources))
     if len(contexts) > 1:
         _dockerfile_fail("dockerfile_ambiguous_context", "context", recipe + " is declared with multiple build contexts: " + ", ".join(sorted(contexts)), "Declare a dockerfile_image target with the intended dockerfile and context in a common parent directory")
     return contexts[0] if contexts else fallback

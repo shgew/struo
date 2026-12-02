@@ -15,6 +15,11 @@ and `user` and `working_dir` for the runtime context. The image also accepts
 platform metadata, labels, annotations, exposed ports, volumes, and tags.
 When extending a base, check its inherited configuration before overriding it.
 
+Struo preserves unknown ONBUILD semantics when extending an imported base. A
+Dockerfile consumer cannot use instruction translation until it can determine
+whether that base declares triggers. Use whole-image BuildKit execution when the
+base configuration is unavailable during analysis.
+
 ## Outputs and next steps
 
 The target emits `container_image`. Its `build` capability exposes `archive`,

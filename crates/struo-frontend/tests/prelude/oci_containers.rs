@@ -1028,3 +1028,20 @@ fn oci_layer_rejects_backslashes_in_container_paths() {
     ));
     assert!(result.unwrap_err().contains("oci_layer_backslash_in_path"));
 }
+
+#[test]
+fn oci_image_preserves_unknown_base_onbuild_semantics() {
+    for (attribute, expected) in [
+        ("", "None"),
+        (", \"onbuild\": False", "False"),
+        (", \"onbuild\": True", "True"),
+    ] {
+        let deps = format!(r#"{{"base": [{{"layout": "base/layout"{attribute}}}]}}"#);
+        let (_, result) = analyze_registry(&registry_call("_oci_image_impl", "build", "{}", &deps));
+        let provider = result.unwrap();
+        assert!(
+            provider.contains(&format!("\"onbuild\": {expected}")),
+            "{provider}"
+        );
+    }
+}
