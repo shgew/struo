@@ -19302,14 +19302,12 @@ def workspace_root():
 def host_path_exists(path):
     return True
 
-def host_which(name):
-    return "/usr/bin/" + name
+def host_path_canonicalize(path):
+    if path == "/workspace/Derived/FrameworkSearchPaths/DependencyModule.xcframework":
+        return "/cache/hash/DependencyModule.xcframework"
+    return path
 
 def host_command(argv, env = None, merge_stderr = None):
-    if argv[0] == "/usr/bin/realpath":
-        if argv[1] == "/workspace/Derived/FrameworkSearchPaths/DependencyModule.xcframework":
-            return "/cache/hash/DependencyModule.xcframework\n"
-        return argv[1] + "\n"
     fail("unexpected host command: " + str(argv))
 
 objects = json_decode({objects:?})
@@ -19525,6 +19523,9 @@ def workspace_root():
 def host_path_exists(path):
     return True
 
+def host_path_canonicalize(path):
+    return path
+
 def host_file_exists(path):
     return path.endswith("/Info.plist") or path.endswith("/arm64-apple-ios-simulator.swiftmodule")
 
@@ -19540,8 +19541,6 @@ def host_find_paths(root, patterns, prune = None):
 
 def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
     tool = argv[0].split("/")[-1]
-    if tool == "realpath":
-        return argv[1] + "\n"
     if tool == "plutil":
         return '{{"AvailableLibraries": [{{"LibraryIdentifier": "ios-arm64-simulator", "SupportedPlatform": "ios", "SupportedPlatformVariant": "simulator", "SupportedArchitectures": ["arm64"]}}]}}'
     if tool == "xcrun":
