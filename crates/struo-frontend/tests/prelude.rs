@@ -18665,6 +18665,49 @@ result = repr([_xcode_clang_flags(settings, subs), _xcode_linkopts(settings, sub
 }
 
 #[test]
+fn prelude_xcode_honors_native_warning_policies() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+settings = {{
+    "WARNING_CFLAGS": ["$(inherited)", "$(FIXTURE_WARNINGS)"],
+    "CLANG_ENABLE_MODULES": "YES",
+    "CLANG_WARN_OBJC_INTERFACE_IVARS": "YES_ERROR",
+    "CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION": "YES_ERROR",
+    "CLANG_WARN_BOOL_CONVERSION": "NO",
+    "CLANG_WARN_SUSPICIOUS_MOVE": "YES",
+    "ENABLE_ENHANCED_SECURITY": "YES",
+    "GCC_WARN_SHADOW": "NO",
+    "SUPPRESS_WARNINGS": "YES",
+    "SWIFT_SUPPRESS_WARNINGS": "NO",
+    "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES",
+}}
+subs = {{"WARNING_GROUP": "nullability-completeness"}}
+list_settings = {{"FIXTURE_WARNINGS": ["-Wno-unknown-pragmas", "-Wno-$(WARNING_GROUP)"]}}
+by_language = {{language: json_decode(flags) for language, flags in _xcode_clang_warning_flags(settings, subs, list_settings).items()}}
+objc = by_language["objective-c"]
+cxx = by_language["c++"]
+result = repr([
+    objc[-2:],
+    [flag for flag in objc if flag in ["-w", "-Wnon-modular-include-in-framework-module", "-Werror=objc-interface-ivars", "-Werror=conversion", "-Werror=constant-conversion", "-Wno-bool-conversion"]],
+    "-Werror=objc-interface-ivars" in cxx,
+    "-Wmove" in cxx,
+    "-Wmove" in objc,
+    "-Wshadow" in objc,
+    "-Wno-shadow" in objc,
+    "-Wno-nullability-completeness" in json_decode(_xcode_clang_warning_flags({{}}, {{}})["objective-c"]),
+    _xcode_swift_warning_flags(settings, subs),
+    _xcode_swift_warning_flags({{"SUPPRESS_WARNINGS": "YES"}}, {{}}),
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["-Wno-unknown-pragmas", "-Wno-nullability-completeness"], ["-Wnon-modular-include-in-framework-module", "-Werror=objc-interface-ivars", "-w", "-Werror=conversion", "-Werror=constant-conversion", "-Wno-bool-conversion"], False, True, False, False, True, False, ["-warnings-as-errors"], ["-suppress-warnings"]]"#
+    );
+}
+
+#[test]
 fn prelude_xcode_drops_linker_option_groups_with_unresolved_arguments() {
     let prelude = xcode_prelude_source();
     let source = format!(

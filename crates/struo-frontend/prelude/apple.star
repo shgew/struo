@@ -2134,6 +2134,10 @@ def _apple_library_impl(ctx):
     linkopts = attrs.get("linkopts") or []
     swift_flags = attrs.get("swift_flags") or []
     clang_flags = attrs.get("clang_flags") or []
+    xcode_warning_flags = {
+        language: json_decode(flags)
+        for language, flags in (attrs.get("_xcode_clang_warning_flags") or {}).items()
+    }
     per_source_clang_flags = attrs.get("per_source_clang_flags") or {}
     defines = attrs.get("defines") or []
     swift_defines = _unique(defines + (attrs.get("swift_defines") or []))
@@ -2842,6 +2846,7 @@ def _apple_library_impl(ctx):
                     argv.extend(["-include", _apple_external_input(ctx, _package_relative(ctx, prefix_header))])
                 for define in clang_defines:
                     argv.append("-D" + define)
+                argv.extend(xcode_warning_flags.get(language, []))
                 for flag in clang_flags:
                     if is_assembly and flag.startswith("-std="):
                         continue
@@ -6843,6 +6848,10 @@ def _apple_application_impl(ctx):
     if clang:
         clang_framework_files = _apple_clang_framework_inputs(deps, dep_framework_files)
         clang_flags = attrs.get("clang_flags") or []
+        xcode_warning_flags = {
+            language: json_decode(flags)
+            for language, flags in (attrs.get("_xcode_clang_warning_flags") or {}).items()
+        }
         per_source_clang_flags = attrs.get("per_source_clang_flags") or {}
 
         def compile_application_source(src, language):
@@ -6881,6 +6890,7 @@ def _apple_application_impl(ctx):
                 argv.extend(["-F", framework_dir])
             for define in clang_defines:
                 argv.append("-D" + define)
+            argv.extend(xcode_warning_flags.get(language, []))
             for flag in clang_flags:
                 if is_assembly and flag.startswith("-std="):
                     continue
@@ -7509,6 +7519,10 @@ def _apple_test_bundle_impl(ctx):
     module_name = _apple_swift_module_name(attrs.get("module_name") or product_name)
     swift_flags = attrs.get("swift_flags") or []
     clang_flags = attrs.get("clang_flags") or []
+    xcode_warning_flags = {
+        language: json_decode(flags)
+        for language, flags in (attrs.get("_xcode_clang_warning_flags") or {}).items()
+    }
     per_source_clang_flags = attrs.get("per_source_clang_flags") or {}
     coverage = attrs.get("coverage_per_test") or False
     if coverage:
@@ -7891,6 +7905,7 @@ def _apple_test_bundle_impl(ctx):
                 argv.extend(["-F", framework_dir])
             for define in clang_defines:
                 argv.append("-D" + define)
+            argv.extend(xcode_warning_flags.get(language, []))
             for flag in clang_flags:
                 if is_assembly and flag.startswith("-std="):
                     continue
@@ -9082,6 +9097,7 @@ apple_library = target_kind(
         attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags"),
+        attr("_xcode_clang_warning_flags", "map<string,string>", default = "{}", docs = "Resolver-owned Xcode warning flags, encoded as JSON lists keyed by Clang language", configurable = False),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "[JavaScript Object Notation (JSON)](https://www.json.org/json-en.html)-encoded Clang flag lists keyed by source path", configurable = False),
         attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language (`c`, `objective-c`, `c++` or `objective-c++`) keyed by source path, overriding the language its extension implies", configurable = False),
         attr("defines", "list<string>", default = "[]", docs = "`-D` conditions shared by Swift and Clang for compatibility"),
@@ -9237,6 +9253,7 @@ apple_framework = target_kind(
         attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags"),
+        attr("_xcode_clang_warning_flags", "map<string,string>", default = "{}", docs = "Resolver-owned Xcode warning flags, encoded as JSON lists keyed by Clang language", configurable = False),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "[JavaScript Object Notation (JSON)](https://www.json.org/json-en.html)-encoded Clang flag lists keyed by source path", configurable = False),
         attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language (`c`, `objective-c`, `c++` or `objective-c++`) keyed by source path, overriding the language its extension implies", configurable = False),
         attr("defines", "list<string>", default = "[]", docs = "Conditional compilation definitions shared by Swift and Clang for compatibility"),
@@ -9533,6 +9550,7 @@ def _apple_executable_impl(ctx):
         generated_headers = _filter_by_extensions(generated_srcs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"])
         compile_args.extend(_apple_header_search_flags(_unique(compile_header_dirs + own_header_dirs + [_parent_dir(path) for path in generated_headers]), dep_hmaps, quote_map = project_quote_map))
         compile_args.extend(["-D" + define for define in clang_defines])
+        compile_args.extend(json_decode((attrs.get("_xcode_clang_warning_flags") or {}).get("c") or "[]"))
         compile_args.extend([flag for flag in (attrs.get("clang_flags") or []) if not flag.startswith("-std=c++")])
         for d in framework_search_dirs:
             compile_args.extend(["-F", d])
@@ -9667,6 +9685,7 @@ apple_executable = target_kind(
         attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags for C sources"),
+        attr("_xcode_clang_warning_flags", "map<string,string>", default = "{}", docs = "Resolver-owned Xcode warning flags, encoded as JSON lists keyed by Clang language", configurable = False),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by source path"),
         attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language overrides keyed by source path; C-only tools accept `c`"),
         attr("defines", "list<string>", default = "[]", docs = "Conditional compilation definitions shared by Swift and Clang for compatibility"),
@@ -9744,6 +9763,7 @@ apple_application = target_kind(
         attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags applied to C, C++, Objective-C, and Objective-C++ sources"),
+        attr("_xcode_clang_warning_flags", "map<string,string>", default = "{}", docs = "Resolver-owned Xcode warning flags, encoded as JSON lists keyed by Clang language", configurable = False),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by source path"),
         attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language (`c`, `objective-c`, `c++` or `objective-c++`) keyed by source path, overriding the language its extension implies"),
         attr("defines", "list<string>", default = "[]", docs = "Conditional compilation definitions shared by Swift and Clang for compatibility"),
@@ -9895,6 +9915,7 @@ apple_test_bundle = target_kind(
         attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags applied to C, C++, Objective-C, and Objective-C++ test sources"),
+        attr("_xcode_clang_warning_flags", "map<string,string>", default = "{}", docs = "Resolver-owned Xcode warning flags, encoded as JSON lists keyed by Clang language", configurable = False),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by test source path"),
         attr("per_source_language", "map<string,string>", default = "{}", docs = "Clang language (`c`, `objective-c`, `c++` or `objective-c++`) keyed by source path, overriding the language its extension implies"),
         attr("defines", "list<string>", default = "[]", docs = "Conditional compilation definitions shared by Swift and Clang for compatibility"),
