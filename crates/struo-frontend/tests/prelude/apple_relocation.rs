@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn xcode_inferred_static_imports_preserve_only_implicit_autolink() {
+    let source = format!(
+        r#"{}
+archive = "Payload.xcframework/arm64/Payload.framework/Payload"
+bundle = {{"path": "Payload.xcframework/arm64/Payload.framework", "module_name": "Payload", "label_id": "Pkg/Payload", "files": [archive], "linkage": "static"}}
+payload = {{"label_id": "Pkg/Payload", "transitive_archives": [archive], "transitive_link_framework_bundles": [bundle]}}
+bridge = {{"label_id": "Pkg/Bridge", "transitive_link_framework_bundles": [bundle]}}
+explicit = {{"label_id": "Pkg/Explicit", "transitive_archives": [archive]}}
+library = {{"label_id": "Pkg/Library", "transitive_archives": ["Library.xcframework/arm64/libPayload.a"]}}
+
+def link_inputs(refs, deps):
+    ctx = {{"label": {{"id": "Pkg/Consumer", "package": "Pkg"}}, "attr": {{"_xcode_inferred_xcframeworks": refs}}, "deps": deps}}
+    native = _apple_native_deps(ctx)
+    argv = []
+    _apple_disable_static_framework_autolinking(argv, _apple_collect_link_framework_bundles(native), native)
+    _, _, _, _, archives, _, _, files, _, _, _, _, _, _ = _collect_dep_compile_inputs(native, "")
+    return [archive in archives, archive in files, "Payload" in argv]
+
+search = _apple_native_deps({{"label": {{"id": "Pkg/Consumer", "package": "Pkg"}}, "attr": {{"_xcode_inferred_xcframeworks": ["./Library"]}}, "deps": [library]}})[0]["transitive_linkopts"]
+result = repr([link_inputs(["./Payload"], [bridge, payload]), link_inputs([], [payload]), link_inputs(["./Payload"], [bridge, payload, explicit]), search])
+"#,
+        macos_prelude_source(),
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[False, True, False], [True, True, True], [True, True, True], ["-LLibrary.xcframework/arm64"]]"#
+    );
+}
+
+#[test]
 fn nested_xcode_library_compiles_with_its_module_map() {
     let workspace = TempDir::new().unwrap();
     std::fs::create_dir_all(workspace.path().join("Pkg/Headers")).unwrap();

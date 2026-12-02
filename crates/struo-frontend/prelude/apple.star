@@ -1126,9 +1126,14 @@ def _apple_collect_link_framework_bundles(deps, own_bundles = []):
 def _apple_collect_runtime_framework_bundles(deps, own_bundles = []):
     return _apple_collect_framework_bundles(deps, "transitive_framework_bundles", own_bundles, True)
 
-def _apple_disable_static_framework_autolinking(argv, framework_bundles):
+def _apple_disable_static_framework_autolinking(argv, framework_bundles, deps):
+    inferred = {dep["label_id"]: dep["_xcode_inferred_archives"] for dep in deps if dep.get("_xcode_inferred_archives")}
+    explicit = {path: True for dep in deps for path in _transitive_list(dep.get("transitive_archives"))} if inferred else {}
     for bundle in framework_bundles:
         module_name = bundle.get("module_name") or ""
+        inferred_archives = inferred.get(bundle.get("label_id")) or []
+        if inferred_archives and not any([archive in explicit for archive in inferred_archives]):
+            continue
         if bundle.get("linkage") == "static" and module_name:
             argv.extend(["-Xfrontend", "-disable-autolink-framework", "-Xfrontend", module_name])
 
@@ -1355,8 +1360,20 @@ def _apple_binary_swift_plugin_dep(ctx):
 def _apple_native_deps(ctx, deps = None):
     out = []
     materialized = {}
+    inferred_refs = ctx["attr"].get("_xcode_inferred_xcframeworks")
+    inferred = {_resolve_dep_ref(ref, ctx["label"]["package"]): True for ref in inferred_refs} if inferred_refs else None
     for dep in ctx["deps"] if deps == None else deps:
-        out.append(_apple_materialize_native_dep(ctx, dep, materialized))
+        provider = _apple_materialize_native_dep(ctx, dep, materialized)
+        if inferred and provider.get("label_id") in inferred:
+            archives = provider.get("transitive_archives")
+            if archives:
+                # Xcode discovers the module here, not a positional link input.
+                # Keep raw archives searchable for module-map `link` directives.
+                search = ["-L" + _parent_dir(path) for path in archives if path.endswith(".a")]
+                provider = dict(provider, transitive_archives = [], _xcode_inferred_archives = archives)
+                if search:
+                    provider["transitive_linkopts"] = _apple_unique_linkopts((provider.get("transitive_linkopts") or []) + search)
+        out.append(provider)
     for tool in (ctx.get("deps_by_role") or {}).get("build_tools") or []:
         out.append({
             "label_id": tool["label_id"],
@@ -2597,7 +2614,7 @@ def _apple_library_impl(ctx):
                 swift_base_argv.extend(["-I", modulemap_dir])
             for framework_dir in compile_framework_search_dirs:
                 swift_base_argv.extend(["-F", framework_dir])
-            _apple_disable_static_framework_autolinking(swift_base_argv, compile_framework_bundles)
+            _apple_disable_static_framework_autolinking(swift_base_argv, compile_framework_bundles, deps)
             if generated_framework_module:
                 swift_base_argv.extend(["-F", generated_framework_search_dir])
             if swift_testing:
@@ -3427,7 +3444,7 @@ def _swift_macro_impl(ctx):
         compile_argv.extend(["-Xcc", "-ivfsoverlay", "-Xcc", overlay])
     for framework_dir in dep_framework_search_dirs:
         compile_argv.extend(["-F", framework_dir])
-    _apple_disable_static_framework_autolinking(compile_argv, _apple_collect_link_framework_bundles(deps))
+    _apple_disable_static_framework_autolinking(compile_argv, _apple_collect_link_framework_bundles(deps), deps)
     for framework in dep_framework_module_names:
         compile_argv.extend(["-framework", framework])
     for fw in dep_sdk_frameworks:
@@ -5260,7 +5277,7 @@ def _apple_framework_impl(ctx):
     for d in framework_search_dirs:
         framework_search.extend(["-F", d])
     swift_search.extend(framework_search)
-    _apple_disable_static_framework_autolinking(swift_search, _apple_collect_link_framework_bundles(deps))
+    _apple_disable_static_framework_autolinking(swift_search, _apple_collect_link_framework_bundles(deps), deps)
     linked_frameworks = []
     for fw in framework_module_names:
         linked_frameworks.extend(["-framework", fw])
@@ -6486,7 +6503,7 @@ def _apple_application_impl(ctx):
         framework_search_flags.extend(["-F", d])
     swift_search_flags.extend(framework_search_flags)
     if swiftc:
-        _apple_disable_static_framework_autolinking(swift_search_flags, _apple_collect_link_framework_bundles(deps))
+        _apple_disable_static_framework_autolinking(swift_search_flags, _apple_collect_link_framework_bundles(deps), deps)
     swift_framework_flags = []
     for fw in framework_module_names + sdk_frameworks_attr:
         swift_framework_flags.extend(["-framework", fw])
@@ -6649,7 +6666,7 @@ def _apple_application_impl(ctx):
             module_argv.extend(["-Xcc", "-ivfsoverlay", "-Xcc", overlay])
         for d in framework_search_dirs:
             module_argv.extend(["-F", d])
-        _apple_disable_static_framework_autolinking(module_argv, _apple_collect_link_framework_bundles(deps))
+        _apple_disable_static_framework_autolinking(module_argv, _apple_collect_link_framework_bundles(deps), deps)
         for fw in framework_module_names:
             module_argv.extend(["-framework", fw])
         for fw in sdk_frameworks_attr:
@@ -7625,7 +7642,7 @@ def _apple_test_bundle_impl(ctx):
     for d in framework_search_dirs:
         swift_argv.extend(["-F", d])
     if swift_srcs:
-        _apple_disable_static_framework_autolinking(swift_argv, _apple_collect_link_framework_bundles(deps))
+        _apple_disable_static_framework_autolinking(swift_argv, _apple_collect_link_framework_bundles(deps), deps)
     for fw in framework_module_names:
         swift_argv.extend(["-framework", fw])
     for fw in dep_sdk_frameworks:
@@ -8916,6 +8933,7 @@ apple_library = target_kind(
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),
         attr("_declared_deps", "list<string>", docs = "Resolver-owned dependency declarations before import inference.", configurable = False),
+        attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags"),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "[JavaScript Object Notation (JSON)](https://www.json.org/json-en.html)-encoded Clang flag lists keyed by source path", configurable = False),
@@ -9070,6 +9088,7 @@ apple_framework = target_kind(
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),
         attr("_declared_deps", "list<string>", docs = "Resolver-owned dependency declarations before import inference.", configurable = False),
+        attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags"),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "[JavaScript Object Notation (JSON)](https://www.json.org/json-en.html)-encoded Clang flag lists keyed by source path", configurable = False),
@@ -9279,7 +9298,7 @@ def _apple_executable_impl(ctx):
     for d in framework_search_dirs:
         argv.extend(["-F", d])
     if swift_srcs:
-        _apple_disable_static_framework_autolinking(argv, _apple_collect_link_framework_bundles(deps))
+        _apple_disable_static_framework_autolinking(argv, _apple_collect_link_framework_bundles(deps), deps)
     for fw in framework_module_names:
         argv.extend(["-framework", fw])
     for fw in sdk_frameworks_attr:
@@ -9499,6 +9518,7 @@ apple_executable = target_kind(
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),
         attr("_declared_deps", "list<string>", docs = "Resolver-owned dependency declarations before import inference.", configurable = False),
+        attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags for C sources"),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by source path"),
@@ -9575,6 +9595,7 @@ apple_application = target_kind(
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),
         attr("_declared_deps", "list<string>", docs = "Resolver-owned dependency declarations before import inference.", configurable = False),
+        attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags applied to C, C++, Objective-C, and Objective-C++ sources"),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by source path"),
@@ -9725,6 +9746,7 @@ apple_test_bundle = target_kind(
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),
         attr("_declared_deps", "list<string>", docs = "Resolver-owned dependency declarations before import inference.", configurable = False),
+        attr("_xcode_inferred_xcframeworks", "list<string>", docs = "Resolver-owned XCFramework modules discovered through imports rather than linked by the target.", configurable = False),
         attr("binary_swift_plugins", "list<string>", default = "[]", docs = "Prebuilt Swift macro executables in `<executable>#<module>` form", configurable = False),
         attr("clang_flags", "list<string>", default = "[]", docs = "Extra Clang compiler flags applied to C, C++, Objective-C, and Objective-C++ test sources"),
         attr("per_source_clang_flags", "map<string,string>", default = "{}", docs = "JSON-encoded Clang compiler flag lists keyed by test source path"),
