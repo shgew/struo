@@ -1313,15 +1313,11 @@ fn record_producer(
         .into_iter()
         .flat_map(|result| result.outputs)
         .collect::<BTreeMap<_, _>>();
-    inputs.extend(
-        declared
-            .inputs
-            .iter()
-            .filter_map(|input| enclosing_available_output(context.available_inputs, input))
-            .map(|(path, input)| (path.clone(), input.blob_digest)),
-    );
     for input in &declared.inputs {
-        if resolve_available_input(context.available_inputs, input).is_none() {
+        if let Some((path, available)) = enclosing_available_output(context.available_inputs, input)
+        {
+            inputs.insert(path.clone(), available.blob_digest);
+        } else {
             inputs.extend(
                 generated_input_children(context.available_inputs, input)
                     .map(|(path, input)| (path.clone(), input.blob_digest)),
