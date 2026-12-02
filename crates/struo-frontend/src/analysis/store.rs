@@ -1275,7 +1275,7 @@ impl HostCache {
             if files.is_empty() {
                 self.run_command(argv, env, cwd, merge_stderr, check, max_output_bytes)
             } else {
-                super::globals::command_files::with_files(files, env, |env| {
+                super::globals::command_files::with_files(files, argv, env, |argv, env| {
                     self.run_command(argv, env, cwd, merge_stderr, check, max_output_bytes)
                 })
             }
