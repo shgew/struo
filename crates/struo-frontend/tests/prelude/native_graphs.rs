@@ -1044,7 +1044,16 @@ def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, varian
         {"name": "catalog_Root_SwiftTool", "kind": "apple_application", "srcs": ["main.swift"], "attrs": {}},
         {"name": "catalog_Root_CTool", "kind": "apple_application", "srcs": ["main.c"], "attrs": {}},
     ], "products": {"Root\x1fPlugin": "Plugin", "Root\x1fLibrary": "Library"}}
-pin = {"identity": "Root", "root": True, "package_name": "Root", "path": "/workspace", "manifest": {"name":"Root","products":[{"name":"Plugin","type":{"plugin":None}},{"name":"Library","type":{"library":["automatic"]}}],"targets":[{"name":"SwiftTool","type":"executable"},{"name":"CTool","type":"executable"}]}}
+manifest = {"name": "Root", "products": [
+    {"name": "Plugin", "type": {"plugin": None}, "targets": ["Plugin"]},
+    {"name": "Library", "type": {"library": ["automatic"]}, "targets": ["Library"]},
+], "targets": [
+    {"name": "Plugin", "type": "plugin"},
+    {"name": "Library", "type": "regular"},
+    {"name": "SwiftTool", "type": "executable"},
+    {"name": "CTool", "type": "executable"},
+]}
+pin = {"identity": "Root", "root": True, "package_name": "Root", "path": "/workspace", "manifest": manifest}
 selection = {"status": "resolved", "pins": [pin], "traits": {"root": []}, "sources": {_swiftpm_source_key(pin): {"path": "", "local": True}}}
 graph = swift_package_workspace_lower({"label": {"id": "root", "package": ""}, "args": {"attrs": {}, "selection": selection, "root_identity": "Root", "catalog": "catalog"}})
 result = repr(graph["targets"][-1]["deps"])
