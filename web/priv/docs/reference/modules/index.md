@@ -339,6 +339,16 @@ can omit a redundant `-framework` option when the first framework search
 directory names the exact archive already supplied by a typed dependency.
 If another linker option can change the lookup, Struo leaves the flags intact.
 
+Imported dynamic frameworks may carry the resolver-owned
+`_xcode_linker_response` map of string lists. It preserves ordered `flags`,
+`prefix` and `suffix` options, with a single `working_directory` entry naming
+the native project source root relative to the workspace. Outer response paths
+are already workspace-relative; nested includes resolve from that same native
+working directory, not the containing response file. Expansion uses Swift's
+response tokenizer, rejects cycles and paths outside the workspace, and tracks
+every included file as an action input. This field is not an authored linker
+override and cannot replace Struo's managed Swift output paths.
+
 Apple bundle target kinds preserve embedded framework trees, including versioned
 macOS frameworks. Framework signing declares the complete signed tree as its
 output instead of assuming where the signature lives. macOS applications expose
@@ -989,6 +999,15 @@ discovery.
   restored before use rather than assumed to be materialized. Outputs that
   another action in the target may rewrite retain the completion barrier, as
   do targets with deferred action expansion.
+- `action_completion_outputs`: optional provider field listing declared output
+  paths that consumers may use as soon as their producing action completes,
+  without waiting for sibling actions in the same target. Consumers must opt in
+  with `accepts_ready_dependencies` and declare each generated input. Only
+  non-intermediate command and file-write actions qualify. Paths overlapping
+  another action's outputs, argument files, writes or cleanup retain the target
+  completion barrier. Deferred action expansion excludes this optimization.
+  Cache hits restore outputs before releasing consumers; a later producer
+  failure still fails the build. This field does not change action identity.
 - `capabilities`: command surfaces this target kind supports, such as
   `build`, `lint`, `run`, `test`, or `metadata`.
 - `tools`: `tool(...)` declarations for workspace tools the implementation

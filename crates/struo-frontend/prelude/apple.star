@@ -5065,7 +5065,7 @@ def _apple_tokenize_linker_response(contents):
             flags.append("".join(token))
     return flags
 
-def _apple_xcode_linker_response(flags):
+def _apple_xcode_linker_response(flags, working_directory = "."):
     if not any([_apple_linker_response_arg(flag) for flag in flags]):
         return flags, []
     expanded = []
@@ -5094,6 +5094,8 @@ def _apple_xcode_linker_response(flags):
         # Like swiftc, resolve all includes from the command's working
         # directory, not from the containing response file.
         path = flag[1:]
+        if response and not path.startswith("/"):
+            path = _apple_workspace_absolute(working_directory).rstrip("/") + "/" + path
         absolute = _apple_workspace_absolute(path)
         if not _apple_normalize_absolute_path(absolute).startswith(prefix):
             _diagnostic_fail("invalid_attr", "linkopts", "Linker response file must be inside the workspace: " + path, repair)
@@ -5198,7 +5200,7 @@ def _apple_framework_impl(ctx):
     response_inputs = []
     response = attrs.get("_xcode_linker_response")
     if response:
-        response_flags, response_inputs = _apple_xcode_linker_response(response["flags"])
+        response_flags, response_inputs = _apple_xcode_linker_response(response["flags"], working_directory = response.get("working_directory", ["."])[0])
         local_linkopts = response["prefix"] + _apple_xcode_normalize_linkopts(response_flags) + response["suffix"]
     effective_linkopts = _apple_unique_linkopts(local_linkopts + linkopts + dep_linkopts)
     for attribute, flags in [("swift_flags", swift_flags), ("linkopts", effective_linkopts)]:

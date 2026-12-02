@@ -69,7 +69,7 @@ flags = _xcode_resolved_linkopts(
     {{"PROJECT_DIR": "Project", "SRCROOT": "Project"}},
     resolve_response_paths = True,
 )
-expanded, inputs = _apple_xcode_linker_response(flags)
+expanded, inputs = _apple_xcode_linker_response(flags, working_directory = "Project")
 result = _json_encode([_apple_xcode_normalize_linkopts(expanded), inputs])
 "#,
         xcode_prelude_source(),
@@ -116,16 +116,25 @@ fn xcode_linker_response_expands_before_linker_option_parsing() {
 fn xcode_linker_response_expands_nested_files_in_order() {
     let workspace = TempDir::new().unwrap();
     let project = workspace.path().join("Project");
-    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir_all(project.join("Flags")).unwrap();
     std::fs::write(
-        project.join("outer.resp"),
+        project.join("Flags/outer.resp"),
         "-lBefore @inner.resp -lBetween @inner.resp -lAfter",
     )
     .unwrap();
-    std::fs::write(project.join("inner.resp"), "-lWrongDirectory").unwrap();
-    std::fs::write(workspace.path().join("inner.resp"), "-lInner @deep.resp").unwrap();
-    std::fs::write(workspace.path().join("deep.resp"), "-lDeep").unwrap();
-    let result = eval_xcode_linker_response(workspace.path(), "@outer.resp").unwrap();
+    std::fs::write(
+        project.join("Flags/inner.resp"),
+        "-lWrongContainingDirectory",
+    )
+    .unwrap();
+    std::fs::write(
+        workspace.path().join("inner.resp"),
+        "-lWrongWorkspaceDirectory",
+    )
+    .unwrap();
+    std::fs::write(project.join("inner.resp"), "-lInner @deep.resp").unwrap();
+    std::fs::write(project.join("deep.resp"), "-lDeep").unwrap();
+    let result = eval_xcode_linker_response(workspace.path(), "@Flags/outer.resp").unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&result).unwrap(),
         serde_json::json!([
@@ -138,7 +147,11 @@ fn xcode_linker_response_expands_nested_files_in_order() {
                 "-lDeep",
                 "-lAfter",
             ],
-            ["Project/outer.resp", "inner.resp", "deep.resp"],
+            [
+                "Project/Flags/outer.resp",
+                "Project/inner.resp",
+                "Project/deep.resp"
+            ],
         ])
     );
 }
@@ -151,12 +164,8 @@ fn xcode_linker_response_rejects_missing_non_file_external_and_cyclic_paths() {
     std::fs::create_dir(&project).unwrap();
     std::fs::create_dir(project.join("not-a-file")).unwrap();
     std::fs::write(project.join("nested.resp"), "@second.resp").unwrap();
-    std::fs::write(workspace.path().join("second.resp"), "@alias.resp").unwrap();
-    std::os::unix::fs::symlink(
-        project.join("nested.resp"),
-        workspace.path().join("alias.resp"),
-    )
-    .unwrap();
+    std::fs::write(project.join("second.resp"), "@alias.resp").unwrap();
+    std::os::unix::fs::symlink(project.join("nested.resp"), project.join("alias.resp")).unwrap();
     for (setting, message) in [
         ("@missing.resp", "Linker response file is missing"),
         ("@not-a-file", "must be a readable regular file"),

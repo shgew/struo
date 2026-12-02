@@ -5839,6 +5839,7 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
         # Preserve argv order and operand boundaries until the selected framework is analysed.
         attrs["_xcode_linker_response"] = {
             "flags": _xcode_resolved_linkopts(settings, subs, resolve_response_paths = True),
+            "working_directory": [_xcode_workspace_relative(_xcode_abs(project_dir))],
             "prefix": search_flags,
             "suffix": (["-Xlinker", "-dead_strip"] if _xcode_scalar(settings.get("DEAD_CODE_STRIPPING")).upper() == "YES" else []) + trailing_flags,
         }
