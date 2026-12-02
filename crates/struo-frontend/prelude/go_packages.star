@@ -240,6 +240,9 @@ def go_discover_packages(ctx):
     for entry in listed:
         name = names[entry["ImportPath"]]
         relative = _go_package_relative(state, entry)
+        # Deferred declarations need package identity and relative file lists, not Go's host paths.
+        fields = _GO_LIST_FILE_FIELDS + ["ImportPath", "Name", "Imports", "TestImports", "XTestImports", "TestGoFiles", "XTestGoFiles", "EmbedFiles", "TestEmbedFiles", "XTestEmbedFiles"]
+        entry = {field: entry[field] for field in fields if field in entry}
         for test in [False, True]:
             if test and not (entry.get("TestGoFiles") or entry.get("XTestGoFiles")):
                 continue

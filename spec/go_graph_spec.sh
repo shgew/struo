@@ -39,6 +39,36 @@ Describe 'Go graph'
     The stdout should equal 'true'
   End
 
+  compare_native_go_target_hashes() {
+    export STRUO_CACHE_PROVIDER=local
+    printf 'module example.test/portable\n\ngo 1.24.0\n\nrequire example.test/value v1.0.0\n' > "$WORKSPACE/go.mod"
+    printf 'package portable\nimport "example.test/value"\nconst Value = value.Number\n' > "$WORKSPACE/portable.go"
+    mkdir -p "$WORKSPACE/vendor/example.test/value"
+    printf '# example.test/value v1.0.0\n## explicit\nexample.test/value\n' > "$WORKSPACE/vendor/modules.txt"
+    printf 'package value\nconst Number = 42\n' > "$WORKSPACE/vendor/example.test/value/value.go"
+    mkdir -p "$SPEC_ROOT/other/deeper"
+    cp -R "$WORKSPACE" "$SPEC_ROOT/other/deeper/checkout"
+    (
+      struo --quiet build --all > /dev/null || exit
+      struo --format json query graph-fingerprint --no-sources > "$SPEC_ROOT/first.json"
+    ) || return
+    (
+      WORKSPACE="$SPEC_ROOT/other/deeper/checkout"
+      XDG_CACHE_HOME="$SPEC_ROOT/other/cache"
+      struo --quiet build --all > /dev/null || exit
+      struo --format json query graph-fingerprint --no-sources > "$SPEC_ROOT/second.json"
+    ) || return
+    jq -e '[.components[] | select(.category == "target" and (.label | startswith("go-package-"))) | .label]
+      | any(endswith("-imports-1")) and any(endswith("-dependencies"))' "$SPEC_ROOT/first.json" >/dev/null || return
+    diff -u "$SPEC_ROOT/first.json" "$SPEC_ROOT/second.json"
+  }
+
+  It 'keeps native Go target hashes equal across checkout paths'
+    Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    When call compare_native_go_target_hashes
+    The status should be success
+  End
+
   rebuild_with_new_native_embed_file() {
     mkdir -p "$WORKSPACE/assets"
     printf 'module example.test/release\n\ngo 1.24.0\n' > "$WORKSPACE/go.mod"
