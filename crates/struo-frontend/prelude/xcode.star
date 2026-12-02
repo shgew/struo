@@ -2565,6 +2565,7 @@ def _xcode_lowered_attrs(ctx, attrs, kind, absolute_resource_bundles = {}):
         "exported_header_dirs",
         "exported_headers",
         "private_header_dirs",
+        "_xcode_header_input_dirs",
         "modulemap_headers",
         "auxiliary_modulemaps",
         "asset_catalogs",
@@ -5862,12 +5863,25 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
         if _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_DISABLE_HEADERMAPS")), subs).upper() in ["YES", "1", "TRUE"]:
             attrs["project_quote_headers_clang_only"] = True
     private_header_dirs = []
-    for header_dir in [_parent_dir(path) for path in files["sources"] + files["headers"] if _parent_dir(path)] + files["project_header_dirs"] + _xcode_header_search_dirs(settings, subs):
+    # Swift source membership does not make its parent a Clang header search
+    # path. Actual header directories and authored search paths still apply.
+    clang_sources = [path for path in files["sources"] if not path.endswith(".swift")]
+    for header_dir in [_parent_dir(path) for path in clang_sources + files["headers"] if _parent_dir(path)] + files["project_header_dirs"] + _xcode_header_search_dirs(settings, subs):
         header_dir = _xcode_workspace_input_path(header_dir)
         if header_dir and "*" not in header_dir and header_dir not in private_header_dirs:
             private_header_dirs.append(header_dir)
     if private_header_dirs:
         attrs["private_header_dirs"] = private_header_dirs
+    # Removing a search directory must not remove inputs reached through
+    # relative includes, such as a bridging header's unlisted siblings.
+    search_dirs = {path: True for path in private_header_dirs}
+    header_input_dirs = []
+    for source_dir in _unique([_parent_dir(path) for path in files["sources"] if path.endswith(".swift")]):
+        header_dir = _xcode_workspace_input_path(source_dir)
+        if header_dir and "*" not in header_dir and header_dir not in search_dirs:
+            header_input_dirs.append(header_dir)
+    if header_input_dirs:
+        attrs["_xcode_header_input_dirs"] = header_input_dirs
     sdk_frameworks = _xcode_sdk_frameworks(settings, files["frameworks"])
     if sdk_frameworks:
         attrs["sdk_frameworks"] = sdk_frameworks

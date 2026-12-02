@@ -1,0 +1,47 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		000000000000000000000008 /* Project */ = {isa = PBXProject; buildConfigurationList = 000000000000000000000001; mainGroup = 000000000000000000000002; productRefGroup = 000000000000000000000003; targets = (000000000000000000000004, 000000000000000000000005, 000000000000000000000006, 000000000000000000000007, );};
+		000000000000000000000001 /* Project configs */ = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000009, ); defaultConfigurationName = Debug;};
+		000000000000000000000009 /* Project Debug */ = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = YES; SWIFT_VERSION = 5.0; ALWAYS_SEARCH_USER_PATHS = NO;};};
+		000000000000000000000002 /* Sources */ = {isa = PBXGroup; children = (00000000000000000000000A, 00000000000000000000000B, 00000000000000000000000C, 00000000000000000000000D, 000000000000000000000025, 000000000000000000000003, ); sourceTree = "<group>";};
+		000000000000000000000003 /* Products */ = {isa = PBXGroup; children = (00000000000000000000000E, 00000000000000000000000F, 000000000000000000000010, 000000000000000000000011, ); name = Products; sourceTree = "<group>";};
+		00000000000000000000000A /* Garden files */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Garden; sourceTree = "<group>";};
+		00000000000000000000000E /* Garden product */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Garden.app; sourceTree = BUILT_PRODUCTS_DIR;};
+		000000000000000000000025 /* AppBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bridge/AppBridge.swift; sourceTree = "<group>";};
+		000000000000000000000026 /* AppBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000025;};
+		000000000000000000000012 /* Garden sources */ = {isa = PBXSourcesBuildPhase; files = (000000000000000000000026, );};
+		000000000000000000000014 /* Garden configs */ = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000013, ); defaultConfigurationName = Debug;};
+		000000000000000000000013 /* Garden Debug */ = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = "example.garden.garden"; HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/Configured", ); SWIFT_OBJC_BRIDGING_HEADER = Bridge/AppBridge.h;};};
+		000000000000000000000018 /* Garden frameworks */ = {isa = PBXFrameworksBuildPhase; files = (000000000000000000000015, 000000000000000000000016, 000000000000000000000017, );};
+		000000000000000000000015 /* Link Willow */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000F;};
+		000000000000000000000019 /* Depend on Willow */ = {isa = PBXTargetDependency; target = 000000000000000000000005;};
+		000000000000000000000016 /* Link Fern */ = {isa = PBXBuildFile; fileRef = 000000000000000000000010;};
+		00000000000000000000001A /* Depend on Fern */ = {isa = PBXTargetDependency; target = 000000000000000000000006;};
+		000000000000000000000017 /* Link Moss */ = {isa = PBXBuildFile; fileRef = 000000000000000000000011;};
+		00000000000000000000001B /* Depend on Moss */ = {isa = PBXTargetDependency; target = 000000000000000000000007;};
+		000000000000000000000004 /* Garden */ = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000014; buildPhases = (000000000000000000000012, 000000000000000000000018, ); dependencies = (000000000000000000000019, 00000000000000000000001A, 00000000000000000000001B, ); fileSystemSynchronizedGroups = (00000000000000000000000A, ); name = Garden; productReference = 00000000000000000000000E; productType = "com.apple.product-type.application";};
+		00000000000000000000000B /* Willow files */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Willow; sourceTree = "<group>";};
+		00000000000000000000000F /* Willow product */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = Willow.framework; sourceTree = BUILT_PRODUCTS_DIR;};
+		00000000000000000000001C /* Willow sources */ = {isa = PBXSourcesBuildPhase; files = ();};
+		00000000000000000000001E /* Willow configs */ = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000001D, ); defaultConfigurationName = Debug;};
+		00000000000000000000001D /* Willow Debug */ = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = "example.garden.willow"; DEFINES_MODULE = YES; MACH_O_TYPE = staticlib;};};
+		000000000000000000000005 /* Willow */ = {isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000001E; buildPhases = (00000000000000000000001C, ); dependencies = (); fileSystemSynchronizedGroups = (00000000000000000000000B, ); name = Willow; productReference = 00000000000000000000000F; productType = "com.apple.product-type.framework";};
+		00000000000000000000000C /* Fern files */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Fern; sourceTree = "<group>";};
+		000000000000000000000010 /* Fern product */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = Fern.framework; sourceTree = BUILT_PRODUCTS_DIR;};
+		00000000000000000000001F /* Fern sources */ = {isa = PBXSourcesBuildPhase; files = ();};
+		000000000000000000000021 /* Fern configs */ = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000020, ); defaultConfigurationName = Debug;};
+		000000000000000000000020 /* Fern Debug */ = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = "example.garden.fern"; DEFINES_MODULE = YES; MACH_O_TYPE = staticlib;};};
+		000000000000000000000006 /* Fern */ = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000021; buildPhases = (00000000000000000000001F, ); dependencies = (); fileSystemSynchronizedGroups = (00000000000000000000000C, ); name = Fern; productReference = 000000000000000000000010; productType = "com.apple.product-type.framework";};
+		00000000000000000000000D /* Moss files */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Moss; sourceTree = "<group>";};
+		000000000000000000000011 /* Moss product */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = Moss.framework; sourceTree = BUILT_PRODUCTS_DIR;};
+		000000000000000000000022 /* Moss sources */ = {isa = PBXSourcesBuildPhase; files = ();};
+		000000000000000000000024 /* Moss configs */ = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000023, ); defaultConfigurationName = Debug;};
+		000000000000000000000023 /* Moss Debug */ = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = "example.garden.moss"; DEFINES_MODULE = YES; MACH_O_TYPE = staticlib;};};
+		000000000000000000000007 /* Moss */ = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000024; buildPhases = (000000000000000000000022, ); dependencies = (); fileSystemSynchronizedGroups = (00000000000000000000000D, ); name = Moss; productReference = 000000000000000000000011; productType = "com.apple.product-type.framework";};
+	};
+	rootObject = 000000000000000000000008;
+}

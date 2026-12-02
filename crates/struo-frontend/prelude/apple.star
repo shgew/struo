@@ -1036,6 +1036,12 @@ def _apple_header_inputs(ctx, header_dirs):
                 inputs.append(snapshot)
     return _unique(inputs)
 
+def _apple_private_header_inputs(ctx, attrs, header_dirs):
+    input_dirs = attrs.get("_xcode_header_input_dirs")
+    if input_dirs:
+        header_dirs = _unique(header_dirs + [_package_relative(ctx, path) for path in input_dirs])
+    return _unique([_apple_external_input(ctx, header) for header in attrs.get("private_headers") or []] + _apple_header_inputs(ctx, header_dirs))
+
 def _apple_external_headers(ctx, header_dir, extensions):
     # Snapshot only the headers under a search directory outside the
     # workspace. The workspace may sit inside that directory; its own files
@@ -2263,7 +2269,7 @@ def _apple_library_impl(ctx):
         resolved_header_dir = _package_relative(ctx, header_dir)
         if resolved_header_dir and resolved_header_dir not in own_private_header_dirs:
             own_private_header_dirs.append(resolved_header_dir)
-    own_private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, own_private_header_dirs) + _filter_by_extensions(generated_srcs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"]))
+    own_private_header_files = _unique(_apple_private_header_inputs(ctx, attrs, own_private_header_dirs) + _filter_by_extensions(generated_srcs, [".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp", ".def"]))
     own_private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in own_private_header_dirs]
 
     staged_headers = []
@@ -4966,7 +4972,7 @@ def _apple_framework_impl(ctx):
         absolute_header_dir = resolved_header_dir if resolved_header_dir.startswith("/") else workspace_root() + "/" + resolved_header_dir
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in private_header_dirs:
             private_header_dirs.append(resolved_header_dir)
-    private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, private_header_dirs))
+    private_header_files = _apple_private_header_inputs(ctx, attrs, private_header_dirs)
     project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs, swift_only = True)
     private_header_files = _unique(private_header_files + project_header_inputs)
     private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in private_header_dirs]
@@ -5887,7 +5893,7 @@ def _apple_application_impl(ctx):
         absolute_header_dir = resolved_header_dir if resolved_header_dir.startswith("/") else workspace_root() + "/" + resolved_header_dir
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in private_header_dirs:
             private_header_dirs.append(resolved_header_dir)
-    private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, private_header_dirs))
+    private_header_files = _apple_private_header_inputs(ctx, attrs, private_header_dirs)
     project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
     swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
     private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in private_header_dirs]
@@ -7002,7 +7008,7 @@ def _apple_test_bundle_impl(ctx):
         absolute_header_dir = resolved_header_dir if resolved_header_dir.startswith("/") else workspace_root() + "/" + resolved_header_dir
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in private_header_dirs:
             private_header_dirs.append(resolved_header_dir)
-    private_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, private_header_dirs))
+    private_header_files = _apple_private_header_inputs(ctx, attrs, private_header_dirs)
     project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
     swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
     private_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in private_header_dirs]
@@ -8534,6 +8540,7 @@ apple_library = target_kind(
         attr("exported_headers", "list<string>", default = "[]", docs = "Headers made available to dependent targets"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories made available to dependent targets"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Header search directories used only while compiling this target"),
+        attr("_xcode_header_input_dirs", "list<string>", docs = "Resolver-owned directories scanned for header inputs without adding compiler search paths.", configurable = False),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling this target"),
         attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
         attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
@@ -8683,6 +8690,7 @@ apple_framework = target_kind(
         attr("exported_headers", "list<string>", default = "[]", docs = "Headers exported to downstream consumers"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories made available to dependent targets"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Header search directories used only while compiling this target"),
+        attr("_xcode_header_input_dirs", "list<string>", docs = "Resolver-owned directories scanned for header inputs without adding compiler search paths.", configurable = False),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling this target"),
         attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
         attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
@@ -8788,7 +8796,7 @@ def _apple_executable_impl(ctx):
         absolute_header_dir = resolved_header_dir if resolved_header_dir.startswith("/") else workspace_root() + "/" + resolved_header_dir
         if resolved_header_dir and host_path_exists(absolute_header_dir) and resolved_header_dir not in own_header_dirs:
             own_header_dirs.append(resolved_header_dir)
-    own_header_files = _unique([_apple_external_input(ctx, header) for header in (attrs.get("private_headers") or [])] + _apple_header_inputs(ctx, own_header_dirs))
+    own_header_files = _apple_private_header_inputs(ctx, attrs, own_header_dirs)
     project_quote_map, project_header_inputs = _apple_project_quote_map(ctx, attrs)
     swift_quote_map = "" if attrs.get("project_quote_headers_clang_only") else project_quote_map
     own_header_dirs = [_apple_compile_header_dir(ctx, header_dir) for header_dir in own_header_dirs]
@@ -9140,6 +9148,7 @@ apple_executable = target_kind(
         attr("prefix_header", "string", docs = "Prefix header included before every C source"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories exported by the executable target"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Private header search directories used while compiling the executable"),
+        attr("_xcode_header_input_dirs", "list<string>", docs = "Resolver-owned directories scanned for header inputs without adding compiler search paths.", configurable = False),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling the executable"),
         attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
         attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
@@ -9213,6 +9222,7 @@ apple_application = target_kind(
         attr("clang_defines", "list<string>", default = "[]", docs = "C-family preprocessor definitions"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories exported by the application target"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Private header search directories used while compiling the application"),
+        attr("_xcode_header_input_dirs", "list<string>", docs = "Resolver-owned directories scanned for header inputs without adding compiler search paths.", configurable = False),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling the application"),
         attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
         attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),
@@ -9363,6 +9373,7 @@ apple_test_bundle = target_kind(
         attr("clang_defines", "list<string>", default = "[]", docs = "C-family preprocessor definitions"),
         attr("exported_header_dirs", "list<string>", default = "[]", docs = "Header search directories exported by the test target"),
         attr("private_header_dirs", "list<string>", default = "[]", docs = "Private header search directories used while compiling tests"),
+        attr("_xcode_header_input_dirs", "list<string>", docs = "Resolver-owned directories scanned for header inputs without adding compiler search paths.", configurable = False),
         attr("private_headers", "list<string>", default = "[]", docs = "Private header files required while compiling tests"),
         attr("project_quote_headers", "list<string>", default = "[]", docs = "Workspace-relative project headers available by basename to quoted includes", configurable = False),
         attr("project_quote_headers_clang_only", "bool", default = "false", docs = "Omit the project header map from the Swift compiler", configurable = False),

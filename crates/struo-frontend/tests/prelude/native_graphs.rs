@@ -4228,6 +4228,41 @@ result = _json_encode([lib["srcs"], lib["attrs"]["clang_flags"], lib["attrs"]["p
     }
 }
 
+#[test]
+fn xcode_does_not_infer_header_search_directories_from_swift_sources() {
+    let result = eval_prelude_source_to_repr(format!(
+        r#"{}
+def workspace_root():
+    return "/repo"
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    return "/sdk"
+def host_path_exists(path):
+    return True
+files = {{
+    "sources": ["Garden/Balance/Balance.swift", "Garden/Words/Words.swift", "Garden/Clang/Value.m"],
+    "headers": ["Garden/Headers/Value.h"],
+    "project_header_dirs": ["Shared"],
+    "frameworks": [], "sdk_dylibs": [], "source_flags": {{}},
+}}
+attrs = _xcode_common_attrs(
+    {{"attr": {{}}, "label": {{"package": "", "id": "Garden"}}}},
+    {{"name": "Garden", "productType": "com.apple.product-type.application"}},
+    {{"HEADER_SEARCH_PATHS": ["Garden/Balance"]}},
+    {{"PROJECT_DIR": ".", "SRCROOT": "."}},
+    "macos",
+    files,
+)
+result = repr([attrs["private_header_dirs"], attrs["_xcode_header_input_dirs"]])
+"#,
+        xcode_prelude_source()
+    ))
+    .unwrap();
+    assert_eq!(
+        result,
+        r#"[["Garden/Clang", "Garden/Headers", "Shared", "Garden/Balance"], ["Garden/Words"]]"#
+    );
+}
+
 fn xcode_setting_path_fixture(
     product_type: &str,
     settings: serde_json::Value,
