@@ -9,6 +9,10 @@ proposals in Struo. Swift Package Manager does not choose the dependency graph.
 Struo compiles the settled targets directly as Apple targets. Xcode package
 integration uses the same graph-owned selection and lowering path.
 
+Clang targets use the C and C++ language standards declared in `Package.swift`.
+When the manifest leaves a standard unspecified, the compiler uses its default.
+Clang targets also honor named warning suppressions declared with `disableWarning`.
+
 ## Prerequisites
 
 Install Xcode and its command-line tools, then verify the selected Swift

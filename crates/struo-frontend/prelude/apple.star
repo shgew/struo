@@ -2813,13 +2813,13 @@ def _apple_library_impl(ctx):
                 for flag in clang_flags:
                     if is_assembly and flag.startswith("-std="):
                         continue
-                    if language != "c++" and flag.startswith("-std=c++"):
+                    if language not in ["c++", "objective-c++"] and flag.startswith("-std=c++"):
                         continue
                     argv.append(flag)
                 for flag in json_decode(per_source_clang_flags.get(src) or "[]"):
                     if is_assembly and flag.startswith("-std="):
                         continue
-                    if language != "c++" and flag.startswith("-std=c++"):
+                    if language not in ["c++", "objective-c++"] and flag.startswith("-std=c++"):
                         continue
                     argv.append(flag)
                 if "-fcoverage-mapping" in argv:

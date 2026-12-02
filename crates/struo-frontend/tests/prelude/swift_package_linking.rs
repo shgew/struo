@@ -68,13 +68,13 @@ def inspect_settings():
     for platform, configuration in [("macos", "Debug"), ("ios", "Release")]:
         graph = _xcode_local_swift_package_specs({"label": {"package": ""}, "attr": {}}, packages, platform, "13.0", "simulator", configuration)
         attrs = graph["specs"][0]["attrs"]
-        result.append([attrs["linkopts"], [flag for flag in attrs["swift_flags"] if "warnings-as-errors" in flag], attrs["per_source_clang_flags"]])
+        result.append([attrs["linkopts"], [flag for flag in attrs["swift_flags"] if "warnings-as-errors" in flag], attrs["clang_flags"]])
     return repr(result)
 result = inspect_settings()
 "#)).unwrap();
     assert_eq!(
         result,
-        r#"[[["-lsqlite3", "-lc++", "-framework", "Security", "-framework", "Foundation"], ["-warnings-as-errors"], {"Sources/native.c": "[\"-Werror\"]", "Sources/native.cpp": "[\"-Wno-error\"]"}], [["-lsqlite3", "-lc++", "-Xlinker", "-dead_strip"], ["-warnings-as-errors", "-no-warnings-as-errors"], {"Sources/native.c": "[\"-Werror\"]", "Sources/native.cpp": "[\"-Wno-error\"]"}]]"#
+        r#"[[["-lsqlite3", "-lc++", "-framework", "Security", "-framework", "Foundation"], ["-warnings-as-errors"], ["-Werror", "-Wno-error"]], [["-lsqlite3", "-lc++", "-Xlinker", "-dead_strip"], ["-warnings-as-errors", "-no-warnings-as-errors"], ["-Werror", "-Wno-error"]]]"#
     );
 }
 

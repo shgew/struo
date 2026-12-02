@@ -18,6 +18,13 @@ SH
     [ "$(uname -s)" != "Darwin" ] || ! command -v swift >/dev/null 2>&1 || ! command -v xcrun >/dev/null 2>&1
   }
 
+  swift_package_warning_settings_unavailable() {
+    swift_package_tools_unavailable || ! xcrun swift --version 2>/dev/null | awk '
+      /Swift version/ { sub(/^.*Swift version /, ""); split($1, v, "."); if (v[1] + 0 > 6 || (v[1] + 0 == 6 && v[2] + 0 >= 2)) supported = 1 }
+      END { exit !supported }
+    '
+  }
+
   copy_native_package() {
     cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/swift-package-workspace-native-project/." "$WORKSPACE/"
   }
@@ -750,6 +757,94 @@ SWIFT
     When call check_conditionally_compiled_tests
     The status should be success
     The output should equal ''
+  End
+
+  check_native_clang_language_standards() {
+    mkdir -p "$WORKSPACE/Sources/Native/include"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(
+    name: "NativeStandards",
+    products: [.library(name: "Native", targets: ["Native"])],
+    targets: [.target(name: "Native")],
+    cLanguageStandard: .c99,
+    cxxLanguageStandard: .cxx20
+)
+SWIFT
+    printf 'void c_entry(void);\n' > "$WORKSPACE/Sources/Native/include/Native.h"
+    cat > "$WORKSPACE/Sources/Native/C.c" <<'C'
+#if __STDC_VERSION__ != 199901L || !defined(__STRICT_ANSI__)
+#error expected strict C99
+#endif
+void c_entry(void) {}
+C
+    cat > "$WORKSPACE/Sources/Native/CXX.cpp" <<'CPP'
+#if __cplusplus != 202002L || !defined(__STRICT_ANSI__)
+#error expected strict C++20
+#endif
+void cxx_entry() {}
+CPP
+    cat > "$WORKSPACE/Sources/Native/ObjCXX.mm" <<'CPP'
+#if __cplusplus != 202002L || !defined(__STRICT_ANSI__)
+#error expected strict Objective-C++20
+#endif
+void objcxx_entry() {}
+CPP
+    struo build --quiet
+  }
+
+  It 'honors native Swift package C and C++ language standards'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call check_native_clang_language_standards
+    The status should be success
+    The stdout should include 'struo: build swift_package'
+  End
+
+  check_native_clang_disabled_warnings() {
+    mkdir -p "$WORKSPACE/Sources/Native/include"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.2
+import PackageDescription
+let package = Package(
+    name: "NativeWarnings",
+    products: [.library(name: "Native", targets: ["Native"])],
+    targets: [.target(name: "Native",
+        cSettings: [.treatAllWarnings(as: .error), .disableWarning("macro-redefined")],
+        cxxSettings: [.disableWarning("deprecated-declarations")])]
+)
+SWIFT
+    printf 'void c_entry(void);\n' > "$WORKSPACE/Sources/Native/include/Native.h"
+    cat > "$WORKSPACE/Sources/Native/C.c" <<'C'
+#define VALUE 1
+#define VALUE 2
+void c_entry(void) {}
+C
+    cat > "$WORKSPACE/Sources/Native/CXX.cpp" <<'CPP'
+[[deprecated]] static int legacy() { return 1; }
+int cxx_entry() { return legacy(); }
+CPP
+    struo build --quiet || return
+    cp "$WORKSPACE/Sources/Native/C.c" "$SPEC_ROOT/C.c"
+    printf '\n#warning independent C warning\n' >> "$WORKSPACE/Sources/Native/C.c"
+    if struo build --quiet > "$SPEC_ROOT/warning.out" 2> "$SPEC_ROOT/warning.err"; then return 1; fi
+    grep -q 'C\.c:.*error:.*independent C warning' "$SPEC_ROOT/warning.err" || { cat "$SPEC_ROOT/warning.err" >&2; return 1; }
+    cp "$SPEC_ROOT/C.c" "$WORKSPACE/Sources/Native/C.c"
+    sed 's/\.disableWarning("macro-redefined")/.disableWarning("macro-redefined"), .unsafeFlags(["-Wmacro-redefined"])/' \
+      "$WORKSPACE/Package.swift" > "$SPEC_ROOT/Package.swift"
+    cp "$SPEC_ROOT/Package.swift" "$WORKSPACE/Package.swift"
+    if struo build --quiet > "$SPEC_ROOT/warning.out" 2> "$SPEC_ROOT/warning.err"; then return 1; fi
+    grep -q 'C\.c:.*error: .*macro redefined' "$SPEC_ROOT/warning.err" || { cat "$SPEC_ROOT/warning.err" >&2; return 1; }
+    sed 's/"-Wmacro-redefined"/"-Wmacro-redefined", "-Wno-error"/' \
+      "$SPEC_ROOT/Package.swift" > "$WORKSPACE/Package.swift"
+    struo build --quiet
+  }
+
+  It 'disables only the named Clang warnings and preserves flag ordering'
+    Skip if 'Swift 6.2 or newer unavailable on this host' swift_package_warning_settings_unavailable
+    When call check_native_clang_disabled_warnings
+    The status should be success
+    The stdout should include 'struo: build swift_package'
   End
 
   It 'restores every declared artifact and invalidates only changed Swift actions'

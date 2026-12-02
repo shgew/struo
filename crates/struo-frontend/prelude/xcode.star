@@ -3851,7 +3851,7 @@ NS_ASSUME_NONNULL_END
         _json_encode({"name": "swift-package-objc-resource-accessor-header", "contents": header_contents, "outputs": [header]}),
         _json_encode({"name": "swift-package-objc-resource-accessor", "contents": implementation_contents, "outputs": [implementation]}),
     ]
-    return actions, header
+    return actions, header, implementation
 
 def _xcode_c_identifier(value):
     identifier = ""
@@ -4122,7 +4122,7 @@ def _xcode_swift_package_name_flags(package):
 def _xcode_swift_package_target_flags(target, platform, default_language_mode, enabled_traits = [], configuration = "debug"):
     swift_flags = []
     clang_flags = []
-    clang_warnings = {"c": [], "cxx": []}
+    clang_options = {"c": [], "cxx": []}
     link_flags = []
     header_search_paths = []
     swift_language_mode = default_language_mode
@@ -4155,9 +4155,13 @@ def _xcode_swift_package_target_flags(target, platform, default_language_mode, e
             if isolation:
                 swift_flags.extend(["-default-isolation", isolation])
         elif setting.get("tool") in ["c", "cxx"]:
-            clang_flags.extend(flags)
+            tool = setting["tool"]
+            clang_options[tool].extend(flags)
             if warning_level:
-                clang_warnings[setting["tool"]].append("-Werror" if warning_level == "error" else "-Wno-error")
+                clang_options[tool].append("-Werror" if warning_level == "error" else "-Wno-error")
+            disabled_warning = (kind.get("disableWarning") or {}).get("_0") or ""
+            if disabled_warning:
+                clang_options[tool].append("-Wno-" + disabled_warning)
             definition = (kind.get("define") or {}).get("_0") or ""
             if definition:
                 clang_flags.append("-D" + definition)
@@ -4176,8 +4180,7 @@ def _xcode_swift_package_target_flags(target, platform, default_language_mode, e
         swift_flags = ["-j1", "-enable-batch-mode"] + swift_flags
     return {
         "swift": swift_flags,
-        "clang": clang_flags,
-        "clang_warnings": clang_warnings,
+        "clang": clang_flags + clang_options["c"] + clang_options["cxx"],
         "link": link_flags,
         "header_search_paths": header_search_paths,
         "language_mode": swift_language_mode,
@@ -4382,7 +4385,7 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                 flags = _xcode_swift_package_target_flags(target, "macos", default_language_mode, package_traits, package_configuration)
                 build_tools = []
                 if has_build_tools:
-                    spec = _xcode_swift_package_build_tools_spec(ctx, package, package_infos, name, target_id, package_traits, "tools", "macos", package_host_minimum_os, "simulator", configuration, flags["clang_warnings"])
+                    spec = _xcode_swift_package_build_tools_spec(ctx, package, package_infos, name, target_id, package_traits, "tools", "macos", package_host_minimum_os, "simulator", configuration, {})
                     specs.append(spec)
                     build_tools = ["./" + spec["name"]]
                 dependencies = _xcode_swift_package_dependencies(target, identity, host_target_ids, host_product_ids, "macos", package_traits, lazy_products, lazy_dependency, package_aliases) + build_tools
@@ -4443,9 +4446,14 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                 module_name = aliases.get(name) or name
                 alias_flags = [flag for old, new in sorted(aliases.items()) for flag in ["-module-alias", old + "=" + new]]
                 flags = _xcode_swift_package_target_flags(target, variant_platform, default_language_mode, package_traits, package_configuration)
+                clang_standards = {"c": [], "cxx": []}
+                for language, key in [("c", "cLanguageStandard"), ("cxx", "cxxLanguageStandard")]:
+                    standard = package["info"].get(key)
+                    if standard:
+                        clang_standards[language].append("-std=" + standard)
                 build_tools = []
                 if has_build_tools:
-                    spec = _xcode_swift_package_build_tools_spec(ctx, package, package_infos, name, variant_id, package_traits, variant["role"], variant_platform, variant["minimum_os"], variant["sdk_variant"], configuration, flags["clang_warnings"])
+                    spec = _xcode_swift_package_build_tools_spec(ctx, package, package_infos, name, variant_id, package_traits, variant["role"], variant_platform, variant["minimum_os"], variant["sdk_variant"], configuration, clang_standards)
                     specs.append(spec)
                     build_tools = ["./" + spec["name"]]
                 prebuild_actions = []
@@ -4456,8 +4464,9 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                     prebuild_actions.append(_xcode_swift_package_resource_accessor(resource_bundle_name, variant_id, target_type in ["test", "executable"]))
                 objc_sources = [source for source in sources if _filter_objc_sources([source])]
                 objc_accessor_header = ""
+                objc_accessor_source = ""
                 if resource_bundle_name and objc_sources:
-                    objc_accessor_actions, objc_accessor_header = _xcode_swift_package_objc_resource_accessor(resource_bundle_name, variant_id)
+                    objc_accessor_actions, objc_accessor_header, objc_accessor_source = _xcode_swift_package_objc_resource_accessor(resource_bundle_name, variant_id)
                     prebuild_actions.extend(objc_accessor_actions)
                 dependencies = _xcode_swift_package_dependencies(target, identity, variant["target_ids"], variant["product_ids"], variant_platform, package_traits, lazy_products, lazy_dependency, package_aliases) + build_tools
                 attrs = {
@@ -4466,8 +4475,8 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                     "sdk_variant": variant["sdk_variant"],
                     "defines": ["SWIFT_PACKAGE"] + debug_defines + package_traits,
                     "swift_flags": _xcode_swift_package_name_flags(package) + ["-swift-version", flags["language_mode"]] + flags["swift"] + alias_flags,
-                    "clang_flags": ["-std=c++17"] + flags["clang"],
-                    "per_source_clang_flags": {source: _json_encode(flags["clang_warnings"]["cxx" if source.endswith(".mm") or source in _filter_cxx_sources([source]) else "c"] + (["-include", objc_accessor_header] if objc_accessor_header and source in objc_sources else [])) for source in sources if _filter_c_sources([source]) or _filter_cxx_sources([source]) or _filter_objc_sources([source])},
+                    "clang_flags": flags["clang"],
+                    "per_source_clang_flags": {source: _json_encode(clang_standards["cxx" if source.endswith(".mm") or source in _filter_cxx_sources([source]) else "c"] + (["-include", objc_accessor_header] if objc_accessor_header and source in objc_sources else [])) for source in sources if _filter_c_sources([source]) or _filter_cxx_sources([source]) or _filter_objc_sources([source])},
                     "linkopts": flags["link"],
                     "exported_header_dirs": _xcode_swift_package_include_dirs(package_path, target, files),
                     "private_header_dirs": _unique(_xcode_swift_package_target_header_dirs(package_path, target, files) + [_xcode_join(_xcode_join(package_path, _xcode_swift_package_target_path(target)), path) for path in flags["header_search_paths"]]),
@@ -4477,6 +4486,8 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                     "structured_resources": structured_resource_paths,
                     "swift_testing": uses_swift_testing,
                 }
+                if objc_accessor_source:
+                    attrs["per_source_clang_flags"][objc_accessor_source] = _json_encode(clang_standards["c"])
                 if aliases:
                     attrs["module_name"] = module_name
                 if _xcode_swift_package_requires_cxx_runtime(sources):
