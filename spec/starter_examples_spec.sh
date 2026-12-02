@@ -41,6 +41,9 @@ verify_starter_example() {
     rust_binary/rust-binary-with-crate|cargo_workspace/rust-binary-with-crate)
       starter_run "$kind $slug resolve" "$STRUO_BIN" -C "$root" build cargo --quiet || return
       ;;
+    go_binary/*|go_test/*)
+      starter_run "$kind $slug resolve" "$STRUO_BIN" -C "$root" build --quiet >/dev/null || return
+      ;;
   esac
   target_ids="$(
     starter_run "$kind $slug query" "$STRUO_BIN" -C "$root" --format json query targets |
