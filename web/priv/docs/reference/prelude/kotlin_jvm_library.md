@@ -37,6 +37,7 @@ Each Kotlin file belongs to one source set.
 | `jar` | string | no | resolved JDK tool | Override the JDK archive tool used with a manifest, resources, or versioned classes |
 | `resource_dirs` | list&lt;string&gt; | no | `[]` | Package-relative directories copied into the JAR root |
 | `versioned_java_sources` | map&lt;string, list&lt;string&gt;&gt; | no | `{}` | Java releases (9 and newer) mapped to source patterns for a multi-release JAR |
+| `java_module_name` | string | no | none | Name in a versioned `module-info.java`. Patches base classes into that module and puts `java_module_deps` and Kotlin stdlib on the module path. |
 | `jvm_target` | string | no | `17` | Java virtual machine bytecode target |
 | `language_version` | string | no | compiler default | Kotlin language version |
 | `api_version` | string | no | compiler default | Kotlin application programming interface version |
@@ -62,6 +63,7 @@ Each Kotlin file belongs to one source set.
 | `exported_deps` | `kotlin_jvm_library`, `java_library` | Libraries exported to downstream compile and runtime classpaths |
 | `provided_deps` | `kotlin_jvm_library`, `java_library` | Libraries available for compilation but omitted from this target's runtime classpath |
 | `runtime_deps` | `kotlin_jvm_library`, `java_library` | Libraries added only to this target's runtime classpath |
+| `java_module_deps` | `kotlin_jvm_library`, `java_library` | Compile-only libraries whose own JARs go on the module path when compiling a versioned descriptor |
 
 Declare named roles under `[target.dependencies]`.
 
@@ -83,7 +85,7 @@ The target emits `kotlin_jvm_library` and `java_library`.
 | `transitive_android_native_libraries` | list&lt;record&gt; | Android ABI/path records from runtime-bearing dependency roles |
 
 Android payloads follow the runtime closure, including ordinary, associated,
-exported and runtime dependencies, but excluding `provided_deps`.
+exported and runtime dependencies, but excluding compile-only roles.
 
 ## Capabilities
 

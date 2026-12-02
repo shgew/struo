@@ -124,6 +124,13 @@ versioned_java_sources = { "14" = ["src/main/java14/**/*.java"], "16" = ["src/ma
 The JDK must support every listed release. Each group compiles separately
 against the base classes. The `jar` tool places it under `META-INF/versions`
 and sets `Multi-Release: true` in the archive's manifest.
+To ship a Java module descriptor alongside Java 8 base classes, include
+`module-info.java` in the Java 9 group and set `java_module_name` to the name
+declared in the descriptor. Put non-JDK modules named in `requires` in
+`[target.dependencies] java_module_deps`. That role places the selected
+targets' own JARs, not all their transitive dependencies, on the module path.
+Struo also supplies the Kotlin standard library. Declare a separate runtime
+dependency if a module is needed at runtime.
 Use `manifest` for a custom manifest and `versioned_java_sources` for
 versioned classes. Do not place either in `resource_dirs`. Resource
 directories must not contain symbolic links. Per-test coverage does not

@@ -4233,6 +4233,11 @@ JAR root. `versioned_java_sources` maps Java releases to source globs. Each
 group compiles against the base class tree with `javac --release` and lands
 under `META-INF/versions/<release>` in a multi-release JAR. Set the base
 release with `jvm_target` rather than a compiler-level override in `javac_opts`.
+For a versioned `module-info.java`, set `java_module_name` to the name in the
+descriptor. Struo patches the base classes into that module and places the
+own JARs of `java_module_deps` on the module path, followed by the Kotlin
+standard library. Other compile JARs remain on the classpath. The role is
+compile-only; declare a runtime edge separately when needed.
 Resource directories cannot contain symbolic links, a manifest, or entries
 under `META-INF/versions/`. `affected-tests` retains the declared resource
 roots and source globs so deletions still select consumers. Kotlin JVM

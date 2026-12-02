@@ -144,6 +144,55 @@ EOF
     The stderr should include 'Tests'
   End
 
+  modular_multi_release_jar() {
+    mkdir -p "$WORKSPACE/base/example/lib" "$WORKSPACE/java9" "$WORKSPACE/dependency/shared/pkg" \
+      "$WORKSPACE/legacy/shared/pkg" "$WORKSPACE/META-INF/services"
+    cat > "$WORKSPACE/struo.toml" <<'EOF'
+[[target]]
+name = "Dependency"
+kind = "kotlin_jvm_library"
+srcs = ["dependency/**/*.java"]
+[target.attrs]
+jvm_target = "1.8"
+manifest = "dependency/MANIFEST.MF"
+
+[[target]]
+name = "Legacy"
+kind = "kotlin_jvm_library"
+srcs = ["legacy/**/*.java"]
+[target.attrs]
+jvm_target = "1.8"
+
+[[target]]
+name = "Library"
+kind = "kotlin_jvm_library"
+srcs = ["base/**/*.java"]
+deps = ["./Legacy"]
+[target.dependencies]
+java_module_deps = ["./Dependency"]
+[target.attrs]
+jvm_target = "1.8"
+versioned_java_sources = { "9" = ["java9/*.java"] }
+java_module_name = "example.lib"
+EOF
+    printf 'Manifest-Version: 1.0\r\nAutomatic-Module-Name: example.dep\r\n\r\n' > "$WORKSPACE/dependency/MANIFEST.MF"
+    printf '%s\n' 'not.a.RealProcessor' > "$WORKSPACE/META-INF/services/javax.annotation.processing.Processor"
+    printf '%s\n' 'package shared.pkg; public class Dependency {}' > "$WORKSPACE/dependency/shared/pkg/Dependency.java"
+    printf '%s\n' 'package shared.pkg; public class Legacy {}' > "$WORKSPACE/legacy/shared/pkg/Legacy.java"
+    printf '%s\n' 'package example.lib; public class Library extends shared.pkg.Dependency {}' > "$WORKSPACE/base/example/lib/Library.java"
+    printf '%s\n' 'module example.lib { requires example.dep; exports example.lib; }' > "$WORKSPACE/java9/module-info.java"
+    struo --quiet build Library >/dev/null || return
+    jar --describe-module --file "$WORKSPACE/.struo/out/Library/Library.jar" --release 9 | \
+      grep -E '^(exports example.lib|requires example.dep)$'
+  }
+
+  It 'packages a versioned module descriptor that exports base classes and requires a dependency'
+    When call modular_multi_release_jar
+    The status should be success
+    The line 1 of stdout should equal 'exports example.lib'
+    The line 2 of stdout should equal 'requires example.dep'
+  End
+
   symlinked_resource() {
     setup_multi_release
     export STRUO_CHANGE_TRACKER=1 STRUO_RESOLUTION_CACHE=1

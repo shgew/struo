@@ -205,7 +205,8 @@ def _kotlin_jvm_compile_deps(ctx):
         ctx["deps"] +
         _kotlin_jvm_dependency_role(ctx, "associates") +
         _kotlin_jvm_dependency_role(ctx, "exported_deps") +
-        _kotlin_jvm_dependency_role(ctx, "provided_deps")
+        _kotlin_jvm_dependency_role(ctx, "provided_deps") +
+        _kotlin_jvm_dependency_role(ctx, "java_module_deps")
     )
 
 def _kotlin_jvm_runtime_deps(ctx):
@@ -386,15 +387,31 @@ def _kotlin_jvm_compile_java(ctx, tools, java_sources, kotlin_classes, compile_j
         _diagnostic_fail("kotlin_jvm_versioned_javac_level", "javac_opts", "versioned_java_sources cannot be combined with a Java release, source, or target override in javac_opts", "Set the base release in jvm_target instead")
     kotlin_inputs = [kotlin_classes] if kotlin_classes else []
     classpath = _unique(kotlin_inputs + [tools["kotlin_stdlib"]] + compile_jars)
+    path_args = ["-classpath", _kotlin_jvm_classpath_separator().join(classpath)]
+    java_module_name = _kotlin_jvm_attr(ctx, "java_module_name", "")
+    if release and java_module_name and any([_basename(source) == "module-info.java" for source in java_sources]):
+        modules = []
+        for dep in _kotlin_jvm_dependency_role(ctx, "java_module_deps"):
+            jar = dep.get("compile_jar") or dep.get("classes_jar")
+            own_jars = [jar] if jar else dep.get("jars") or []
+            if not own_jars or any([_kotlin_jvm_is_absolute(path) or path not in compile_jars for path in own_jars]):
+                _diagnostic_fail("kotlin_jvm_module_dependency_invalid", "java_module_deps", "Java module dependency `" + (dep.get("label_id") or "unknown target") + "` must publish its own tracked compile JARs", "Select a direct library or Maven artifact, or snapshot prebuilt JARs with java_import")
+            modules.extend(own_jars)
+        modules = _unique(modules + [tools["kotlin_stdlib"]])
+        separator = _kotlin_jvm_classpath_separator()
+        if any([separator in path for path in classpath + modules]):
+            _diagnostic_fail("kotlin_jvm_module_path_invalid", "java_module_deps", "Java module compilation paths must not contain the platform path separator " + repr(separator), "Rename the archive or target so its path can be passed to javac as one entry")
+        path_args = [
+            "-classpath", separator.join([path for path in classpath if path not in modules]),
+            "--module-path", separator.join(modules),
+            "--patch-module", java_module_name + "=" + kotlin_classes,
+        ]
     workspace_jars = _kotlin_jvm_workspace_inputs(compile_jars)
     run_action(
         display_name = "Compile Java classes · " + ctx["label"]["name"],
         history = _action_history(ctx, "kotlin", step, [str(release)] if release else []),
         source_files = _action_source_files(_unique(java_sources + workspace_jars)),
-        argv = [tools["javac"], "-encoding", "UTF-8"] + (["--release", str(release)] if release else _kotlin_jvm_javac_level(ctx, javac_opts)) + [
-            "-classpath", _kotlin_jvm_classpath_separator().join(classpath),
-            "-d", output,
-        ] + javac_opts + java_sources,
+        argv = [tools["javac"], "-encoding", "UTF-8"] + (["--release", str(release)] if release else _kotlin_jvm_javac_level(ctx, javac_opts)) + path_args + ["-d", output] + javac_opts + java_sources,
         inputs = _unique(java_sources + kotlin_inputs + workspace_jars),
         outputs = [output],
         clean_paths = [output],
@@ -1088,8 +1105,9 @@ kotlin_jvm_library = target_kind(
         attr("jar", "string", docs = "Override the JDK jar executable used when a manifest, resources, or versioned Java sources are declared.", configurable = False),
         attr("resource_dirs", "list<string>", default = "[]", docs = "Package-relative resource directories whose contents are copied to the JAR root.", configurable = False),
         attr("versioned_java_sources", "map<string, list<string>>", default = "{}", docs = "Java release numbers (9 and newer) to package-relative Java source patterns. Each group compiles against the base classes and is packaged under META-INF/versions.", configurable = False),
+        attr("java_module_name", "string", docs = "Name declared by a versioned module-info.java. For that source group, base classes are patched into the named module and java_module_deps plus the Kotlin standard library go on the module path.", configurable = False),
     ],
-    deps = _KOTLIN_JVM_DEP_EDGES,
+    deps = _KOTLIN_JVM_DEP_EDGES + [dep("java_module_deps", _KOTLIN_JVM_DEP_PROVIDERS, "Compile-only libraries whose own JARs go on the versioned Java module path. Also declare a runtime dependency for modules needed at runtime.")],
     providers = ["kotlin_jvm_library", "java_library"],
     capabilities = [capability("build", ["default", "jar"]), capability("metadata", [])],
     tools = [_KOTLIN_TOOL, _JAVA_COMPILER_TOOL],
