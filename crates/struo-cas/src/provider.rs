@@ -414,6 +414,24 @@ impl CacheProvider {
         }
     }
 
+    /// Stage a bounded group of in-memory blobs in the local tier, then
+    /// publish them durably if the callback succeeds. This performs blocking
+    /// filesystem operations and does not upload blobs to a remote tier.
+    pub fn put_local_blob_batch<T, E>(
+        &self,
+        write: impl FnOnce(&mut dyn FnMut(&[u8]) -> Result<Digest>) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E>
+    where
+        E: From<Error>,
+    {
+        let cas = match self {
+            Self::Local(cas) => cas,
+            Self::Tuist(cache) => cache.local(),
+            Self::Remote(cache) => cache.local(),
+        };
+        cas.put_blob_batch(write)
+    }
+
     /// Reuse an already stored local blob, refreshing its collection grace.
     /// Like a duplicate put, this checks presence, not contents. Reads still
     /// verify integrity. No remote request is made.
