@@ -1,0 +1,30 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ objectVersion = 56;
+ objects = {
+  ROOT = {isa = PBXProject; developmentRegion = fr; knownRegions = (fr, en); mainGroup = GROUP; productRefGroup = PRODUCTS; buildConfigurationList = PROJECTCONFIGS; targets = (APP); };
+  GROUP = {isa = PBXGroup; sourceTree = "<group>"; children = (MAIN, CONFIG, COMMON, PRODUCTS); };
+  PRODUCTS = {isa = PBXGroup; name = Products; sourceTree = "<group>"; children = (APPREF); };
+  APPREF = {isa = PBXFileReference; explicitFileType = wrapper.application; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  MAIN = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+  CONFIG = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Override.xcconfig; sourceTree = "<group>"; };
+  COMMON = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Project.xcconfig; sourceTree = "<group>"; };
+  SOURCE = {isa = PBXBuildFile; fileRef = MAIN; };
+  SOURCES = {isa = PBXSourcesBuildPhase; files = (SOURCE); };
+  APP = {isa = PBXNativeTarget; name = App; productName = App; productReference = APPREF; productType = "com.apple.product-type.application"; buildConfigurationList = APPCONFIGS; buildPhases = (SOURCES); dependencies = (); };
+  PROJECTCONFIGS = {isa = XCConfigurationList; buildConfigurations = (PROJECTDEBUG, PROJECTGENERATED, PROJECTOVERRIDE, PROJECTGENERATEDOVERRIDE, PROJECTCONTROL); defaultConfigurationName = Debug; };
+  PROJECTDEBUG = {isa = XCBuildConfiguration; name = Debug; baseConfigurationReference = COMMON; buildSettings = {}; };
+  PROJECTGENERATED = {isa = XCBuildConfiguration; name = Generated; baseConfigurationReference = COMMON; buildSettings = {}; };
+  PROJECTOVERRIDE = {isa = XCBuildConfiguration; name = Override; baseConfigurationReference = COMMON; buildSettings = {}; };
+  PROJECTGENERATEDOVERRIDE = {isa = XCBuildConfiguration; name = GeneratedOverride; baseConfigurationReference = COMMON; buildSettings = {}; };
+  PROJECTCONTROL = {isa = XCBuildConfiguration; name = Control; baseConfigurationReference = COMMON; buildSettings = {}; };
+  APPCONFIGS = {isa = XCConfigurationList; buildConfigurations = (APPDEBUG, APPGENERATED, APPOVERRIDE, APPGENERATEDOVERRIDE, APPCONTROL); defaultConfigurationName = Debug; };
+  APPDEBUG = {isa = XCBuildConfiguration; name = Debug; buildSettings = {INFOPLIST_FILE = Info.plist; }; };
+  APPGENERATED = {isa = XCBuildConfiguration; name = Generated; buildSettings = {GENERATE_INFOPLIST_FILE = YES; }; };
+  APPOVERRIDE = {isa = XCBuildConfiguration; name = Override; baseConfigurationReference = CONFIG; buildSettings = {INFOPLIST_FILE = Info.plist; }; };
+  APPGENERATEDOVERRIDE = {isa = XCBuildConfiguration; name = GeneratedOverride; baseConfigurationReference = CONFIG; buildSettings = {GENERATE_INFOPLIST_FILE = YES; }; };
+  APPCONTROL = {isa = XCBuildConfiguration; name = Control; buildSettings = {INFOPLIST_FILE = Control.plist; }; };
+ };
+ rootObject = ROOT;
+}
