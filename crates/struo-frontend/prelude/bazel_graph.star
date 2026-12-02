@@ -64,8 +64,7 @@ def _bazel_graph_resolver(ctx):
         package = ctx["label"]["package"]
         path = workspace_root() + "/" + (package + "/" if package else "") + ".bazelrc"
         rc = host_file_read(path) if host_file_exists(path) else ""
-    if rc.strip():
-        _diagnostic_fail("bazel_rc_graph_unsupported", "resolver_inputs", "Graph-owned Bazel analysis does not yet import .bazelrc options", "Supply explicit native_flags and env instead of implicit native client configuration")
+    rc = _bazel_rc_read(rc)
     files = {path: path for path in ctx["files"]}
     prefix = ctx["label"]["package"] + "/" if ctx["label"]["package"] else ""
     excluded = [directory + "/**" for directory in [".git", ".struo", "bazel-bin", "bazel-out", "bazel-testlogs"]]
@@ -73,7 +72,7 @@ def _bazel_graph_resolver(ctx):
         relative = path[len(prefix):]
         files[relative] = relative
     lock = json_decode(ctx["files"].get("MODULE.bazel.lock", "{}"))
-    graph = {"tool": tool, "attrs": attrs, "files": files, "name": ctx["label"]["name"], "package": ctx["label"]["package"], "lock_hashes": lock.get("registryFileHashes", {}), "lock_json": ctx["files"].get("MODULE.bazel.lock", "{}")}
+    graph = {"tool": tool, "attrs": attrs, "rc": rc, "files": files, "name": ctx["label"]["name"], "package": ctx["label"]["package"], "lock_hashes": lock.get("registryFileHashes", {}), "lock_json": ctx["files"].get("MODULE.bazel.lock", "{}")}
     expanded = _bazel_module_resolution_resolver(ctx, graph = graph)
     return dict(expanded, roots = ["./" + graph["name"] + "_ready"], attrs = {"_bazel_resolved": True, "_default_test_roots": [graph["name"] + "_ready"]})
 
@@ -139,7 +138,7 @@ def bazel_workspace_selection_ready(ctx):
             name = graph["name"] + "_extension_" + content_digest(entry["unique_name"], "sha256")[:24]
             discovery = _bazel_native_discovery({
                 "prefix": name + "_native_", "result": name + "_evaluation", "round": 0, "ready": [], "trees": {}, "files": graph["files"], "tool": graph["tool"],
-                "request": {"operation": "extension", "expression": entry["unique_name"], "selected": document, "flags": ["--incompatible_autoload_externally="] + [flag for flag in graph["attrs"].get("native_flags", []) if flag.startswith("--repo_env=")], "env": graph["attrs"].get("env", {})},
+                "request": {"operation": "extension", "expression": entry["unique_name"], "selected": document, "flags": ["--incompatible_autoload_externally="] + _bazel_rc_flags(graph, "extension"), "env": graph["attrs"].get("env", {})},
             })
             targets.extend(discovery["targets"])
             deferred.extend(discovery["deferred"])
@@ -161,7 +160,7 @@ def bazel_workspace_selection_ready(ctx):
     name = graph["name"] + "_query"
     discovery = _bazel_native_discovery({
         "prefix": name + "_", "result": name, "round": 0, "ready": [], "trees": {}, "files": graph["files"], "tool": graph["tool"],
-        "request": {"operation": "query", "expression": _bazel_query_expression({"attr": graph["attrs"]}), "selected": document, "flags": ["--output=streamed_jsonproto", "--incompatible_autoload_externally="], "env": graph["attrs"].get("env", {})},
+        "request": {"operation": "query", "expression": _bazel_query_expression({"attr": graph["attrs"]}), "selected": document, "flags": ["--output=streamed_jsonproto", "--incompatible_autoload_externally="] + _bazel_rc_flags(graph, "query"), "env": graph["attrs"].get("env", {})},
     })
     targets.extend(discovery["targets"])
     deferred.extend(discovery["deferred"])
@@ -170,7 +169,7 @@ def bazel_workspace_selection_ready(ctx):
         test_query = name + "_tests"
         test_discovery = _bazel_native_discovery({
             "prefix": test_query + "_", "result": test_query, "round": 0, "ready": [], "trees": {}, "files": graph["files"], "tool": graph["tool"],
-            "request": {"operation": "query", "expression": graph["attrs"]["test_query"], "selected": document, "flags": ["--output=streamed_jsonproto", "--incompatible_autoload_externally="], "env": graph["attrs"].get("env", {})},
+            "request": {"operation": "query", "expression": graph["attrs"]["test_query"], "selected": document, "flags": ["--output=streamed_jsonproto", "--incompatible_autoload_externally="] + _bazel_rc_flags(graph, "query"), "env": graph["attrs"].get("env", {})},
         })
         targets.extend(test_discovery["targets"])
         deferred.extend(test_discovery["deferred"])
@@ -202,7 +201,7 @@ def bazel_workspace_extension_ready(ctx):
         name = _bazel_graph_source_name(graph, canonical)
         discovery = _bazel_native_discovery({
             "prefix": name + "_native_", "result": name, "round": 0, "ready": [], "trees": {}, "files": graph["files"], "tool": graph["tool"],
-            "request": {"operation": "repository", "selected": invocation, "flags": ["--incompatible_autoload_externally="] + [flag for flag in graph["attrs"].get("native_flags", []) if flag.startswith("--repo_env=")], "env": graph["attrs"].get("env", {})},
+            "request": {"operation": "repository", "selected": invocation, "flags": ["--incompatible_autoload_externally="] + _bazel_rc_flags(graph, "repository"), "env": graph["attrs"].get("env", {})},
         })
         targets.extend(discovery["targets"])
         deferred.extend(discovery["deferred"])
@@ -217,7 +216,7 @@ def bazel_workspace_repository_requested(ctx):
     evaluation["spec_json"] = "{\"repoRuleId\":" + _json_encode(spec["repoRuleId"]) + ",\"attributes\":" + state["attributes_json"] + "}"
     return _bazel_native_discovery({
         "prefix": state["name"] + "_native_", "result": state["name"], "round": 0, "ready": [], "trees": {}, "files": graph["files"], "tool": graph["tool"],
-        "request": {"operation": "repository", "selected": invocation, "flags": ["--incompatible_autoload_externally="] + [flag for flag in graph["attrs"].get("native_flags", []) if flag.startswith("--repo_env=")], "env": graph["attrs"].get("env", {})},
+        "request": {"operation": "repository", "selected": invocation, "flags": ["--incompatible_autoload_externally="] + _bazel_rc_flags(graph, "repository"), "env": graph["attrs"].get("env", {})},
     })
 
 def _bazel_graph_rules(text):
@@ -261,9 +260,9 @@ def bazel_workspace_rules_ready(ctx):
         analysis = name + "_analysis"
         state = {
             "prefix": analysis + "_", "result": analysis, "round": 0, "ready": [], "trees": {}, "files": graph["files"], "tool": graph["tool"],
-            "request": {"operation": "aquery", "expression": "deps(" + rule["label"] + ")", "selected": graph["selected"], "flags": ["--output=jsonproto", "--include_file_write_contents", "--include_param_files", "--incompatible_autoload_externally="] + graph["attrs"].get("native_flags", []), "env": graph["attrs"].get("env", {})},
+            "request": {"operation": "aquery", "expression": "deps(" + rule["label"] + ")", "selected": graph["selected"], "flags": ["--output=jsonproto", "--include_file_write_contents", "--include_param_files", "--incompatible_autoload_externally="] + _bazel_rc_flags(graph, "aquery"), "env": graph["attrs"].get("env", {})},
         }
-        lower = {"attrs": graph["attrs"], "rule": rule, "target": name, "analysis": analysis}
+        lower = {"attrs": graph["attrs"], "rule": rule, "target": name, "analysis": analysis, "rc": graph.get("rc", {})}
         if outcome.get("configured_outputs") and rule["kind"] != "test_suite":
             discovery = _bazel_native_discovery(dict(state, lower = lower))
         else:
@@ -286,7 +285,7 @@ def _bazel_graph_prepare_lowering(state, record, result):
         outputs = graph["analysis"] + "_outputs"
         discovery = _bazel_native_discovery({
             "prefix": outputs + "_", "result": outputs, "round": 0, "ready": state["ready"], "trees": state["trees"], "files": state["files"], "tool": state["tool"],
-            "request": {"operation": "cquery", "expression": label, "selected": state["request"]["selected"], "flags": ["--output=starlark", "--starlark:expr='\\n'.join([f.path for f in target.files.to_list()] + [f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_hidden_top_level_INTERNAL_', depset()).to_list()] + [f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_validation', depset()).to_list()])", "--incompatible_autoload_externally="] + graph["attrs"].get("native_flags", []), "env": graph["attrs"].get("env", {})},
+            "request": {"operation": "cquery", "expression": label, "selected": state["request"]["selected"], "flags": ["--output=starlark", "--starlark:expr='\\n'.join([f.path for f in target.files.to_list()] + [f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_hidden_top_level_INTERNAL_', depset()).to_list()] + [f.path for f in getattr(providers(target).get('OutputGroupInfo'), '_validation', depset()).to_list()])", "--incompatible_autoload_externally="] + _bazel_rc_flags(graph, "cquery"), "env": graph["attrs"].get("env", {})},
         })
         targets.extend(discovery["targets"])
         deferred.extend(discovery["deferred"])

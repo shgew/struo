@@ -74,5 +74,5 @@ def bazel_registry_content_ready(ctx):
     return _bazel_native_discovery({
         "prefix": state["name"] + "_native_", "result": state["name"], "round": 0,
         "ready": list(state["content"].keys()), "trees": trees, "files": graph["files"], "tool": graph["tool"],
-        "request": {"operation": "repository", "selected": selected, "repository_cache": "repository-cache", "flags": ["--incompatible_autoload_externally="] + [flag for flag in graph["attrs"].get("native_flags", []) if flag.startswith("--repo_env=")], "env": graph["attrs"].get("env", {})},
+        "request": {"operation": "repository", "selected": selected, "repository_cache": "repository-cache", "flags": ["--incompatible_autoload_externally="] + _bazel_rc_flags(graph, "repository"), "env": graph["attrs"].get("env", {})},
     })

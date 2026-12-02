@@ -111,6 +111,51 @@ result = repr([ready["deps"], ready["attrs"]["_default_test_roots"], [item["prom
 }
 
 #[test]
+fn bazel_rc_keeps_configured_output_fallback_in_the_build_configuration() {
+    let source = format!(
+        r#"{}
+def _bazel_native_record(ctx, producer):
+    return {{"files": {{"stdout.txt": '{{"rule":{{"name":"//:lib","ruleClass":"cc_library"}}}}'}}}}, {{"exit_code": 0}}
+graph = {{"name": "bazel", "query": "query", "attrs": {{"native_flags": ["--cpu=k8", "--repo_env=DECLARED=x"]}}, "files": {{}}, "tool": {{}}, "selected": {{}}, "rc": _bazel_rc_read("build --java_language_version=17 --noincompatible_disallow_empty_glob --cxxopt='-DVALUE=two words'\nbuild --cxxopt=-DVALUE=one \ncommon --java_language_version 11 --incompatible_java_info_merge_runtime_module_flags\ntest --java_language_version=21 --nointerface_shared_objects")}}
+targets = bazel_workspace_rules_ready({{"args": graph}})["targets"]
+result = _json_encode({{
+    "requests": [[target["attrs"]["_native_request"]["operation"], target["attrs"]["_native_request"]["flags"][target["attrs"]["_native_request"]["flags"].index("--incompatible_autoload_externally=") + 1:]] for target in targets[:-1]],
+    "query": _bazel_rc_flags(graph, "query"),
+    "repository": _bazel_rc_flags(graph, "repository"),
+    "extension": _bazel_rc_flags(graph, "extension"),
+}})
+"#,
+        all_prelude_source(),
+    );
+    let actual: serde_json::Value =
+        serde_json::from_str(&eval_prelude_source_to_repr(source).unwrap()).unwrap();
+    let mut build = vec![
+        "--java_language_version=11",
+        "--incompatible_java_info_merge_runtime_module_flags",
+        "--java_language_version=17",
+        "--noincompatible_disallow_empty_glob",
+        "--cxxopt=-DVALUE=two words",
+        "--cxxopt=-DVALUE=one\u{a0}",
+    ];
+    let mut repository = build.clone();
+    repository.extend([
+        "--java_language_version=21",
+        "--nointerface_shared_objects",
+        "--repo_env=DECLARED=x",
+    ]);
+    build.extend(["--cpu=k8", "--repo_env=DECLARED=x"]);
+    assert_eq!(
+        actual,
+        serde_json::json!({
+            "requests": [["aquery", build], ["cquery", build]],
+            "query": ["--incompatible_java_info_merge_runtime_module_flags", "--noincompatible_disallow_empty_glob"],
+            "repository": repository,
+            "extension": repository,
+        })
+    );
+}
+
+#[test]
 fn bazel_workspace_forwards_declared_environment_to_generated_targets() {
     let source = format!(
         r#"{}

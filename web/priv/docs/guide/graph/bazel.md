@@ -43,9 +43,12 @@ With these prerequisites configured, Struo recognizes `MODULE.bazel` without
 writing a manifest. Recognition of `WORKSPACE` and `WORKSPACE.bazel` produces a
 migration diagnostic, not usable WORKSPACE integration.
 
-Nonempty package `.bazelrc` files are unsupported, even if omitted from resolver
-inputs. Declare configuration through `native_flags` and `env` instead.
-The accepted flags are `--host_platform`, `--platforms`, `--cpu`,
+Struo reads supported unconditional `common`, `build`, and `test` options from
+the Bazel workspace's `.bazelrc`, even when omitted from resolver inputs. It
+rejects imports, named configurations, startup options, and unknown flags rather
+than ignoring them. See the [Bazel workspace reference](/docs/reference/prelude/bazel_workspace)
+for the supported options and command scopes.
+The explicit `native_flags` are `--host_platform`, `--platforms`, `--cpu`,
 `--compilation_mode`, `--repo_env`, and `--action_env`, each with `=value`.
 Output protocol flags belong to the controller and are rejected.
 

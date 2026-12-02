@@ -128,6 +128,7 @@ PRELUDE_SOURCES = [
     "bazel_native.star",
     "bazel_resolution.star",
     "bazel_registry.star",
+    "bazel_rc.star",
     "bazel_graph.star",
     "bazel.star",
 ]
@@ -151,7 +152,7 @@ PRELUDE_DEPENDENCIES = {
     "gradle_repositories.star": ["gradle.star"],
     "gradle_verification.star": ["gradle.star"],
     "bazel.star": ["test_coverage.star", "bazel_coverage.star", "bazel_modules.star", "bazel_module_eval.star", "bazel_extensions.star", "bazel_dependencies.star", "bazel_analysis_graph.star", "bazel_graph.star"],
-    "bazel_graph.star": ["bazel.star", "bazel_native.star", "bazel_resolution.star", "bazel_analysis_graph.star", "bazel_registry.star"],
+    "bazel_graph.star": ["bazel.star", "bazel_native.star", "bazel_resolution.star", "bazel_analysis_graph.star", "bazel_registry.star", "bazel_rc.star"],
     "bazel_registry.star": ["bazel_graph.star", "bazel_dependencies.star", "bazel_native.star"],
     "bazel_analysis_graph.star": ["bazel_analysis_extensions.star", "bazel_dependencies.star"],
     "bazel_resolution.star": ["bazel_modules.star", "bazel_module_eval.star", "bazel_dependencies.star", "bazel_native.star", "bazel_analysis_graph.star", "bazel_graph.star"],

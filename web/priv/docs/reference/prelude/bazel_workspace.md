@@ -43,7 +43,7 @@ cross-host cache portability, or portable graph replay.
 | Attribute | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `native_tool` | map&lt;string,string&gt; | no | `{}` | Pinned Bazel 9.3.3 `install_base`, compiled `bridge`, `driver`, and real `python`. Environment defaults can fill missing entries. Required for analysis. |
-| `native_flags` | list&lt;string&gt; | no | `[]` | Explicit allowlisted analysis flags. Nonempty package `.bazelrc` files and output protocol overrides are unsupported. |
+| `native_flags` | list&lt;string&gt; | no | `[]` | Explicit allowlisted analysis flags, applied after workspace `.bazelrc` options. Output protocol overrides are unsupported. |
 | `bazel` | string | no | `bazel` | Legacy executable setting. It does not replace `native_tool` or authorize native solving. |
 | `env` | map&lt;string,string&gt; | no | `{}` | Declared analysis and execution environment. Native action environments take precedence. Inherited `--repo_env=NAME` reads this map, not ambient host values. |
 | `toolchain_inputs` | list&lt;string&gt; | no | `[]` | Absolute host files and trees covering implicit toolchain inputs. Required for spawn caching, not a remote execution declaration. |
@@ -54,6 +54,24 @@ cross-host cache portability, or portable graph replay.
 | `test_query` | string | no | All enumerated test rules | Test-root selection metadata; does not enable graph-owned test execution. |
 | `exclude_packages` | list&lt;string&gt; | no | `[]` | Package prefixes to strip from the default query. |
 | `resolver_inputs` | list&lt;string&gt; | no | `srcs` | Package-relative text globs for MODULE declarations and existing native lockfile. |
+
+## Workspace `.bazelrc`
+
+Supported options in unconditional `common`, `build`, and `test` entries:
+
+- Package loading: `--incompatible_disallow_empty_glob`.
+- Java configuration: `--java_language_version`, `--java_runtime_version`,
+  `--tool_java_language_version`, `--tool_java_runtime_version`, and `--javacopt`.
+- C++ configuration: `--cxxopt`, `--host_cxxopt`, and `--interface_shared_objects`.
+- Java runtime module flags: `--incompatible_java_info_merge_runtime_module_flags`.
+
+Discovery uses loading options from `common` then `build`, so it sees the same
+packages as build analysis. Build analysis and its configured-output lookup use
+the same `common` and `build` configuration. Native repository and extension
+evaluation also inherit `test`,
+as Bazel's fetch command does. This does not enable graph-owned test execution.
+Entries within a section retain file order. Imports, named configs, startup
+options, and other options are rejected. System and home rc files are not read.
 
 ## Providers and capabilities
 

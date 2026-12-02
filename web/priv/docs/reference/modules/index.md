@@ -173,8 +173,11 @@ If a workspace supplies a local `bazel_tools` module, the graph can load
 without the bridge, but native analysis still requires all four settings.
 `native_flags` accepts `--host_platform`, `--platforms`, `--cpu`,
 `--compilation_mode`, `--repo_env` and `--action_env`, each with `=value`.
-Output protocol flags are controller-owned and rejected. Nonempty package
-`.bazelrc` files are rejected even when omitted from `resolver_inputs`.
+Output protocol flags are controller-owned and rejected. The package's
+`.bazelrc` is read even when omitted from `resolver_inputs`. Only unconditional
+`common`, `build`, and `test` entries with supported options are admitted. See
+the [Bazel workspace reference](/docs/reference/prelude/bazel_workspace) for
+the option list and command scopes.
 Repository evaluation preserves ordered `--repo_env` overrides. Inherited
 `--repo_env=NAME` values come only from the declared `env` map, not the host's
 ambient environment.

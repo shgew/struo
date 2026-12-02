@@ -19,6 +19,12 @@ ALLOWED_FLAGS = {
     "--include_param_files", "--include_file_write_contents", "--include_aspects",
     "--noinclude_aspects", "--output_groups", "--universe_scope", "--starlark:expr",
     "--cpu", "--compilation_mode", "--repo_env", "--action_env",
+    "--incompatible_disallow_empty_glob", "--noincompatible_disallow_empty_glob",
+    "--java_language_version", "--java_runtime_version", "--tool_java_language_version",
+    "--tool_java_runtime_version", "--javacopt", "--cxxopt", "--host_cxxopt",
+    "--interface_shared_objects", "--nointerface_shared_objects",
+    "--incompatible_java_info_merge_runtime_module_flags",
+    "--noincompatible_java_info_merge_runtime_module_flags",
 }
 
 

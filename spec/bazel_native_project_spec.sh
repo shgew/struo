@@ -59,6 +59,81 @@ TOML
     jq -er '.graph_inventory | select(.complete) | .targets[] | "\(.kind) \(.id)"' <<< "$targets" | sort
   }
 
+  It 'admits unconditional workspace rc configuration without a Struo manifest'
+    setup_bazel_seed
+    cat > "$WORKSPACE/.bazelrc" <<'RC'
+# Workspace defaults; use a different language level for builds.
+build --java_language_version=17 --cxxopt='-DLEVEL=17'
+common --java_language_version 11 --java_runtime_version=local_jdk
+common --tool_java_language_version=21 --tool_java_runtime_version=local_jdk
+common --incompatible_disallow_empty_glob --javacopt=-Xlint:-options
+build --host_cxxopt=-std=c++20
+test --nointerface_shared_objects --incompatible_java_info_merge_runtime_module_flags
+RC
+
+    When call struo_bazel --format json query targets
+    The status should be failure
+    The stderr should include '"code":"deferred_graph_incomplete"'
+    The path "$WORKSPACE/struo.toml" should not be exist
+  End
+
+  It 'rejects rc imports rather than ignoring or opening them'
+    setup_bazel_seed
+    printf 'try-import %%workspace%%/other.bazelrc\n' > "$WORKSPACE/.bazelrc"
+    printf 'common --java_language_version=21\n' > "$WORKSPACE/other.bazelrc"
+
+    When call struo_bazel --format json query targets
+    The status should be failure
+    The stderr should include '"code":"bazel_rc_graph_unsupported"'
+    The stderr should include 'unsupported directive `try-import`'
+  End
+
+  It 'rejects named configurations rather than ignoring their options'
+    setup_bazel_seed
+    printf 'build:ci --cxxopt=-DDEBUG\nbuild --config=ci\n' > "$WORKSPACE/.bazelrc"
+
+    When call struo_bazel --format json query targets
+    The status should be failure
+    The stderr should include '"code":"bazel_rc_graph_unsupported"'
+    The stderr should include 'unsupported directive `build:ci`'
+  End
+
+  It 'rejects an escape that becomes dangling after Bazel strips trailing spaces'
+    setup_bazel_seed
+    printf '%s\n' 'build --cxxopt=-DVALUE\ ' > "$WORKSPACE/.bazelrc"
+
+    When call struo_bazel --format json query targets
+    The status should be failure
+    The stderr should include '"code":"bazel_rc_graph_unsupported"'
+    The stderr should include 'unterminated quote or escape'
+  End
+
+  build_rc_configured_rule() {
+    build_bazel bz_rc_configured || return
+    bazel_output bz_rc_configured rc_configured.txt
+  }
+
+  It 'uses build rc settings for configured outputs without inheriting test settings'
+    setup_bazel_workspace
+    cat >> "$WORKSPACE/BUILD.bazel" <<'BZL'
+filegroup(name = "empty_on_purpose", srcs = glob(["missing-*"]))
+config_setting(name = "rc_build", values = {"java_language_version": "17", "cxxopt": "-DRC=build value"})
+compat_copy(name = "rc_configured", src = select({":rc_build": "build.txt", "//conditions:default": "other.txt"}))
+BZL
+    cat > "$WORKSPACE/.bazelrc" <<'RC'
+build --noincompatible_disallow_empty_glob --java_language_version=17 \
+  --cxxopt='-DRC=build value'
+common --java_language_version=11 # Section order matters more than line order.
+test --java_language_version=21
+RC
+    printf 'build configuration\n' > "$WORKSPACE/build.txt"
+    printf 'wrong configuration\n' > "$WORKSPACE/other.txt"
+
+    When call build_rc_configured_rule
+    The status should be success
+    The stdout should equal 'build configuration'
+  End
+
   It 'lets an owning Bazel root suppress nested ecosystem examples'
     setup_bazel_workspace
     configure_bazel
