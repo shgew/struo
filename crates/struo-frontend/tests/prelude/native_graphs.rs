@@ -87,7 +87,10 @@ fn xcode_linker_response_expands_before_linker_option_parsing() {
     std::fs::write(
         project.join("Link Flags.resp"),
         "// -emit-objc-header\r\n\"@loader_path/Extra Frameworks\"\r\n\
-         -F'Framework Space'\u{a0}-lEscaped\\ Library\r\n",
+         -F'Framework Space'\u{a0}-lEscaped\\ Library\r\n\
+         -Xlinker -force_load -Xlinker Vendor/libPayload.a\n\
+         -Wl,-exported_symbols_list,Symbols.txt -L Libraries\n\
+         -Xlinker -rpath -Xlinker Runtime.a\n",
     )
     .unwrap();
     for argument in [r#""@Link Flags.resp""#, r#""@$(SRCROOT)/Link Flags.resp""#] {
@@ -102,8 +105,22 @@ fn xcode_linker_response_expands_before_linker_option_parsing() {
                     "-rpath",
                     "-Xlinker",
                     "@loader_path/Extra Frameworks",
-                    "-FFramework Space",
+                    "-FProject/Framework Space",
                     "-lEscaped Library",
+                    "-Xlinker",
+                    "-force_load",
+                    "-Xlinker",
+                    "Project/Vendor/libPayload.a",
+                    "-Xlinker",
+                    "-exported_symbols_list",
+                    "-Xlinker",
+                    "Project/Symbols.txt",
+                    "-L",
+                    "Project/Libraries",
+                    "-Xlinker",
+                    "-rpath",
+                    "-Xlinker",
+                    "Runtime.a",
                 ],
                 ["Project/Link Flags.resp"]
             ])
@@ -166,11 +183,20 @@ fn xcode_linker_response_rejects_missing_non_file_external_and_cyclic_paths() {
     std::fs::write(project.join("nested.resp"), "@second.resp").unwrap();
     std::fs::write(project.join("second.resp"), "@alias.resp").unwrap();
     std::os::unix::fs::symlink(project.join("nested.resp"), project.join("alias.resp")).unwrap();
+    std::fs::write(
+        project.join("filelist.resp"),
+        "-Xlinker -filelist -Xlinker objects.txt,Objects",
+    )
+    .unwrap();
     for (setting, message) in [
         ("@missing.resp", "Linker response file is missing"),
         ("@not-a-file", "must be a readable regular file"),
         ("@../../external.resp", "must be inside the workspace"),
         ("@nested.resp", "Cyclic linker response file"),
+        (
+            "@filelist.resp",
+            "Linker response file lists are not supported",
+        ),
     ] {
         let error = eval_xcode_linker_response(workspace.path(), setting).unwrap_err();
         assert!(error.contains("invalid_attr"), "{error}");

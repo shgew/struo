@@ -346,8 +346,20 @@ the native project source root relative to the workspace. Outer response paths
 are already workspace-relative; nested includes resolve from that same native
 working directory, not the containing response file. Expansion uses Swift's
 response tokenizer, rejects cycles and paths outside the workspace, and tracks
-every included file as an action input. This field is not an authored linker
-override and cannot replace Struo's managed Swift output paths.
+every included file as an action input. Relative archive, object, search-directory
+and file-bearing linker operands inside responses also use the native project
+working directory; runtime install names such as `@loader_path` stay unchanged.
+Response-derived `-filelist` options are rejected because their listed object
+inputs are not tracked; pass archive and object paths explicitly instead.
+This field is not an authored linker override and cannot replace Struo's managed
+Swift output paths.
+
+Imported applications retain combined Swift compilation and linking when
+response arguments include driver options outside the supported split contract.
+This preserves compiler effects such as sanitizer instrumentation rather than
+silently applying them only while linking. The split contract forwards profile
+generation and coverage mapping to compilation, while linker-only response edits
+can reuse compilation.
 
 Apple bundle target kinds preserve embedded framework trees, including versioned
 macOS frameworks. Framework signing declares the complete signed tree as its

@@ -5118,10 +5118,51 @@ def _apple_tokenize_linker_response(contents):
             flags.append("".join(token))
     return flags
 
+def _apple_xcode_response_paths(flags, response_arguments, working_directory):
+    result = list(flags)
+    tokens = []
+    forwarded = False
+    for index, flag in enumerate(flags):
+        if forwarded or flag != "-Xlinker":
+            tokens.append((index, flag))
+            forwarded = False
+        else:
+            forwarded = True
+    file_offsets = {
+        "-F": 1, "-Fsystem": 1, "-I": 1, "-L": 1,
+        "-alias_list": 1, "-bundle_loader": 1, "-exported_symbols_list": 1,
+        "-filelist": 1, "-force_load": 1, "-order_file": 1,
+        "-sectcreate": 3, "-unexported_symbols_list": 1, "-weak_library": 1,
+    }
+    skip_until = 0
+    directory = _apple_workspace_absolute(working_directory).rstrip("/")
+    for index, (argument_index, flag) in enumerate(tokens):
+        if index < skip_until:
+            continue
+        offset = file_offsets.get(flag, 0)
+        arity = 1 if flag in _APPLE_SWIFT_DRIVER_ONE_OPERAND else _XCODE_LINKER_OPTION_ARITY.get(flag, _APPLE_FORWARDED_LINK_OPTION_ARITY.get(flag, _APPLE_LINK_OPTION_ARITY.get(flag, 0)))
+        skip_until = index + arity + 1
+        path_prefix = ""
+        if offset and index + offset < len(tokens):
+            argument_index, path = tokens[index + offset]
+        elif flag.startswith(("-Fsystem", "-F", "-I", "-L")):
+            path_prefix = "-Fsystem" if flag.startswith("-Fsystem") else flag[:2]
+            path = flag[len(path_prefix):]
+        elif not flag.startswith("-") and flag.endswith((".a", ".dylib", ".o")):
+            path = flag
+        else:
+            continue
+        if flag == "-filelist" and (response_arguments[argument_index] or response_arguments[tokens[index][0]]):
+            _diagnostic_fail("invalid_attr", "linkopts", "Linker response file lists are not supported", "Pass archive and object paths explicitly instead of -filelist so Struo can track each input")
+        if response_arguments[argument_index] and path and not path.startswith(("/", "@")):
+            result[argument_index] = path_prefix + _apple_workspace_relative(_apple_normalize_absolute_path(directory + "/" + path))
+    return result
+
 def _apple_xcode_linker_response(flags, working_directory = "."):
     if not any([_apple_linker_response_arg(flag) for flag in flags]):
         return flags, []
     expanded = []
+    response_arguments = []
     contents = {}
     active = {}
     repair = "Pass the linker flags directly or use a readable response file inside the workspace"
@@ -5136,13 +5177,19 @@ def _apple_xcode_linker_response(flags, working_directory = "."):
         if index == len(arguments):
             frames.pop()
             if not frames:
-                return expanded, list(contents.keys())
+                return _apple_xcode_response_paths(expanded, response_arguments, working_directory), list(contents.keys())
             active.pop(response)
             continue
         flag = arguments[index]
         frame[1] = index + 1
         if not _apple_linker_response_arg(flag):
-            expanded.append(flag)
+            if response and flag.startswith("-Wl,"):
+                for operand in flag[len("-Wl,"):].split(","):
+                    expanded.extend(["-Xlinker", operand])
+                    response_arguments.extend([True, True])
+            else:
+                expanded.append(flag)
+                response_arguments.append(bool(response))
             continue
         # Like swiftc, resolve all includes from the command's working
         # directory, not from the containing response file.
@@ -6184,6 +6231,21 @@ def _apple_swift_can_split_framework(flags):
         skip = flag in _APPLE_SWIFT_DRIVER_ONE_OPERAND or flag == "-j"
     return True
 
+def _apple_swift_can_split_linkopts(flags):
+    skip = False
+    for flag in flags:
+        if skip:
+            skip = False
+        elif flag in ["-Xlinker", "-framework", "-L", "-l"]:
+            skip = True
+        elif flag in ["-profile-generate", "-profile-coverage-mapping"]:
+            continue
+        elif flag.startswith("-L") or (not flag.startswith("-") and flag.endswith((".a", ".o", ".dylib"))):
+            continue
+        else:
+            return False
+    return not skip
+
 def _apple_swift_link_batch_object_dir(argv, inputs, swift_srcs):
     # The driver can disagree with itself about temporary object paths
     # when batching and linking in one invocation. Let Swift choose the
@@ -6556,6 +6618,8 @@ def _apple_application_impl(ctx):
     if not swiftc:
         link_input_flags = _apple_application_driver_linkopts(link_flags, clang = False)
         link_flags = link_input_flags if swift_linker else _apple_application_driver_linkopts(link_flags, clang = True)
+    can_split_swift = can_split_swift and _apple_swift_can_split_linkopts(link_flags)
+    native_pipeline = native_pipeline and can_split_swift
     split_compile = can_split_swift and (bool(response_inputs) or (native_pipeline and has_clang_sources))
     debug_info = [
         flag for i, flag in enumerate(swift_flags)

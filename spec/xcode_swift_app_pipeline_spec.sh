@@ -138,6 +138,30 @@ PY
     check_pipeline "$mixed" "$mode"
   }
 
+  rebuild_sanitizer_response() {
+    "$SPEC_PYTHON3" "$REPO_ROOT/fixtures/xcode_swift_app_pipeline/generate.py" "$WORKSPACE" --small --swift-only || return
+    printf '%s\n' '@_cdecl("sample_sanitizer_read")' 'public func sampleSanitizerRead(_ pointer: UnsafePointer<Int32>) -> Int32 { pointer.pointee }' >> "$WORKSPACE/Sources/App.swift"
+    printf '%s\n' '-sanitize=address -Xlinker -u -Xlinker _sample_sanitizer_read' > "$WORKSPACE/Linker.rsp"
+    build_sample || return
+    xcrun nm -u "$WORKSPACE/.struo/out/Sample/Sample.app/Sample" > "$SPEC_ROOT/instrumented-symbols" || return
+    grep -q '___asan_report_' "$SPEC_ROOT/instrumented-symbols" || { cat "$SPEC_ROOT/instrumented-symbols" >&2; return 1; }
+    printf '%s\n' instrumented
+    printf '%s\n' '-Xlinker -u -Xlinker _sample_sanitizer_read' > "$WORKSPACE/Linker.rsp"
+    build_sample || return
+    xcrun nm -u "$WORKSPACE/.struo/out/Sample/Sample.app/Sample" > "$SPEC_ROOT/plain-symbols" || return
+    ! grep -q '___asan_report_' "$SPEC_ROOT/plain-symbols" || return
+    printf '%s\n' plain
+  }
+
+  It 'instruments Swift objects from a response setting and recompiles when that setting is removed'
+    Skip if 'requires the Xcode iOS Simulator SDK' xcode_unavailable
+    When call rebuild_sanitizer_response
+    The status should be success
+    The line 1 of stdout should equal instrumented
+    The line 2 of stdout should equal plain
+    The stderr should equal ''
+  End
+
   It 'instruments a signed mixed-language Simulator app and reuses Swift compilation after a linker-only edit'
     Skip if 'requires the Xcode iOS Simulator SDK' xcode_unavailable
     When call build_app mixed batch

@@ -33,19 +33,32 @@ Describe 'Xcode Swift framework linker response files'
     cp -R "$REPO_ROOT/fixtures/xcode_framework_linker_response/." "$WORKSPACE/Project/" || return
     printf '%s\n' '[[target]]' 'name = "Project"' 'kind = "xcode_workspace"' '[target.attrs]' 'project = "Project/HeaderKit.xcodeproj"' > "$WORKSPACE/struo.toml"
     rm "$WORKSPACE/Project/struo.toml" || return
+    mkdir -p "$WORKSPACE/Project/Vendor" "$WORKSPACE/Vendor" || return
+    printf '%s\n' 'int project_payload(void) { return 37; }' > "$SPEC_ROOT/project_payload.c"
+    printf '%s\n' 'int workspace_decoy(void) { return 91; }' > "$SPEC_ROOT/workspace_decoy.c"
+    xcrun --sdk iphonesimulator clang -target "$(uname -m)-apple-ios17.0-simulator" -c "$SPEC_ROOT/project_payload.c" -o "$SPEC_ROOT/project_payload.o" || return
+    xcrun --sdk iphonesimulator clang -target "$(uname -m)-apple-ios17.0-simulator" -c "$SPEC_ROOT/workspace_decoy.c" -o "$SPEC_ROOT/workspace_decoy.o" || return
+    xcrun libtool -static -o "$WORKSPACE/Project/Vendor/libPayload.a" "$SPEC_ROOT/project_payload.o" || return
+    xcrun libtool -static -o "$WORKSPACE/Vendor/libPayload.a" "$SPEC_ROOT/workspace_decoy.o" || return
     printf '%s\n' 'OTHER_LDFLAGS = $(inherited) @Flags/outer.resp' > "$WORKSPACE/Project/LinkSettings.xcconfig"
     printf '%s\n' '@inner.resp' > "$WORKSPACE/Project/Flags/outer.resp"
-    printf '%s\n' '-Wl,-rpath,"@loader_path/Response Frameworks"' > "$WORKSPACE/Project/inner.resp"
+    printf '%s\n' '-Wl,-rpath,"@loader_path/Response Frameworks"' '-Xlinker -force_load -Xlinker Vendor/libPayload.a' > "$WORKSPACE/Project/inner.resp"
     printf '%s\n' '-Wl,-rpath,"@loader_path/Wrong Workspace Frameworks"' > "$WORKSPACE/inner.resp"
     printf '%s\n' '-Wl,-rpath,"@loader_path/Wrong Containing Frameworks"' > "$WORKSPACE/Project/Flags/inner.resp"
     framework="$WORKSPACE/.struo/out/HeaderKit/HeaderKit.framework"
     build_framework Response || return
-    printf '%s\n' '-Wl,-rpath,"@loader_path/Edited Frameworks"' > "$WORKSPACE/Project/inner.resp"
+    xcrun nm -gjU "$framework/HeaderKit" > "$SPEC_ROOT/response-symbols" || return
+    grep -qx '_project_payload' "$SPEC_ROOT/response-symbols" || return
+    ! grep -qx '_workspace_decoy' "$SPEC_ROOT/response-symbols" || return
+    printf '%s\n' '-Wl,-rpath,"@loader_path/Edited Frameworks"' '-Xlinker -force_load -Xlinker Vendor/libPayload.a' > "$WORKSPACE/Project/inner.resp"
     build_framework Edited || return
-    ! xcrun otool -l "$framework/HeaderKit" | grep -qF '@loader_path/Wrong '
+    ! xcrun otool -l "$framework/HeaderKit" | grep -qF '@loader_path/Wrong ' || return
+    xcrun nm -gjU "$framework/HeaderKit" > "$SPEC_ROOT/response-symbols" || return
+    grep -qx '_project_payload' "$SPEC_ROOT/response-symbols" || return
+    ! grep -qx '_workspace_decoy' "$SPEC_ROOT/response-symbols"
   }
 
-  It 'resolves nested includes from the native project directory rather than either decoy directory'
+  It 'resolves nested includes and archive operands from the native project directory, preserving runtime rpaths'
     Skip if 'requires Xcode' xcode_unavailable
     When call rebuild_nested_project
     The status should be success
