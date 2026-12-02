@@ -330,17 +330,21 @@ impl BuildSession {
             .iter()
             .map(|target| target.kind.clone())
             .collect::<BTreeSet<_>>();
-        let analyzer = AnalysisEngine::for_target_kinds_recorded(
-            workspace,
-            AnalysisOptions {
-                execution: resolved.execution.clone(),
-                local_execution_state: local_state.is_some(),
-                ..AnalysisOptions::default()
-            },
-            &target_kinds,
-            loading.clone(),
-        )?
-        .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone())
+        let selection = resolved.reusable_build_selection(workspace)?;
+        let analyzer = match selection {
+            Some(selection) => selection.analyzer.clone(),
+            None => AnalysisEngine::for_target_kinds_recorded(
+                workspace,
+                AnalysisOptions {
+                    execution: resolved.execution.clone(),
+                    local_execution_state: local_state.is_some(),
+                    ..AnalysisOptions::default()
+                },
+                &target_kinds,
+                loading.clone(),
+            )?
+            .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone()),
+        }
         .with_loading_inputs(Some(loading.clone()));
         let resolution_cache = ResolutionCache::open(workspace);
         let memo = AnalysisMemo::open(workspace, analyzer.transitive_sets());
@@ -356,15 +360,21 @@ impl BuildSession {
                 ],
             )
         });
-        let reused = resolution_key
-            .as_deref()
-            .and_then(|key| resolution_cache.reuse_recorded(&analyzer, workspace, key, changes))
-            .filter(|(_, record)| record.loading.is_some());
+        let reused = selection
+            .map(|selection| (selection.graph.clone(), selection.record.clone()))
+            .or_else(|| {
+                resolution_key
+                    .as_deref()
+                    .and_then(|key| {
+                        resolution_cache.reuse_recorded(&analyzer, workspace, key, changes)
+                    })
+                    .filter(|(_, record)| record.loading.is_some())
+            });
         let (graph, derivation, loading, resolution_observations, bare_builds) =
             if let Some((graph, record)) = reused {
                 (
                     graph,
-                    None,
+                    selection.map(|_| record.clone()),
                     record.loading.context("missing cached loading evidence")?,
                     record.observations,
                     record.bare_builds,
@@ -385,10 +395,15 @@ impl BuildSession {
                 let bare_builds = record.bare_builds.clone();
                 (graph, Some(record), loading, observations, bare_builds)
             };
-        let admission = crate::commands::test_schedule::DiscoveryHandoff::default().admission(
-            &struo_frontend::analysis::analysis_resource_pool(),
-            &loading,
-        )?;
+        let admission = selection
+            .map_or_else(
+                crate::commands::test_schedule::DiscoveryHandoff::default,
+                |selection| selection.memory.clone(),
+            )
+            .admission(
+                &struo_frontend::analysis::analysis_resource_pool(),
+                &loading,
+            )?;
         analyzer.retain_resolver_observations(&resolution_observations);
         let resolved_tools = resolve_graph_tools(workspace, &graph).await?;
         let analyzer = analyzer.with_tool_cache(
@@ -1926,11 +1941,12 @@ mod handoff_tests {
             "capabilities": []
         }]))
         .unwrap();
-        let resolved = super::super::configuration::resolve(
+        let mut resolved = super::super::configuration::resolve(
             workspace.path(),
             &ConfigurationOverrides::default(),
         )
         .unwrap();
+        resolved.prepare_build_selection(workspace.path()).unwrap();
         let parent = BuildSession::new_with_options_with_configuration(
             workspace.path(),
             &cache,

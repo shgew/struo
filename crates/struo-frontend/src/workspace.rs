@@ -61,7 +61,9 @@ pub fn load_workspace_with_configuration_recorded(
     Ok(load_workspace_with_native_seeds(root, configuration, loading)?.0)
 }
 
-pub(crate) fn load_workspace_with_native_seeds(
+/// Load workspace targets and the IDs admitted by native discovery, recording
+/// the inputs that establish both the targets and their ownership.
+pub fn load_workspace_with_native_seeds(
     root: &Path,
     configuration: &BuildConfiguration,
     loading: &mut crate::LoadingInputs,

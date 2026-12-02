@@ -91,7 +91,7 @@ pub use triggers::{
 pub use workspace::{
     load_cache_provider, load_cache_provider_override, load_file, load_infrastructure_config,
     load_local_cache_max_size, load_workspace, load_workspace_with_configuration,
-    load_workspace_with_configuration_recorded,
+    load_workspace_with_configuration_recorded, load_workspace_with_native_seeds,
 };
 pub use workspace_validator::{
     missing_dependency_diagnostic, validate_workspace, validate_workspace_graph,

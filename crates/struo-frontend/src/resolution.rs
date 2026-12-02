@@ -151,6 +151,7 @@ pub(crate) struct ResolvedTargetSpec {
     pub(crate) attrs: BTreeMap<String, AttrValue>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn expand_workspace_targets(
     root: &Path,
     targets: Vec<Target>,
@@ -159,6 +160,7 @@ pub(crate) fn expand_workspace_targets(
     options: &crate::analysis::AnalysisOptions,
     configuration: &crate::BuildConfiguration,
     loading: Option<crate::LoadingInputs>,
+    engine: Option<&AnalysisEngine>,
 ) -> Result<ExpandedWorkspaceTargets> {
     if let Some(loading) = &loading {
         loading.validate_current()?;
@@ -206,6 +208,7 @@ pub(crate) fn expand_workspace_targets(
         configuration,
         record.loading.as_mut(),
         &mut record.observations,
+        engine,
         |resolve| {
             Ok(expand_resolver_targets(
                 root,

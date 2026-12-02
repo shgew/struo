@@ -555,13 +555,20 @@ async fn dispatch_build(
     all: bool,
     sandbox: SandboxMode,
     resource_limits: &ResourceLimits,
-    resolved: commands::graph::ResolvedConfiguration,
+    mut resolved: commands::graph::ResolvedConfiguration,
     graph_inventory: Option<commands::graph::InventoryProjection>,
     bare_build: bool,
 ) -> Result<ExitCode> {
+    if target.is_none() {
+        if let Err(error) = resolved.prepare_build_selection(workspace) {
+            tracing::debug!(%error, "selection could not retain its graph; using normal loading");
+        }
+    }
     let targets = resolve_capability_targets(workspace, target, all, "build", &resolved)?;
+    let roots =
+        without_targets_built_by_selected_resolvers(workspace, targets.clone(), &resolved);
+    resolved.finish_build_selection();
     let cache = crate::cache_provider::resolve(workspace, xdg)?;
-    let roots = without_targets_built_by_selected_resolvers(workspace, targets.clone(), &resolved);
     if bare_build
         && commands::graph::build_bare(
             workspace,
@@ -1498,7 +1505,7 @@ fn resolve_capability_targets(
         return Ok(vec![resolve_target_arg(workspace, &target)?]);
     }
     if all {
-        let targets = all_targets_with_capability(workspace, capability)?;
+        let targets = all_targets_with_capability(workspace, capability, resolved)?;
         if targets.is_empty() {
             anyhow::bail!(
                 "no {capability}-capable target was found in the graph; \
@@ -1728,8 +1735,12 @@ fn reaches_any_root(
     false
 }
 
-fn all_targets_with_capability(workspace: &Path, capability: &str) -> Result<Vec<String>> {
-    let graph = struo_frontend::load_graph_workspace(workspace).context("loading graph")?;
+fn all_targets_with_capability(
+    workspace: &Path,
+    capability: &str,
+    resolved: &commands::graph::ResolvedConfiguration,
+) -> Result<Vec<String>> {
+    let graph = resolved.load_graph(workspace).context("loading graph")?;
     let mut selected = graph
         .iter()
         .filter(|target| {

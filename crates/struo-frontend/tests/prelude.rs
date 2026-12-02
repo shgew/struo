@@ -370,7 +370,7 @@ def _swiftpm_native_observation(swift, environment, request):
 
 fn xcode_prelude_source() -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{SWIFT_NATIVE_OBSERVATION_FIXTURE}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{SWIFT_NATIVE_OBSERVATION_FIXTURE}",
         apple_prelude_source(),
         include_str!("../prelude/swift_package_traits.star"),
         include_str!("../prelude/xcode_setting_types.star"),
@@ -381,6 +381,7 @@ fn xcode_prelude_source() -> String {
         include_str!("../prelude/swift_package_git_metadata.star"),
         include_str!("../prelude/swift_package_lock.star"),
         include_str!("../prelude/swift_package_static.star"),
+        include_str!("../prelude/swift_package_darwin.star"),
         include_str!("../prelude/swift_package_locations.star"),
         include_str!("../prelude/swift_package_registry.star"),
         include_str!("../prelude/swift_package_metadata.star"),

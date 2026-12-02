@@ -854,15 +854,51 @@ result = repr(_swiftpm_registry_response({{"version": 1, "status": "found", "hea
 
 #[test]
 fn native_swift_locations_share_the_selected_evaluator_environment() {
-    let source = format!(
-        r#"{}
+    for (python, native_swift, usable, xcrun) in [
+        ("", "/selected/swift", true, "/selected/xcrun"),
+        (
+            "/selected/python3",
+            "/selected/swift",
+            true,
+            "/selected/xcrun",
+        ),
+        (
+            "/selected/python3",
+            "/selected/swift",
+            false,
+            "/selected/xcrun",
+        ),
+        (
+            "/selected/python3",
+            "/different/swift",
+            true,
+            "/selected/xcrun",
+        ),
+        ("/selected/python3", "/selected/swift", true, ""),
+    ] {
+        let usable = if usable { "True" } else { "False" };
+        let source = format!(
+            r#"{}
+def host_os():
+    return "macos"
 def host_env_snapshot(name, include_value = False):
     if not include_value or name == "HOME":
         fail("explicit environment must take precedence over analysis environment")
     return {{"state": {{"kind": "absent"}}, "value": None}}
 launches = []
-def host_command(argv, env = None, read_only_workspace = False, max_output_bytes = None, cwd = None):
-    if len(argv) != 5 or argv[:3] != ["/selected/swift", "-module-cache-path", private_path("module-cache")] or argv[3] != "-e" or cwd != private_path("native-observation") or not read_only_workspace or max_output_bytes != 2097152:
+def host_which_optional(name):
+    return {xcrun:?} if name == "xcrun" else {python:?}
+def host_command(argv, env = None, read_only_workspace = False, max_output_bytes = None, cwd = None, check = True):
+    if argv == ["/selected/xcrun", "--find", "swift"]:
+        if env != {{"HOME": "/evaluator/home"}} or read_only_workspace or max_output_bytes != 4096 or check:
+            fail("native interpreter discovery must preserve the selected environment")
+        return {native_swift:?}
+    if argv == [{python:?}, "-I", "-S", "-c", _SWIFTPM_DARWIN_CAPABILITY]:
+        if env != {{"HOME": "/evaluator/home"}} or not read_only_workspace or max_output_bytes != 4096 or check or cwd != private_path("native-observation"):
+            fail("optional interpreter must be checked in the same confined environment")
+        return "struo-darwin-observer-v1" if {usable} else ""
+    expected = [{python:?}, "-I", "-S", "-c", _SWIFTPM_DARWIN_OBSERVATION] if {python:?} and {native_swift:?} == "/selected/swift" and {usable} and {xcrun:?} else ["/selected/swift", "-module-cache-path", private_path("module-cache"), "-e", _SWIFTPM_NATIVE_OBSERVATION]
+    if argv != expected or cwd != private_path("native-observation") or not read_only_workspace or max_output_bytes != 2097152 or not check:
         fail("native location probe must be confined and bounded without a SwiftPM command")
     request = json_decode(env["STRUO_SWIFT_NATIVE_OBSERVATION_REQUEST"])
     if env["HOME"] != "/evaluator/home" or request["operation"] != "registry":
@@ -882,12 +918,75 @@ config = _swiftpm_registry_configuration_at("/workspace", context)
 again = _swiftpm_registry_configuration_at("/workspace", context)
 result = repr([context["environment"], config["native_locations"]["home"], [guard["name"] for guard in config["guards"] if guard["kind"] == "environment"], len(launches), [guard["read"]["path"] for guard in config["guards"] if guard["kind"] == "file"], again["native_locations"]["library"]])
 "#,
+            all_prelude_source()
+        );
+        assert_eq!(
+            eval_prelude_source_to_repr(source).unwrap(),
+            r#"[{"HOME": "/evaluator/home"}, "/foundation/home", ["XDG_CONFIG_HOME", "CFFIXED_USER_HOME", "SWIFTPM_MIRROR_CONFIG"], 2, ["foundation/library1/org.swift.swiftpm/configuration/mirrors.json", "foundation/library1/org.swift.swiftpm/configuration/registries.json", "workspace/.swiftpm/config", "workspace/.swiftpm/configuration/mirrors.json", "workspace/.swiftpm/configuration/registries.json", "foundation/library1/org.swift.swiftpm", "foundation/library1/org.swift.swiftpm/security/fingerprints", "foundation/library1/org.swift.swiftpm/security/signing-entities", "foundation/library1/org.swift.swiftpm/security/trusted-root-certs"], "/foundation/library2"]"#
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_configuration_directory_order_uses_canonical_unicode() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    for name in ["e\u{301}long", "f", "B", "A\u{30a}foo", "é", "Å"] {
+        std::fs::write(root.join(name), "").unwrap();
+    }
+    let program = eval_prelude_source_to_repr(format!(
+        "{}\nresult = _SWIFTPM_DARWIN_OBSERVATION\n",
+        include_str!("../../prelude/swift_package_darwin.star")
+    ))
+    .unwrap();
+    let output = std::process::Command::new("/usr/bin/python3")
+        .args(["-I", "-S", "-c", &program])
+        .env(
+            "STRUO_SWIFT_NATIVE_OBSERVATION_REQUEST",
+            serde_json::json!({"operation": "inspect", "files": [], "directories": [root]})
+                .to_string(),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let capture: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let names = capture["directories"][root.to_str().unwrap()]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["B", "f", "Å", "A\u{30a}foo", "é", "e\u{301}long"]);
+}
+
+#[test]
+fn native_swift_configuration_errors_are_not_optional_probe_failures() {
+    let source = format!(
+        r#"{}
+def host_os():
+    return "macos"
+def host_which_optional(name):
+    return "/selected/" + name
+def host_command(argv, env = None, read_only_workspace = False, max_output_bytes = None, cwd = None, check = True):
+    if argv == ["/selected/xcrun", "--find", "swift"]:
+        return "/selected/swift"
+    if argv == ["/selected/python3", "-I", "-S", "-c", _SWIFTPM_DARWIN_CAPABILITY]:
+        return "struo-darwin-observer-v1"
+    if argv != ["/selected/python3", "-I", "-S", "-c", _SWIFTPM_DARWIN_OBSERVATION] or not check:
+        fail("configuration errors must not invoke the fallback or become unchecked")
+    fail("genuinely invalid native configuration")
+result = _swiftpm_native_observation("/selected/swift", {{"HOME": "/evaluator/home"}}, {{"operation": "inspect", "files": [], "directories": []}})
+"#,
         all_prelude_source()
     );
-    assert_eq!(
-        eval_prelude_source_to_repr(source).unwrap(),
-        r#"[{"HOME": "/evaluator/home"}, "/foundation/home", ["XDG_CONFIG_HOME", "CFFIXED_USER_HOME", "SWIFTPM_MIRROR_CONFIG"], 2, ["foundation/library1/org.swift.swiftpm/configuration/mirrors.json", "foundation/library1/org.swift.swiftpm/configuration/registries.json", "workspace/.swiftpm/config", "workspace/.swiftpm/configuration/mirrors.json", "workspace/.swiftpm/configuration/registries.json", "foundation/library1/org.swift.swiftpm", "foundation/library1/org.swift.swiftpm/security/fingerprints", "foundation/library1/org.swift.swiftpm/security/signing-entities", "foundation/library1/org.swift.swiftpm/security/trusted-root-certs"], "/foundation/library2"]"#
-    );
+    assert!(eval_prelude_source_to_repr(source)
+        .unwrap_err()
+        .contains("genuinely invalid native configuration"));
 }
 
 #[test]
