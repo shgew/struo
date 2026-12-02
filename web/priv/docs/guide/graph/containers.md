@@ -42,8 +42,12 @@ struo build server/image
 Struo also discovers the lowercase spelling `dockerfile`. When both default
 names exist in one directory, `Dockerfile` wins. Each `Dockerfile.<name>` and
 `<name>.Dockerfile` is discovered too, including lowercase `dockerfile` in
-either form, as a target named `<name>_image`. A `Dockerfile.web.dockerignore`
-beside the Dockerfile takes precedence over `.dockerignore` at the context root:
+either form, as a target named `<name>_image`. Discovery skips the lowercase
+suffixes `.template` and `.tmpl`. Render template inputs before building. If a
+rendered recipe uses one of those suffixes, you can still declare it explicitly
+with a `dockerfile_image` target, but a native graph reproduction will not retain
+its contents. A `Dockerfile.web.dockerignore` beside the Dockerfile takes
+precedence over `.dockerignore` at the context root:
 
 ```sh
 struo build web_image

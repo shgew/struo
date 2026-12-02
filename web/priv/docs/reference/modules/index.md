@@ -3869,7 +3869,8 @@ that needs whole-file execution. The provider records the resolved
 `whole_file_execution` note naming the reason.
 Native project discovery creates an `image` target for each `Dockerfile`. The
 Dockerfile's directory supplies its build context unless a local Compose or
-Bake definition names a different one. Struo uses the selected
+Bake definition names a different one. Named Dockerfiles ending in `.template`
+or `.tmpl` are not discovered automatically. Struo uses the selected
 Buildx builder when it supports image-layout exports. When Docker's built-in
 builder is the implicit default, Struo provisions and reuses a dedicated
 container builder for the current Docker endpoint without changing the

@@ -306,6 +306,55 @@ EOF_RECIPE
     The line 4 of stdout should equal '["api_image","completed",["api.Dockerfile"],[3]]'
   End
 
+  discover_rendered_recipes_only() {
+    git -C "$WORKSPACE" init -q || return
+    mkdir -p "$WORKSPACE/7.4/alpine"
+    printf '{{ if env.variant == "alpine" then ( -}}\nFROM alpine:{{ .alpine.version }}\n' > "$WORKSPACE/Dockerfile.template"
+    printf '{{ .base }}\n' > "$WORKSPACE/Dockerfile.alpine.tmpl"
+    printf '{{ .base }}\n' > "$WORKSPACE/dockerfile.debian.tmpl"
+    printf 'FROM scratch\nCOPY payload /payload\n' > "$WORKSPACE/7.4/alpine/Dockerfile"
+    printf 'FROM scratch\n' > "$WORKSPACE/Dockerfile.template.debug"
+    printf 'data\n' > "$WORKSPACE/payload"
+    printf '{"target":{"alpine":{"context":".","dockerfile":"7.4/alpine/Dockerfile"}}}\n' > "$WORKSPACE/docker-bake.json"
+    local targets replay recipe report directory
+    targets=$(struo --format json query targets) || return
+    jq -c 'map(.id) | sort' <<< "$targets" || return
+    struo --format json query graph-repro --output "$SPEC_ROOT/repro" >/dev/null || return
+    replay="$SPEC_ROOT/repro/workspace"
+    for recipe in Dockerfile.template Dockerfile.alpine.tmpl dockerfile.debian.tmpl; do
+      test -f "$replay/$recipe" && test ! -s "$replay/$recipe" || return
+    done
+    for recipe in 7.4/alpine/Dockerfile Dockerfile.template.debug; do
+      cmp "$WORKSPACE/$recipe" "$replay/$recipe" || return
+    done
+    targets=$("$STRUO_BIN" -C "$replay" --format json query targets) || return
+    jq -c 'map(.id) | sort' <<< "$targets" || return
+    for directory in "$WORKSPACE" "$replay"; do
+      report=$("$STRUO_BIN" -C "$directory" --format json lint 7.4/alpine/image) || return
+      jq -e '.status == "completed" and all(.findings[]; .rule_id != "missing_copy_source")' <<< "$report" || return
+    done
+    printf 'FROM scratch\nCOPY missing /missing\n' > "$WORKSPACE/Dockerfile.template"
+    cat > "$WORKSPACE/struo.toml" <<'EOF_TOML'
+[[target]]
+name = "explicit_template_name"
+kind = "dockerfile_image"
+[target.attrs]
+dockerfile = "Dockerfile.template"
+EOF_TOML
+    report=$(struo --format json lint --fail-on error explicit_template_name) || return
+    jq -e 'any(.findings[]; .rule_id == "missing_copy_source" and .location.path == "Dockerfile.template")' <<< "$report"
+  }
+
+  It 'discovers rendered recipes but not template inputs in the workspace or graph replay'
+    When call discover_rendered_recipes_only
+    The status should be success
+    The line 1 of stdout should equal '["7.4/alpine/image","template.debug_image"]'
+    The line 2 of stdout should equal '["7.4/alpine/image","template.debug_image"]'
+    The line 3 of stdout should equal 'true'
+    The line 4 of stdout should equal 'true'
+    The line 5 of stdout should equal 'true'
+  End
+
   lint_context_with_negation() {
     mkdir -p "$WORKSPACE/dist/linux/amd64" "$WORKSPACE/site" "$WORKSPACE/site "
     printf 'binary\n' > "$WORKSPACE/dist/linux/amd64/traefik"
