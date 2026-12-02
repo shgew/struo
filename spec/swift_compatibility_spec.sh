@@ -684,10 +684,29 @@ SWIFT
   End
 
   build_implicit_executables() {
-    mkdir -p "$WORKSPACE/Sources/Library" "$WORKSPACE/Sources/Implicit" "$WORKSPACE/Sources/Hidden" \
-      "$WORKSPACE/Sources/Empty" "$WORKSPACE/Sources/ImplicitExecutablesPackageTests" \
-      "$WORKSPACE/Sources/CTool" "$WORKSPACE/Tests/LibraryTests"
-    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+    package="$WORKSPACE${1:+/$1}"
+    mkdir -p "$package/Sources/Library" "$package/Sources/Implicit" "$package/Sources/Hidden" \
+      "$package/Sources/Empty" "$package/Sources/ImplicitExecutablesPackageTests" \
+      "$package/Sources/CTool" "$package/Tests/LibraryTests"
+    resources=
+    case "$2" in
+      resource)
+        resources=', resources: [.copy("fixture.txt")]'
+        printf 'fixture\n' > "$package/Tests/LibraryTests/fixture.txt" ;;
+      header)
+        printf 'void test_fixture(void);\n' > "$package/Tests/LibraryTests/fixture.h" ;;
+      ignored)
+        printf 'void ignored(void);\n' > "$package/Tests/LibraryTests/.fixture.h"
+        mkdir -p "$package/Tests/LibraryTests/Artwork.xcassets"
+        printf '{}\n' > "$package/Tests/LibraryTests/Artwork.xcassets/Contents.json" ;;
+      sibling)
+        resources=', path: "Checks", resources: [.copy("../fixture.txt")]'
+        mkdir -p "$package/Checks"
+        printf 'fixture\n' > "$package/fixture.txt" ;;
+      source)
+        printf 'import XCTest\nfinal class LibraryTests: XCTestCase { func testValue() {} }\n' > "$package/Tests/LibraryTests/LibraryTests.swift" ;;
+    esac
+    cat > "$package/Package.swift" <<SWIFT
 // swift-tools-version: 6.0
 import PackageDescription
 let package = Package(name: "ImplicitExecutables", products: [
@@ -699,32 +718,55 @@ let package = Package(name: "ImplicitExecutables", products: [
     .executableTarget(name: "Empty"),
     .executableTarget(name: "ImplicitExecutablesPackageTests"),
     .executableTarget(name: "CTool"),
-    .testTarget(name: "LibraryTests", dependencies: ["Library"]),
+    .testTarget(name: "LibraryTests", dependencies: ["Library"]$resources),
 ])
 SWIFT
-    printf 'public let value = 42\n' > "$WORKSPACE/Sources/Library/Library.swift"
-    printf 'print("implicit product")\n' > "$WORKSPACE/Sources/Implicit/main.swift"
-    printf 'print("shadowed by a named product")\n' > "$WORKSPACE/Sources/Hidden/main.swift"
-    printf 'print("shadowed by the test product")\n' > "$WORKSPACE/Sources/ImplicitExecutablesPackageTests/main.swift"
-    printf 'int main(void) { return 0; }\n' > "$WORKSPACE/Sources/CTool/main.c"
-    printf 'import XCTest\nfinal class LibraryTests: XCTestCase { func testValue() {} }\n' > "$WORKSPACE/Tests/LibraryTests/LibraryTests.swift"
-    # Swift Build does not reserve the synthesized test product name during builds.
-    xcrun swift build --build-system native --package-path "$WORKSPACE" --scratch-path "$SPEC_ROOT/swiftpm" > "$SPEC_ROOT/native.log" 2>&1 || { cat "$SPEC_ROOT/native.log" >&2; return 1; }
-    [ -f "$SPEC_ROOT/swiftpm/debug/Implicit" ] &&
-      [ -f "$SPEC_ROOT/swiftpm/debug/CTool" ] &&
-      [ ! -e "$SPEC_ROOT/swiftpm/debug/Hidden" ] &&
-      [ ! -e "$SPEC_ROOT/swiftpm/debug/ImplicitExecutablesPackageTests" ] || return 1
-    struo build swift_package --quiet
+    printf 'public let value = 42\n' > "$package/Sources/Library/Library.swift"
+    printf 'print("implicit product")\n' > "$package/Sources/Implicit/main.swift"
+    printf 'print("shadowed by a named product")\n' > "$package/Sources/Hidden/main.swift"
+    printf 'print("test product name")\n' > "$package/Sources/ImplicitExecutablesPackageTests/main.swift"
+    printf 'int main(void) { return 0; }\n' > "$package/Sources/CTool/main.c"
+    xcrun swift build --build-system native --package-path "$package" --scratch-path "$SPEC_ROOT/swiftpm" > "$SPEC_ROOT/native.log" 2>&1 || { cat "$SPEC_ROOT/native.log" >&2; return 1; }
+    for executable in CTool Empty Hidden Implicit ImplicitExecutablesPackageTests; do
+      if [ -f "$SPEC_ROOT/swiftpm/debug/$executable" ]; then printf 'native %s\n' "$executable"; fi
+    done
+    struo --memory-limit 6GiB build "${1:+$1/}swift_package" --quiet > "$SPEC_ROOT/struo.log" 2>&1 || { cat "$SPEC_ROOT/struo.log" >&2; return 1; }
+    find "$WORKSPACE/.struo/out" -path '*.app/Contents/MacOS/*' -type f -exec basename {} \; | sort | sed 's/^/struo /'
   }
 
   It 'builds implicit Swift executable products unless a named product shadows them'
     Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
-    When call build_implicit_executables
+    When call build_implicit_executables '' source
     The status should be success
-    The stdout should include 'struo: build swift_package (swift_package_workspace)'
-    The path "$WORKSPACE/.struo/out/SwiftPackage_ImplicitExecutables_Implicit/Implicit.app/Contents/MacOS/Implicit" should be file
-    The path "$WORKSPACE/.struo/out/SwiftPackage_ImplicitExecutables_Hidden/Hidden.app/Contents/MacOS/Hidden" should not be exist
-    The path "$WORKSPACE/.struo/out/SwiftPackage_ImplicitExecutables_ImplicitExecutablesPackageTests/ImplicitExecutablesPackageTests.app/Contents/MacOS/ImplicitExecutablesPackageTests" should not be exist
+    The stdout should equal "$(printf '%s\n' 'native CTool' 'native Implicit' 'struo Implicit')"
+  End
+
+  It 'builds a test-product-named executable when a nested test module has only ignored inputs'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call build_implicit_executables packages/renamed ignored
+    The status should be success
+    The stdout should equal "$(printf '%s\n' 'native CTool' 'native Implicit' 'native ImplicitExecutablesPackageTests' 'struo Implicit' 'struo ImplicitExecutablesPackageTests')"
+  End
+
+  It 'reserves the test product name for a nested resource-only test module'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call build_implicit_executables packages/renamed resource
+    The status should be success
+    The stdout should equal "$(printf '%s\n' 'native CTool' 'native Implicit' 'struo Implicit')"
+  End
+
+  It 'reserves the test product name for a nested header-only test module'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call build_implicit_executables packages/renamed header
+    The status should be success
+    The stdout should equal "$(printf '%s\n' 'native CTool' 'native Implicit' 'struo Implicit')"
+  End
+
+  It 'reserves the test product name for a custom test path with a sibling resource'
+    Skip if 'Apple Swift toolchain unavailable on this host' swift_package_tools_unavailable
+    When call build_implicit_executables packages/renamed sibling
+    The status should be success
+    The stdout should equal "$(printf '%s\n' 'native CTool' 'native Implicit' 'struo Implicit')"
   End
 
   It 'builds and tests a discovered Swift package without a Struo manifest'

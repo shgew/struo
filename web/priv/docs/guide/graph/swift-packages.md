@@ -64,6 +64,8 @@ targets when their path or download URL names a static library
 
 Swift executable products, including those Swift Package Manager infers from an
 `executableTarget` with Swift sources, are built as `apple_application` targets.
+When the package contains a test module, the synthesized `<PackageName>PackageTests`
+product takes precedence over an implicit executable with the same name.
 C-only implicit executable products are not built. `struo build`
 produces `<Name>.app/Contents/MacOS/<Name>` rather than the bare `<Name>`
 binary that `swift build` writes to `.build/debug`. The bundle lets a test

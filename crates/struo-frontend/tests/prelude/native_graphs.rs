@@ -1093,6 +1093,40 @@ result = repr(graph["targets"][-1]["deps"])
 }
 
 #[test]
+fn swift_package_implicit_executable_yields_to_a_synthesized_test_product() {
+    let source = package_source(
+        r#"
+def walk_workspace_files(path):
+    return ["packages/renamed/Fixtures/fixture.txt"]
+def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, **kwargs):
+    specs = [
+        {"name": "catalog_renamed_DisplayPackageTests", "kind": "apple_application", "srcs": ["main.swift"], "attrs": {}},
+        {"name": "catalog_renamed_renamedPackageTests", "kind": "apple_application", "srcs": ["main.swift"], "attrs": {}},
+    ]
+    if packages[0]["info"]["targets"][-1].get("has_sources"):
+        specs.append({"name": "catalog_renamed_Checks", "kind": "apple_test_bundle", "srcs": ["Checks.swift"], "attrs": {}})
+    return {"specs": specs, "products": {}}
+def lower(has_sources, tools_version = "6.0", resources = []):
+    manifest = {"name": "Display", "products": [], "targets": [
+        {"name": "DisplayPackageTests", "type": "executable"},
+        {"name": "renamedPackageTests", "type": "executable"},
+        {"name": "Checks", "type": "test", "has_sources": has_sources, "path": "Checks", "resources": resources},
+    ], "toolsVersion": {"_version": tools_version}}
+    pin = {"identity": "renamed", "root": True, "package_name": "renamed", "path": "/workspace/packages/renamed", "manifest": manifest}
+    selection = {"status": "resolved", "pins": [pin], "traits": {"renamed": []}, "sources": {_swiftpm_source_key(pin): {"path": "packages/renamed", "local": True}}}
+    graph = swift_package_workspace_lower({"label": {"id": "packages/renamed/swift_package", "package": "packages/renamed"}, "args": {"attrs": {}, "selection": selection, "root_identity": "renamed", "catalog": "catalog"}})
+    return graph["targets"][-1]["deps"]
+copy = [{"path": "../Fixtures", "rule": {"copy": {}}}]
+result = repr([lower(True), lower(False), lower(False, "5.9", copy), lower(False, "6.0", copy)])
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["./catalog_renamed_renamedPackageTests"], ["./catalog_renamed_DisplayPackageTests", "./catalog_renamed_renamedPackageTests"], ["./catalog_renamed_DisplayPackageTests", "./catalog_renamed_renamedPackageTests"], ["./catalog_renamed_renamedPackageTests"]]"#
+    );
+}
+
+#[test]
 fn nested_package_source_membership_is_observed_for_graph_reuse() {
     use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, UnchangedWorkspace};
 
