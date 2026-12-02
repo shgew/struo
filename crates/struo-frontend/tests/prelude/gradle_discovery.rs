@@ -1221,6 +1221,62 @@ fn gradle_literal_source_globs_preserve_brackets_and_reject_decoys() {
     );
 }
 
+fn native_java_declarations(gradle: &str, root: &std::path::Path, script: &str) -> Value {
+    let init = root.join("oracle.gradle");
+    std::fs::write(&init, r"
+import groovy.json.JsonOutput
+gradle.projectsEvaluated {
+    def p = gradle.rootProject
+    def names = ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath']
+    def requirements = [:]
+    def attrs = [:]
+    names.each { name ->
+        def c = p.configurations.getByName(name)
+        requirements[name] = c.allDependencies.collect { d -> [group: d.group, module: d.name, version: [requires: d.version]] }
+        attrs[name] = c.attributes.keySet().collectEntries { key ->
+            def value = c.attributes.getAttribute(key)
+            [(key.name): value instanceof Named ? value.name : value]
+        }
+    }
+    def task = p.tasks.named('compileJava').get()
+    def options = task.options
+    def argv = options.release.present ? ['--release', options.release.get().toString()] : ['-source', task.sourceCompatibility, '-target', task.targetCompatibility]
+    argv.addAll(['-encoding', options.encoding ?: 'UTF-8', options.debug ? '-g' : '-g:none', '-proc:none'])
+    if (options.deprecation) argv.add('-deprecation')
+    if (!options.warnings) argv.add('-nowarn')
+    if (options.verbose) argv.add('-verbose')
+    println('STRUO_ORACLE=' + JsonOutput.toJson([requirements: requirements, configuration_attributes: attrs, compiler_args: argv]))
+}
+").unwrap();
+    let output = std::process::Command::new(gradle)
+        .current_dir(root)
+        .args([
+            "--offline",
+            "--no-daemon",
+            "--no-watch-fs",
+            "--max-workers=1",
+            "--quiet",
+            "--init-script",
+        ])
+        .arg(init)
+        .arg("help")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{script}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("STRUO_ORACLE="))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
 #[test]
 #[ignore = "requires Gradle 8.14.3 on Java 17; set STRUO_TEST_GRADLE"]
 fn gradle_owned_declarations_match_native_oracle_for_both_dsls() {
@@ -1258,61 +1314,9 @@ fn gradle_owned_declarations_match_native_oracle_for_both_dsls() {
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
-        let init = root.path().join("oracle.gradle");
         std::fs::write(root.path().join(script), source).unwrap();
         std::fs::write(root.path().join(settings), settings_source).unwrap();
-        std::fs::write(&init, r"
-import groovy.json.JsonOutput
-gradle.projectsEvaluated {
-    def p = gradle.rootProject
-    def names = ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath']
-    def requirements = [:]
-    def attrs = [:]
-    names.each { name ->
-        def c = p.configurations.getByName(name)
-        requirements[name] = c.allDependencies.collect { d -> [group: d.group, module: d.name, version: [requires: d.version]] }
-        attrs[name] = c.attributes.keySet().collectEntries { key ->
-            def value = c.attributes.getAttribute(key)
-            [(key.name): value instanceof Named ? value.name : value]
-        }
-    }
-    def task = p.tasks.named('compileJava').get()
-    def options = task.options
-    def argv = options.release.present ? ['--release', options.release.get().toString()] : ['-source', task.sourceCompatibility, '-target', task.targetCompatibility]
-    argv.addAll(['-encoding', options.encoding ?: 'UTF-8', options.debug ? '-g' : '-g:none', '-proc:none'])
-    if (options.deprecation) argv.add('-deprecation')
-    if (!options.warnings) argv.add('-nowarn')
-    if (options.verbose) argv.add('-verbose')
-    println('STRUO_ORACLE=' + JsonOutput.toJson([requirements: requirements, configuration_attributes: attrs, compiler_args: argv]))
-}
-").unwrap();
-        let output = std::process::Command::new(&gradle)
-            .current_dir(root.path())
-            .args([
-                "--offline",
-                "--no-daemon",
-                "--no-watch-fs",
-                "--max-workers=1",
-                "--quiet",
-                "--init-script",
-            ])
-            .arg(init)
-            .arg("help")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{script}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let oracle: Value = serde_json::from_str(
-            stdout
-                .lines()
-                .find_map(|line| line.strip_prefix("STRUO_ORACLE="))
-                .unwrap(),
-        )
-        .unwrap();
+        let oracle = native_java_declarations(&gradle, root.path(), script);
         let model = declarations(
             &json!({script: source, settings: settings_source}),
             &[
