@@ -18,12 +18,12 @@ mise exec -- go version
 
 ## Build an existing module without configuration
 
-Struo recognizes every directory with a `go.mod` and derives its graph from
-native module requirements and Go package evaluation, so no `struo.toml` is needed:
+Struo recognizes directories with a `go.mod`, selects module versions and
+walks package imports itself, so no `struo.toml` is needed:
 
 ```sh
-struo query targets
 struo build go
+struo query targets
 struo test
 ```
 
@@ -33,6 +33,14 @@ local replacement, or an independently cached download authenticated against
 `go.sum`. Module metadata acquisition and minimal version selection run in
 the graph. Once versions settle, a package compiles offline as soon as its
 own source closure is ready, without waiting for unrelated source downloads.
+Struo uses Go's `go/build` library to select source files and read cgo
+directives. Struo owns package-to-module mapping, dependency traversal and
+embed expansion. Graph loading does not invoke `go list` or `go mod graph`.
+Native Go remains the compiler and an independent graph reference for tests.
+Building the native root settles test package metadata, including imports used
+only by tests, without compiling test binaries. Read-only queries can then
+inspect the complete generated graph. A cold query does not execute missing
+metadata producers; build the root first.
 This path is experimental. Read-only graph replay and affected-test selection
 require a supported native-installation configuration; unsupported or stale
 discovery fails explicitly rather than returning a partial test set.
@@ -42,6 +50,38 @@ named, how changed files select tests, and the current limitations.
 Native `go.work` workspaces share version selection across all `use` modules
 and honor workspace replacements. Both `go mod vendor` and `go work vendor`
 trees build offline without requiring `go.sum` authentication for vendor files.
+Struo checks explicit vendor requirements and replacements against the module
+manifests. Non-vendored metadata acquisition reads exact `.mod` responses from
+the configured module proxies, verifies their `go.sum` metadata checksums and
+keeps the responses as graph outputs. It does not download unused source
+archives. Source fetching remains a native `go mod download` action after
+selection. An acquired archive checksum does not replace a missing declared
+archive pin during ordinary builds. `GOFLAGS=-mod=readonly` keeps the native
+lock-mutation constraint and disables automatic vendor mode.
+
+The metadata path currently supports anonymous HTTP(S) and local file proxies.
+Comma-separated proxies advance after HTTP 404 or 410; pipe-separated proxies
+also advance after HTTP server or transport failures. Redirects are bounded
+and cannot downgrade HTTPS. Authentication, integrity and resource-policy
+failures are fatal rather than fallback conditions.
+Direct VCS metadata acquisition, native GOAUTH/NETRC authentication and
+GOINSECURE are unsupported. Private-module routing does not fall back to a
+public proxy. Reaching an unsupported transport fails instead of loading a
+partial graph. Source-download authentication remains separate.
+
+To select a different package configuration, declare a `go_workspace` seed
+with `goos`, `goarch`, `tags` and `cgo` attributes. Struo uses those same values
+for source selection and compilation. Architecture feature tags use baseline
+compiler defaults. Non-default architecture feature settings, `GOFLAGS` other
+than `-mod=readonly`, `GOEXPERIMENT`, `GODEBUG`, FIPS overrides, module `ignore`
+or `godebug` directives, SWIG and pkg-config discovery fail with explicit
+diagnostics instead of a native-loader fallback. Declare explicit Go targets
+when you need those settings.
+
+Package discovery uses copied-inputs isolation so embed checks distinguish
+regular files from user symlinks. A `read-only-workspace` override conflicts
+with this policy and fails before probing. This compatibility gap remains
+experimental; copied-inputs does not disable observation or caching.
 
 Manifest parsing and source-hint inspection do not decode unrelated release
 binaries as text. Package probes currently stage the local module inventory,
@@ -205,7 +245,8 @@ record when `android_abi` is set. Other supported build modes are `exe`, `pie`,
 - Hand-authored `go_dependencies` targets require a vendor tree produced by
   `go mod vendor` or `go work vendor`. Automatically discovered modules can
   resolve metadata and fetch verified sources through graph actions. Vendored
-  discovery still uses native Go. Builds do not update native dependency files;
+  graph discovery validates manifests and traverses packages itself. Builds
+  do not update native dependency files;
   use native Go commands to repair missing sums or stale requirements.
 
 ## Target kinds

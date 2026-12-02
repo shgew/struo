@@ -168,7 +168,7 @@ PRELUDE_DEPENDENCIES = {
     "ruby.star": ["test_coverage.star", "ruby_coverage.star"],
     "javascript.star": ["test_coverage.star", "javascript_coverage.star"],
     "nx.star": ["test_coverage.star", "javascript_coverage.star", "javascript.star"],
-    "turbo.star": ["test_coverage.star", "javascript_coverage.star", "javascript.star"],
+    "turbo.star": ["test_coverage.star", "javascript_coverage.star", "javascript.star", "javascript_semver.star"],
     "pnpm.star": ["javascript.star", "javascript_dependencies.star"],
     "dockerfile.star": ["dockerfile_parser.star", "dockerfile_actions.star", "lint.star"],
     "oci_registry.star": ["oci.star"],

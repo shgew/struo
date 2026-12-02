@@ -1,3 +1,291 @@
+_GO_PACKAGE_SCAN = r'''package main
+
+import (
+    "encoding/json"
+    "fmt"
+    "go/build"
+    "io"
+    "io/fs"
+    "os"
+    "path"
+    "path/filepath"
+    "sort"
+    "strings"
+    "unicode"
+)
+
+type module struct { Path, Version, Dir string; Main bool }
+type config struct {
+    Modules []module
+    Module, Pattern, GOOS, GOARCH, GOROOT string
+    Tests, Cgo bool
+    Tags []string
+}
+type record struct {
+    *build.Package
+    Module *module `json:",omitempty"`
+    DepOnly bool
+    Standard bool
+    EmbedFiles, TestEmbedFiles, XTestEmbedFiles []string
+    Error *loadError `json:",omitempty"`
+}
+type loadError struct { Err string }
+type scanner struct {
+    config
+    context build.Context
+    records map[string]*record
+    active map[string]bool
+    files, bytes, directories int
+}
+
+func (s *scanner) budget() error {
+    if s.files > 100000 || s.bytes > 64<<20 || s.directories > 100000 {
+        return fmt.Errorf("go_package_budget: package loading exceeds the source metadata budget")
+    }
+    return nil
+}
+
+func (s *scanner) provider(imported string) (*module, string, error) {
+    if imported == "C" || imported == "unsafe" { return nil, "", nil }
+    if imported == "" || strings.ContainsAny(imported, "\\ :\t\n") || path.Clean(imported) != imported || strings.HasPrefix(imported, ".") {
+        return nil, "", fmt.Errorf("go_import_invalid: invalid module import %q", imported)
+    }
+    standard := filepath.Join(s.GOROOT, "src", filepath.FromSlash(imported))
+    if !strings.Contains(strings.Split(imported, "/")[0], ".") {
+        if info, err := os.Stat(standard); err == nil && info.IsDir() { return nil, standard, nil }
+    }
+    var selected *module
+    directory := ""
+    for i := range s.Modules {
+        m := &s.Modules[i]
+        if imported != m.Path && !strings.HasPrefix(imported, m.Path + "/") { continue }
+        candidate := filepath.Join(m.Dir, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(imported, m.Path), "/")))
+        if _, err := os.Stat(m.Dir); os.IsNotExist(err) { continue }
+        info, err := os.Stat(candidate)
+        if err != nil || !info.IsDir() { continue }
+        boundary := candidate
+        nested := false
+        for boundary != filepath.Clean(m.Dir) {
+            if _, err := os.Stat(filepath.Join(boundary, "go.mod")); err == nil { nested = true; break }
+            parent := filepath.Dir(boundary)
+            if parent == boundary { return nil, "", fmt.Errorf("go_module_boundary: package escapes module") }
+            boundary = parent
+        }
+        if nested { continue }
+        if selected != nil { return nil, "", fmt.Errorf("go_import_ambiguous: %s is provided by %s and %s", imported, selected.Path, m.Path) }
+        selected, directory = m, candidate
+    }
+    if selected != nil { return selected, directory, nil }
+    for i := range s.Modules {
+        m := &s.Modules[i]
+        if imported == m.Path || strings.HasPrefix(imported, m.Path + "/") {
+            if _, err := os.Stat(m.Dir); os.IsNotExist(err) { return m, "", nil }
+        }
+    }
+    return nil, "", fmt.Errorf("go_import_unresolved: no selected module provides %s", imported)
+}
+
+func badEmbedName(name string) bool {
+    if name == "" || strings.HasSuffix(name, ".") { return true }
+    switch name { case ".git", ".hg", ".svn", ".bzr": return true }
+    stem := strings.ToUpper(strings.Split(name, ".")[0])
+    if stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" { return true }
+    if len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9' { return true }
+    for _, r := range name {
+        if r >= 128 { if !unicode.IsLetter(r) { return true }; continue }
+        if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&()+,-.=@[]^_{}~ ", r) { return true }
+    }
+    return false
+}
+
+func (s *scanner) embeds(directory string, patterns []string) ([]string, error) {
+    files := map[string]bool{}
+    for _, pattern := range patterns {
+        all := strings.HasPrefix(pattern, "all:")
+        pattern = strings.TrimPrefix(pattern, "all:")
+        if !fs.ValidPath(pattern) || pattern == "." { return nil, fmt.Errorf("go_embed_invalid: %s", pattern) }
+        matches, err := filepath.Glob(filepath.Join(directory, filepath.FromSlash(pattern)))
+        if err != nil { return nil, fmt.Errorf("go_embed_invalid: %w", err) }
+        count := 0
+        for _, match := range matches {
+            for ancestor := match; ancestor != directory; ancestor = filepath.Dir(ancestor) {
+                if badEmbedName(filepath.Base(ancestor)) { return nil, fmt.Errorf("go_embed_invalid: invalid file or directory name %s", ancestor) }
+                if _, err := os.Stat(filepath.Join(ancestor, "go.mod")); err == nil { return nil, fmt.Errorf("go_embed_module_boundary: %s is in another module", match) }
+                if ancestor != match {
+                    info, err := os.Lstat(ancestor)
+                    if err != nil { return nil, err }
+                    if !info.IsDir() { return nil, fmt.Errorf("go_embed_unsupported: non-directory embed ancestor %s", ancestor) }
+                }
+            }
+            err = filepath.WalkDir(match, func(name string, entry fs.DirEntry, walkError error) error {
+                if walkError != nil { return walkError }
+                s.directories++
+                if err := s.budget(); err != nil { return err }
+                base := entry.Name()
+                if name != match && (badEmbedName(base) || (!all && (strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_")))) {
+                    if entry.IsDir() { return filepath.SkipDir }
+                    if strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") { return nil }
+                    if badEmbedName(base) { return fmt.Errorf("go_embed_invalid: invalid file name %s", name) }
+                    return nil
+                }
+                if entry.IsDir() {
+                    if _, err := os.Stat(filepath.Join(name, "go.mod")); err == nil { return filepath.SkipDir }
+                    return nil
+                }
+                if !entry.Type().IsRegular() {
+                    if name == match { return fmt.Errorf("go_embed_unsupported: non-regular embed input %s", name) }
+                    return nil
+                }
+                relative, err := filepath.Rel(directory, name)
+                if err != nil { return err }
+                files[filepath.ToSlash(relative)] = true
+                count++
+                return nil
+            })
+            if err != nil { return nil, err }
+        }
+        if count == 0 { return nil, fmt.Errorf("go_embed_unmatched: pattern %s matches no embeddable files", pattern) }
+    }
+    out := make([]string, 0, len(files))
+    for file := range files { out = append(out, file) }
+    sort.Strings(out)
+    return out, nil
+}
+
+func (s *scanner) load(imported string, root, tests, recursive bool) error {
+    if imported == "C" || imported == "unsafe" { return nil }
+    if s.active[imported] { return fmt.Errorf("go_import_cycle: %s", imported) }
+    if old := s.records[imported]; old != nil { old.DepOnly = old.DepOnly && !root; return nil }
+    m, directory, err := s.provider(imported)
+    if err != nil { return err }
+    if directory == "" {
+        if m != nil { s.records[imported] = &record{Package: &build.Package{ImportPath: imported}, Module: m, DepOnly: !root, Error: &loadError{"go_module_source_missing: selected module source is unavailable for " + imported}} }
+        return nil
+    }
+    if m == nil { return nil }
+    pkg, loadErr := s.context.ImportDir(directory, build.ImportComment)
+    if _, empty := loadErr.(*build.NoGoError); empty && !root { return fmt.Errorf("go_package_empty: %s: %w", imported, loadErr) }
+    if _, empty := loadErr.(*build.NoGoError); empty && root { return nil }
+    pkg.ImportPath = imported
+    r := &record{Package: pkg, Module: m, DepOnly: !root}
+    s.records[imported] = r
+    if loadErr != nil { r.Error = &loadError{loadErr.Error()}; return nil }
+    if len(pkg.SwigFiles) + len(pkg.SwigCXXFiles) > 0 {
+        return fmt.Errorf("go_swig_unsupported: %s requires generated import discovery", imported)
+    }
+    if len(pkg.CgoPkgConfig) > 0 {
+        return fmt.Errorf("go_pkg_config_unsupported: %s requires pkg-config; declare explicit targets until system dependency discovery is modeled", imported)
+    }
+    for _, field := range []struct { patterns []string; files *[]string }{
+        {pkg.EmbedPatterns, &r.EmbedFiles}, {pkg.TestEmbedPatterns, &r.TestEmbedFiles}, {pkg.XTestEmbedPatterns, &r.XTestEmbedFiles},
+    } {
+        *field.files, err = s.embeds(directory, field.patterns)
+        if err != nil { return fmt.Errorf("%s: %w", imported, err) }
+    }
+    if !recursive { return nil }
+    s.active[imported] = true
+    for _, dependency := range pkg.Imports {
+        if err := s.checkInternal(imported, dependency); err != nil { return err }
+        if err := s.load(dependency, false, false, true); err != nil { return err }
+    }
+    delete(s.active, imported)
+    if tests {
+        for _, dependency := range append(append([]string{}, pkg.TestImports...), pkg.XTestImports...) {
+            if dependency == imported { continue }
+            if err := s.checkInternal(imported, dependency); err != nil { return err }
+            if err := s.load(dependency, false, false, true); err != nil { return err }
+        }
+    }
+    return nil
+}
+
+func (s *scanner) checkInternal(imported, dependency string) error {
+    parts := strings.Split(dependency, "/")
+    for i, part := range parts {
+        if part != "internal" || i == 0 { continue }
+        parent := strings.Join(parts[:i], "/")
+        if imported != parent && !strings.HasPrefix(imported, parent + "/") { return fmt.Errorf("go_internal_import: %s cannot import %s", imported, dependency) }
+    }
+    return nil
+}
+
+func run() error {
+    args := os.Args[1:]
+    if len(args) > 0 && args[0] == "--" { args = args[1:] }
+    if len(args) != 1 { return fmt.Errorf("Go package scan requires one configuration file") }
+    file, err := os.Open(args[0]); if err != nil { return err }; defer file.Close()
+    var cfg config
+    if err := json.NewDecoder(io.LimitReader(file, 16<<20)).Decode(&cfg); err != nil { return err }
+    if len(cfg.Modules) > 10000 { return fmt.Errorf("go_module_budget: too many selected modules") }
+    for i := range cfg.Modules {
+        cfg.Modules[i].Dir, err = filepath.Abs(cfg.Modules[i].Dir)
+        if err != nil { return err }
+    }
+    s := &scanner{config: cfg, context: build.Default, records: map[string]*record{}, active: map[string]bool{}}
+    s.context.GOOS, s.context.GOARCH, s.context.GOROOT = cfg.GOOS, cfg.GOARCH, cfg.GOROOT
+    s.context.CgoEnabled, s.context.BuildTags = cfg.Cgo, cfg.Tags
+    tags := []string{}
+    for _, tag := range s.context.ToolTags {
+        if strings.HasPrefix(tag, "goexperiment.") { tags = append(tags, tag) }
+    }
+    defaults := map[string][]string{
+        "386": {"386.sse2"}, "amd64": {"amd64.v1"}, "arm": {"arm.5", "arm.6", "arm.7"},
+        "arm64": {"arm64.v8.0"}, "mips": {"mips.hardfloat"}, "mipsle": {"mipsle.hardfloat"},
+        "mips64": {"mips64.hardfloat"}, "mips64le": {"mips64le.hardfloat"},
+        "ppc64": {"ppc64.power8"}, "ppc64le": {"ppc64le.power8"},
+        "riscv64": {"riscv64.rva20u64"}, "wasm": {"wasm.satconv", "wasm.signext"},
+    }
+    s.context.ToolTags = append(tags, defaults[cfg.GOARCH]...)
+    s.context.OpenFile = func(name string) (io.ReadCloser, error) {
+        info, err := os.Stat(name); if err != nil { return nil, err }
+        s.files++; s.bytes += int(info.Size())
+        if info.Size() > 8<<20 { return nil, fmt.Errorf("go_source_budget: %s exceeds 8 MiB", name) }
+        if err := s.budget(); err != nil { return nil, err }
+        return os.Open(name)
+    }
+    s.context.ReadDir = func(name string) ([]fs.FileInfo, error) {
+        entries, err := os.ReadDir(name); if err != nil { return nil, err }
+        s.directories += len(entries)
+        if err := s.budget(); err != nil { return nil, err }
+        infos := make([]fs.FileInfo, 0, len(entries))
+        for _, entry := range entries { info, err := entry.Info(); if err != nil { return nil, err }; infos = append(infos, info) }
+        return infos, nil
+    }
+    var main *module
+    for i := range s.Modules { if s.Modules[i].Path == s.Module { main = &s.Modules[i] } }
+    if main == nil { return fmt.Errorf("go_module_missing: main module is absent") }
+    if cfg.Pattern == "./..." {
+        err = filepath.WalkDir(main.Dir, func(name string, entry fs.DirEntry, walkErr error) error {
+            if walkErr != nil { return walkErr }
+            if !entry.IsDir() { return nil }
+            s.directories++; if err := s.budget(); err != nil { return err }
+            if name != main.Dir {
+                base := entry.Name()
+                if base == "vendor" || base == "testdata" || strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") { return filepath.SkipDir }
+                if _, err := os.Stat(filepath.Join(name, "go.mod")); err == nil { return filepath.SkipDir }
+            }
+            relative, err := filepath.Rel(main.Dir, name); if err != nil { return err }
+            imported := main.Path
+            if relative != "." { imported += "/" + filepath.ToSlash(relative) }
+            return s.load(imported, true, false, false)
+        })
+    } else {
+        suffix := strings.TrimPrefix(cfg.Pattern, "./")
+        imported := main.Path
+        if suffix != "." { imported += "/" + suffix }
+        err = s.load(imported, true, cfg.Tests, true)
+    }
+    if err != nil { return err }
+    names := make([]string, 0, len(s.records))
+    for name := range s.records { names = append(names, name) }; sort.Strings(names)
+    encoder := json.NewEncoder(os.Stdout)
+    encoder.SetIndent("", "\t")
+    for _, name := range names { if err := encoder.Encode(s.records[name]); err != nil { return err } }
+    return nil
+}
+func main() { if err := run(); err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) } }
+'''
+
 def _go_package_vendor(root, package, work):
     manifest = work or root + "/" + _go_native_join(package, "go.mod")
     _go_native_relative(root, manifest, "Go workspace manifest" if work else "Go module manifest")
@@ -22,6 +310,15 @@ def _go_graph_workspace_seed(ctx):
     root = workspace_root()
     attrs = dict(ctx.get("attrs") or {})
     go = attrs.get("go") or host_which("go")
+    settings_path = _go_configuration_values(go, ["GOENV"]).get("GOENV") or "off"
+    settings = _go_configuration_settings(settings_path) if settings_path != "off" else {}
+    supported = {"GOAMD64": "v1", "GO386": "sse2", "GOARM": "7", "GOARM64": "v8.0", "GOMIPS": "hardfloat", "GOMIPS64": "hardfloat", "GOPPC64": "power8", "GORISCV64": "rva20u64", "GOWASM": "", "GOEXPERIMENT": "", "GOFLAGS": "", "GODEBUG": "", "GOFIPS140": "off"}
+    for key, default in supported.items():
+        configured = host_env(key) or settings.get(key, "")
+        if key == "GOFLAGS" and configured.strip() == "-mod=readonly":
+            continue
+        if configured.strip() and configured != default:
+            _diagnostic_fail("go_setting_unsupported", key, "Go graph loading does not support " + key + " overrides", "Unset this setting for native discovery. Use go_workspace tags/goos/goarch/cgo for supported selection, or declare explicit Go targets for other compiler settings.")
     if not host_env("GOWORK"):
         directory = (root + "/" + package).rstrip("/")
         for _ in range(len(directory.split("/"))):
@@ -30,10 +327,11 @@ def _go_graph_workspace_seed(ctx):
                 host_file_sha256(candidate)
                 break
             directory = _parent_dir(directory)
-    host = _go_configuration_values(go, ["CGO_ENABLED", "GOWORK"], cwd = root + "/" + package)
+    host = _go_configuration_values(go, ["CGO_ENABLED", "GOWORK", "GOOS", "GOARCH"], cwd = root + "/" + package)
     work = host.get("GOWORK") or ""
     work = "" if work == "off" else work
-    vendor = _go_package_vendor(root, package, work)
+    flags = (host_env("GOFLAGS") or settings.get("GOFLAGS", "")).strip()
+    vendor = "" if flags == "-mod=readonly" else _go_package_vendor(root, package, work)
     attrs["workspace_file"] = _go_native_from_package(package, _go_native_relative(root, work, "Go workspace file")) if work else ""
     if work:
         state = _go_state_parse(host_file_read(work), work, mode = "workspace")
@@ -44,14 +342,57 @@ def _go_graph_workspace_seed(ctx):
             return {"targets": [], "roots": [], "attrs": {"_default_test_roots": []}}
     seed_ctx = dict(ctx)
     seed_ctx["attrs"] = attrs
-    result = _go_graph_seed(seed_ctx, {"cgo": host.get("CGO_ENABLED") == "1", "vendor": vendor})
+    result = _go_graph_seed(seed_ctx, {"cgo": attrs.get("cgo", host.get("CGO_ENABLED") == "1"), "goos": attrs.get("goos") or host["GOOS"], "goarch": attrs.get("goarch") or host["GOARCH"], "tags": attrs.get("tags") or [], "vendor": vendor})
     result["attrs"] = {"_default_test_roots": [ctx["label"]["name"] + "-ready"]}
     return result
 
+def _go_package_validate_vendor(args):
+    manifest = args["packages"].get("vendor_manifest")
+    if not manifest:
+        _diagnostic_fail("go_vendor_inconsistent", None, "Go vendor/modules.txt is missing", "Regenerate the vendor directory with the matching Go vendor command.")
+    entries = _go_vendor_modules(host_file_read(workspace_root() + "/" + manifest), include_empty = True)
+    requirements = {}
+    for state in args["roots"]:
+        for entry in state["requires"]:
+            requirements.setdefault(entry["path"], []).append(entry["version"])
+    policies = _go_resolution_policies(args["roots"], args["workspace"], {state["module"]: state for state in args["roots"]})
+    explicit = {}
+    for entry in entries:
+        path = entry["path"]
+        if entry["explicit"]:
+            if entry["version"] not in requirements.get(path, []):
+                _diagnostic_fail("go_vendor_inconsistent", None, "Go vendor explicit requirement disagrees with module manifests: " + path, "Regenerate vendor after updating module requirements.")
+            explicit[path + "@" + entry["version"]] = True
+        if not entry["version"]:
+            continue
+        source = _go_resolution_source(path, entry["version"], policies, {}, args["workspace"])
+        replacement_path = entry["replacement_path"]
+        if source["local"]:
+            directory = _parent_dir((args["workspace"] or {}).get("_path") or args["roots"][0]["_path"])
+            matches = replacement_path and not entry["replacement_version"] and _go_resolution_local(directory, replacement_path) == source["local"]
+        elif source["path"] != path or source["version"] != entry["version"]:
+            matches = replacement_path == source["path"] and entry["replacement_version"] == source["version"]
+        else:
+            matches = not replacement_path
+        if not matches:
+            _diagnostic_fail("go_vendor_inconsistent", None, "Go vendored replacement disagrees with module manifests: " + path, "Regenerate vendor after updating replacements.")
+    for path, versions in requirements.items():
+        for version in versions:
+            if path + "@" + version not in explicit:
+                _diagnostic_fail("go_vendor_inconsistent", None, "Go requirement is not marked explicit in vendor/modules.txt: " + path + "@" + version, "Regenerate vendor with the matching Go vendor command.")
+
 def _go_package_state(args, resolved):
     mains = {state["module"]: state for state in args["roots"]}
+    for state in args["roots"] + ([args["workspace"]] if args["workspace"] else []):
+        for line in state["text"].split("\n"):
+            tokens, _ = _go_state_tokens(line, state["_path"])
+            if tokens and tokens[0][0] == "ignore":
+                _diagnostic_fail("go_ignore_unsupported", None, "Go ignore directives are not supported by owned package discovery", "Remove the ignore directive or declare explicit Go targets for the intended package set.")
+            if tokens and tokens[0][0] == "godebug":
+                _diagnostic_fail("go_setting_unsupported", None, "Go godebug directives are not supported by owned package discovery", "Remove the godebug directive or declare explicit Go targets for these runtime and embed settings.")
     vendor = args["packages"].get("vendor") or ""
     if vendor:
+        _go_package_validate_vendor(args)
         sources = {path: {"path": path, "version": "", "local": state["root"] or "."} for path, state in mains.items()}
         for entry in args["packages"]["vendor_modules"]:
             sources[entry["path"]] = {"path": entry["path"], "version": entry["version"], "local": vendor + "/" + entry["path"], "vendored": True}
@@ -101,6 +442,9 @@ def _go_package_state(args, resolved):
         "runtime_reads": args["packages"]["runtime_reads"],
         "cgo_includes": args["packages"]["cgo_includes"],
         "cgo": args["packages"]["cgo"],
+        "goos": args["packages"].get("goos") or args["toolchain"]["host_os"],
+        "goarch": args["packages"].get("goarch") or args["toolchain"]["host_arch"],
+        "tags": args["packages"].get("tags") or [],
     }
 
 def _go_package_probe(name, state, pattern, modules, tests = False):
@@ -178,25 +522,29 @@ def _go_package_probe_impl(ctx):
     state = json_decode(ctx["attr"]["state"])
     cache, metadata = _go_package_cache(ctx, state)
     out = declare_output("packages.json")
-    scratch = ctx["scratch_dir"] + "/list"
+    scratch = ctx["scratch_dir"] + "/packages"
     module = {"module_cache": cache, "workspace_file": state["work"], "inputs": metadata, "root": state["package"], "manifest": _go_native_join(state["package"], "go.mod"), "vendor_manifest": state["vendor_manifest"], "sum_files": state["sum_files"]}
     env = _go_action_env(ctx, module, scratch)
     go = _go_toolchain(ctx)
-    argv = [go["go"], "list", "-mod=vendor" if state["vendor"] else "-mod=readonly", "-e", "-json=" + _go_list_fields()]
-    if ctx["attr"]["pattern"] != "./...":
-        argv.append("-deps")
-    if ctx["attr"]["tests"]:
-        argv.append("-test")
-    argv.append(ctx["attr"]["pattern"])
+    modules = []
+    for path, source in state["sources"].items():
+        directory = source["local"] or cache + "/" + _go_escape_module(source["path"]) + "@" + _go_escape_module(source["version"])
+        modules.append({"Path": path, "Version": state["selected"].get(path) or "", "Dir": directory or ".", "Main": path == state["module"]})
+    program = scratch + "/main.go"
+    config = scratch + "/config.json"
+    write_path(program, _GO_PACKAGE_SCAN)
+    write_path(config, _json_encode({"Modules": modules, "Module": state["module"], "Pattern": ctx["attr"]["pattern"], "Tests": ctx["attr"]["tests"], "Cgo": state["cgo"], "GOOS": state["goos"], "GOARCH": state["goarch"], "Tags": state["tags"], "GOROOT": go["goroot"]}))
+    env.update({"GO111MODULE": "off", "GOWORK": "off", "GOFLAGS": "", "CGO_ENABLED": "0", "GOOS": _go_host_os(), "GOARCH": _go_host_arch()})
     run_action(
-        argv = argv,
-        cwd = state["package"] or ".",
+        argv = [go["go"], "run", program, "--", config],
+        cwd = ".",
         env = env,
-        inputs = _unique(state["inventory"] + metadata),
+        inputs = _unique(state["inventory"] + metadata + [program, config]),
         outputs = [out],
         stdout = out,
-        clean_paths = [scratch],
+        sandbox = "copied-inputs",
         create_dirs = ([cache] if cache else []) + [_GO_SHARED_BUILD_CACHE, scratch + "/tmp", scratch + "/home"],
+        resources = {"memory_bytes": 250 * 1024 * 1024},
         toolchain_identity = go["identity"],
     )
     return {"go_metadata": True}
@@ -231,13 +579,18 @@ def _go_package_names(state, listed):
 
 def go_discover_packages(ctx):
     state = dict(ctx["args"])
-    listed = [entry for entry in _go_package_records(ctx) if (entry.get("Module") or {}).get("Path") == state["module"] and not entry.get("DepOnly")]
+    records = _go_package_records(ctx)
+    errors = _go_native_load_errors(records)
+    if errors:
+        _diagnostic_fail("go_package_load_failed", None, "Go source package loading failed: " + "; ".join(errors[:10]), "Repair the package sources or build settings, then retry.")
+    listed = [entry for entry in records if (entry.get("Module") or {}).get("Path") == state["module"] and not entry.get("DepOnly")]
     names = _go_package_names(state, listed)
     state["names"] = names
     targets = []
     deferred = []
     builds = []
     tests = []
+    test_metadata = []
     for entry in listed:
         name = names[entry["ImportPath"]]
         relative = _go_package_relative(state, entry)
@@ -253,12 +606,13 @@ def go_discover_packages(ctx):
             own.update({"name": name + "_test" if test else name, "entry": entry, "relative": relative, "test": test, "modules": [], "round": 0})
             if test:
                 tests.append(own["name"])
+                test_metadata.append(_go_package_internal_name(own, "ready"))
             else:
                 builds.append(own["name"])
             result = _go_package_round(own, [entry], initial = True)
             targets.extend(result["targets"])
             deferred.extend(result.get("deferred", []))
-    targets.append({"name": state["result"], "kind": "go_resolved_graph", "deps": ["./" + name for name in builds], "attrs": {"resolution": state["resolution"], "_default_test_roots": tests}})
+    targets.append({"name": state["result"], "kind": "go_resolved_graph", "deps": ["./" + name for name in builds + test_metadata], "attrs": {"resolution": state["resolution"], "_default_test_roots": tests}})
     return {"targets": targets, "deferred": deferred}
 
 def _go_package_module_name(state, path):
@@ -279,9 +633,6 @@ def _go_package_round(state, records, initial = False):
             if (imported == path or imported.startswith(path + "/")) and source["version"]:
                 roots = state.get("pruned_roots")
                 if roots != None and path not in roots:
-                    # The native loader first looks only in root requirements.
-                    # An unsigned transitive prefix does not necessarily supply
-                    # the package. Leave any necessary fallback to go list.
                     hash = "cache/download/" + _go_escape_module(source["path"]) + "/@v/" + _go_escape_module(source["version"]) + ".ziphash"
                     if hash not in state["metadata"]:
                         continue
@@ -298,14 +649,20 @@ def _go_package_round(state, records, initial = False):
             module = entry.get("Module") or {}
             if module.get("Path") in state["selected"] and (module.get("Version") or "") != state["selected"][module["Path"]]:
                 fail("Go package evaluation disagrees with settled selection for " + module["Path"])
-        return {"targets": _go_package_lower(next_state, records)}
+        targets = _go_package_lower(next_state, records)
+        if state["test"]:
+            targets.append({"name": _go_package_internal_name(state, "ready"), "kind": "go_resolved_graph", "attrs": {"resolution": state["resolution"]}})
+        return {"targets": targets}
     next_state["round"] += 1
     name = _go_package_internal_name(state, "imports-" + str(next_state["round"]))
     module_names = [_go_package_module_name(state, path) for path in next_state["modules"]]
     probe = _go_package_probe(name, state, "." if state["relative"] == "." else "./" + state["relative"], module_names, state["test"])
+    promises = {state["name"]: "go_test" if state["test"] else ("go_binary" if state["entry"].get("Name") == "main" else "go_library")}
+    if state["test"]:
+        promises[_go_package_internal_name(state, "ready")] = "go_resolved_graph"
     return {
         "targets": [probe],
-        "deferred": [defer_graph(key = name, after = ["./" + name], implementation = "go_resolve_packages", promises = {state["name"]: "go_test" if state["test"] else ("go_binary" if state["entry"].get("Name") == "main" else "go_library")}, args = next_state, read = {"./" + name: ["packages.json"]})],
+        "deferred": [defer_graph(key = name, after = ["./" + name], implementation = "go_resolve_packages", promises = promises, args = next_state, read = {"./" + name: ["packages.json"]})],
     }
 
 def go_resolve_packages(ctx):
@@ -368,7 +725,7 @@ def _go_package_lower(state, records):
                 local.extend([_go_native_join(local_dir, path) for path in _go_native_files(record, _GO_LIST_FILE_FIELDS + ["EmbedFiles"])])
                 local.extend(_go_package_headers(state, record, local_dir))
     dependencies = _go_package_internal_name(state, "dependencies")
-    common = {"package": "." if relative == "." else "./" + relative, "importpath": entry["ImportPath"], "mod_mode": "vendor" if state["vendor"] else "readonly", "cgo": state["cgo"], "go": state["go"]}
+    common = {"package": "." if relative == "." else "./" + relative, "importpath": entry["ImportPath"], "mod_mode": "vendor" if state["vendor"] else "readonly", "cgo": state["cgo"], "go": state["go"], "goos": state["goos"], "goarch": state["goarch"], "tags": state["tags"]}
     common["_go_toolchain"] = state["toolchain"]
     if embeds:
         common["embedsrcs"] = [_go_native_join(relative, path) for path in embeds]

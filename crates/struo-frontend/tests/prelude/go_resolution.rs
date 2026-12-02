@@ -232,3 +232,301 @@ result = _json_encode(_go_resolve_versions([state("app", {"a":"v1.0.0"}, go = "1
     assert_eq!(result["settled"], true);
     assert_eq!(result["selected"]["app"], "");
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn go_owned_packages_match_native_constraints_imports_and_embeds() {
+    use serde_json::{json, Value};
+    use std::process::Command;
+
+    let root = TempDir::new().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    for (path, text) in [
+        ("go.mod", "module example.test/main\ngo 1.23\nrequire example.test/dep v1.0.0\nreplace example.test/dep => ./replacement\n"),
+        ("main.go", "package mainpkg\nimport (_ \"embed\"; _ \"example.test/dep\")\n//go:embed assets\nvar Assets string\n"),
+        ("main_test.go", "package mainpkg_test\nimport (_ \"example.test/main\"; _ \"example.test/main/testonly\"; \"testing\")\nfunc TestExternal(t *testing.T) {}\n"),
+        ("testonly/value.go", "package testonly\nconst Value = 2\n"),
+        ("platform_linux_amd64.go", "package mainpkg\nconst Platform = 1\n"),
+        ("platform_windows_arm64.go", "package mainpkg\nconst Platform = 2\n"),
+        ("feature.go", "//go:build arm64.v8.0\n\npackage mainpkg\nconst Feature = 1\n"),
+        ("tag.go", "//go:build special\n\npackage mainpkg\nimport _ \"example.test/main/tagonly\"\n"),
+        ("tagonly/value.go", "package tagonly\nconst Value = 3\n"),
+        ("cgo.go", "package mainpkg\n/*\n#cgo CFLAGS: -DVALUE=7\n#cgo CPPFLAGS: -DCPP=9\n#cgo linux,amd64 LDFLAGS: -lm\n*/\nimport \"C\"\n"),
+        ("ignored.go", "//go:build ignore\n\ninvalid even as an import header\n"),
+        ("assets/value.txt", "value"),
+        ("assets/.hidden", "hidden"),
+        ("assets/vendor/value.txt", "embedded vendor-named directory"),
+        ("assets/nested/go.mod", "module example.test/nested\ngo 1.23\n"),
+        ("assets/nested/value.txt", "not embedded across module boundary"),
+        ("replacement/go.mod", "module example.test/dep\ngo 1.23\n"),
+        ("replacement/dep.go", "package dep\nimport _ \"example.test/main/tagonly\"\n"),
+        ("testdata/not_package.go", "invalid"),
+        ("_ignored/bad.go", "invalid"),
+    ] {
+        write(path, text);
+    }
+    let helper = include_str!("../../prelude/go_packages.star")
+        .split("r'''")
+        .nth(1)
+        .unwrap()
+        .split("'''")
+        .next()
+        .unwrap();
+    let build_dir = TempDir::new().unwrap();
+    std::fs::write(build_dir.path().join("main.go"), helper).unwrap();
+    let binary = build_dir.path().join("scanner");
+    let built = Command::new("go")
+        .args(["build", "-o"])
+        .arg(&binary)
+        .arg(build_dir.path().join("main.go"))
+        .env("GO111MODULE", "off")
+        .env("GOWORK", "off")
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let goroot = Command::new("go").args(["env", "GOROOT"]).output().unwrap();
+    let goroot = String::from_utf8(goroot.stdout).unwrap().trim().to_owned();
+    let decode = |data: &[u8]| {
+        serde_json::Deserializer::from_slice(data)
+            .into_iter::<Value>()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+    };
+    for (goos, goarch, cgo, tags) in [
+        ("linux", "amd64", false, vec![]),
+        ("windows", "arm64", false, vec!["special"]),
+        ("linux", "amd64", true, vec!["special"]),
+    ] {
+        let config = json!({"Modules": [
+            {"Path": "example.test/main", "Dir": root.path(), "Main": true},
+            {"Path": "example.test/dep", "Version": "v1.0.0", "Dir": root.path().join("replacement")}
+        ], "Module": "example.test/main", "Pattern": ".", "Tests": true,
+        "GOOS": goos, "GOARCH": goarch, "Cgo": cgo, "Tags": tags, "GOROOT": goroot});
+        write("config.json", &config.to_string());
+        let owned = Command::new(&binary)
+            .arg(root.path().join("config.json"))
+            .output()
+            .unwrap();
+        assert!(owned.status.success(), "{owned:?}");
+        let owned = decode(&owned.stdout);
+        let native = Command::new("go")
+            .args(["list", "-e", "-deps", "-test", "-json", "-tags"])
+            .arg(tags.join(","))
+            .arg(".")
+            .current_dir(root.path())
+            .env("GOOS", goos)
+            .env("GOARCH", goarch)
+            .env("CGO_ENABLED", if cgo { "1" } else { "0" })
+            .env("GOWORK", "off")
+            .output()
+            .unwrap();
+        assert!(native.status.success(), "{native:?}");
+        let native = decode(&native.stdout)
+            .into_iter()
+            .filter(|record| {
+                record["Module"].is_object()
+                    && record["ForTest"].is_null()
+                    && record["ImportPath"]
+                        .as_str()
+                        .unwrap()
+                        .strip_suffix(".test")
+                        .is_none()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            owned.len(),
+            native.len(),
+            "package closure for {goos}/{goarch}"
+        );
+        for actual in &owned {
+            let expected = native
+                .iter()
+                .find(|value| value["ImportPath"] == actual["ImportPath"])
+                .unwrap();
+            for field in [
+                "Name",
+                "GoFiles",
+                "CgoFiles",
+                "TestGoFiles",
+                "XTestGoFiles",
+                "TestImports",
+                "XTestImports",
+                "EmbedFiles",
+                "TestEmbedFiles",
+                "XTestEmbedFiles",
+                "CgoCFLAGS",
+                "CgoCPPFLAGS",
+                "CgoLDFLAGS",
+                "IgnoredGoFiles",
+            ] {
+                let empty = json!([]);
+                let a = if actual[field].is_null() {
+                    &empty
+                } else {
+                    &actual[field]
+                };
+                let e = if expected[field].is_null() {
+                    &empty
+                } else {
+                    &expected[field]
+                };
+                assert_eq!(a, e, "{goos}/{goarch} {} {field}", actual["ImportPath"]);
+            }
+            let imports = |value: &Value| {
+                value["Imports"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|path| {
+                        path.as_str()
+                            .filter(|path| path.starts_with("example.test/"))
+                    })
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(imports(actual), imports(expected));
+            assert_eq!(actual["Module"]["Path"], expected["Module"]["Path"]);
+            assert_eq!(
+                actual["Module"]["Version"].as_str().unwrap_or(""),
+                expected["Module"]["Version"].as_str().unwrap_or("")
+            );
+        }
+        write("broken.go", "package wrong\n");
+        let broken = Command::new(&binary)
+            .arg(root.path().join("config.json"))
+            .output()
+            .unwrap();
+        assert!(broken.status.success(), "{broken:?}");
+        assert!(decode(&broken.stdout)
+            .iter()
+            .any(|record| record["Error"]["Err"]
+                .as_str()
+                .unwrap_or("")
+                .contains("found packages")));
+        std::fs::remove_file(root.path().join("broken.go")).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("value.txt", root.path().join("assets/link.txt")).unwrap();
+        let owned = Command::new(&binary)
+            .arg(root.path().join("config.json"))
+            .output()
+            .unwrap();
+        assert!(owned.status.success(), "{owned:?}");
+        let main = decode(&owned.stdout)
+            .into_iter()
+            .find(|record| record["ImportPath"] == "example.test/main")
+            .unwrap();
+        assert_eq!(
+            main["EmbedFiles"],
+            json!(["assets/value.txt", "assets/vendor/value.txt"])
+        );
+        for (pattern, diagnostic) in [
+            ("assets/nested/value.txt", "go_embed_module_boundary"),
+            ("assets/link.txt", "go_embed_unsupported"),
+        ] {
+            write(
+                "main.go",
+                &format!(
+                    "package mainpkg\nimport _ \"embed\"\n//go:embed {pattern}\nvar Value string\n"
+                ),
+            );
+            let owned = Command::new(&binary)
+                .arg(root.path().join("config.json"))
+                .output()
+                .unwrap();
+            assert!(!owned.status.success());
+            assert!(
+                String::from_utf8_lossy(&owned.stderr).contains(diagnostic),
+                "{owned:?}"
+            );
+            let native = Command::new("go")
+                .args(["list", "-json", "."])
+                .current_dir(root.path())
+                .env("GOWORK", "off")
+                .output()
+                .unwrap();
+            assert!(!native.status.success(), "{native:?}");
+        }
+        write(
+            "main.go",
+            "package mainpkg\nimport _ \"embed\"\n//go:embed assets/value.txt\nvar Value string\n",
+        );
+        write("actual.txt", "real payload");
+        std::fs::remove_file(root.path().join("assets/value.txt")).unwrap();
+        std::os::unix::fs::symlink("../actual.txt", root.path().join("assets/value.txt")).unwrap();
+        let owned = Command::new(&binary)
+            .arg(root.path().join("config.json"))
+            .output()
+            .unwrap();
+        assert!(!owned.status.success());
+        assert!(String::from_utf8_lossy(&owned.stderr).contains("go_embed_unsupported"));
+        let native = Command::new("go")
+            .args(["list", "-json", "."])
+            .current_dir(root.path())
+            .env("GOWORK", "off")
+            .output()
+            .unwrap();
+        assert!(!native.status.success());
+        assert!(String::from_utf8_lossy(&native.stderr).contains("cannot embed irregular file"));
+    }
+}
+
+#[test]
+fn go_exact_metadata_does_not_promote_unpinned_archive_checksums() {
+    let source = format!(
+        "{}\n{}",
+        go_prelude_source(),
+        r#"
+def _go_graph_round(args):
+    return args["checksums"]
+manifest_sum = "h1:" + "A" * 43 + "="
+archive_sum = "h1:" + "B" * 42 + "A="
+response = {"Path": "example.test/dep", "Version": "v1.0.0", "Sum": archive_sum, "GoModSum": manifest_sum}
+args = {"source_guards": {}, "summaries": {}, "pending": {"metadata": "example.test/dep@v1.0.0"}, "checksums": ["example.test/dep v1.0.0/go.mod " + manifest_sum]}
+ctx = {"args": args, "inputs": {"metadata": [{"files": {"module.mod": "module example.test/dep\ngo 1.23\n", "module.json": _json_encode(response)}}]}}
+result = _json_encode(go_resolve_graph(ctx))
+"#
+    );
+    let output = eval_prelude_source_to_repr(source).unwrap();
+    let checksums: Vec<String> = serde_json::from_str(&output).unwrap();
+    assert_eq!(checksums.len(), 1);
+    assert!(checksums[0].contains(" v1.0.0/go.mod "));
+}
+
+#[test]
+fn go_metadata_proxy_order_and_private_prefixes_do_not_leak_to_public_routes() {
+    let source = format!(
+        "{}\n{}",
+        go_prelude_source(),
+        r#"
+policy = {"GOPROXY": "https://first,https://second|file:///last", "GONOPROXY": "*.private.test/team,example.test/[a-c]pp"}
+result = _json_encode([
+    _go_metadata_routes("public.test/module", policy),
+    _go_metadata_routes("one.private.test/team/sub", policy),
+    _go_metadata_routes("example.test/app/sub", policy),
+    _go_metadata_private("one.private.test/other", policy["GONOPROXY"]),
+    _go_metadata_private("example.test/dpp", policy["GONOPROXY"]),
+    _go_metadata_private("example.test/bpp", "example.test/[^a]pp"),
+    _go_metadata_private("example.test/app", "example.test/[^a]pp"),
+    _go_metadata_private("one.private.test/team/sub", "*.private.test"),
+    _go_metadata_private("example.test/team", "example.test/te?m"),
+    _go_metadata_private("example.test/team/sub", "example.test/*/other"),
+])
+"#
+    );
+    let output = eval_prelude_source_to_repr(source).unwrap();
+    let values: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let direct = serde_json::json!([{"proxy":"direct", "any_error":false}]);
+    assert_eq!(
+        values,
+        serde_json::json!([
+            [{"proxy":"https://first", "any_error":false}, {"proxy":"https://second", "any_error":true}, {"proxy":"file:///last", "any_error":false}],
+            direct, direct, false, false, true, false, true, true, false
+        ])
+    );
+}

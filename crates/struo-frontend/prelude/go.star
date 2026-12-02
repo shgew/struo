@@ -1745,7 +1745,7 @@ def _go_parse_sums(contents):
             sums[values[0] + "\x00" + version] = values[2]
     return sums
 
-def _go_vendor_modules(content):
+def _go_vendor_modules(content, include_empty = False):
     records = {}
     order = []
     current = None
@@ -1788,7 +1788,7 @@ def _go_vendor_modules(content):
                 current["explicit"] = True
         elif not line.startswith("#") and current != None:
             current["packages"].append(line)
-    return [records[key] for key in order if records[key]["packages"]]
+    return [records[key] for key in order if include_empty or records[key]["packages"]]
 
 def _go_resolver_file(ctx, path, description):
     key = path[2:] if path.startswith("./") else path
@@ -2028,22 +2028,10 @@ def _go_dependencies_impl(ctx):
         "affected_inputs": sources,
     }
 
-# Native Go module discovery. `go list` stays authoritative for which files
-# build on this host, which packages they import, and which module version
-# provides each import; the resolver lowers that answer into one Struo target
-# per first-party package, binary, and test, and one per external module.
-
 _GO_LIST_FILE_FIELDS = ["GoFiles", "CgoFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles", "SwigFiles", "SwigCXXFiles", "SysoFiles"]
-
-_GO_LIST_TEST_FIELDS = ["TestGoFiles", "XTestGoFiles", "EmbedFiles", "TestEmbedFiles", "XTestEmbedFiles", "TestImports", "XTestImports", "Imports", "IgnoredOtherFiles"]
 
 _GO_LIST_CGO_FLAG_FIELDS = ["CgoCFLAGS", "CgoCPPFLAGS", "CgoCXXFLAGS", "CgoFFLAGS"]
 
-def _go_list_fields():
-    return ",".join(["ImportPath", "Name", "Dir", "Standard", "DepOnly", "ForTest", "Module", "Error", "DepsErrors"] + _GO_LIST_FILE_FIELDS + _GO_LIST_TEST_FIELDS + _GO_LIST_CGO_FLAG_FIELDS)
-
-# The directories a package's cgo flags search for headers, as `go list`
-# prints them with `${SRCDIR}` already expanded.
 def _go_native_include_dirs(entry):
     out = []
     for field in _GO_LIST_CGO_FLAG_FIELDS:
@@ -2074,27 +2062,6 @@ def _go_native_nested_roots(package):
             continue
         roots["/".join(parts[:-1])] = True
     return roots
-
-# Globs covering the module tree except `nested` directories, listing the
-# directories beside each nested root rather than claiming its parent.
-def _go_native_claim(root, directory, nested):
-    prefix = "" if directory == "." else directory + "/"
-    inside = [path for path in nested if path.startswith(prefix)]
-    if not inside:
-        return [prefix + "**/*"]
-    out = [prefix + "*"]
-    host = root if directory == "." else root + "/" + directory
-    for name in host_read_dir(host):
-        if name in [".git", ".struo"]:
-            continue
-        child = prefix + name
-        if nested.get(child):
-            continue
-        if [path for path in inside if path.startswith(child + "/")]:
-            out.extend(_go_native_claim(root, child, nested))
-        else:
-            out.append(child + "/**/*")
-    return out
 
 # The module-relative path a relative `literal` names from package directory
 # `relative`, or None when it climbs out of the module. Segments after the
@@ -2166,116 +2133,6 @@ def _go_native_load_errors(listed):
         out.append(position + ": " + message)
     return _unique(out)
 
-# Native graph nodes retain versions superseded by MVS. `go list -m all`
-# alone loses local replacement manifests read through those versions.
-def _go_native_local_graph_manifests(go, env, root, graph):
-    replacements = []
-    for module in _go_native_objects(host_command([go, "list", "-m", "-json"], env = env, cwd = root)):
-        manifest = module["GoMod"]
-        data = json_decode(host_command([go, "mod", "edit", "-json", manifest], env = env, cwd = root))
-        replacements.append({"root": _parent_dir(manifest), "entries": data.get("Replace") or []})
-    work = env.get("GOWORK") or ""
-    if work and work != "off":
-        data = json_decode(host_command([go, "work", "edit", "-json", work], env = env, cwd = root))
-        replacements.append({"root": _parent_dir(work), "entries": data.get("Replace") or []})
-    nodes = {}
-    expanded = {}
-    for line in graph.split("\n"):
-        edge = line.split(" ")
-        expanded[edge[0]] = True
-        for node in edge:
-            nodes[node] = True
-    out = []
-    for node in sorted(nodes.keys()):
-        parts = node.split("@")
-        if len(parts) != 2:
-            continue
-        selected = None
-        for group in replacements:
-            matches = {}
-            for entry in group["entries"]:
-                old = entry["Old"]
-                if old["Path"] == parts[0]:
-                    matches[old.get("Version") or ""] = entry["New"]
-            replacement = matches.get(parts[1]) or matches.get("")
-            if replacement:
-                selected = {"module": replacement, "root": group["root"]}
-        if not selected or selected["module"].get("Version"):
-            continue
-        path = selected["module"]["Path"]
-        if not path.startswith("/"):
-            path = selected["root"] + "/" + path
-        # Match Go's filepath.Join cleaning before enforcing containment.
-        clean = []
-        for part in path.split("/"):
-            if part == "..":
-                if clean:
-                    clean.pop()
-            elif part and part != ".":
-                clean.append(part)
-        path = "/" + "/".join(clean) + "/go.mod"
-        # RHS-only nodes can be pruned. Retain existing internal leaf
-        # manifests conservatively, without requiring unused directories.
-        if not expanded.get(node) and (not host_file_exists(path) or not host_path_is_within(path, workspace_root())):
-            continue
-        manifest = _go_native_relative(workspace_root(), path, "Local Go graph manifest")
-        host_file_sha256(workspace_root() + "/" + manifest)
-        out.append(manifest)
-    return sorted(_unique(out))
-
-# The go.mod files loading the module graph reads, found by loading it into an
-# empty module cache fed from the host's, so they are the same on every host
-# no matter what else its cache already holds. `key` digests every manifest
-# that shapes the graph, so the cache only ever holds one graph's files and
-# loading it again, as replaying these observations does, changes nothing.
-def _go_native_graph_manifests(go, env, root, host_cache, scratch, key):
-    graph = [go, "mod", "graph"]
-    limit = 256 * 1024 * 1024
-    scratch = scratch + "/" + key
-    proxy = host_cache.replace("\\", "/") + "/cache/download"
-    proxy_url = ("file://" if proxy.startswith("/") else "file:///") + proxy
-    load_env = dict(env)
-    load_env.update({
-        "GOMODCACHE": scratch,
-        "GOPROXY": proxy_url,
-        "GONOPROXY": "none",
-        "GOSUMDB": "off",
-        "GOFLAGS": env["GOFLAGS"] + " -modcacherw",
-    })
-    # `go mod graph` reads each go.mod in the graph and nothing else, unlike
-    # `go list -m`, which also wants version metadata the host may lack.
-    output = host_command(graph, env = load_env, cwd = root, merge_stderr = True, check = False, max_output_bytes = limit)
-    if "reading " + proxy_url + "/" in output:
-        # Package loading may leave unused manifests unfetched. Let Go
-        # fetch them with the host's proxy and checksum settings, then
-        # retry with a checked call, distinct from the unchecked probe.
-        host_command(graph, env = env, cwd = root, max_output_bytes = limit)
-    output = host_command(graph, env = load_env, cwd = root, max_output_bytes = limit)
-    local = _go_native_local_graph_manifests(go, env, root, output)
-    out = []
-    pending = ["cache/download"]
-    for _ in range(1000000):
-        if not pending:
-            break
-        directory = pending.pop()
-        for name in host_read_dir(scratch + "/" + directory):
-            path = directory + "/" + name
-            if name.endswith(".mod") and directory.endswith("/@v"):
-                out.append(path)
-            elif not directory.endswith("/@v") and "." not in name[:1]:
-                pending.append(path)
-    # The cache stays behind so replaying these observations finds what the
-    # load found; the next load empties it first.
-    return {"cache": sorted(out), "local": sorted(_unique(local))}
-
-def _go_native_env(cgo_enabled, vendored, workspace_file = ""):
-    return {
-        "GOFLAGS": "-mod=vendor" if vendored else "-mod=readonly",
-        "GOWORK": workspace_file or "off",
-        "GOTOOLCHAIN": "local",
-        "CGO_ENABLED": cgo_enabled,
-    }
-
 def _go_escape_module(path):
     out = []
     for ch in path.elems():
@@ -2285,8 +2142,6 @@ def _go_escape_module(path):
             out.append(ch)
     return "".join(out)
 
-# `go list -json` prints one indented object after another; only the braces
-# that open and close each object sit at the start of a line.
 def _go_native_objects(output):
     output = output.strip()
     if not output:
@@ -2333,358 +2188,8 @@ def _go_native_base_name(module_path, relative):
         last = parts[-2]
     return last
 
-def _go_native_module_key(module):
-    if module.get("Main"):
-        return module["Path"] + "@local"
-    replacement = module.get("Replace")
-    if replacement:
-        if replacement.get("Version"):
-            return replacement["Path"] + "@" + replacement["Version"]
-        return module["Path"] + "@local"
-    return module["Path"] + "@" + (module.get("Version") or "")
-
-# Bare names in emitted dependencies resolve from the workspace root, so
-# these are written `./name` to stay inside the seed's own package.
-def _go_native_deps(names, module_names, closure, packages, imports, own, variant):
-    out = ["./go_dependencies"]
-    for imported in imports:
-        for path in packages.get(imported, [imported]):
-            target = names.get(path)
-            if target and target != own:
-                out.append("./" + target)
-    for key in sorted((closure.get(variant) or {}).keys()):
-        out.append("./" + module_names[key])
-    return _unique(out)
-
 def _go_workspace_resolver(ctx):
     return _go_graph_workspace_seed(ctx)
-
-def _go_native_workspace_resolver(ctx):
-    attrs = ctx.get("attrs") or {}
-    package = ctx["label"]["package"]
-    files = ctx.get("files") or {}
-    if files.get("go.mod") == None:
-        fail(ctx["label"]["id"] + ": go.mod must be a resolver input")
-    # The go command ignores directories whose names begin with `_` or `.`,
-    # such as `_examples`, so a module there is not part of the build.
-    if [part for part in package.split("/") if part.startswith("_") or part.startswith(".")]:
-        return {"targets": [], "roots": [], "attrs": {"_default_test_roots": []}}
-    workspace = workspace_root()
-    root = workspace + "/" + package if package else workspace
-    go = _go_attr({"attr": attrs}, "go", "") or host_which("go")
-    host = json_decode(host_command([go, "env", "-json", "CGO_ENABLED", "GOWORK"], cwd = root))
-    work = host.get("GOWORK") or ""
-    work = "" if work == "off" else work
-    workspace_file = _go_native_relative(workspace, work, "Go workspace file") if work else ""
-    vendor_root = "/".join(work.split("/")[:-1]) + "/vendor" if work else root + "/vendor"
-    vendored = host_file_exists(vendor_root + "/modules.txt")
-    cgo_enabled = host.get("CGO_ENABLED") or "0"
-    env = _go_native_env(cgo_enabled, vendored, work)
-    workspace_files = []
-    sum_files = [_go_join(package, "go.sum")]
-    if work:
-        workspace_files.append(workspace_file)
-        sum_files.append(workspace_file + ".sum")
-        for member in _go_native_objects(host_command([go, "list", "-m", "-json"], env = env, cwd = root)):
-            manifest = _go_native_relative(workspace, member["GoMod"], "Go workspace member manifest")
-            workspace_files.append(manifest)
-            sum_files.append(manifest[:-3] + "sum")
-        sum_files = sorted(_unique(sum_files))
-        workspace_files.extend([path for path in sum_files if host_file_exists(workspace + "/" + path)])
-        for path in workspace_files:
-            host_file_read(workspace + "/" + path)
-
-    # A module Go cannot load, such as one with a malformed go.mod, fails here
-    # with Go's own message rather than as an unusable go command.
-    loaded = host_command([go, "list", "-m"], env = env, cwd = root, merge_stderr = True, check = False).strip()
-    if not loaded or (not work and "\n" in loaded) or " " in loaded or loaded.startswith("go:"):
-        _diagnostic_fail(
-            "go_module_load_failed",
-            None,
-            ctx["label"]["id"] + ": Go cannot load the module in `" + (package or ".") + "`:\n" + loaded,
-            "Run `go list ./...` in `" + (package or ".") + "` and fix what it reports, or, if the module is not meant to build, add `" + (package or ".") + "` to `exclude` under `[workspace]` in the root struo.toml.",
-        )
-    output = host_command(
-        [go, "list", "-e", "-deps", "-test", "-json=" + _go_list_fields(), "./..."],
-        env = env,
-        cwd = root,
-        max_output_bytes = 512 * 1024 * 1024,
-    )
-
-    # Go reports directories as the operating system resolves them, which can
-    # differ from the workspace path through a symbolic link, such as macOS
-    # `/var` and `/private/var`. Paths are compared in the workspace's form.
-    for entry in _go_native_objects(output):
-        module = entry.get("Module") or {}
-        directory = module.get("Dir") or ""
-        if module.get("Main") and directory and directory != root:
-            suffix = "/" + package if package else ""
-            if suffix and not directory.endswith(suffix):
-                break
-            resolved = directory[:len(directory) - len(suffix)]
-            output = output.replace(resolved + "/", workspace + "/").replace(resolved + "\"", workspace + "\"")
-            break
-    listed = _go_native_objects(output)
-    module_path = ""
-    for entry in listed:
-        module = entry.get("Module") or {}
-        if module.get("Main") and module.get("Dir") == root and not module_path:
-            module_path = module["Path"]
-
-    # A package's external modules are those of everything it imports,
-    # transitively. `go list -deps` prints dependencies before dependents.
-    closure = {}
-    packages = {}
-    external = {}
-    for entry in listed:
-        modules = {}
-        module = entry.get("Module")
-        imported_packages = [entry["ImportPath"]] if module and module.get("Main") and module.get("Dir") == root else []
-        for imported in entry.get("Imports") or []:
-            imported_packages.extend(packages.get(imported, []))
-            for key in closure.get(imported) or {}:
-                modules[key] = True
-        if module and (not module.get("Main") or module.get("Dir") != root) and not entry.get("Standard"):
-            key = _go_native_module_key(module)
-            if key:
-                modules[key] = True
-                record = external.get(key)
-                if record == None:
-                    record = {"module": module, "files": []}
-                    external[key] = record
-                if vendored or module.get("Main") or (module.get("Replace") and not module["Replace"].get("Version")):
-                    directory = _go_native_relative(workspace, entry["Dir"], "Go package")
-                    record["files"].extend([_go_native_join(directory, name) for name in _go_native_files(entry, _GO_LIST_FILE_FIELDS + ["EmbedFiles"])])
-                    local_manifest = (module.get("Replace") or module).get("GoMod")
-                    if local_manifest:
-                        record["files"].append(_go_native_relative(workspace, local_manifest, "Go module manifest"))
-        closure[entry["ImportPath"]] = modules
-        packages[entry["ImportPath"]] = _unique(imported_packages)
-
-    errors = _go_native_load_errors(listed)
-    if errors:
-        _diagnostic_fail(
-            "go_package_load_failed",
-            None,
-            ctx["label"]["id"] + ": `go list` reports packages Go cannot build:\n  " + "\n  ".join(errors[:10]) + ("\n  ..." if len(errors) > 10 else ""),
-            "Run `go build ./...` in `" + (package or ".") + "` to see the same errors, then fix them, such as with `go mod tidy` or `go mod download`.",
-        )
-
-    seed = ctx["label"]["id"]
-    cache_root = ".struo/out/" + seed + "/gomodcache"
-    targets = []
-    module_names = {}
-
-    # Different module paths can flatten to the same name, such as
-    # `a/b_c` and `a_b/c`.
-    taken = {}
-    archives = []
-    for key in sorted(external.keys()):
-        record = external[key]
-        module = record["module"]
-        replacement = module.get("Replace") or {}
-        base = "go_module_" + key.replace("/", "_").replace("@", "-")
-        name = base
-        suffix = 2
-        for _ in range(len(external)):
-            if not taken.get(name):
-                break
-            name = base + "_" + str(suffix)
-            suffix += 1
-        taken[name] = True
-        module_names[key] = name
-        attrs_out = {
-            "module_path": module["Path"],
-            "version": module.get("Version") or "",
-            "replacement_path": replacement.get("Path") or "",
-            "replacement_version": replacement.get("Version") or "",
-            "_go_locked": True,
-            "_go_sum_files": sum_files,
-        }
-        srcs = []
-        if vendored or module.get("Main") or (replacement and not replacement.get("Version")):
-            # A local replacement may live anywhere in the workspace, such as
-            # `../`, so its files are workspace-relative rather than globs.
-            attrs_out["_go_source_files"] = sorted(_unique(record["files"]))
-            attrs_out["source_root"] = "."
-            srcs = [_go_native_from_package(package, path) for path in attrs_out["_go_source_files"]]
-        else:
-            cached = _go_escape_module(key.split("@")[0]) + "@" + _go_escape_module(key.split("@")[1])
-            attrs_out["_go_cache_module"] = cached
-            attrs_out["source_root"] = cache_root + "/" + cached
-            archives.append("cache/download/" + _go_escape_module(key.split("@")[0]) + "/@v/" + _go_escape_module(key.split("@")[1]) + ".ziphash")
-        targets.append({"name": name, "kind": "go_module", "srcs": srcs, "attrs": attrs_out})
-
-    # The set claims the whole module tree but reads only its manifests, so a
-    # changed file no package compiles, such as a README, selects a test only
-    # when that test's Go files name it, rather than every test in the module.
-    manifests = [path for path in ["go.mod", "go.sum", "vendor/modules.txt"] if files.get(path) != None]
-    manifests.extend([_go_native_from_package(package, path) for path in workspace_files])
-    dependencies = {
-        "name": "go_dependencies",
-        "kind": "go_dependencies",
-        "srcs": _go_native_claim(root, ".", _go_native_nested_roots(package)),
-        "deps": [],
-        "attrs": {
-            "_go_resolved": True,
-            "resolver_inputs": manifests,
-            "sum_files": [_go_native_from_package(package, path) for path in sum_files],
-            "workspace_file": _go_native_from_package(package, workspace_file) if work else "",
-            "_go_workspace_files": workspace_files,
-            "_affected_srcs": manifests + (["vendor/**"] if vendored else []),
-            "srcs_exclude": [".git/**", ".struo/**"],
-        },
-    }
-    # go list can pick up new non-Go inputs, such as files matching an embed pattern.
-    glob(dependencies["srcs"], exclude = dependencies["attrs"]["srcs_exclude"])
-    if vendored:
-        dependencies["attrs"]["vendor_dir"] = _go_native_from_package(package, _go_native_relative(workspace, vendor_root, "Go vendor directory"))
-    else:
-        host_cache = host_command([go, "env", "GOMODCACHE"], cwd = root).strip()
-        graph_inputs = [files.get("go.mod") or "", files.get("go.sum") or ""]
-        for key in sorted(external.keys()):
-            replacement = external[key]["module"].get("Replace") or {}
-            if replacement.get("GoMod") and not replacement.get("Version"):
-                graph_inputs.append(host_file_sha256(replacement["GoMod"]))
-        metadata = _go_native_graph_manifests(go, env, root, host_cache, workspace + "/.struo/tmp/go-module-graph/" + seed, content_sha256("\x00".join(graph_inputs)))
-        dependencies["attrs"]["_go_module_cache"] = cache_root
-        dependencies["attrs"]["_go_cache_files"] = sorted(metadata["cache"] + archives)
-        dependencies["attrs"]["_go_workspace_files"] = _unique(workspace_files + metadata["local"])
-        dependencies["attrs"]["_affected_srcs"].extend([_go_native_from_package(package, path) for path in metadata["local"]])
-    targets.append(dependencies)
-
-    first_party = [
-        entry for entry in listed
-        if (entry.get("Module") or {}).get("Main") and (entry.get("Module") or {}).get("Dir") == root and not entry.get("ForTest") and
-           # Synthetic test mains look like packages, but their import path
-           # adds .test to the real package path without changing Dir.
-           " " not in entry["ImportPath"] and entry["ImportPath"] == loaded + (entry.get("Dir") or "")[len(root):] and
-           (_go_native_files(entry, _GO_LIST_FILE_FIELDS) or entry.get("TestGoFiles") or entry.get("XTestGoFiles"))
-    ]
-    names = {}
-
-    # Generated names share the seed's package, so a package directory never
-    # takes the name of the dependency set or of an external module.
-    used = {"go_dependencies": True}
-    for name in module_names.values():
-        used[name] = True
-    for entry in sorted(first_party, key = lambda entry: (bool(entry.get("DepOnly")), entry["ImportPath"])):
-        relative = _go_native_relative(root, entry["Dir"], "Go package")
-        base = "go_" + _go_native_base_name(module_path, relative).replace(":", "_").replace("\\", "_")
-        name = base
-        suffix = 2
-        for _ in range(len(first_party)):
-            if not used.get(name) and not used.get(name + "_test"):
-                break
-            name = base + "_" + str(suffix)
-            suffix += 1
-        used[name] = True
-        used[name + "_test"] = True
-        names[entry["ImportPath"]] = name
-
-    roots = []
-    test_roots = []
-    cgo = cgo_enabled == "1"
-    prefix = package + "/" if package else ""
-    nested = _go_native_nested_roots(package)
-    package_dirs = {}
-    for entry in first_party:
-        if not entry.get("DepOnly"):
-            package_dirs[_go_native_relative(root, entry["Dir"], "Go package")] = True
-    variant_sources = {}
-    variant_embeds = {}
-    variant_imports = {}
-    for entry in listed:
-        for_test = entry.get("ForTest")
-        if for_test not in names or not (entry.get("Module") or {}).get("Main") or entry["ImportPath"].split(" ")[0] in names:
-            continue
-        directory = _go_native_relative(root, entry["Dir"], "Go test dependency")
-        variant_sources.setdefault(for_test, []).extend([_go_native_join(directory, path) for path in _go_native_files(entry, _GO_LIST_FILE_FIELDS)])
-        variant_embeds.setdefault(for_test, []).extend([_go_native_join(directory, path) for path in entry.get("EmbedFiles") or []])
-        variant_imports.setdefault(for_test, []).extend([path.split(" ")[0] for path in entry.get("Imports") or []])
-    for entry in first_party:
-        relative = _go_native_relative(root, entry["Dir"], "Go package")
-        name = names[entry["ImportPath"]]
-        package_arg = "." if relative == "." else "./" + relative
-        library_files = _go_native_files(entry, _GO_LIST_FILE_FIELDS)
-        # Go also evaluates build constraints in non-Go compiler inputs.
-        for path in library_files + (entry.get("IgnoredOtherFiles") or []):
-            if not path.endswith(".go") and not path.endswith(".syso"):
-                source = root + "/" + _go_native_join(relative, path)
-                if host_file_exists(source):
-                    host_file_sha256(source)
-        common = {
-            "package": package_arg,
-            "importpath": entry["ImportPath"],
-            "mod_mode": "vendor" if vendored else "readonly",
-            "cgo": cgo,
-        }
-
-        if library_files:
-            kind = "go_binary" if entry.get("Name") == "main" else "go_library"
-            attrs_out = dict(common)
-            embeds = [_go_native_join(relative, path) for path in entry.get("EmbedFiles") or []]
-            if embeds:
-                attrs_out["embedsrcs"] = embeds
-
-            # Headers that cgo flags reach outside the package directory,
-            # such as `-I${SRCDIR}/include`, are compile inputs too.
-            headers = []
-            for directory in _go_native_include_dirs(entry):
-                if directory == entry["Dir"] or not (directory + "/").startswith(workspace + "/"):
-                    continue
-                headers.append(_go_native_from_package(package, _go_native_relative(workspace, directory, "cgo include directory")) + "/**/*")
-            cgo_sources = [_go_native_join(relative, path) for path in entry.get("CgoFiles") or []]
-            headers.extend(_go_native_cgo_includes(files, cgo_sources, relative))
-            targets.append({
-                "name": name,
-                "kind": kind,
-                "srcs": [_go_native_join(relative, path) for path in library_files] + embeds + headers,
-                "deps": _go_native_deps(names, module_names, closure, packages, entry.get("Imports") or [], name, entry["ImportPath"]),
-                "attrs": attrs_out,
-            })
-            if not entry.get("DepOnly"):
-                roots.append(name)
-        if not entry.get("DepOnly") and (entry.get("TestGoFiles") or entry.get("XTestGoFiles")):
-            attrs_out = dict(common)
-            embeds = [_go_native_join(relative, path) for path in (entry.get("TestEmbedFiles") or []) + (entry.get("XTestEmbedFiles") or [])]
-            embeds.extend(sorted(_unique(variant_embeds.get(entry["ImportPath"], []))))
-            if embeds:
-                attrs_out["embedsrcs"] = embeds
-
-            # `go test` runs in the package directory, so a test may read any
-            # file below it that no other package owns, and any file its Go
-            # files reach with `../`. They are inputs of the test run, so a
-            # cached result never outlives a change to one. Of those files,
-            # only testdata and the ones its Go files name select it.
-            test_sources = [_go_native_join(relative, path) for path in (entry.get("TestGoFiles") or []) + (entry.get("XTestGoFiles") or [])]
-            inside = "" if relative == "." else relative + "/"
-            excluded = [inside + "**/*.go", inside + "**/.*", inside + "**/.*/**"]
-            for directory in sorted(package_dirs.keys()) + sorted(nested.keys()):
-                if directory != relative and directory.startswith(inside):
-                    excluded.append(directory + "/**")
-            if relative == ".":
-                excluded.append("vendor/**")
-            local = [path[len(prefix):] for path in glob([inside + "**/*"], exclude = excluded)]
-            testdata = _go_native_join(relative, "testdata/**/*")
-            attrs_out["data"] = local + [testdata] + _go_native_relative_reads(files, test_sources, relative)
-            attrs_out["_affected_mentions"] = [_go_native_join(relative, "*.go")]
-            test = {
-                "name": name + "_test",
-                "kind": "go_test",
-                "srcs": test_sources + embeds + [testdata] + sorted(_unique(variant_sources.get(entry["ImportPath"], []))),
-                "deps": _go_native_deps(names, module_names, closure, packages, (entry.get("TestImports") or []) + (entry.get("XTestImports") or []) + variant_imports.get(entry["ImportPath"], []), name, entry["ImportPath"] + ".test"),
-                "attrs": attrs_out,
-            }
-            if library_files:
-                test["dependencies"] = {"target_under_test": ["./" + name]}
-            targets.append(test)
-            test_roots.append(name + "_test")
-    return {
-        "targets": targets,
-        "roots": roots,
-        "attrs": {"_default_test_roots": test_roots},
-    }
 
 def _go_workspace_impl(ctx):
     return {
@@ -3000,9 +2505,13 @@ go_test = target_kind(
 )
 
 go_workspace = target_kind(
-    docs = "Native Go module seed. Resolves requirements through graph-owned Starlark MVS and authenticated metadata, then evaluates packages offline against settled versions. Respects go.work and emits first-party package, command and test targets with individual source fetches. Vendor discovery retains native Go consistency checks.",
+    docs = "Go module seed with Struo-owned module selection, package mapping and import traversal. Uses go/build only for source selection and cgo directives, never go list for graph acquisition. Respects go.work and emits first-party package, command and test targets with individual source fetches.",
     attrs = [
         attr("go", "string", docs = "Override path to the Go command used for discovery.", configurable = False),
+        attr("goos", "string", docs = "Target operating system. Defaults to the effective Go setting.", configurable = False),
+        attr("goarch", "string", docs = "Target architecture. Defaults to the effective Go setting.", configurable = False),
+        attr("tags", "list<string>", default = "[]", docs = "Build tags used consistently for package selection and compilation.", configurable = False),
+        attr("cgo", "bool", docs = "Enable cgo source selection and compilation. Defaults to the effective Go setting.", configurable = False),
         attr("resolver_inputs", "list<string>", default = "[]", docs = "Package-relative text globs supplied to native integration resolution. Defaults to srcs when empty.", configurable = False),
         attr("_default_test_roots", "list<string>", default = "[]", docs = "Resolver-owned first-party test target names used by targetless test selection.", configurable = False),
     ],
@@ -3027,8 +2536,6 @@ go = native_project(
     docs = "Recognizes a native Go module from go.mod.",
     markers = ["go.mod"],
     target_name = "go",
-    # `go list` reads every Go file to find packages and imports, so any of
-    # them can change the derived graph.
     inputs = ["go.sum", "go.work", "go.work.sum", "vendor/modules.txt", "**/*.go"],
     exclude = ["vendor", "testdata", "node_modules"],
     input_exclude = [".git"],

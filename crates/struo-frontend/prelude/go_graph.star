@@ -10,6 +10,123 @@ def _go_graph_checksum(records, path, version, required = True):
         fail("Missing supported Go checksum for " + path + " " + version + "; run go mod download " + path + "@" + version.split("/")[0])
     return path + " " + version + " " + selected + "\n" if selected else ""
 
+def _go_metadata_pattern(pattern, text):
+    tokens = []
+    i = 0
+    for _ in range(len(pattern)):
+        if i >= len(pattern):
+            break
+        char = pattern[i]
+        i += 1
+        if char == "\\":
+            if i == len(pattern):
+                fail("Invalid Go privacy pattern: trailing escape")
+            tokens.append(("literal", pattern[i]))
+            i += 1
+        elif char == "[":
+            negate = i < len(pattern) and pattern[i] == "^"
+            i += 1 if negate else 0
+            ranges = []
+            closed = False
+            for _ in range(len(pattern)):
+                if i < len(pattern) and pattern[i] == "]" and ranges:
+                    i += 1
+                    closed = True
+                    break
+                pair = []
+                for end in [False, True]:
+                    if i >= len(pattern) or pattern[i] in ["]", "-"]:
+                        fail("Invalid Go privacy character class")
+                    if pattern[i] == "\\":
+                        i += 1
+                        if i >= len(pattern):
+                            fail("Invalid Go privacy character class escape")
+                    pair.append(pattern[i])
+                    i += 1
+                    if end or i >= len(pattern) or pattern[i] != "-":
+                        break
+                    i += 1
+                ranges.append((pair[0], pair[-1]))
+            if not closed:
+                fail("Invalid Go privacy character class")
+            tokens.append(("class", ranges, negate))
+        elif char in ["*", "?"]:
+            tokens.append((char,))
+        else:
+            tokens.append(("literal", char))
+    states = {0: True}
+    if len(tokens) * (len(text) + 1) > 1000000:
+        fail("Go privacy pattern exceeds the bounded matching budget")
+    for token in tokens:
+        following = {}
+        for offset in states:
+            if token[0] == "*":
+                for next_offset in range(offset, len(text) + 1):
+                    following[next_offset] = True
+                    if next_offset < len(text) and text[next_offset] == "/":
+                        break
+            elif offset < len(text):
+                char = text[offset]
+                if token[0] == "literal":
+                    matched = char == token[1]
+                elif token[0] == "?":
+                    matched = char != "/"
+                else:
+                    matched = char != "/" and (any([low <= char and char <= high for low, high in token[1]]) != token[2])
+                if matched:
+                    following[offset + 1] = True
+        states = following
+    return len(text) in states
+
+def _go_metadata_private(path, patterns):
+    parts = path.split("/")
+    if len(patterns) > 65536:
+        fail("Go privacy patterns exceed 64 KiB")
+    for pattern in patterns.split(","):
+        pattern = pattern.rstrip("/")
+        count = len(pattern.split("/"))
+        if pattern and count <= len(parts) and _go_metadata_pattern(pattern, "/".join(parts[:count])):
+            return True
+    return False
+
+def _go_metadata_routes(path, policy):
+    if _go_metadata_private(path, policy.get("GONOPROXY", policy.get("GOPRIVATE", ""))):
+        return [{"proxy": "direct", "any_error": False}]
+    proxies = policy.get("GOPROXY") or "https://proxy.golang.org,direct"
+    if len(proxies) > 65536:
+        fail("Go proxy configuration exceeds 64 KiB")
+    routes = []
+    start = 0
+    for i in range(len(proxies) + 1):
+        if i == len(proxies) or proxies[i] in [",", "|"]:
+            proxy = proxies[start:i].strip()
+            start = i + 1
+            if not proxy:
+                continue
+            routes.append({"proxy": proxy.rstrip("/"), "any_error": i < len(proxies) and proxies[i] == "|"})
+            if proxy in ["direct", "off"]:
+                break
+    if not routes or len(routes) > 64:
+        fail("Go metadata requires between one and 64 proxy routes")
+    return routes
+
+def _go_metadata_route(path, policy, attempt):
+    if _go_metadata_private(path, policy.get("GOINSECURE", "")):
+        _diagnostic_fail("go_metadata_transport_unsupported", None, "Go metadata does not support GOINSECURE for " + path, "Use a trusted HTTPS module proxy or a local file proxy.")
+    routes = _go_metadata_routes(path, policy)
+    if attempt >= len(routes):
+        _diagnostic_fail("go_metadata_not_found", None, "Go module metadata was not found in the configured proxies: " + path, "Publish the required .mod file or correct GOPROXY.")
+    route = routes[attempt]
+    if route["proxy"] in ["direct", "off"]:
+        _diagnostic_fail("go_metadata_transport_unsupported", None, "Go metadata acquisition reached " + route["proxy"] + " for " + path, "Configure a supported module proxy serving this module; direct VCS metadata transport is not implemented.")
+    if not route["proxy"].startswith(("https://", "http://", "file://")) or "?" in route["proxy"] or "#" in route["proxy"]:
+        _diagnostic_fail("go_metadata_transport_unsupported", None, "Go metadata needs an HTTP(S) or absolute file proxy without query or fragment", "Configure a supported GOPROXY URL.")
+    return route
+
+def _go_metadata_checksum(text):
+    record = content_digest(text, "sha256") + "  go.mod\n"
+    return "h1:" + content_digest(record, "sha256", output_encoding = "base64")
+
 def _go_graph_metadata_impl(ctx):
     out = declare_output("module.mod")
     local = ctx["attr"].get("local") or ""
@@ -25,6 +142,21 @@ def _go_graph_metadata_impl(ctx):
         _, error = _go_state_parse_semver(version)
         if error or _go_state_canonical_version(version, "Go module metadata") != version or not _go_state_matches_path_major(path, version, "Go module metadata"):
             _diagnostic_fail("go_metadata_version", "version", "Go module metadata requires a canonical exact version matching the module path: " + repr(version), "Use a full module version such as v1.2.3 or a canonical pseudoversion with a matching module path major.")
+        if not ctx["attr"].get("source_checksum"):
+            route = _go_metadata_route(path, ctx["attr"]["_go_download_policy"], ctx["attr"].get("proxy_attempt", 0))
+            response = declare_output("response")
+            fetch_response(
+                url = route["proxy"] + "/" + _go_escape_module(path) + "/@v/" + _go_escape_module(version) + ".mod",
+                destination = response,
+                trust_identity = "struo.go.module-metadata.v1:" + path + "@" + version + ":" + _json_encode(ctx["attr"]["checksums"]),
+                refresh_identity = "declared-pins-v1",
+                max_bytes = 8 * 1024 * 1024,
+                allow_not_found = True,
+                capture_errors = True,
+                follow_redirects = True,
+            )
+            copy_path(response + "/body", out)
+            return {"go_metadata": True, "manifest": out}
         scratch = ctx["scratch_dir"] + "/metadata"
         manifest = scratch + "/go.mod"
         sums = scratch + "/go.sum"
@@ -36,7 +168,7 @@ def _go_graph_metadata_impl(ctx):
         env = _go_download_environment(ctx, toolchain, scratch, cache)
         response = declare_output("module.json")
         run_action(
-            argv = [toolchain["go"], "mod", "download", "-json", path + "@" + version] if ctx["attr"]["source_checksum"] else [toolchain["go"], "list", "-mod=mod", "-m", "-json", path + "@" + version],
+            argv = [toolchain["go"], "mod", "download", "-json", path + "@" + version],
             cwd = scratch,
             inputs = [manifest, sums],
             outputs = [cached, response],
@@ -189,7 +321,8 @@ def _go_graph_round(args):
     read = {}
     pending = {}
     for key, source in (source_requests or metadata_requests).items():
-        name = args["result"] + "-" + _go_graph_request_name(key) + ("-source-sum" if source_requests else "")
+        attempt = args.get("metadata_attempts", {}).get(key, 0)
+        name = args["result"] + "-" + _go_graph_request_name(key) + ("-source-sum" if source_requests else "-proxy-" + str(attempt))
         target = "./" + name
         attrs = {
             "module_path": source["path"],
@@ -197,13 +330,14 @@ def _go_graph_round(args):
             "local": source["local"],
             "checksums": [line.strip() for line in [_go_graph_checksum(args["checksums"], source["path"], source["version"] + suffix, required = not args.get("propose_updates") and suffix == "/go.mod") for suffix in ["", "/go.mod"]] if line] if source["version"] else [],
             "source_checksum": bool(source_requests),
+            "proxy_attempt": attempt,
             "go": args["go"],
             "_go_toolchain": args["toolchain"],
             "_go_download_policy": args["download_policy"],
         }
         targets.append({"name": name, "kind": "go_module_metadata", "srcs": [_go_native_from_package(args["package"], _go_native_join(source["local"], "go.mod"))] if source["local"] else [], "attrs": attrs})
         after.append(target)
-        read[target] = ["module.mod", "module.json"] if source["version"] else ["module.mod"]
+        read[target] = ["module.mod", "module.json" if source_requests else "response.json"] if source["version"] else ["module.mod"]
         pending[name] = key
     next_args = dict(args)
     next_args["pending"] = pending
@@ -225,6 +359,7 @@ def go_resolve_graph(ctx):
     args = dict(ctx["args"])
     args["source_guards"] = dict(args["source_guards"])
     summaries = dict(args["summaries"])
+    args["metadata_attempts"] = dict(args.get("metadata_attempts", {}))
     acquired = list(args.get("acquired_checksums", []))
     for producer, outputs in ctx["inputs"].items():
         name = producer.split("/")[-1]
@@ -234,6 +369,27 @@ def go_resolve_graph(ctx):
         manifests = [tree["files"]["module.mod"] for tree in outputs if "module.mod" in tree["files"]]
         if len(manifests) != 1:
             fail("Go metadata producer must emit exactly one module.mod: " + producer)
+        responses = [json_decode(tree["files"]["response.json"]) for tree in outputs if "response.json" in tree["files"]]
+        if responses:
+            if len(responses) != 1 or key.startswith("local:"):
+                fail("Go proxy metadata producer must emit one response record")
+            response = responses[0]
+            path, version = key.rsplit("@", 1)
+            if response.get("version") != 1 or response.get("status") not in ["found", "not_found", "error"]:
+                fail("Go metadata proxy returned an unsupported response record")
+            if response["status"] != "found":
+                attempt = args["metadata_attempts"].get(key, 0)
+                route = _go_metadata_route(path, args["download_policy"], attempt)
+                if response["status"] != "not_found" and not route["any_error"]:
+                    _diagnostic_fail("go_metadata_transport_failed", None, "Go proxy metadata request failed for " + key + ": " + str(response.get("http_status") or response.get("error_kind")), "Repair the configured proxy; comma-separated proxies only advance after a missing response.")
+                args["metadata_attempts"][key] = attempt + 1
+                continue
+            checksum = _go_metadata_checksum(manifests[0])
+            declared = _go_graph_checksum(args["checksums"], path, version + "/go.mod", required = not args.get("propose_updates"))
+            if declared and declared.strip() != path + " " + version + "/go.mod " + checksum:
+                fail("Go module metadata checksum mismatch: " + key)
+            summaries[key] = _go_state_parse(manifests[0], key, mode = "dependency")
+            continue
         if not key.startswith("local:") and len([tree for tree in outputs if "module.json" in tree["files"]]) != 1:
             fail("Go metadata producer must emit exactly one module.json: " + producer)
         if key.startswith("local:"):
@@ -251,7 +407,10 @@ def go_resolve_graph(ctx):
             if response.get("Path") != path or response.get("Version") != version or response.get("Error"):
                 fail("Go exact-version acquisition returned a different module: " + key)
             for field, suffix in [("Sum", ""), ("GoModSum", "/go.mod")]:
-                if response.get(field):
+                declared = _go_graph_checksum(args["checksums"], path, version + suffix, required = False)
+                if response.get(field) and (declared or args.get("propose_updates")):
+                    if declared and declared.strip() != path + " " + version + suffix + " " + response[field]:
+                        fail("Go acquired checksum disagrees with declared pin: " + key + suffix)
                     acquired.append(path + " " + version + suffix + " " + response[field])
     args["summaries"] = summaries
     args["acquired_checksums"] = _unique(acquired)
@@ -460,6 +619,7 @@ go_module_metadata = target_kind(
         attr("local", "string", default = "\"\""),
         attr("checksums", "list<string>", default = "[]"),
         attr("source_checksum", "bool", default = "false"),
+        attr("proxy_attempt", "int", default = "0"),
         attr("go", "string"),
         attr("_go_toolchain", "map<string,string>", default = "{}"),
         attr("_go_download_policy", "map<string,string>", default = "{}"),
@@ -474,7 +634,7 @@ go_module_metadata = target_kind(
 go_resolved_graph = target_kind(
     docs = "Resolver-owned settled Go module graph. Provisional version choices never produce this target.",
     attrs = [attr("resolution", "string", required = True), attr("proposed_files", "map<string,string>", default = "{}"), attr("source_guards", "string", default = "\"{}\""), attr("source_directories", "string", default = "\"[]\""), attr("_default_test_roots", "list<string>", default = "[]")],
-    deps = [dep("deps", ["go_package"])],
+    deps = [dep("deps", ["go_package", "go_resolution"])],
     providers = ["go_resolution"],
     capabilities = [capability("build", ["default"])],
     examples = _GO_GRAPH_EXAMPLES,

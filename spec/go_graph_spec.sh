@@ -422,7 +422,8 @@ EOF
     struo --format json test --sandbox copied-inputs > "$SPEC_ROOT/tests.json" || return
     struo --format json query targets > "$SPEC_ROOT/targets.json" || return
     jq -e '. as $graph | .[] | select(.id == "go") |
-      [.deps[] as $ready | $graph[] | select(.id == $ready) | .deps[]] |
+      [.deps[] as $ready | $graph[] | select(.id == $ready) | .deps[] as $package |
+        $graph[] | select(.id == $package and (.kind == "go_library" or .kind == "go_binary")) | .id] |
       sort == ["go_lib", "go_testdata_helper"]' "$SPEC_ROOT/targets.json" >/dev/null || return
     for input in testdata/helper/value.go testdata/variant/value.txt; do
       struo --format json query affected-tests --changed-path "$input" > "$SPEC_ROOT/affected.json" || return
