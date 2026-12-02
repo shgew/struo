@@ -1719,12 +1719,12 @@ def _xcode_render_srcroot(raw, subs, depth = 0, active = []):
     return _xcode_workspace_relative(_xcode_join(project_root, resolved)) or "."
 
 def _xcode_product_paths(product, kind, platform, static_library):
-    suffix = {"test": ".xctest", "application": ".app", "extension": ".appex", "watch_app": ".app", "framework": ".framework", "bundle": ".bundle"}.get(kind) or ""
+    suffix = {"test": ".xctest", "application": ".app", "extension": ".appex", "system_extension": ".systemextension", "watch_app": ".app", "framework": ".framework", "bundle": ".bundle"}.get(kind) or ""
     if static_library or not suffix:
         full_name = product + ".a" if static_library else product
         return {"FULL_PRODUCT_NAME": full_name, "EXECUTABLE_NAME": full_name, "EXECUTABLE_PATH": full_name}
     wrapper = product + suffix
-    macos_contents = platform == "macos" and kind in ["test", "application", "extension", "watch_app"]
+    macos_contents = platform == "macos" and kind in ["test", "application", "extension", "system_extension", "watch_app"]
     contents = wrapper + "/Contents" if macos_contents else wrapper
     executable_folder = contents + "/MacOS" if macos_contents else contents
     return {
@@ -1738,6 +1738,7 @@ def _xcode_product_paths(product, kind, platform, static_library):
         "EXECUTABLE_PATH": executable_folder + "/" + product,
         "FRAMEWORKS_FOLDER_PATH": contents + "/Frameworks",
         "PLUGINS_FOLDER_PATH": contents + "/PlugIns",
+        "SYSTEM_EXTENSIONS_FOLDER_PATH": contents + "/Library/SystemExtensions",
     }
 
 def _xcode_resolve_product_and_root(settings, target, subs, kind, platform, static_library):
@@ -4614,7 +4615,7 @@ def _xcode_framework_product_dependencies(objects, target, name_to_id, platform)
                 names.append(dependency)
     return names
 
-def _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, subs, project_settings, configuration, path_maps):
+def _xcode_embedded_product_refs(objects, target, subs, platform, destination):
     product_refs = {}
     for phase_id in target.get("buildPhases") or []:
         phase = objects.get(phase_id) or {}
@@ -4622,13 +4623,17 @@ def _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, 
             continue
         if _xcode_info_plist_bool(_xcode_scalar(phase.get("runOnlyForDeploymentPostprocessing"))) and not _xcode_info_plist_bool(_xcode_resolve_vars(subs.get("DEPLOYMENT_POSTPROCESSING") or "", subs)):
             continue
-        destination = _xcode_normalize_path(_xcode_resolve_vars(phase.get("dstPath") or "", subs))
-        if destination != subs["CONTENTS_FOLDER_PATH"] + "/Watch":
+        phase_destination = _xcode_normalize_path(_xcode_resolve_vars(phase.get("dstPath") or "", subs))
+        if phase_destination != destination:
             continue
         for file_id in phase.get("files") or []:
             build_file = objects.get(file_id) or {}
-            if build_file.get("fileRef") and _xcode_build_file_matches_platform(build_file, "ios"):
+            if build_file.get("fileRef") and _xcode_build_file_matches_platform(build_file, platform):
                 product_refs[build_file["fileRef"]] = True
+    return product_refs
+
+def _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, subs, project_settings, configuration, path_maps):
+    product_refs = _xcode_embedded_product_refs(objects, target, subs, "ios", subs["CONTENTS_FOLDER_PATH"] + "/Watch")
     if not product_refs:
         return []
     names = []
@@ -5111,6 +5116,8 @@ def _xcode_product_kind(product_type):
         return "library"
     if product_type in ["com.apple.product-type.bundle.unit-test", "com.apple.product-type.bundle.ui-testing"]:
         return "test"
+    if product_type == "com.apple.product-type.system-extension":
+        return "system_extension"
     if _xcode_is_extension_product(product_type):
         return "extension"
     if product_type in ["com.apple.product-type.application.watchapp2", "com.apple.product-type.application.watchapp"]:
@@ -5129,7 +5136,6 @@ def _xcode_is_extension_product(product_type):
         "com.apple.product-type.extensionkit-extension",
         "com.apple.product-type.xpc-service",
         "com.apple.product-type.driver-extension",
-        "com.apple.product-type.system-extension",
         "com.apple.product-type.pluginkit-plugin",
         "com.apple.product-type.spotlight-importer",
         "com.apple.product-type.xcode-extension",
@@ -6507,7 +6513,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                             public_name_fallbacks[module] = _xcode_renamed_deps(["./" + dep_id], rename)[0]
             if spec["kind"] == "apple_library":
                 spec["attrs"]["exported_deps"] = list(spec["deps"])
-            for field in ["exported_deps", "_declared_deps", "watch_applications"]:
+            for field in ["exported_deps", "_declared_deps", "watch_applications", "system_extensions"]:
                 if field in spec["attrs"]:
                     spec["attrs"][field] = [dep for dep in _xcode_renamed_deps(spec["attrs"][field], rename) if dep != "./" + spec["name"]]
             if spec["attrs"].get("_xcode_test_host"):
@@ -6706,8 +6712,9 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                 spec["attrs"]["_xcode_incompatible_host_deps"] = incompatible
         if foreign and "exported_deps" in (spec.get("attrs") or {}):
             spec["attrs"]["exported_deps"] = [dep for dep in spec["attrs"]["exported_deps"] if dep not in foreign]
-        if spec["attrs"].get("watch_applications"):
-            spec["attrs"]["watch_applications"] = [dep for dep in spec["attrs"]["watch_applications"] if dep[2:] in emitted]
+        for field in ["watch_applications", "system_extensions"]:
+            if spec["attrs"].get(field):
+                spec["attrs"][field] = [dep for dep in spec["attrs"][field] if dep[2:] in emitted]
         package_edge = package_edges_by_name.get(spec["name"])
         if package_edge and package_edge["public_imports"]:
             inferred_deps = import_deps.get(spec["name"]) or []
@@ -6951,7 +6958,7 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     subs["NATIVE_ARCH_ACTUAL"] = host_arch()
     static_library = kind == "library" or (kind == "framework" and _xcode_framework_is_static(settings, product_type))
     product_name = _xcode_resolve_product_and_root(settings, target, subs, kind, platform, static_library)
-    if kind in ["test", "application", "extension", "watch_app", "framework", "bundle"] and not static_library and not subs.get("PRODUCT_BUNDLE_PACKAGE_TYPE"):
+    if kind in ["test", "application", "extension", "system_extension", "watch_app", "framework", "bundle"] and not static_library and not subs.get("PRODUCT_BUNDLE_PACKAGE_TYPE"):
         subs["PRODUCT_BUNDLE_PACKAGE_TYPE"] = {
             "com.apple.product-type.system-extension": "SYSX",
             "com.apple.product-type.driver-extension": "DEXT",
@@ -7002,11 +7009,19 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     deps = [_xcode_dep_ref(name_to_id, name) for name in dep_names]
     deps = [dep for dep in deps if dep]
 
-    if kind == "application" or kind == "extension" or kind == "watch_app":
+    if kind in ["application", "extension", "system_extension", "watch_app"]:
         attrs, product_name = _xcode_application_attrs(ctx, target, settings, subs, platform, files)
         spec_kind = "apple_application"
         if kind == "extension":
             attrs["application_extension"] = True
+        if kind == "system_extension":
+            attrs["system_extension"] = True
+        if kind == "application" and platform == "macos":
+            product_refs = _xcode_embedded_product_refs(objects, target, subs, platform, subs["SYSTEM_EXTENSIONS_FOLDER_PATH"])
+            system_extensions = [_xcode_dep_ref(name_to_id, name) for name, candidate in native_by_name.items() if candidate.get("productReference") in product_refs and candidate.get("productType") == "com.apple.product-type.system-extension"]
+            if system_extensions:
+                deps.extend(system_extensions)
+                attrs["system_extensions"] = system_extensions
         if kind == "application" and platform == "ios":
             watch_targets = _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, subs, project_settings["merged"], configuration, path_maps)
             watch_applications = [_xcode_dep_ref(name_to_id, name) for name in watch_targets]

@@ -17,6 +17,24 @@ Describe 'Xcode projects in different checkout paths'
     rm -rf "$WORKSPACE/xdg"
     mkdir -p "$root/checkout" "$WORKSPACE/xdg"
     cp -R "$REPO_ROOT/fixtures/$fixture/." "$root/checkout/"
+    if [ "$target" = ThemeApp ]; then
+      perl -pi -e 's/children = \(MAIN, THEMES, CREDITS\)/children = (MAIN, THEMES, CREDITS, MENU)/; s/files = \(GRAY_RESOURCE/files = (MENU_RESOURCE, GRAY_RESOURCE/; s/^  APP =/  MENU = {isa = PBXFileReference; path = Menu.xib; sourceTree = "<group>"; };\n  MENU_RESOURCE = {isa = PBXBuildFile; fileRef = MENU; };\n  APP =/' "$root/checkout/ThemeApp.xcodeproj/project.pbxproj"
+      cat > "$root/checkout/Menu.xib" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.Cocoa.XIB" version="3.0" toolsVersion="24765" targetRuntime="MacOSX.Cocoa" useAutolayout="YES">
+  <dependencies>
+    <deployment identifier="macosx"/>
+    <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="24765"/>
+    <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+  </dependencies>
+  <objects>
+    <customObject id="-2" userLabel="File's Owner" customClass="NSApplication"/>
+    <customObject id="-1" userLabel="First Responder" customClass="FirstResponder"/>
+    <customObject id="-3" userLabel="Application" customClass="NSObject"/>
+  </objects>
+</document>
+EOF
+    fi
     (
       close_shellspec_fds
       export XDG_CACHE_HOME="$WORKSPACE/xdg/cache" XDG_STATE_HOME="$WORKSPACE/xdg/state" XDG_DATA_HOME="$WORKSPACE/xdg/data" XDG_CONFIG_HOME="$WORKSPACE/xdg/config" STRUO_CHANGE_TRACKER=0
@@ -40,6 +58,20 @@ Describe 'Xcode projects in different checkout paths'
   It 'keys script phases and builds independently of the checkout path'
     Skip if 'requires Xcode' xcode_unavailable
     When call checkouts_share_keys
+    The status should be success
+    The output should equal ''
+  End
+
+  checkouts_share_interface_keys() {
+    checkouts_share_keys xcode_wrapper_resources ThemeApp || return
+    for root in first second-path; do
+      [ -e "$WORKSPACE/$root/checkout/.struo/out/ThemeApp/ThemeApp.app/Contents/Resources/Menu.nib" ] || return 1
+    done
+  }
+
+  It 'keys compiled interfaces independently of the checkout path'
+    Skip if 'requires Xcode' xcode_unavailable
+    When call checkouts_share_interface_keys
     The status should be success
     The output should equal ''
   End

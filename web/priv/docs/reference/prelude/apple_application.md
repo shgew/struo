@@ -6,7 +6,8 @@ Apple application bundle.
 
 Builds an Apple application bundle with a generated `Info.plist` property-list
 file, linked dependencies, embedded frameworks, and code signing (ad hoc by
-default, or development signing for devices). The `run`
+default, or development signing for devices). An application can use Swift,
+C, C++, Objective-C, or Objective-C++ sources. The `run`
 capability builds the required bundle and launches it. Attributes whose names
 contain `sdk` configure the
 [Apple software development kit (SDK)](https://developer.apple.com/documentation/xcode)
@@ -67,6 +68,15 @@ With `application_extension = true`, the product uses an `.appex` wrapper.
 Application-extension dependencies are copied into the host application's
 `PlugIns` directory, or `Contents/PlugIns` on macOS, before host signing.
 The extension's `info_plist` supplies its `NSExtension` metadata.
+
+With `system_extension = true`, a macOS target builds a `.systemextension`
+bundle with a normal executable entry point. The product name defaults to its
+bundle identifier and must match it. A macOS host lists the extension in both
+`deps` and `system_extensions` to embed it in `Contents/Library/SystemExtensions`
+before host signing. The Xcode adapter derives this list from the host's copy
+phase. Native discovery produces ad hoc builds; it does not import the
+project's Developer ID identity or provisioning profile. An ad hoc signature
+does not make a system extension eligible for normal macOS activation.
 
 An iOS application can list direct watchOS app dependencies in
 `watch_applications` to copy their complete bundles into `Watch` before host
@@ -137,6 +147,8 @@ import inference and should not be authored manually.
 | `prefix_header` | string | no |  | Prefix header included before every C-family source |
 | `prebuild_actions` | list&lt;string&gt; | no | `[]` | Adapter-owned serialized build preparation actions that run before compilation. Records may opt into caching when they declare complete inputs and outputs; always-run records remain uncached |
 | `application_extension` | bool | no | `false` | Build an `.appex` bundle entered through `NSExtensionMain` and compiled against the app-extension-safe interface |
+| `system_extension` | bool | no | `false` | Build a macOS `.systemextension` bundle with a normal executable entry point |
+| `system_extensions` | list&lt;string&gt; | no | `[]` | Direct system extension dependencies to embed in the macOS application's `Contents/Library/SystemExtensions` directory |
 | `watch_applications` | list&lt;string&gt; | no | `[]` | Direct watchOS app dependencies to embed in the iOS application's `Watch` directory |
 | `app_icon` | string | no |  | Asset catalog app-icon set name compiled into the application icon |
 | `accent_color` | string | no |  | Asset catalog color set name used as the application's global accent color |
