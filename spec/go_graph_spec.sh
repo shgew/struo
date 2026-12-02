@@ -9,6 +9,10 @@ Describe 'Go graph'
     ! command -v go >/dev/null 2>&1
   }
 
+  go_read_only_replay_unavailable() {
+    [ "$(uname -s)" != Linux ]
+  }
+
   change_tracker_unavailable() {
     case "$(uname -s)" in Linux|Darwin) return 1 ;; esac
     return 0
@@ -65,6 +69,7 @@ Describe 'Go graph'
 
   It 'keeps native Go target hashes equal across checkout paths'
     Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
+    Skip if 'Native Go read-only graph replay requires Linux bootstrap probes' go_read_only_replay_unavailable
     When call compare_native_go_target_hashes
     The status should be success
   End
