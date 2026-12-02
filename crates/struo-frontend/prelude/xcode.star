@@ -1020,7 +1020,7 @@ def _xcode_split_setting(value, subs = None, settings = {}, expanding = (), budg
     if budget != None:
         budget[0] -= len(stripped) + 1
         if budget[0] < 0:
-            fail("OTHER_SWIFT_FLAGS expansion exceeds the build-setting size limit")
+            fail("Xcode flag list expansion exceeds the build-setting size limit")
     parts = []
     current = [prefix] if prefix != None else []
     quote = ""
@@ -1061,7 +1061,7 @@ def _xcode_split_setting(value, subs = None, settings = {}, expanding = (), budg
                 items = [reference]
                 if inherits or (name not in expanding and len([entry for entry in expanding if entry != None]) < 16):
                     if len(expanding) >= 18:
-                        fail("OTHER_SWIFT_FLAGS expansion exceeds the build-setting inheritance depth limit")
+                        fail("Xcode flag list expansion exceeds the build-setting inheritance depth limit")
                     lower = inherited if inherited != None else (outer[0] if inherits else None)
                     remaining = (outer if inherited != None else outer[1:]) if inherits else ()
                     items = _xcode_swift_flag_items(lower if inherits else settings[name], subs, settings, expanding + (None if inherits else name,), budget = budget, as_string = as_string or bool(quote), probe_subs = probe_subs, outer = remaining, assignment = assignment if inherits else name)
@@ -5742,6 +5742,14 @@ def _xcode_library_search_flags(settings, subs):
             flags.append("-L" + (directory or "."))
     return flags
 
+def _xcode_runpath_flags(settings, subs, list_settings):
+    setting = "LD_RUNPATH_SEARCH_PATHS"
+    flags = []
+    for path in _xcode_swift_flag_items(settings.get(setting), subs, list_settings, budget = [1024 * 1024], assignment = setting):
+        if path and "$(" not in path and "${" not in path:
+            flags.extend(["-Xlinker", "-rpath", "-Xlinker", path])
+    return flags
+
 def _xcode_resolved_linkopts(settings, subs, resolve_response_paths = False):
     resolved_flags = []
     for flag in _xcode_setting_to_list(settings.get("OTHER_LDFLAGS")):
@@ -7361,6 +7369,16 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
 
     if attrs.get("resources"):
         attrs["_literal_resources"] = True
+    if spec_kind not in ["apple_library", "apple_resource_bundle"]:
+        runpaths = _xcode_runpath_flags(settings, subs, swift_list_settings)
+        if runpaths:
+            linkopts_key = "_local_linkopts" if spec_kind == "apple_framework" else "linkopts"
+            attrs[linkopts_key] = _apple_unique_linkopts(runpaths + (attrs.get(linkopts_key) or []))
+            response = attrs.get("_xcode_linker_response")
+            if response:
+                response["prefix"] = runpaths + response["prefix"]
+    if spec_kind in ["apple_application", "apple_executable"]:
+        attrs["_omit_default_runpath"] = True
     modulemaps = {}
     if kind != "bundle":
         swift_source_count = None

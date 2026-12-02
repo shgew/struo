@@ -1253,6 +1253,13 @@ def _apple_unique_linkopts(values):
         forwarded_option_arity = _APPLE_FORWARDED_LINK_OPTION_ARITY,
     )
 
+def _apple_default_runpath_flags(path, linkopts):
+    flags = ["-Xlinker", "-rpath", "-Xlinker", path]
+    for index, option in enumerate(linkopts):
+        if option == "-rpath" and index > 0 and linkopts[index - 1:index + 3] == flags:
+            return []
+    return flags
+
 def _apple_collect_transitive_linkopts(deps, own_values):
     values = list(own_values)
     for dep in deps:
@@ -6564,11 +6571,8 @@ def _apple_application_impl(ctx):
     link_tool = swift_linker or clang
     swift_identity = list(swift_linker["argv"]) + ["-module-name", module_name] if swift_linker else [clang["clang_path"], "-isysroot", clang["sdk_path"]]
     swift_identity.extend(["-target", triple])
-    swift_link_output = [
-        "-Xlinker",
-        "-rpath",
-        "-Xlinker",
-        "@executable_path/../Frameworks" if is_macos else "@executable_path/Frameworks",
+    default_runpath = "@executable_path/../Frameworks" if is_macos else "@executable_path/Frameworks"
+    swift_link_output = ([] if attrs.get("_omit_default_runpath") else _apple_default_runpath_flags(default_runpath, linkopts + dep_linkopts)) + [
         "-o",
         executable,
     ] + _apple_reproducible_link_flags()
@@ -7735,6 +7739,7 @@ def _apple_test_bundle_impl(ctx):
         swift_argv = [linker, "-isysroot", link_tool["sdk_path"], "-target", triple, "-fobjc-link-runtime"]
         if coverage:
             swift_argv.append("-fprofile-instr-generate")
+    effective_linkopts = _apple_unique_linkopts(linkopts + dep_linkopts)
     swift_argv.extend([
         "-Xlinker",
         "-bundle",
@@ -7744,18 +7749,9 @@ def _apple_test_bundle_impl(ctx):
         xctest_usr_lib_dir,
         "-L",
         xctest_usr_lib_dir,
-        "-Xlinker",
-        "-rpath",
-        "-Xlinker",
-        xctest_framework_dir,
-        "-Xlinker",
-        "-rpath",
-        "-Xlinker",
-        xctest_usr_lib_dir,
-        "-Xlinker",
-        "-rpath",
-        "-Xlinker",
-        framework_loader_path,
+    ] + _apple_default_runpath_flags(xctest_framework_dir, effective_linkopts) +
+        _apple_default_runpath_flags(xctest_usr_lib_dir, effective_linkopts) +
+        _apple_default_runpath_flags(framework_loader_path, effective_linkopts) + [
         "-framework",
         "XCTest",
         "-lXCTestSwiftSupport",
@@ -7798,7 +7794,7 @@ def _apple_test_bundle_impl(ctx):
             swift_argv.extend(["-framework", fw])
     for fw in weak_sdk_frameworks:
         _apple_append_weak_framework(swift_argv, fw)
-    link_flags = ["-l" + dy for dy in dep_sdk_dylibs + [dy for dy in sdk_dylibs if dy not in dep_sdk_dylibs]] + _apple_unique_linkopts(linkopts + dep_linkopts)
+    link_flags = ["-l" + dy for dy in dep_sdk_dylibs + [dy for dy in sdk_dylibs if dy not in dep_sdk_dylibs]] + effective_linkopts
     swift_argv.extend(link_flags)
     if swift_srcs:
         _apple_add_swift_plugin_args(swift_argv, plugin_dylibs, plugin_executables)
@@ -9412,14 +9408,7 @@ def _apple_executable_impl(ctx):
     argv.extend([
         "-target",
         triple,
-        # Frameworks the executable depends on are copied into a
-        # `Frameworks/` directory next to the binary, so the dyld search
-        # path for their `@rpath/<Name>.framework/<Name>` install names
-        # is `@executable_path/Frameworks`.
-        "-Xlinker",
-        "-rpath",
-        "-Xlinker",
-        "@executable_path/Frameworks",
+    ] + ([] if attrs.get("_omit_default_runpath") else _apple_default_runpath_flags("@executable_path/Frameworks", linkopts + dep_linkopts)) + [
         "-o",
         executable,
     ])
@@ -9577,14 +9566,8 @@ def _apple_executable_impl(ctx):
     codesign = _resolve_codesign(xcode_developer_dir)
     codesign_argv = _apple_codesign_argv(codesign, executable)
 
-    # Deploy dependency frameworks and resource bundles into the same
-    # directory as the executable. Framework install names use
-    # `@rpath/<Name>.framework/<Name>` and the swiftc link line above
-    # already carries an `@executable_path/Frameworks` rpath, so dyld
-    # finds them at launch. Resource bundles are placed next to the
-    # binary so `Bundle.module` inside a linked library resolves the
-    # same way it does under `swift build`, which stages the bundle at
-    # the same relative location.
+    # Stage dependencies next to the executable. The default runpath matches
+    # the framework directory, and the resource layout supports Bundle.module.
     embedded_frameworks = _apple_embed_framework_bundles(
         ctx,
         deps,
@@ -9659,6 +9642,7 @@ apple_executable = target_kind(
         attr("weak_sdk_frameworks", "list<string>", default = "[]", docs = "Apple SDK frameworks linked weakly"),
         attr("sdk_dylibs", "list<string>", default = "[]", docs = "Apple SDK dynamic libraries linked by name"),
         attr("linkopts", "list<string>", default = "[]", docs = "Extra linker flags"),
+        attr("_omit_default_runpath", "bool", default = "false", docs = "Resolver-owned marker to omit the implicit framework runpath.", configurable = False),
         attr("swift_flags", "list<string>", default = "[]", docs = "Extra Swift compiler flags"),
         attr("swift_parse_as_library", "bool", docs = "Override Swift entry-point parsing. Defaults to library parsing when no main.swift is present.", configurable = False),
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
@@ -9737,6 +9721,7 @@ apple_application = target_kind(
         attr("sdk_dylibs", "list<string>", default = "[]", docs = "Apple SDK dynamic libraries linked by name"),
         attr("linkopts", "list<string>", default = "[]", docs = "Extra linker flags"),
         attr("_xcode_batch_swift_framework", "bool", docs = "Resolver-owned marker for batch compilation of native Swift targets.", configurable = False),
+        attr("_omit_default_runpath", "bool", default = "false", docs = "Resolver-owned marker to omit the implicit framework runpath.", configurable = False),
         attr("swift_flags", "list<string>", default = "[]", docs = "Extra Swift compiler flags"),
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),

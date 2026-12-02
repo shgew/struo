@@ -49,6 +49,11 @@ archives in the workspace for cache tracking, and list directories explicitly
 instead of using recursive `/**` search paths. For remote execution, use real
 search directories and relative archive symlinks that stay inside the workspace.
 
+Struo passes `LD_RUNPATH_SEARCH_PATHS` to the linker in order and leaves
+dyld-relative paths such as `@executable_path/../../Frameworks` unchanged.
+For Xcode applications, app extensions, and command-line tools, Struo
+does not add a framework runpath when the setting is unset.
+
 `build_settings` supplies native command-line overrides after project, target,
 and xcconfig settings. For example, `build_settings = { MACOSX_DEPLOYMENT_TARGET = "13.0" }`
 applies the same deployment target to every lowered native target without

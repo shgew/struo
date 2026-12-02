@@ -2867,6 +2867,133 @@ fn native_target(
     entries
 }
 
+fn link_runpaths(action: &DeclaredAction) -> Vec<&str> {
+    action
+        .argv
+        .windows(4)
+        .filter(|args| args[..3] == ["-Xlinker", "-rpath", "-Xlinker"])
+        .map(|args| args[3].as_str())
+        .collect()
+}
+
+fn xcode_runpath_action_source(workspace_root: &str, pbxproj: &str, manual: bool) -> String {
+    format!(
+        r#"{}
+def workspace_root():
+    return {workspace_root:?}
+def host_which(name):
+    return "/tools/" + name
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    if "plutil" in argv[0]:
+        return {pbxproj:?}
+    if "--find" in argv:
+        return "/tools/" + argv[-1]
+    if "--show-sdk-path" in argv:
+        return "/sdk"
+    if argv == ["xcrun", "xcodebuild", "-version"]:
+        return "Xcode 16.2\nBuild version 16C5032a"
+    if "--version" in argv:
+        return "Swift version test"
+    if "-print-resource-dir" in argv:
+        return "/tools/resource"
+    fail("unexpected host_command: " + str(argv))
+ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "Runpaths.xcodeproj"}}}}
+def build(name, attrs, srcs):
+    attrs["xcode_developer_dir"] = "/opt/Xcode/Developer"
+    _apple_application_impl({{"label": {{"package": "", "name": name, "id": name}}, "attr": attrs, "srcs": srcs, "deps": [], "build_dir": ".struo/out/" + name, "capability": "build"}})
+def build_products():
+    spec = _xcode_workspace_resolver(ctx)["targets"][0]
+    build("Widget", spec["attrs"], spec["srcs"])
+    if {manual}:
+        build("Manual", {{"platform": "ios", "bundle_id": "dev.example.Manual", "application_extension": True, "linkopts": ["-Xlinker", "-rpath", "-Xlinker", "@loader_path/Custom"]}}, ["Widget.swift"])
+build_products()
+result = repr(True)
+"#,
+        xcode_prelude_source(),
+        manual = if manual { "True" } else { "False" },
+    )
+}
+
+#[test]
+fn xcode_extension_link_preserves_configured_runpaths() {
+    let workspace = TempDir::new().unwrap();
+    std::fs::write(workspace.path().join("Widget.swift"), "").unwrap();
+    let cases: [(&str, serde_json::Value, &[&str]); 3] = [
+        (
+            "inherited, expanded, and quoted",
+            serde_json::json!([
+                "$(inherited)",
+                "$(PATHS)",
+                "\"@loader_path/Extra Frameworks\""
+            ]),
+            &[
+                "@loader_path/Common",
+                "@loader_path/First",
+                "@loader_path/Second",
+                "@executable_path/../../Frameworks",
+                "@loader_path/Extra Frameworks",
+            ],
+        ),
+        (
+            "single custom path",
+            serde_json::json!("@loader_path/Custom"),
+            &["@loader_path/Custom"],
+        ),
+        ("unset", serde_json::Value::Null, &[]),
+    ];
+    for (case, runpaths, expected) in cases {
+        let mut objects = native_target(
+            "WIDGET",
+            "Widget",
+            "com.apple.product-type.app-extension",
+            &[],
+            &[],
+        );
+        let mut project_settings = serde_json::json!({"SDKROOT": "iphoneos"});
+        if runpaths.is_array() {
+            project_settings["LD_RUNPATH_SEARCH_PATHS"] = "@loader_path/Common".into();
+            objects["WIDGET_DEBUG"]["buildSettings"]["PATHS"] =
+                "@loader_path/First @loader_path/Second @executable_path/../../Frameworks".into();
+        }
+        if !runpaths.is_null() {
+            objects["WIDGET_DEBUG"]["buildSettings"]["LD_RUNPATH_SEARCH_PATHS"] = runpaths;
+        }
+        objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["WIDGET"]}));
+        objects.insert(
+            "PROJECT_CONFIGS".into(),
+            serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG"]}),
+        );
+        objects.insert("PROJECT_DEBUG".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": project_settings}));
+        let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+        let source = xcode_runpath_action_source(
+            workspace.path().to_str().unwrap(),
+            &pbxproj,
+            case == "single custom path",
+        );
+        let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_prelude_source_to_repr(source)
+        });
+        result.unwrap();
+        assert_eq!(
+            link_runpaths(action_by_identifier(
+                &store,
+                "apple_application_compile_Widget"
+            )),
+            expected,
+            "{case}"
+        );
+        if case == "single custom path" {
+            assert_eq!(
+                link_runpaths(action_by_identifier(
+                    &store,
+                    "apple_application_compile_Manual"
+                )),
+                ["@executable_path/Frameworks", "@loader_path/Custom"]
+            );
+        }
+    }
+}
+
 #[test]
 fn xcode_distinguishes_watch_embedding_from_a_build_only_dependency() {
     let application = "com.apple.product-type.application";
