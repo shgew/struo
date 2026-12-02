@@ -38,6 +38,58 @@ fn package(files: &mut BTreeMap<String, Vec<u8>>, name: &str, version: &str, com
 }
 
 #[test]
+fn cargo_resolves_a_sparse_index_larger_than_the_normalization_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let (archive, checksum) = package_archive(
+        "leaf",
+        "[package]\nname='leaf'\nversion='1.0.0'\nedition='2021'\n[features]\napi=[]\n",
+        "#[cfg(feature = \"api\")] pub fn value() -> u8 { 42 }\n",
+    );
+    let mut index = Vec::new();
+    let features = (0..16)
+        .map(|n| (format!("BrowserApiFeature{n:02}"), vec!["ApiBase"]))
+        .chain([("ApiBase".to_owned(), vec![])])
+        .collect::<BTreeMap<_, _>>();
+    let future_field = "x".repeat(530 * 1024);
+    for patch in 0..44 {
+        let entry = serde_json::json!({
+            "name": "leaf", "vers": format!("0.1.{patch}"), "deps": [],
+            "cksum": "a".repeat(64), "features": features,
+            "future_field": if patch < 4 { &future_field } else { "" },
+        });
+        writeln!(index, "{entry}").unwrap();
+    }
+    let current = serde_json::json!({"name": "leaf", "vers": "1.0.0", "deps": [], "cksum": checksum, "features": {"api": []}});
+    writeln!(index, "{current}").unwrap();
+    let registry = Registry::new(BTreeMap::from([
+        ("/index/le/af/leaf".to_owned(), index),
+        ("/crates/leaf/1.0.0/download".to_owned(), archive),
+    ]));
+    write_file(
+        root.path(),
+        ".cargo/config.toml",
+        &format!(
+            "[registries.fixture]\nindex='sparse+{}/index/'\n",
+            registry.url
+        ),
+    );
+    write_file(root.path(), "Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nleaf={version='1',features=['api'],registry='fixture'}\n");
+    write_file(
+        root.path(),
+        "src/lib.rs",
+        "pub fn value() -> u8 { leaf::value() }\n",
+    );
+    success(&invoke(root.path(), home.path(), &["build"]));
+    assert!(registry
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|path| path == "/crates/leaf/1.0.0/download"));
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn cargo_lock_matching_distinguishes_identical_packages_from_different_sources() {
     let root = tempfile::tempdir().unwrap();

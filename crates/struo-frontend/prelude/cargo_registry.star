@@ -76,6 +76,7 @@ def _cargo_registry_entry(entry, source, name, budget, duplicates, feature_cache
     if schema < 0 or schema > 2 or entry["name"] != name:
         return None
     version = entry["vers"]
+    _cargo_manifest_spend(budget, len(version) + len(entry.get("rust_version") or ""))
     if _cargo_version_parse(version, allow_invalid = True) == None:
         return None
     rust_version = entry.get("rust_version")
@@ -87,8 +88,10 @@ def _cargo_registry_entry(entry, source, name, budget, duplicates, feature_cache
     dependencies = []
     fields = {"name": "string", "req": "string", "package": "string", "registry": "string", "target": "string", "kind": "string", "features": "list", "optional": "bool", "default_features": "bool", "public": "bool", "lib": "bool", "bindep_target": "string", "artifact": "list"}
     for index, dependency in enumerate(entry["deps"]):
+        _cargo_manifest_spend(budget, 1)
         if not _cargo_registry_fields(dependency, fields, nullable = ["package", "registry", "target", "kind", "public", "bindep_target", "artifact"], duplicates = duplicates.get(("deps", index), {})) or not all([field in dependency for field in ["name", "req"]]):
             return None
+        _cargo_manifest_spend(budget, len(dependency["req"]) + len(dependency.get("registry") or ""))
         if dependency.get("artifact") != None or _cargo_version_requirement(dependency["req"], allow_invalid = True) == None:
             return None
         target = dependency.get("target")
@@ -108,6 +111,7 @@ def _cargo_registry_entry(entry, source, name, budget, duplicates, feature_cache
         if kind == "dev" and optional:
             return None
         features = dependency.get("features", [])
+        _cargo_manifest_spend(budget, len(features))
         if any([type(feature) != "string" for feature in features]):
             return None
         dependencies.append({
@@ -163,14 +167,26 @@ def _cargo_registry_candidates(packages):
 
 def _cargo_registry_packages(text, source, name, max_work = 100000, compact = False):
     budget = [max_work]
-    _cargo_manifest_spend(budget, len(text) + len(source) + len(name))
+    # Compact graph observations already have a byte limit on the input file.
+    # Keep scanning that bounded file separate from normalizing its entries.
+    _cargo_manifest_spend(budget, len(source) + len(name) + (0 if compact else len(text)))
     source = _cargo_registry_source(source)
     packages = []
     versions = {}
-    # Input bytes are already budgeted; reuse syntax work, never dependency validity.
+    # Reuse syntax work, never dependency validity.
     feature_cache = {"definitions": {}, "names": {}}
     platform_cache = {}
-    for line in text.split("\n"):
+    if compact:
+        row_limit = min(budget[0], 65536)
+        lines = text.removesuffix("\n").split("\n", row_limit)
+        if len(lines) > row_limit:
+            fail("Cargo registry index exceeds its line limit")
+        _cargo_manifest_spend(budget, len(lines))
+    else:
+        lines = text.split("\n")
+    for line in lines:
+        if compact and len(line) > max_work:
+            fail("Cargo registry index row exceeds its size limit")
         if not line.strip():
             continue
         decoded = json_decode(line, capture_errors = True, report_duplicates = True)
@@ -204,8 +220,15 @@ def _cargo_registry_packages(text, source, name, max_work = 100000, compact = Fa
     if compact:
         # Keep the complete validated index, but materialize dependencies and features only when a version is tried.
         candidates = []
+        remaining = 16 * 1024 * 1024
+        if len(packages) * (len(source) + len(name)) > remaining:
+            fail("Cargo registry index exceeds its compact metadata limit")
         for p in packages:
             dependencies = [[d["name"], d["rename"], None if d["source"] == source else d["source"], d["req"], d["kind"], d["target"], d["registry"], d["optional"], d["uses_default_features"], d["features"]] for d in p["dependencies"]]
-            candidates.append(_json_encode([p["name"], p["version"], p["source"], p["checksum"], p["yanked"], p["links"], p["rust_version"]]) + "\n" + _json_encode([dependencies, p["features"]]))
+            candidate = _json_encode([p["name"], p["version"], p["source"], p["checksum"], p["yanked"], p["links"], p["rust_version"]]) + "\n" + _json_encode([dependencies, p["features"]])
+            remaining -= len(candidate)
+            if remaining < 0:
+                fail("Cargo registry index exceeds its compact metadata limit")
+            candidates.append(candidate)
         return candidates
     return packages

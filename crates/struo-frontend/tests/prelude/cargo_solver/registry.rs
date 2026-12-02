@@ -185,6 +185,42 @@ fn registry_packages(text: &str, source: &str, name: &str) -> serde_json::Value 
 }
 
 #[test]
+fn cargo_registry_compact_index_rejects_an_oversized_row_before_decoding() {
+    let error = eval_prelude_source_to_repr(format!(
+        "{}\ntext = '{{\"future\":[' + '[0],' * 140000 + '0]}}'\nresult = _cargo_registry_packages(text, 'https://example.invalid/index', 'leaf', compact = True)\n",
+        all_prelude_source()
+    ))
+    .unwrap_err();
+    assert!(error.contains("row exceeds its size limit"), "{error}");
+}
+
+#[test]
+fn cargo_registry_compact_index_bounds_cumulative_normalization() {
+    let error = eval_prelude_source_to_repr(format!(
+        "{}\nrows = [_json_encode({{'name': 'leaf', 'vers': '1.0.' + str(patch), 'deps': [{{'name': 'dep', 'req': '>=1.0.0, <2.0.0'}}], 'cksum': 'a' * 64}}) for patch in range(20)]\nresult = _cargo_registry_packages('\\n'.join(rows), 'https://example.invalid/index', 'leaf', max_work = 256, compact = True)\n",
+        all_prelude_source()
+    ))
+    .unwrap_err();
+    assert!(
+        error.contains("normalization exhausted its work budget"),
+        "{error}"
+    );
+}
+
+#[test]
+fn cargo_registry_compact_index_bounds_repeated_header_metadata() {
+    let error = eval_prelude_source_to_repr(format!(
+        "{}\nrows = [_json_encode({{'name': 'leaf', 'vers': '1.0.' + str(patch), 'deps': [], 'cksum': 'a' * 64}}) for patch in range(1100)]\nsource = 'sparse+https://example.invalid/' + 'x' * 16384 + '/'\nresult = _cargo_registry_packages('\\n'.join(rows), source, 'leaf', max_work = 2000000, compact = True)\n",
+        all_prelude_source()
+    ))
+    .unwrap_err();
+    assert!(
+        error.contains("exceeds its compact metadata limit"),
+        "{error}"
+    );
+}
+
+#[test]
 fn cargo_registry_cached_features_preserve_context_and_value_ownership() {
     let mut entries = Vec::new();
     for (version, dependencies, features) in [
