@@ -689,6 +689,18 @@ requests.
 
 ## Limitations
 
+- Graph resolution does not implement manifest `[patch]` or `[replace]`
+  overrides. Import a provenance-bound metadata snapshot for these projects;
+  Struo never invokes Cargo to substitute a native graph automatically.
+- Dependency declarations with `artifact`, including inherited workspace
+  declarations and combinations with `lib` or `target`, fail with
+  `cargo.artifact_dependency`. Artifact compilation units are not approximated
+  as ordinary library dependencies. Ordinary target-specific dependency tables
+  remain supported.
+- Nonempty `paths` and `[patch]` overrides in the captured `.cargo/config` or
+  `.cargo/config.toml` fail with `cargo.config_override`. Remove those overrides
+  or import a provenance-bound metadata snapshot rather than silently resolving
+  a different dependency graph.
 - Rust tests run only host-target executables. A cross-target test can be
   built, but running it needs a platform runner that the target kinds do not
   provide.

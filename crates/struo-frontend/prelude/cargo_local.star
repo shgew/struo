@@ -77,6 +77,10 @@ def _cargo_local_workspace(ctx, path, document, documents):
     return path, document
 
 def _cargo_local_packages(ctx, manifest, external = False):
+    configuration = _cargo_config_document(ctx)
+    overrides = [key for key in ["paths", "patch"] if configuration.get(key)]
+    if overrides:
+        _diagnostic_fail("cargo.config_override", "manifest", "Cargo configuration dependency overrides are not supported by graph resolution: " + ", ".join(overrides), "Remove the overrides, import a provenance-bound metadata_file snapshot, or build this project with native Cargo. Native resolution is never invoked automatically.")
     ctx = dict(ctx, _cargo_path_memo = {})
     manifest = _cargo_local_canonical_path(_workspace_absolute(manifest))
     root = _parent_dir(manifest)

@@ -19,6 +19,8 @@ def _cargo_manifest_dependency(alias, value, kind, target, root, shared, workspa
             fail("workspace dependency `" + alias + "` cannot be optional")
     else:
         base = member
+    if "artifact" in base or "artifact" in member:
+        _diagnostic_fail("cargo.artifact_dependency", "manifest", "Cargo artifact dependency `" + alias + "` is not supported by graph resolution", "Use ordinary library dependencies, or build this project with native Cargo until artifact dependency units are supported.")
     if edition == "2024" and ("default_features" in base or "default_features" in member):
         fail("`default_features` is unsupported as of the 2024 edition; use `default-features`")
     defaults = base.get("default-features", base.get("default_features", True))
