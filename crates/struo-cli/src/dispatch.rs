@@ -565,8 +565,7 @@ async fn dispatch_build(
         }
     }
     let targets = resolve_capability_targets(workspace, target, all, "build", &resolved)?;
-    let roots =
-        without_targets_built_by_selected_resolvers(workspace, targets.clone(), &resolved);
+    let roots = without_targets_built_by_selected_resolvers(workspace, targets.clone(), &resolved);
     resolved.finish_build_selection();
     let cache = crate::cache_provider::resolve(workspace, xdg)?;
     if bare_build
