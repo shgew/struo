@@ -1366,8 +1366,16 @@ lock bytes. `mix_hex_source` verifies and extracts pinned packages;
 `mix_hex_metadata` acquires signed candidate records; `mix_source_metadata`
 evaluates source manifests and can acquire a resolver-owned immutable Git source;
 and `mix_resolved_dependencies` aggregates the
-settled closure with a lock proposal. Metadata acquisition and native manifest
-evaluation do not choose versions. Builds do not apply source edits. Legacy Hex
+settled closure with a lock proposal. Source manifest evaluation uses Struo's
+owned Mix project DSL on BEAM, not native Mix graph APIs. Native project
+discovery uses the same owned evaluator. Supported executable Elixir retains
+helper-module and environment semantics; unsupported Mix APIs fail without a
+native fallback. Selected native Mix module names are reserved against source
+compilation and overrides. Lockfiles must contain literal maps. Metadata
+acquisition and manifest evaluation do not choose versions. This is not a
+tamper-proof execution boundary: immutable runtime/input closure and stronger
+private result transport remain incomplete, and metadata actions stay
+uncached. Builds do not apply source edits. Legacy Hex
 pins request authenticated outer checksums before acquisition. Git reference
 selection and lock-option matching belong to the prelude. Matching native pins
 need no reference refresh; missing pins use retained advertised references,

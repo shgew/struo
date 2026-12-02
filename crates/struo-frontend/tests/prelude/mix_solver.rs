@@ -1,6 +1,10 @@
 use super::{all_prelude_source, eval_prelude_string_function_in};
 use serde_json::{json, Value};
 
+#[cfg(unix)]
+#[path = "mix_owned_loading.rs"]
+mod owned_loading;
+
 #[test]
 fn mix_publication_snapshots_keep_portable_guards_without_windows_posix_modes() {
     for platform in ["windows", "linux", "macos"] {
