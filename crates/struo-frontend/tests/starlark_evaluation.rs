@@ -549,6 +549,52 @@ result = evaluate_starlark(
 }
 
 #[test]
+fn captured_dependency_runtime_errors_preserve_records_without_running_the_root() {
+    let modules = BTreeMap::from([
+        (
+            "first".to_owned(),
+            "record_intent('first')\nvalue = 7".to_owned(),
+        ),
+        (
+            "nested".to_owned(),
+            "record_intent('nested')\nfail('unsupported nested declaration')".to_owned(),
+        ),
+        (
+            "second".to_owned(),
+            "load('nested', 'value')\nrecord_intent('unreachable module')".to_owned(),
+        ),
+    ]);
+    let source = "load('first', a = 'value')\nload('second', b = 'value')\nrecord_intent('unreachable root')\nvalue = a + b";
+    let outer = call(source, modules.clone()).replace(
+        "bindings =",
+        "recording = True, capture_errors = True, bindings =",
+    );
+    let result = run(&outer).unwrap();
+    assert_eq!(result["exports"], json!({}));
+    assert_eq!(result["records"], json!(["first", "nested"]));
+    let error = result["error"].as_str().unwrap();
+    assert!(error.contains("evaluation `nested`"), "{error}");
+    assert!(error.contains("unsupported nested declaration"), "{error}");
+    assert!(run(&outer.replace("capture_errors = True", "capture_errors = False")).is_err());
+    for module in [
+        "value = (",
+        "load('absent', 'value')",
+        "value = unknown",
+        "def work():\n    for i in range(10000000):\n        pass\nvalue = work()",
+    ] {
+        let outer = call(
+            "load('bad', 'value')",
+            BTreeMap::from([("bad".to_owned(), module.to_owned())]),
+        )
+        .replace("bindings =", "capture_errors = True, bindings =");
+        assert!(
+            run(&outer).is_err(),
+            "captured fatal dependency failure: {module}"
+        );
+    }
+}
+
+#[test]
 fn capture_success_has_a_null_error_and_only_available_requested_exports() {
     let source = r#"result = evaluate_starlark("value = 31\nother = 19", bindings = {}, exports = ["value", "missing"], modules = {}, capture_errors = True)"#;
     assert_eq!(

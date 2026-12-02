@@ -15,6 +15,8 @@ pub(crate) fn key(action: &Action) -> Result<Digest> {
         refresh_identity,
         max_bytes,
         allow_not_found,
+        capture_errors,
+        follow_redirects,
         integrity,
         request_headers,
         response_headers,
@@ -48,6 +50,10 @@ pub(crate) fn key(action: &Action) -> Result<Digest> {
     }
     if *git_object_prefix {
         digest.push_bytes(b"git-object-prefix-v1");
+    }
+    if *capture_errors || *follow_redirects {
+        digest.push_bytes(b"http-response-policy-v1");
+        digest.push_bytes(&[u8::from(*capture_errors), u8::from(*follow_redirects)]);
     }
     Ok(digest.finish())
 }

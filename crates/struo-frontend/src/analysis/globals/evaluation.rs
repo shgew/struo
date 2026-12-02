@@ -217,10 +217,34 @@ pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
             recording,
             intents: Recording::default(),
         };
-        let output = session.evaluate("<source>", bindings, &exports)?;
+        let output = match session.evaluate("<source>", bindings, &exports) {
+            Ok(output) => output,
+            Err(error) => {
+                let Some(error) = error.downcast_ref::<CapturedDependencyError>() else {
+                    return Err(error);
+                };
+                let mut state = session.intents.0.borrow_mut();
+                state.budget.charge(64 + error.0.len().saturating_mul(6))?;
+                let mut envelope = serde_json::Map::from_iter([
+                    ("exports".to_owned(), Json::Object(serde_json::Map::new())),
+                    ("error".to_owned(), Json::String(error.0.clone())),
+                ]);
+                if recording {
+                    envelope.insert(
+                        "records".to_owned(),
+                        Json::Array(std::mem::take(&mut state.records)),
+                    );
+                }
+                Json::Object(envelope)
+            }
+        };
         Ok(json_to_value(eval.heap(), &output))
     }
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct CapturedDependencyError(String);
 
 struct Session {
     sources: BTreeMap<String, String>,
@@ -336,7 +360,12 @@ impl Session {
                 anyhow::bail!(message.0);
             }
             let capture = self.capture_errors && name == "<source>";
-            let error = evaluation_error(name, evaluated, capture)?;
+            let error = evaluation_error(name, evaluated, self.capture_errors)?;
+            if !capture {
+                if let Some(error) = &error {
+                    return Err(CapturedDependencyError(error.clone()).into());
+                }
+            }
             let mut state = self.intents.0.borrow_mut();
             let budget = &mut state.budget;
             if capture || (self.recording && name == "<source>") {

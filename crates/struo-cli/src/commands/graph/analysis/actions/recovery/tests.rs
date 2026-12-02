@@ -31,6 +31,8 @@ async fn missing_observation_content_never_reobserves_or_replaces_retained_ident
         request_headers: std::collections::BTreeMap::default(),
         response_headers: Vec::new(),
         allow_not_found: false,
+        capture_errors: false,
+        follow_redirects: false,
         cache_only: false,
         integrity: None,
         authorization_env: None,

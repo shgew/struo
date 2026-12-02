@@ -1,6 +1,78 @@
 use super::*;
 
 #[test]
+fn json_comments_preserve_strings_and_compose_with_metadata_and_errors() {
+    let document = r#"/* header */ {
+        "text": "https://example.test/*literal*/ // café \\\"quoted\\\"",
+        "items": [3, /* middle */ 8, // next
+        ], "z": 1, /* repeated */ "z": 4,
+    } // final"#;
+    let expected: serde_json::Value = serde_json::from_str(
+        r#"{"text":"https://example.test/*literal*/ // café \\\"quoted\\\"","items":[3,8],"z":4}"#,
+    )
+    .unwrap();
+    let source = format!(
+        r#"
+def check():
+    decoded = json_decode({document}, comments = True, trailing_commas = True, capture_errors = True, report_duplicates = True, report_order = True)
+    if decoded["value"] != json_decode({expected}) or decoded["error"] != None:
+        fail(repr(decoded))
+    if decoded["duplicates"] != [{{"path": [], "key": "z", "previous": 1, "value": 4}}] or decoded["object_keys"][""] != ["text", "items", "z", "z"]:
+        fail(repr(decoded))
+    return "ok"
+result = check()
+"#,
+        document = serde_json::to_string(document).unwrap(),
+        expected = serde_json::to_string(&expected.to_string()).unwrap(),
+    );
+    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), "ok");
+    for document in [
+        "/* unterminated private-comment",
+        "{\"x\":1} /* unterminated",
+        "[1/* not a separator */2]",
+        "[/* missing value */,]",
+        "[1,/* trailing comma disabled */]",
+    ] {
+        let source = serde_json::to_string(document).unwrap();
+        assert!(eval_prelude_source_to_repr(format!(
+            "result = repr(json_decode({source}, comments = True))"
+        ))
+        .is_err());
+        let result = eval_prelude_source_to_repr(format!(
+            r#"parsed = json_decode({source}, comments = True, capture_errors = True, report_duplicates = True, report_order = True)
+result = repr([parsed["value"], bool(parsed["error"]), parsed["duplicates"], parsed["object_keys"]])"#
+        ))
+        .unwrap();
+        assert_eq!(result, "[None, True, [], {}]");
+    }
+    assert!(eval_prelude_source_to_repr(
+        "result = repr(json_decode('/* disabled */ null'))".into()
+    )
+    .is_err());
+    assert_eq!(
+        eval_prelude_source_to_repr(
+            "result = repr(json_decode('// line\\r\\nnull /* café */', comments = True))".into()
+        )
+        .unwrap(),
+        "None"
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(
+            "result = repr(json_decode('null /*' + 'é' * ((16 * 1024 * 1024 - 10) // 2) + ' */', comments = True, capture_errors = True) == {\"value\": None, \"error\": None})".into()
+        )
+        .unwrap(),
+        "True"
+    );
+    for capture in ["True", "False"] {
+        let error = eval_prelude_source_to_repr(format!(
+            "result = repr(json_decode('null /*' + 'é' * (8 * 1024 * 1024) + '*/', comments = True, capture_errors = {capture}))"
+        ))
+        .unwrap_err();
+        assert!(error.contains("JSON source exceeds 16 MiB"), "{error}");
+    }
+}
+
+#[test]
 fn json_order_limits_charge_escaped_pointer_paths_before_copying() {
     for capture in ["True", "False"] {
         let source = format!(
@@ -303,6 +375,9 @@ assert_eq(content_digest("abc", "sha256", input_encoding = "utf16le"), "13e22856
 assert_eq(content_digest("é😀", "sha256", input_encoding = "utf16le"), "9bc8204c46d066bb5319ef802e4a5fe38bae0e7861e5909b33cd865dad8b4f5f")
 assert_eq(content_digest("00ff807f", "sha256", input_encoding = "hex"), "049426b578cc61154a0dffb6e0fe305e12ac496d6e36e0d833d55fffc363fa51")
 assert_eq(content_digest("616263", "sha256", input_encoding = "hex"), content_digest("abc", "sha256"))
+assert_eq(content_digest("abc", "sha256", output_encoding = "base64"), "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=")
+assert_eq(content_digest("abc", "sha1", output_encoding = "base64"), "qZk+NkcGgWq6PiVxeFDCbJzQ2J0=")
+assert_eq(content_digest("00ff807f", "sha256", input_encoding = "hex", output_encoding = "base64"), "BJQmtXjMYRVKDf+24P4wXhKsSW1uNuDYM9Vf/8Nj+lE=")
 result = "ok"
 "#;
     assert_eq!(
@@ -322,6 +397,7 @@ fn text_codecs_reject_invalid_utf8_and_unknown_algorithms() {
         "unicode_normalize(\"x\", form = \"unknown\")",
         "content_digest(\"abc\", \"md5\")",
         "content_digest(\"x\", \"sha256\", input_encoding = \"unknown\")",
+        "content_digest(\"abc\", \"sha256\", output_encoding = \"unknown\")",
         "content_digest(\"0\", \"sha256\", input_encoding = \"hex\")",
         "content_digest(\"gg\", \"sha256\", input_encoding = \"hex\")",
         "url_normalize(\"../relative/repository\")",

@@ -58,6 +58,7 @@ impl Element {
 fn decode(source: &str, preserve_comments: bool) -> Result<JsonValue> {
     ensure!(source.len() <= MAX_SOURCE_BYTES, "source exceeds 4 MiB");
     ensure!(source.chars().all(xml_char), "invalid XML 1.0 character");
+    let ascii = source.is_ascii();
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut reader = NsReader::from_str(source);
     reader.config_mut().enable_all_checks(true);
@@ -109,7 +110,7 @@ fn decode(source: &str, preserve_comments: bool) -> Result<JsonValue> {
             }
             Event::Decl(declaration) => {
                 ensure!(first, "XML declaration must be first");
-                validate_declaration(declaration.as_ref())?;
+                validate_declaration(declaration.as_ref(), ascii)?;
             }
             Event::PI(instruction) => {
                 validate_name(instruction.target())?;
@@ -137,7 +138,7 @@ fn decode(source: &str, preserve_comments: bool) -> Result<JsonValue> {
     root.context("missing root element")
 }
 
-fn validate_declaration(declaration: &str) -> Result<()> {
+fn validate_declaration(declaration: &str, ascii: bool) -> Result<()> {
     let tag = BytesStart::from_content(declaration, 3);
     validate_attribute_separators(&tag)?;
     let mut position = 0;
@@ -152,9 +153,14 @@ fn validate_declaration(declaration: &str) -> Result<()> {
                 position = 1;
             }
             "encoding" => {
+                let encoding = attribute.value.as_ref();
+                let compatible = ascii
+                    && ["US-ASCII", "ISO-8859-1", "latin1", "windows-1252"]
+                        .iter()
+                        .any(|name| encoding.eq_ignore_ascii_case(name));
                 ensure!(
-                    position == 1 && attribute.value.eq_ignore_ascii_case("UTF-8"),
-                    "only UTF-8 encoding is supported"
+                    position == 1 && (encoding.eq_ignore_ascii_case("UTF-8") || compatible),
+                    "encoding must be UTF-8, or US-ASCII, ISO-8859-1, latin1 or windows-1252 with ASCII-only source"
                 );
                 position = 2;
             }

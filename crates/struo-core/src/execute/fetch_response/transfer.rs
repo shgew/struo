@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use futures::StreamExt as _;
 
+use super::http_policy::{self, Response};
 use super::{append, check_size, failed, verify, IntegrityHasher, StagedResponse};
 use crate::{Error, ExecutionPermit, Integrity, RemoteIoLimits, Result};
 
@@ -75,67 +76,72 @@ pub(super) fn validate_headers(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn http(
-    url: reqwest::Url,
+    mut url: reqwest::Url,
     staged: Arc<StagedResponse>,
     bound: u64,
     allow_not_found: bool,
+    capture_errors: bool,
+    follow_redirects: bool,
     integrity: Option<&Integrity>,
     authorization_env: Option<&str>,
     request_headers: &BTreeMap<String, String>,
     response_headers: &[String],
+    deadline: tokio::time::Instant,
     limits: RemoteIoLimits,
     lease: Option<&ExecutionPermit>,
-) -> Result<(bool, BTreeMap<String, Vec<String>>)> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .referer(false)
-        .build()
-        .map_err(|_| failed("creating HTTP client failed"))?;
-    let mut request = client.get(url);
-    for (name, value) in request_headers {
-        request = request.header(name, value);
-    }
-    if let Some(name) = authorization_env {
-        let value = std::env::var(name)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| failed("authorization_env is unset or empty"))?;
-        let mut header = reqwest::header::HeaderValue::from_str(&value)
-            .map_err(|_| failed("authorization_env contains an invalid header"))?;
-        header.set_sensitive(true);
-        request = request.header(reqwest::header::AUTHORIZATION, header);
-    }
-    let response = tokio::time::timeout(limits.stall_timeout, request.send())
+) -> Result<Response> {
+    let client = http_policy::client()?;
+    let mut authorization = http_policy::authorization(authorization_env)?;
+    let mut redirects = 0;
+    let response = loop {
+        let mut request = client.get(url.clone());
+        for (name, value) in request_headers {
+            request = request.header(name, value);
+        }
+        if let Some(value) = &authorization {
+            request = request.header(reqwest::header::AUTHORIZATION, value);
+        }
+        let response = match tokio::time::timeout_at(
+            deadline.min(tokio::time::Instant::now() + limits.stall_timeout),
+            request.send(),
+        )
         .await
-        .map_err(|_| stalled(limits))?
-        .map_err(|_| failed("HTTP transport failed"))?;
-    let status = response.status().as_u16();
-    let mut headers = BTreeMap::new();
-    let mut header_bytes = 0;
-    let mut header_count = 0;
-    for name in response_headers {
-        let mut values = Vec::new();
-        for value in response.headers().get_all(name) {
-            header_bytes += name.len() + value.as_bytes().len();
-            header_count += 1;
-            if header_bytes > MAX_HEADER_BYTES || header_count > 128 {
-                return Err(failed("retained HTTP headers exceed 64 KiB or 128 values"));
+        {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => return http_policy::transport_error(&error, capture_errors, None),
+            Err(_) if capture_errors => return Ok(Response::error("timeout", None)),
+            Err(_) if tokio::time::Instant::now() >= deadline => {
+                return Err(Error::Timeout(limits.artifact_download_timeout))
             }
-            values.push(
-                value
-                    .to_str()
-                    .map_err(|_| failed("retained HTTP header is not text"))?
-                    .to_owned(),
-            );
+            Err(_) => return Err(stalled(limits)),
+        };
+        if follow_redirects {
+            if let Some(next) = http_policy::redirect(&response, &url, redirects)? {
+                if next.origin() != url.origin() {
+                    authorization = None;
+                }
+                url = next;
+                redirects += 1;
+                continue;
+            }
         }
-        if !values.is_empty() {
-            headers.insert(name.clone(), values);
-        }
-    }
-    if status == 404 && allow_not_found {
-        return Ok((false, headers));
+        break response;
+    };
+    let status = response.status().as_u16();
+    let mut result = Response {
+        found: false,
+        headers: http_policy::headers(&response, response_headers)?,
+        http_status: capture_errors.then_some(status),
+        error_kind: None,
+    };
+    if status == 404 && allow_not_found || capture_errors && matches!(status, 404 | 410) {
+        return Ok(result);
     }
     if status != 200 {
+        if capture_errors && !matches!(status, 401 | 403 | 407) {
+            result.error_kind = Some("http");
+            return Ok(result);
+        }
         return Err(failed(format!("HTTP status {status}")));
     }
     let declared = response.content_length();
@@ -143,11 +149,24 @@ pub(super) async fn http(
     let mut stream = response.bytes_stream();
     let mut size = 0_u64;
     let mut hasher = integrity.map(|pin| IntegrityHasher::new(pin.algorithm));
-    while let Some(chunk) = tokio::time::timeout(limits.stall_timeout, stream.next())
+    loop {
+        let chunk = match tokio::time::timeout_at(
+            deadline.min(tokio::time::Instant::now() + limits.stall_timeout),
+            stream.next(),
+        )
         .await
-        .map_err(|_| stalled(limits))?
-    {
-        let chunk = chunk.map_err(|_| failed("reading HTTP response failed"))?;
+        {
+            Ok(None) => break,
+            Ok(Some(Ok(chunk))) => chunk,
+            Ok(Some(Err(error))) => {
+                return http_policy::transport_error(&error, capture_errors, Some(status))
+            }
+            Err(_) if capture_errors => return Ok(Response::error("timeout", Some(status))),
+            Err(_) if tokio::time::Instant::now() >= deadline => {
+                return Err(Error::Timeout(limits.artifact_download_timeout))
+            }
+            Err(_) => return Err(stalled(limits)),
+        };
         size = size
             .checked_add(chunk.len() as u64)
             .ok_or_else(|| failed("response size overflow"))?;
@@ -158,13 +177,16 @@ pub(super) async fn http(
         if let Some(hasher) = &mut hasher {
             hasher.update(&chunk);
         }
-        append(Arc::clone(&staged), chunk, lease).await?;
+        tokio::time::timeout_at(deadline, append(Arc::clone(&staged), chunk, lease))
+            .await
+            .map_err(|_| Error::Timeout(limits.artifact_download_timeout))??;
     }
     if declared.is_some_and(|length| length != size) {
         return Err(failed("response does not match its declared length"));
     }
     verify(hasher, integrity)?;
-    Ok((true, headers))
+    result.found = true;
+    Ok(result)
 }
 
 pub(super) async fn file(

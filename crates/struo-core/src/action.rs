@@ -335,6 +335,10 @@ pub enum Action {
         response_headers: Vec<String>,
         #[serde(default)]
         allow_not_found: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        capture_errors: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        follow_redirects: bool,
         #[serde(default)]
         cache_only: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

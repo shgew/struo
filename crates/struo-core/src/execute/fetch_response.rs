@@ -1,3 +1,6 @@
+mod http_policy;
+#[cfg(test)]
+mod http_tests;
 #[cfg(test)]
 mod path_tests;
 mod paths;
@@ -31,6 +34,8 @@ pub(super) fn validate_request(action: &Action) -> Result<Option<&str>> {
         git_revision,
         git_object_prefix,
         allow_not_found,
+        capture_errors,
+        follow_redirects,
         integrity,
         authorization_env,
         request_headers,
@@ -62,6 +67,11 @@ pub(super) fn validate_request(action: &Action) -> Result<Option<&str>> {
     }
     if let Some(source) = source {
         super::git::validate_repository_url(source)?;
+        if *capture_errors || *follow_redirects {
+            return Err(failed(
+                "HTTP response policy is not supported for Git observations",
+            ));
+        }
         if *allow_not_found || integrity.is_some() || authorization_env.is_some() {
             return Err(failed("Git reference observations do not support allow_not_found, integrity or authorization_env"));
         }
@@ -154,6 +164,8 @@ pub(super) async fn fetch_response(
         git_object_prefix,
         max_bytes,
         allow_not_found,
+        capture_errors,
+        follow_redirects,
         integrity,
         authorization_env,
         request_headers,
@@ -187,6 +199,7 @@ pub(super) async fn fetch_response(
     )
     .await?;
     let deadline = tokio::time::Instant::now() + limits.artifact_download_timeout;
+    let capture_http = *capture_errors && git_source.is_none() && source_file.is_none();
     let transfer = async {
         if let Some(source) = git_source {
             super::git::reference_response(
@@ -200,7 +213,7 @@ pub(super) async fn fetch_response(
                 staged.clone(),
             )
             .await?;
-            return Ok((true, std::collections::BTreeMap::new()));
+            return Ok(http_policy::Response::local(true));
         }
         match source_file {
             Some(path) => transfer::file(
@@ -213,17 +226,20 @@ pub(super) async fn fetch_response(
                 lease,
             )
             .await
-            .map(|found| (found, std::collections::BTreeMap::new())),
+            .map(http_policy::Response::local),
             None => {
                 transfer::http(
                     parsed,
                     Arc::clone(&staged),
                     bound,
                     *allow_not_found,
+                    *capture_errors,
+                    *follow_redirects,
                     integrity.as_ref(),
                     authorization_env.as_deref(),
                     request_headers,
                     response_headers,
+                    deadline,
                     limits,
                     lease,
                 )
@@ -231,16 +247,25 @@ pub(super) async fn fetch_response(
             }
         }
     };
-    let (found, headers) = tokio::time::timeout_at(deadline, transfer)
-        .await
-        .map_err(|_| Error::Timeout(limits.artifact_download_timeout))??;
+    let response = if capture_http {
+        transfer.await?
+    } else {
+        tokio::time::timeout_at(deadline, transfer)
+            .await
+            .map_err(|_| Error::Timeout(limits.artifact_download_timeout))??
+    };
+    let deadline = if response.error_kind == Some("timeout") {
+        tokio::time::Instant::now() + limits.stall_timeout
+    } else {
+        deadline
+    };
     let staged = Arc::clone(&staged);
     let label = destination.as_str().to_string();
     let retain_headers = !response_headers.is_empty();
     spawn_admitted(lease, move || {
         publish_response(
             &staged,
-            (found, headers),
+            response,
             retain_headers,
             (&label, &absolute),
             deadline,
@@ -280,16 +305,35 @@ async fn stage_response(
 
 fn publish_response(
     staged: &StagedResponse,
-    (found, headers): (bool, std::collections::BTreeMap<String, Vec<String>>),
+    response: http_policy::Response,
     retain_headers: bool,
     (label, absolute): (&str, &Path),
     deadline: tokio::time::Instant,
     limits: RemoteIoLimits,
 ) -> Result<()> {
-    let status = if found { "found" } else { "not_found" };
+    let status = if response.error_kind.is_some() {
+        "error"
+    } else if response.found {
+        "found"
+    } else {
+        "not_found"
+    };
+    if !response.found {
+        staged
+            .body
+            .set_len(0)
+            .map_err(|_| failed("clearing response body failed"))?;
+    }
     let mut metadata = serde_json::json!({ "version": 1, "status": status });
+    if let Some(status) = response.http_status {
+        metadata["http_status"] = status.into();
+    }
+    if let Some(kind) = response.error_kind {
+        metadata["error_kind"] = kind.into();
+    }
     if retain_headers {
-        metadata["headers"] = serde_json::to_value(headers).expect("headers are serializable");
+        metadata["headers"] =
+            serde_json::to_value(response.headers).expect("headers are serializable");
     }
     let metadata = metadata.to_string();
     if metadata.len() > transfer::MAX_HEADER_BYTES + 128 {

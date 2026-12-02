@@ -27,6 +27,7 @@ httparse = "1"
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["std"] }
 same-file.workspace = true
 rusqlite.workspace = true
 sea-orm.workspace = true

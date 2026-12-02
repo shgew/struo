@@ -9,6 +9,43 @@ fn decode(xml: &str) -> Result<String, String> {
 }
 
 #[test]
+fn xml_codec_accepts_ascii_compatible_declarations_only_for_ascii_source() {
+    let expected = decode("<r a='ascii'>&#233;</r>").unwrap();
+    for encoding in [
+        "US-ASCII",
+        "ISO-8859-1",
+        "iso-8859-1",
+        "latin1",
+        "windows-1252",
+    ] {
+        let prefix = format!("<?xml version='1.0' encoding='{encoding}'?>");
+        assert_eq!(
+            decode(&format!("{prefix}<r a='ascii'>&#233;</r>")).unwrap(),
+            expected
+        );
+        for content in [
+            "<r>é</r>",
+            "<r a='é'/>",
+            "<!--é--><r/>",
+            "<r><![CDATA[é]]></r>",
+        ] {
+            assert!(
+                decode(&format!("{prefix}{content}")).is_err(),
+                "{encoding}: {content}"
+            );
+        }
+        assert!(decode(&format!("\u{feff}{prefix}<r/>")).is_err());
+    }
+    for encoding in ["UTF-16", "UTF-32", "ISO-2022-JP", "unknown"] {
+        assert!(decode(&format!("<?xml version='1.0' encoding='{encoding}'?><r/>")).is_err());
+    }
+    assert_eq!(
+        decode("<?xml version='1.0' encoding='UTF-8'?><r>é</r>").unwrap(),
+        decode("<r>é</r>").unwrap()
+    );
+}
+
+#[test]
 fn xml_codec_optionally_preserves_only_immediate_comments_in_order() {
     let xml = "<!--outside-before--><r fake='&lt;!--attribute-->'><!--first-->&lt;!--text--><![CDATA[<!--cdata-->]]><child><!--nested--></child><!--second--><empty/><!--third &amp;&#10;--></r><!--outside-after-->";
     let source = format!(
@@ -160,7 +197,7 @@ fn xml_codec_rejects_unsafe_or_malformed_documents() {
         "<r xmlns:p='urn:p'><p:a:b/></r>",
         "<?xml version='1.1'?><r/>",
         "<?xml version='1.0' encoding='UTF-16'?><r/>",
-        "<?xml version='1.0' encoding='ISO-8859-1'?><r/>",
+        "<?xml version='1.0' encoding='ISO-8859-1'?><r>é</r>",
         "<r/><?xml version='1.0'?>",
         " <?xml version='1.0'?><r/>",
         "<?xml version='1.0' bogus='x'?><r/>",

@@ -20,6 +20,8 @@ pub(super) fn action(url: String) -> Action {
         request_headers: std::collections::BTreeMap::default(),
         response_headers: Vec::new(),
         allow_not_found: false,
+        capture_errors: false,
+        follow_redirects: false,
         cache_only: false,
         integrity: None,
         authorization_env: None,
@@ -42,7 +44,7 @@ pub(super) async fn execute(
     super::fetch_response(action, workspace, Some(permit)).await
 }
 
-async fn serve(response: impl AsRef<[u8]>) -> String {
+pub(super) async fn serve(response: impl AsRef<[u8]>) -> String {
     let response = response.as_ref().to_vec();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

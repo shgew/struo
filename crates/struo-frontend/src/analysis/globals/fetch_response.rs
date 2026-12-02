@@ -24,6 +24,8 @@ pub(super) fn fetch_response_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] request_headers: Option<Value<'v>>,
         #[starlark(require = named)] response_headers: Option<Value<'v>>,
         #[starlark(require = named, default = false)] allow_not_found: bool,
+        #[starlark(require = named, default = false)] capture_errors: bool,
+        #[starlark(require = named, default = false)] follow_redirects: bool,
         #[starlark(require = named, default = false)] cache_only: bool,
         #[starlark(require = named)] integrity: Option<Value<'v>>,
         #[starlark(require = named)] authorization_env: Option<String>,
@@ -93,6 +95,10 @@ pub(super) fn fetch_response_globals(builder: &mut GlobalsBuilder) {
             );
             ensure!(!allow_not_found && integrity.is_none_or(Value::is_none) && authorization_env.is_none(),
                 "Git reference observations do not support allow_not_found, integrity or authorization_env");
+            ensure!(
+                !capture_errors && !follow_redirects,
+                "HTTP response policy is not supported for Git observations"
+            );
         }
         ensure!(
             matches!(parsed.scheme(), "http" | "https" | "file")
@@ -137,6 +143,8 @@ pub(super) fn fetch_response_globals(builder: &mut GlobalsBuilder) {
                 request_headers,
                 response_headers,
                 allow_not_found,
+                capture_errors,
+                follow_redirects,
                 integrity,
                 authorization_env,
                 cache_only,

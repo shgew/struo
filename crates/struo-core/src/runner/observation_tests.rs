@@ -14,6 +14,8 @@ fn observation(url: String) -> Action {
         request_headers: BTreeMap::default(),
         response_headers: Vec::new(),
         allow_not_found: true,
+        capture_errors: false,
+        follow_redirects: false,
         cache_only: false,
         integrity: None,
         authorization_env: None,

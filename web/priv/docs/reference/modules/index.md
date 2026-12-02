@@ -17,6 +17,16 @@ implementation records, not alternatives to declaring `go_workspace` or
 ordinary Go package targets. Metadata/source authentication uses native
 checksums, while version selection stays in Starlark. Incomplete deferred
 catalogs fail graph inspection and test selection instead of omitting targets.
+`go_resolved_graph.deps` accepts both `go_package` and `go_resolution`
+providers. Native root builds settle test-import metadata through readiness
+dependencies without compiling test binaries, so subsequent read-only queries
+include the complete test graph. Cold queries do not execute missing producers.
+`go_workspace` accepts non-configurable `goos`, `goarch`, `tags` and `cgo`
+attributes for consistent source selection and compilation. Unset platform and
+cgo values use effective Go settings; tags default to an empty list. Struo owns
+module mapping, import traversal and embed expansion, using Go's `go/build`
+library for source constraints and cgo directives rather than invoking native
+graph-loading commands.
 The seed exposes its ready promise and the `go_` and `go-module-` selectors;
 it does not establish package names through a pre-selection native catalog.
 The post-MVS authenticated package probe assigns the actual package/test names.
@@ -621,6 +631,15 @@ Workspace range checks support numeric versions, caret, tilde, comparators,
 wildcards, hyphen ranges and alternatives; other linked ranges need the
 native resolver. Full native peer resolution and resolution-configuration
 freshness remain experimental limitations.
+
+Frozen Yarn layouts require the default hoisting and self-reference policies.
+Classic `workspaces.nohoist`, Berry `nmHoistingLimits` and `nmSelfReferences`,
+and member `installConfig` settings report `javascript.yarn_layout` when they
+request a nondefault layout. Explicit default settings remain supported.
+Frozen Berry platform conditions support single `os` and `cpu` equalities
+joined by `&`. Unknown, complex, malformed or repeated clauses report
+`javascript.yarn_conditions` rather than selecting an approximate package set;
+libc selection reports `javascript.libc`.
 
 ### JavaScript resolution callbacks
 
@@ -1433,6 +1452,16 @@ branches, tags and advertised HEAD, not reflogs or unreachable custom history.
 Multiple retained revisions of one reference, malformed unrelated manifests and
 duplicate repository package identities are not yet fully supported. Manifest patch/replace declarations
 are rejected rather than delegated to native dependency selection.
+Graph-owned manifest loading rejects artifact dependency declarations with
+`cargo.artifact_dependency` instead of treating them as ordinary library
+dependencies. This includes workspace-inherited artifact declarations, but does
+not reject ordinary target-specific dependencies. Use ordinary library
+dependencies or build with native Cargo until artifact dependency units are
+supported. Nonempty dependency overrides through `paths` or `[patch]` in
+the captured `.cargo/config` or `.cargo/config.toml` produce
+`cargo.config_override`. Remove the overrides, import a provenance-bound
+`metadata_file` snapshot, or build with native Cargo. These failures never
+invoke native resolution automatically.
 Explicit provenance-bound `metadata_file` snapshots retain their import path,
 including vendored sources and validated host/target selection. The snapshot
 must be included in `resolver_inputs` (or `srcs` when `resolver_inputs` is empty)
@@ -1699,8 +1728,10 @@ Dependency output snapshots, including transitive snapshots, are explicit action
 inputs so generated content changes invalidate consumers. Test targets also
 execute through the build capability when used as prerequisites.
 
-The Turborepo resolver emits `turbo_task` and `turbo_test` from turbo's package
-graph and `--dry=json` task graph, records every test in `_default_test_roots`,
+The Turborepo resolver loads workspace manifests and Turbo configuration in
+Struo to emit `turbo_task` and `turbo_test`. Explicit graph snapshots remain
+supported inputs; native query and dry-run commands are not graph loaders.
+It records every test in `_default_test_roots`,
 and bridges script-less tasks to the runnable tasks behind them. Its actions
 declare the package, its internal workspace dependencies, installed packages,
 and transitive upstream output snapshots as inputs, and unpack missing upstream
@@ -2803,7 +2834,7 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   `cache_only = True` permits only cached source restoration. A missing result
   or evicted tree fails before reading the origin; it does not change action
   identity. Restore the cached bytes or explicitly allow acquisition to retry.
-- `fetch_response(*, url, destination, trust_identity, refresh_identity, max_bytes, git_revision = None, git_object_prefix = False, request_headers = {}, response_headers = [], allow_not_found = False, cache_only = False, integrity = None, authorization_env = None)`
+- `fetch_response(*, url, destination, trust_identity, refresh_identity, max_bytes, git_revision = None, git_object_prefix = False, request_headers = {}, response_headers = [], allow_not_found = False, capture_errors = False, follow_redirects = False, cache_only = False, integrity = None, authorization_env = None)`
   observes one HTTP(S) or absolute local file URL as a declared output tree.
   `git+https://` and `git+file://` observe a Git repository's raw reference
   advertisement, including symbolic references and peeled annotated tags.
@@ -2849,6 +2880,23 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   and `status = "found"`. With `allow_not_found = True`, an HTTP 404 produces
   `status = "not_found"` and an empty body. Other HTTP errors, redirects,
   transport failures and integrity mismatches fail rather than becoming absence.
+  With `capture_errors = True`, HTTP 404 and 410 become `not_found`; other
+  HTTP failures become `status = "error"`, with `error_kind = "http"`.
+  Network failures and timeouts become errors with `error_kind = "transport"`
+  or `"timeout"`. Captured HTTP observations include an integer `http_status`
+  when a response was received. Non-found bodies are always empty, including
+  interrupted transfers. Authentication failures (401, 403 and 407), invalid
+  policy, resource limits and integrity failures remain fatal.
+  CONNECT proxy refusals and malformed proxy responses also fail; the HTTP
+  client does not expose enough status information to retry them safely.
+  Filesystem writes remain bounded by the transfer deadline. A stalled write
+  fails acquisition without publishing an error observation.
+  Independently, `follow_redirects = True` permits at most ten HTTP(S) requests
+  in a redirect chain, rejects HTTPS downgrades and credential-bearing targets,
+  and strips authorization when the origin changes. Without it, redirects are
+  not followed. Both options participate in action and retained-observation
+  identity only when enabled, preserving existing default identities. Git
+  observations reject these options; local files retain their existing behavior.
   Credentials in URLs and fragments are rejected. `authorization_env` names an
   execution-time authorization header environment variable, never a cache-key
   credential. Callers must partition private observations by trust identity.
@@ -2954,7 +3002,12 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   HCL. It leaves expressions as interpolation strings rather than evaluating them.
   HCL source is limited to 16 MiB; exceeding that limit fails evaluation.
   `json_decode(src, trailing_commas = True)` accepts
-  trailing commas after values, not missing values. With `capture_errors = True`,
+  trailing commas after values, not missing values. Add `comments = True` to
+  accept `//` line comments and `/* ... */` block comments outside strings.
+  Both options default to false and can be combined. Comment markers inside
+  quoted values remain literal; unterminated block comments are parse errors.
+  Comment-enabled decoding accepts at most 16 MiB of original UTF-8 source,
+  including comments. With `capture_errors = True`,
   JSON decoding returns `{"value": decoded, "error": None}` on success and
   `{"value": None, "error": message}` on a parse error. A successful JSON null
   has both fields set to None. Without this option parse errors fail evaluation.
@@ -2989,8 +3042,12 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   XML entities and CDATA are supported.
   Literal line endings normalize to LF; literal attribute whitespace becomes
   spaces, while numeric references preserve the referenced character.
+  ASCII-only source may also declare US-ASCII, ISO-8859-1, latin1 or
+  windows-1252, case-insensitively. These declarations do not transcode bytes:
+  non-ASCII source with those declarations fails, including a UTF-8 BOM.
+  Numeric character references can still produce non-ASCII decoded text.
   DTDs, external or unknown entities, invalid namespace bindings, XML 1.1 and
-  non-UTF-8 declarations fail. Namespace declarations containing entity
+  other encoding declarations fail. Namespace declarations containing entity
   references or literal tabs or line endings are not supported.
   Limits are 4 MiB of source, 64 element levels, 32,768 elements, 128 active
   namespace bindings, and 2 MiB of decoded text and attribute values combined.
@@ -3022,9 +3079,10 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   or, with `position = "continue"`, XID_Continue. Supply exactly one Unicode
   scalar. Empty strings, multiple scalars and other positions fail. Language
   exceptions, such as allowing an underscore initially, belong in the caller.
-- `content_digest(text, algorithm, input_encoding = "utf8")` hashes the decoded
-  input bytes and returns
-  lowercase hexadecimal. Supported algorithms are `sha1`, `sha256`, `sha384`,
+- `content_digest(text, algorithm, input_encoding = "utf8", output_encoding = "hex")` hashes the decoded
+  input bytes and returns lowercase hexadecimal by default. Use
+  `output_encoding = "base64"` for standard padded Base64 of the raw digest,
+  not of its hexadecimal text. Supported algorithms are `sha1`, `sha256`, `sha384`,
   `sha512`, and `blake3`. Input encoding is `utf8`, `utf16le` (without a byte
   order mark), or `hex` (strict hexadecimal byte pairs). Invalid encodings
   fail. This pure function performs no file reads or Unicode
@@ -3079,7 +3137,9 @@ By default, the result maps requested export names to their values. With
 The recording sink belongs to one invocation, including calls from frozen loaded
 functions. With `capture_errors = True`, the result also contains `error`, either
 `None` or a bounded runtime-error string, and retains only exports and records
-created before that error. Parse, load, scope, stack, resource, invalid-recording
+created before that error. A runtime failure while evaluating a supplied loaded
+module returns empty root exports and prior invocation records; the root does
+not run. Parse, load, scope, stack, resource, invalid-recording
 and output-conversion failures remain fatal.
 
 Three capabilities are available only inside the isolated evaluator:
@@ -3885,6 +3945,16 @@ action when the Dockerfile uses syntax that cannot be translated or an option
 that needs whole-file execution. The provider records the resolved
 `execution_mode` and any `fallback_reason`, and the `lint` capability reports a
 `whole_file_execution` note naming the reason.
+Struo owns Dockerfile instruction, dependency and context-input loading without
+running Docker or Buildx. Literal Compose and Bake paths can supply context
+hints, not service or task graphs. Unresolved, inherited, matrix or inline
+context declarations report `dockerfile_context_unsupported`; declare explicit
+Dockerfile and context paths to avoid hint inference. Metadata queries do not
+acquire base-image configuration. During instruction build analysis, unavailable
+or unsupported ONBUILD configuration reports `dockerfile_base_config_unknown`
+rather than assuming no triggers. OCI providers preserve unknown trigger state
+as `None`. Explicit whole-image BuildKit execution remains available; delegating
+image execution does not delegate graph loading.
 Native project discovery creates an `image` target for each `Dockerfile`. The
 Dockerfile's directory supplies its build context unless a local Compose or
 Bake definition names a different one. Named Dockerfiles ending in `.template`

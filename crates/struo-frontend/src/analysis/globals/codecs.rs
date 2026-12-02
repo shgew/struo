@@ -1,6 +1,7 @@
 //! Data-format codecs for TOML, YAML, property lists, and JSON.
 
 use anyhow::Context;
+use base64::Engine as _;
 use serde_json::Value as JsonValue;
 use starlark::environment::GlobalsBuilder;
 use starlark::eval::Evaluator;
@@ -115,6 +116,7 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
         text: &str,
         algorithm: &str,
         #[starlark(require = named, default = "utf8")] input_encoding: &str,
+        #[starlark(require = named, default = "hex")] output_encoding: &str,
     ) -> anyhow::Result<String> {
         let bytes = match input_encoding {
             "utf8" => std::borrow::Cow::Borrowed(text.as_bytes()),
@@ -124,15 +126,20 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
             "hex" => std::borrow::Cow::Owned(hex::decode(text)?),
             _ => anyhow::bail!("content_digest input_encoding must be utf8, utf16le, or hex"),
         };
-        match algorithm {
-            "sha1" => Ok(hex::encode(<sha1::Sha1 as sha1::Digest>::digest(&bytes))),
-            "sha256" => Ok(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes))),
-            "sha384" => Ok(hex::encode(<sha2::Sha384 as sha2::Digest>::digest(&bytes))),
-            "sha512" => Ok(hex::encode(<sha2::Sha512 as sha2::Digest>::digest(&bytes))),
-            "blake3" => Ok(blake3::hash(&bytes).to_hex().to_string()),
+        let digest = match algorithm {
+            "sha1" => <sha1::Sha1 as sha1::Digest>::digest(&bytes).to_vec(),
+            "sha256" => <sha2::Sha256 as sha2::Digest>::digest(&bytes).to_vec(),
+            "sha384" => <sha2::Sha384 as sha2::Digest>::digest(&bytes).to_vec(),
+            "sha512" => <sha2::Sha512 as sha2::Digest>::digest(&bytes).to_vec(),
+            "blake3" => blake3::hash(&bytes).as_bytes().to_vec(),
             _ => anyhow::bail!(
                 "content_digest algorithm must be sha1, sha256, sha384, sha512, or blake3"
             ),
+        };
+        match output_encoding {
+            "hex" => Ok(hex::encode(digest)),
+            "base64" => Ok(base64::engine::general_purpose::STANDARD.encode(digest)),
+            _ => anyhow::bail!("content_digest output_encoding must be hex or base64"),
         }
     }
 
@@ -209,35 +216,43 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
         crate::analysis::property_list::starlark_to_plist_xml(value)
     }
 
-    /// Decode JSON into Starlark dictionaries/lists/scalars. Dependency
-    /// resolvers use this for machine output from ecosystem-native
-    /// resolution commands. `trailing_commas = True` also accepts a comma
-    /// before a closing bracket or brace.
+    /// Decode JSON into Starlark dictionaries/lists/scalars. Optional comments
+    /// and trailing commas leave string contents untouched.
     fn json_decode<'v>(
         src: &str,
         #[starlark(require = named, default = false)] trailing_commas: bool,
+        #[starlark(require = named, default = false)] comments: bool,
         #[starlark(require = named, default = false)] capture_errors: bool,
         #[starlark(require = named, default = false)] report_duplicates: bool,
         #[starlark(require = named, default = false)] report_order: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
-        if report_duplicates || report_order {
+        if comments || report_duplicates || report_order {
             json::validate_source(src)?;
         }
-        let cleaned;
-        let src = if trailing_commas {
-            cleaned = strip_trailing_commas(src);
-            &cleaned
-        } else {
-            src
-        };
-        let parsed = if report_duplicates || report_order {
-            json::decode(src, report_duplicates, report_order)
-        } else {
-            serde_json::from_str(src)
-                .map(|value| (value, Vec::new(), serde_json::Map::new()))
-                .map_err(anyhow::Error::from)
-        };
+        let parsed = (|| {
+            let uncommented;
+            let src = if comments {
+                uncommented = json::strip_comments(src)?;
+                &uncommented
+            } else {
+                src
+            };
+            let cleaned;
+            let src = if trailing_commas {
+                cleaned = strip_trailing_commas(src);
+                &cleaned
+            } else {
+                src
+            };
+            if report_duplicates || report_order {
+                json::decode(src, report_duplicates, report_order)
+            } else {
+                serde_json::from_str(src)
+                    .map(|value| (value, Vec::new(), serde_json::Map::new()))
+                    .map_err(anyhow::Error::from)
+            }
+        })();
         let value = match parsed {
             Ok((value, duplicates, object_keys))
                 if capture_errors || report_duplicates || report_order =>

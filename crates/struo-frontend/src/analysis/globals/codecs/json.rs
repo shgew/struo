@@ -7,9 +7,55 @@ use serde_json::{Map, Number, Value};
 #[error("{0}")]
 pub(super) struct ResourceLimit(String);
 
+pub(super) fn strip_comments(src: &str) -> anyhow::Result<String> {
+    let bytes = src.as_bytes();
+    let mut output = bytes.to_vec();
+    let mut index = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else if byte == b'"' {
+            in_string = true;
+        } else if byte == b'/' && matches!(bytes.get(index + 1), Some(b'/' | b'*')) {
+            let start = index;
+            let block = bytes[index + 1] == b'*';
+            index += 2;
+            if block {
+                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                {
+                    index += 1;
+                }
+                anyhow::ensure!(index + 1 < bytes.len(), "unterminated JSON block comment");
+                index += 2;
+            } else {
+                while index < bytes.len() && !matches!(bytes[index], b'\r' | b'\n') {
+                    index += 1;
+                }
+            }
+            for byte in &mut output[start..index] {
+                if !matches!(*byte, b'\r' | b'\n') {
+                    *byte = b' ';
+                }
+            }
+            continue;
+        }
+        index += 1;
+    }
+    Ok(String::from_utf8(output)?)
+}
+
 pub(super) fn validate_source(src: &str) -> anyhow::Result<()> {
     if src.len() > 16 * 1024 * 1024 {
-        return Err(ResourceLimit("JSON duplicate reporting source exceeds 16 MiB".into()).into());
+        return Err(ResourceLimit("JSON source exceeds 16 MiB".into()).into());
     }
     Ok(())
 }

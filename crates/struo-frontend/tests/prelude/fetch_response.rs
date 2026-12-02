@@ -22,6 +22,7 @@ fn metadata_response_declares_source_policy_without_reading_the_host() {
         r#"url = "https://example.invalid/metadata?format=1", destination = "out/metadata",
         trust_identity = "public-key-v2", refresh_identity = "generation-3", max_bytes = 4096,
         allow_not_found = True, authorization_env = "NOT_PRESENT",
+        capture_errors = True, follow_redirects = True,
         request_headers = {"accept": "application/example+json"},
         response_headers = ["link", "content-type", "link"],
         integrity = {"sha256": "ab" * 32}"#,
@@ -43,6 +44,8 @@ fn metadata_response_declares_source_policy_without_reading_the_host() {
     assert_eq!(operation["refresh_identity"], "generation-3");
     assert_eq!(operation["max_bytes"], 4096);
     assert_eq!(operation["allow_not_found"], true);
+    assert_eq!(operation["capture_errors"], true);
+    assert_eq!(operation["follow_redirects"], true);
     assert_eq!(operation["authorization_env"], "NOT_PRESENT");
     assert_eq!(
         operation["request_headers"],
@@ -67,6 +70,8 @@ fn git_reference_response_declares_transport_without_host_work() {
     }
     for policy in [
         "allow_not_found = True",
+        "capture_errors = True",
+        "follow_redirects = True",
         "authorization_env = 'TOKEN'",
         "integrity = {'sha256': 'ab' * 32}",
     ] {

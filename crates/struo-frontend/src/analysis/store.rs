@@ -111,6 +111,10 @@ pub enum DeclaredActionOperation {
         response_headers: Vec<String>,
         #[serde(default)]
         allow_not_found: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        capture_errors: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        follow_redirects: bool,
         integrity: Option<struo_core::Integrity>,
         authorization_env: Option<String>,
         #[serde(default)]
