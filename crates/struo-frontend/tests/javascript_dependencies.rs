@@ -622,8 +622,8 @@ fn each_lockfile_yields_one_fetch_per_package_and_per_member_closures() {
         "is-number@7.0.0",
         "js-tokens@4.0.0",
         "loose-envify@1.4.0",
-        "react@18.2.0",
-        "use-sync-external-store@1.2.0",
+        "react@18.3.1",
+        "use-sync-external-store@1.7.0",
     ]);
     for manager in MANAGERS {
         let workspace = workspace(manager);
@@ -1066,7 +1066,7 @@ fn berry_does_not_take_a_peer_from_an_unrelated_workspace() {
         let mut manifest: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         if add {
-            manifest["dependencies"]["use-sync-external-store"] = serde_json::json!("1.2.0");
+            manifest["dependencies"]["use-sync-external-store"] = serde_json::json!("1.7.0");
         } else {
             manifest["dependencies"]
                 .as_object_mut()
@@ -1083,7 +1083,7 @@ fn berry_does_not_take_a_peer_from_an_unrelated_workspace() {
         .unwrap()
         .remove(serde_yaml::Value::String("use-sync-external-store".into()));
     lock["root@workspace:."]["dependencies"]["use-sync-external-store"] =
-        serde_yaml::Value::String("npm:1.2.0".into());
+        serde_yaml::Value::String("npm:1.7.0".into());
     fs::write(path, serde_yaml::to_string(&lock).unwrap()).unwrap();
     let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
     let owner = graph
@@ -1125,17 +1125,17 @@ fn berry_accepts_parent_self_and_peer_with_default_providers() {
             .unwrap()
             .remove(serde_yaml::Value::String(removed.into()));
         if parent_self {
-            lock["react@npm:18.2.0"]["dependencies"]["use-sync-external-store"] =
-                serde_yaml::Value::String("npm:1.2.0".into());
+            lock["react@npm:18.3.1"]["dependencies"]["use-sync-external-store"] =
+                serde_yaml::Value::String("npm:1.7.0".into());
         } else {
-            lock["use-sync-external-store@npm:1.2.0"]["dependencies"]["react"] =
-                serde_yaml::Value::String("npm:18.2.0".into());
+            lock["use-sync-external-store@npm:1.7.0"]["dependencies"]["react"] =
+                serde_yaml::Value::String("npm:18.3.1".into());
         }
         fs::write(path, serde_yaml::to_string(&lock).unwrap()).unwrap();
         let graph = load(&workspace);
         let closure = locked_closure(&graph, "packages+a.node_modules");
-        assert!(closure.contains("react@18.2.0"));
-        assert!(closure.contains("use-sync-external-store@1.2.0"));
+        assert!(closure.contains("react@18.3.1"));
+        assert!(closure.contains("use-sync-external-store@1.7.0"));
     }
 }
 
