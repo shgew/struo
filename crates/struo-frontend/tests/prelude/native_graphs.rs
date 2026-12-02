@@ -1615,7 +1615,7 @@ result = "done"
     let source = serde_json::to_value(store.actions[1].operation.as_ref().unwrap()).unwrap();
     assert_eq!(source["kind"], "git_acquire");
     assert_eq!(source["revision"], "a".repeat(64));
-    assert_eq!(source["submodules"], "reject");
+    assert_eq!(source["submodules"], "recursive");
     assert_eq!(source["cache_only"], true);
     assert!(store.observations.entries().is_empty());
 }

@@ -204,9 +204,10 @@ async fn mappings(
     let text = std::str::from_utf8(&bytes).map_err(|_| invalid("non-UTF-8 .gitmodules mapping"))?;
     let mut modules = BTreeMap::<&str, (Option<&str>, Option<&str>)>::new();
     for record in text.split_terminator('\0') {
-        let (key, value) = record
-            .split_once('\n')
-            .ok_or_else(|| invalid("invalid .gitmodules record"))?;
+        let (key, value) = match record.split_once('\n') {
+            Some((key, value)) => (key, Some(value)),
+            None => (record, None),
+        };
         let Some(key) = key.strip_prefix("submodule.") else {
             continue;
         };
@@ -216,6 +217,7 @@ async fn mappings(
         if !matches!(field, "path" | "url") {
             continue;
         }
+        let value = value.ok_or_else(|| invalid("invalid .gitmodules record"))?;
         let module = modules.entry(name).or_default();
         let slot = if field == "path" {
             &mut module.0

@@ -161,6 +161,42 @@ JSON
     The output should equal '["Sources/Assets/Resources/Declared.xcassets","Sources/Assets/Resources/message.txt","Sources/Assets/Copied/raw.txt"]'
   End
 
+  acquire_package_submodule() {
+    child="$SPEC_ROOT/upstream-child"
+    parent="$SPEC_ROOT/upstream-parent"
+    git init -q "$child" && git init -q "$parent" || return
+    printf 'pinned\n' > "$child/source.txt"
+    git -C "$child" add source.txt && git -C "$child" -c user.name=Test -c user.email=test@example.test commit -qm initial || return
+    git -C "$parent" -c protocol.file.allow=always submodule add -q "file://$child" Sources/Vendored || return
+    printf '\tshallow\n' >> "$parent/.gitmodules"
+    git -C "$parent" -c user.name=Test -c user.email=test@example.test commit -qam pinned || return
+    revision=$(git -C "$parent" rev-parse HEAD) || return
+    printf 'newer\n' > "$child/source.txt"
+    git -C "$child" -c user.name=Test -c user.email=test@example.test commit -qam newer || return
+    cat > "$WORKSPACE/struo.toml" <<TOML
+[[target]]
+name = "Metadata"
+kind = "swift_package_metadata"
+[target.attrs]
+operation = "source"
+location = "$parent"
+revision = "$revision"
+TOML
+    STRUO_CHANGE_TRACKER=0 struo build Metadata > "$SPEC_ROOT/build.out" 2>&1 || { cat "$SPEC_ROOT/build.out"; return 1; }
+    [ "$(cat "$WORKSPACE/.struo/out/Metadata/source/Sources/Vendored/source.txt")" = pinned ] || return 1
+    mv "$child" "$child-away" && mv "$parent" "$parent-away" || return
+    rm -rf "$WORKSPACE/.struo/out/Metadata/source"
+    printf 'cache_only = true\n' >> "$WORKSPACE/struo.toml"
+    STRUO_CHANGE_TRACKER=0 struo build Metadata > "$SPEC_ROOT/build.out" 2>&1 || { cat "$SPEC_ROOT/build.out"; return 1; }
+    cat "$WORKSPACE/.struo/out/Metadata/source/Sources/Vendored/source.txt"
+  }
+
+  It 'acquires a Swift package Git submodule at the recorded revision'
+    When call acquire_package_submodule
+    The status should be success
+    The output should equal 'pinned'
+  End
+
   It 'builds and tests the package from the parent directory'
     Skip if 'requires Xcode' macos_toolchain_unavailable
     write_hello_package

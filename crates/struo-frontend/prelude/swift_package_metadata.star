@@ -14,7 +14,7 @@ def _swiftpm_metadata_impl(ctx):
         )
     elif operation == "source":
         output = declare_output("source")
-        git_acquire(url = _swiftpm_git_acquisition_url(attrs["location"]), revision = attrs["revision"], destination = output, submodules = "reject", cache_only = attrs.get("cache_only", False), identifier = "swiftpm-source")
+        git_acquire(url = _swiftpm_git_acquisition_url(attrs["location"]), revision = attrs["revision"], destination = output, submodules = "recursive", cache_only = attrs.get("cache_only", False), identifier = "swiftpm-source")
     elif operation in ["registry_metadata", "registry_archive"]:
         output = declare_output("response")
         fetch_response(

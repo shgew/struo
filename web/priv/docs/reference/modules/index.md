@@ -1934,8 +1934,14 @@ weaken the global or registry unsigned policy. A retained release observation
 is not a replacement for native signature verification or signer continuity.
 
 Missing sources for full revision-pinned source-control candidates produce
-`source` actions using `git_acquire`, with submodules rejected. Both SHA-1 and
-SHA-256 commit IDs are supported. Canonical local paths become UTF-8
+`source` actions using `git_acquire`. Submodules are fetched recursively at
+the exact revisions recorded in each Git tree. Resolved submodule URLs must
+meet the same transport restrictions as the parent: anonymous HTTPS or
+canonical absolute `file://` URLs, with local access forbidden for HTTPS parents.
+Warm the recursive cache before
+switching to offline mode; an older source cache that rejected submodules does
+not satisfy this action. Both SHA-1 and SHA-256 commit IDs are supported.
+Canonical local paths become UTF-8
 percent-encoded file URLs. `sources` may instead bind a candidate's source key
 to an explicit `{producer, path}`. Automatically acquired paths come from the
 producer's sole tree output, not an assumed output-directory convention.
