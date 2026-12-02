@@ -16,7 +16,7 @@ use super::{
     host_os_str, inherited_environment_sha256, read_bounded_host_file, sha256_hex,
 };
 use crate::analysis::store::{
-    observe, with_store, AnalysisObservations, CommandPolicy, HostCache, Observation,
+    observe, with_store, AnalysisObservations, CommandCheck, CommandPolicy, HostCache, Observation,
     HOST_COMMAND_OUTPUT_LIMIT,
 };
 
@@ -426,7 +426,7 @@ pub(super) fn command_observation_holds(
                 env,
                 cwd.as_deref().map(Path::new),
                 *merge_stderr,
-                *check,
+                CommandCheck::new(*check, false),
                 max_output_bytes.unwrap_or(HOST_COMMAND_OUTPUT_LIMIT),
                 files,
             )

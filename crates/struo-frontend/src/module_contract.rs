@@ -379,8 +379,8 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Resolve an optional executable.",
             ),
             entry(
-                "host_command(argv, env = {}, cwd = None, merge_stderr = False, check = True)",
-                "Run a trusted discovery command whose arguments, environment, and working directory participate in analysis caching. It may write scratch state only under .struo/tmp. With check = False a non-zero exit returns the captured output instead of failing, for idempotent setup that a later probe verifies.",
+                "host_command(argv, env = {}, cwd = None, merge_stderr = False, check = True, optional = False)",
+                "Run a trusted discovery command whose arguments, environment, and working directory participate in analysis caching. It may write scratch state only under .struo/tmp. With check = False a non-zero exit returns the captured output instead of failing, for idempotent setup that a later probe verifies. With optional = True, execution and output errors return None without recording a replayable result.",
             ),
             entry(
                 "host_cached_command(argv, inputs, env = {}, cwd = None, check = True)",
@@ -450,6 +450,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             entry(
                 "json_decode(source)",
                 "Decode structured JSON data for a resolver.",
+            ),
+            entry(
+                "json_decode_stream(source, max_value_bytes, max_values, optional = False)",
+                "Decode consecutive JSON values in order. Adjacent self-delimiting values and whitespace separators are both supported. Bounds apply to the value count and each value including preceding whitespace. With optional = True an invalid or oversized stream returns None.",
             ),
             entry(
                 "toml_decode(source)",

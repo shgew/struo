@@ -3633,6 +3633,64 @@ result = _json_encode({{
 }
 
 #[test]
+fn xcode_batched_classic_projects_preserve_documents_and_prefer_json_projects() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return "/repo"
+
+def host_file_exists(path):
+    return path in [
+        "/repo/First.xcodeproj/project.pbxproj",
+        "/repo/Second.xcodeproj/project.pbxproj",
+        "/repo/Modern.xcodeproj/project.xcproj",
+        "/repo/Modern.xcodeproj/project.pbxproj",
+        "/repo/Last.xcodeproj/project.pbxproj",
+    ]
+
+def host_file_read(path):
+    if path == "/repo/Modern.xcodeproj/project.xcproj":
+        return '{"configurations":["Debug"],"targets":[],"files":[]}'
+    fail("unexpected path " + path)
+
+def host_command(argv, **kwargs):
+    docs = {
+        "/repo/First.xcodeproj/project.pbxproj": '{"rootObject":"First}{Literal"}',
+        "/repo/Second.xcodeproj/project.pbxproj": '{"rootObject":"Second"}',
+        "/repo/Last.xcodeproj/project.pbxproj": '{"rootObject":"Last"}',
+    }
+    return "".join([docs[path] for path in argv[5:]])
+
+projects = []
+def consume(path, doc):
+    projects.append((path, doc["rootObject"] if "objects" not in doc else "normalized JSON"))
+_xcode_consume_projects({"attr": {}}, [
+    "First.xcodeproj", "Missing.xcodeproj", "Second.xcodeproj", "Modern.xcodeproj", "Last.xcodeproj",
+], skip_missing = True, consume = consume)
+result = repr(projects)
+"#,
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[("First.xcodeproj", "First}{Literal"), ("Second.xcodeproj", "Second"), ("Modern.xcodeproj", "normalized JSON"), ("Last.xcodeproj", "Last")]"#
+    );
+    let error = eval_prelude_source_to_repr(
+        r#"result = repr(json_decode_stream("{}{\"x\":", max_value_bytes = 16, max_values = 2))"#
+            .into(),
+    )
+    .unwrap_err();
+    assert!(error.contains("EOF"), "{error}");
+    assert_eq!(
+        eval_prelude_source_to_repr(
+            r#"result = repr(json_decode_stream("{}{\"x\":", max_value_bytes = 16, max_values = 2, optional = True))"#
+                .into(),
+        )
+        .unwrap(),
+        "None"
+    );
+}
+
+#[test]
 fn xcode_json_project_keeps_qualified_and_unqualified_definitions() {
     let source = package_source(
         r#"

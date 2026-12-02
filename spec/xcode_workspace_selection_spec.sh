@@ -14,8 +14,8 @@ Describe 'Xcode project selection without a manifest'
     mkdir -p "$SPEC_ROOT/bin"
     cat > "$SPEC_ROOT/bin/plutil" <<'SH'
 #!/bin/sh
-for path in "$@"; do :; done
-exec cat "$path"
+shift 4
+exec cat "$@"
 SH
     cat > "$SPEC_ROOT/bin/xcrun" <<'SH'
 #!/bin/sh

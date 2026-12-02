@@ -2556,7 +2556,7 @@ separate update workflow.
   primitive requires POSIX access checks and UTF-8 candidate paths; unsupported
   platforms fail evaluation and cannot validate stored observations. Observations re-run
   this search, including previously missing and newly earlier candidates.
-- `host_command(argv, env = {}, cwd = None, merge_stderr = False, check = True, max_output_bytes = None, read_only_workspace = False, allow_network_bind = False, files = {})`
+- `host_command(argv, env = {}, cwd = None, merge_stderr = False, check = True, max_output_bytes = None, read_only_workspace = False, allow_network_bind = False, files = {}, optional = False)`
   runs a discovery command and returns standard output. A non-zero exit status
   fails analysis unless `check = False`, which returns the captured output
   for idempotent setup that a later probe verifies. Arguments, environment
@@ -2575,6 +2575,9 @@ separate update workflow.
   the bound applies while capturing each stream and to the merged result,
   and is recorded with the observation so later validation re-runs the
   command under the same limit.
+  With `optional = True`, execution and output errors return `None` instead of
+  failing analysis or reporting a tool failure. An optional failure makes the
+  analysis ineligible for replay.
   Use `files` to pass large text inputs without putting them in command-line
   arguments. It maps relative paths to contents. In environment values,
   `{{struo.command_files}}` expands to the temporary directory containing
@@ -3060,6 +3063,12 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   prefixed data, trailing bytes, inconsistent ZIP64 records and excessive
   metadata are refused. Embedded end records with excessive entry counts may
   also be refused to prevent decoder fallback from bypassing the limits.
+- `json_decode_stream(src, max_value_bytes = N, max_values = M, optional = False)` decodes
+  consecutive JSON values into a Starlark list in stream order. Adjacent
+  self-delimiting values and whitespace separators are supported. Each value
+  including preceding whitespace must fit the byte limit, and the stream
+  cannot exceed the given value count. Invalid, truncated, or oversized input
+  fails unless `optional = True`, which returns `None`.
 - `toml_decode(src)`, `yaml_decode(src)` and `json_decode(src)` decode data
   into Starlark values. `toml_decode(src, capture_errors = True)` returns
   `{"value": decoded, "error": None}` on success and

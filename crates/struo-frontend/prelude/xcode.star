@@ -144,26 +144,43 @@ def _xcode_project_dir(project_path):
         return _parent_dir(_parent_dir(project_path))
     return _parent_dir(project_path)
 
-def _xcode_pbxproj_path(project_path):
-    # `project_path` is either the `.xcodeproj` bundle or its `project.pbxproj`
-    # or `project.xcproj`. Returns whichever manifest exists so an existence
-    # check on the return value tells the caller the project is present.
-    if _ends_with(project_path, "/project.pbxproj") or _ends_with(project_path, "/project.xcproj"):
-        return project_path
-    xcproj_path = project_path + "/project.xcproj"
-    if host_file_exists(_xcode_abs(xcproj_path)):
-        return xcproj_path
-    return project_path + "/project.pbxproj"
+_XCODE_CLASSIC_PROJECT_BATCH = 4
+_XCODE_CLASSIC_PROJECT_OUTPUT_LIMIT = 16 * 1024 * 1024
 
-def _xcode_read_pbxproj(ctx, project_path):
-    bundle = project_path
-    if _ends_with(bundle, "/project.pbxproj") or _ends_with(bundle, "/project.xcproj"):
-        bundle = _parent_dir(bundle)
-    xcproj_path = bundle + "/project.xcproj"
-    if host_file_exists(_xcode_abs(xcproj_path)):
-        return _xcode_read_xcproj(ctx, xcproj_path)
-    raw = host_command(["plutil", "-convert", "json", "-o", "-", _xcode_abs(bundle + "/project.pbxproj")])
-    return json_decode(raw)
+def _xcode_consume_classic_projects(batch, consume):
+    if not batch:
+        return
+    argv = ["plutil", "-convert", "json", "-o", "-"]
+    docs = None
+    if len(batch) > 1:
+        raw = host_command(argv + [path for _, path in batch], max_output_bytes = _XCODE_CLASSIC_PROJECT_OUTPUT_LIMIT, optional = True)
+        if raw != None:
+            docs = json_decode_stream(raw, max_value_bytes = _XCODE_CLASSIC_PROJECT_OUTPUT_LIMIT, max_values = len(batch), optional = True)
+            if docs != None and len(docs) != len(batch):
+                docs = None
+    # Replay anomalous batches one project at a time so conversion cannot
+    # mask an earlier failure while consuming the preceding project.
+    for i, (project_path, path) in enumerate(batch):
+        project = docs[i] if docs != None else json_decode(host_command(argv + [path]))
+        consume(project_path, project)
+    batch.clear()
+
+def _xcode_consume_projects(ctx, project_paths, skip_missing, consume):
+    batch = []
+    for project_path in project_paths:
+        bundle = project_path
+        if _ends_with(bundle, "/project.pbxproj") or _ends_with(bundle, "/project.xcproj"):
+            bundle = _parent_dir(bundle)
+        xcproj_path = bundle + "/project.xcproj"
+        pbxproj_path = _xcode_abs(bundle + "/project.pbxproj")
+        if host_file_exists(_xcode_abs(xcproj_path)):
+            _xcode_consume_classic_projects(batch, consume)
+            consume(project_path, _xcode_read_xcproj(ctx, xcproj_path))
+        elif not skip_missing or host_file_exists(pbxproj_path):
+            batch.append((project_path, pbxproj_path))
+            if len(batch) == _XCODE_CLASSIC_PROJECT_BATCH:
+                _xcode_consume_classic_projects(batch, consume)
+    _xcode_consume_classic_projects(batch, consume)
 
 # ---------------------------------------------------------------------------
 # New Xcode 27.2 `project.xcproj` (JSON) reader
@@ -6404,10 +6421,8 @@ def _xcode_workspace_resolver(ctx):
     # a dependency that crosses a project boundary resolves to the emitted id.
     projects = []
     name_to_id = {}
-    for project_path in project_paths:
-        if skip_missing and not host_file_exists(_xcode_abs(_xcode_pbxproj_path(project_path))):
-            continue
-        project = _xcode_read_pbxproj(ctx, project_path)
+
+    def consume(project_path, project):
         objects = project["objects"]
         root_project = objects[project["rootObject"]] or {}
         project_dir = _xcode_project_dir(project_path)
@@ -6444,6 +6459,7 @@ def _xcode_workspace_resolver(ctx):
             ],
         })
 
+    _xcode_consume_projects(ctx, project_paths, skip_missing, consume)
     native = _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration)
     return _xcode_package_workspace_seed(ctx, entry_path, projects, native)
 

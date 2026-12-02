@@ -19,7 +19,7 @@ use super::{
 };
 use crate::analysis::action_history::make_history;
 use crate::analysis::store::{
-    analysis_active, observe, observe_unrecordable, with_store, Observation,
+    analysis_active, observe, observe_unrecordable, with_store, CommandCheck, Observation,
     HOST_COMMAND_OUTPUT_LIMIT,
 };
 use crate::analysis::values::{
@@ -370,6 +370,8 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     /// inherently large, such as a build system's action graph. The bound is
     /// part of the recorded observation, so a later validation re-runs the
     /// command under the same bound.
+    /// With `optional = True`, execution and output errors return `None`
+    /// without reporting a tool failure or recording a replayable result.
     /// Schema parsing returns `""`.
     #[allow(clippy::too_many_arguments)]
     fn host_command<'v>(
@@ -382,9 +384,11 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = false)] read_only_workspace: bool,
         #[starlark(require = named, default = false)] allow_network_bind: bool,
         #[starlark(require = named)] files: Option<Value<'v>>,
-    ) -> anyhow::Result<String> {
+        #[starlark(require = named, default = false)] optional: bool,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
         if !analysis_active() {
-            return Ok(String::new());
+            return Ok(eval.heap().alloc(""));
         }
         ensure_host_process_allowed()?;
         anyhow::ensure!(
@@ -430,7 +434,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                     .map_err(|_| anyhow!("expected `max_output_bytes` to be positive"))?
             }
         };
-        if read_only_workspace {
+        let output = if read_only_workspace {
             observe_unrecordable();
             let program = argv
                 .first()
@@ -438,78 +442,93 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             anyhow::ensure!(Path::new(program).is_absolute(), "confined host_command requires an absolute executable path; resolve it with host_which");
             let workspace = with_store(|store| store.unwrap().workspace_root.clone());
             let cwd = cwd.map_or_else(|| workspace.clone(), PathBuf::from);
-            let output = std::thread::scope(|scope| {
-                scope
-                    .spawn(|| -> Result<std::process::Output> {
-                        let runtime = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()?;
-                        Ok(runtime.block_on(struo_core::capture_read_only_command(
-                            &argv,
-                            &env,
-                            &workspace,
-                            &cwd,
-                            300_000,
-                            max_output_bytes,
-                            allow_network_bind,
-                        ))?)
-                    })
-                    .join()
-                    .map_err(|_| anyhow!("confined host_command worker panicked"))?
-            })?;
-            if check && !output.status.success() {
-                anyhow::bail!(
-                    "confined host_command exited with {}: {}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr)
-                );
-            }
-            let mut stdout = String::from_utf8(output.stdout).context("non-UTF-8 stdout")?;
-            if merge_stderr {
-                anyhow::ensure!(
-                    stdout.len() as u64 + output.stderr.len() as u64 <= max_output_bytes,
-                    "host command output exceeds the analysis limit"
-                );
-                stdout.push_str(&String::from_utf8(output.stderr).context("non-UTF-8 stderr")?);
-            }
-            return Ok(stdout);
-        }
-        let output = with_store(|store| -> Result<String> {
-            let store = store.ok_or_else(|| anyhow!("host_command called outside analysis"))?;
-            if let Some(cwd) = cwd {
-                if !Path::new(cwd).is_absolute() {
-                    return Err(anyhow!("host_command cwd must be absolute, got `{cwd}`"));
+            (|| -> Result<String> {
+                let output = std::thread::scope(|scope| {
+                    scope
+                        .spawn(|| -> Result<std::process::Output> {
+                            let runtime = tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()?;
+                            Ok(runtime.block_on(struo_core::capture_read_only_command(
+                                &argv,
+                                &env,
+                                &workspace,
+                                &cwd,
+                                300_000,
+                                max_output_bytes,
+                                allow_network_bind,
+                            ))?)
+                        })
+                        .join()
+                        .map_err(|_| anyhow!("confined host_command worker panicked"))?
+                })?;
+                if check && !output.status.success() {
+                    anyhow::bail!(
+                        "confined host_command exited with {}: {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr)
+                    );
                 }
+                let mut stdout = String::from_utf8(output.stdout).context("non-UTF-8 stdout")?;
+                if merge_stderr {
+                    anyhow::ensure!(
+                        stdout.len() as u64 + output.stderr.len() as u64 <= max_output_bytes,
+                        "host command output exceeds the analysis limit"
+                    );
+                    stdout.push_str(&String::from_utf8(output.stderr).context("non-UTF-8 stderr")?);
+                }
+                Ok(stdout)
+            })()
+        } else {
+            if let Some(cwd) = cwd {
+                anyhow::ensure!(
+                    Path::new(cwd).is_absolute(),
+                    "host_command cwd must be absolute, got `{cwd}`"
+                );
             }
-            store.host_cache.command_with_files(
-                &argv,
-                &env,
-                cwd.map(Path::new),
-                merge_stderr,
-                check,
-                max_output_bytes,
-                &files,
-            )
-        })?;
-        // The output digest rather than the output: a discovery command's
-        // answer can be megabytes, and replay only needs to know whether the
-        // answer is the same one.
-        let program = argv.first().and_then(|program| {
-            with_store(|store| store.and_then(|store| store.host_cache.program_identity(program)))
-        });
-        observe(Observation::Command {
-            argv,
-            env,
-            files,
-            cwd: cwd.map(ToOwned::to_owned),
-            merge_stderr,
-            check,
-            output_sha256: sha256_hex(output.as_bytes()),
-            program,
-            max_output_bytes: (max_output_bytes != HOST_COMMAND_OUTPUT_LIMIT)
-                .then_some(max_output_bytes),
-        });
-        Ok(output)
+            let output = with_store(|store| -> Result<String> {
+                let store = store.ok_or_else(|| anyhow!("host_command called outside analysis"))?;
+                store.host_cache.command_with_files(
+                    &argv,
+                    &env,
+                    cwd.map(Path::new),
+                    merge_stderr,
+                    CommandCheck::new(check, !optional),
+                    max_output_bytes,
+                    &files,
+                )
+            });
+            if let Ok(output) = &output {
+                // Replay only needs to know whether a discovery command's
+                // answer is unchanged, so store its digest rather than its output.
+                let program = argv.first().and_then(|program| {
+                    with_store(|store| {
+                        store.and_then(|store| store.host_cache.program_identity(program))
+                    })
+                });
+                observe(Observation::Command {
+                    argv,
+                    env,
+                    files,
+                    cwd: cwd.map(ToOwned::to_owned),
+                    merge_stderr,
+                    check,
+                    output_sha256: sha256_hex(output.as_bytes()),
+                    program,
+                    max_output_bytes: (max_output_bytes != HOST_COMMAND_OUTPUT_LIMIT)
+                        .then_some(max_output_bytes),
+                });
+            }
+            output
+        };
+        match output {
+            Ok(output) => Ok(eval.heap().alloc(output)),
+            Err(_) if optional => {
+                observe_unrecordable();
+                Ok(Value::new_none())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn host_git_checkout(
@@ -601,7 +620,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                         env,
                         Some(&cwd),
                         merge_stderr,
-                        check,
+                        CommandCheck::new(check, true),
                         HOST_COMMAND_OUTPUT_LIMIT,
                     )
                 })
@@ -679,7 +698,7 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                                 env,
                                 Some(&cwd),
                                 merge_stderr,
-                                check,
+                                CommandCheck::new(check, true),
                                 HOST_COMMAND_OUTPUT_LIMIT,
                             )
                         },

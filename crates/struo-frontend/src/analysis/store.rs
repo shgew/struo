@@ -706,6 +706,23 @@ struct CommandKey {
     max_output_bytes: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CommandCheck {
+    Ignore,
+    Quiet,
+    Report,
+}
+
+impl CommandCheck {
+    pub(super) fn new(check: bool, report_failure: bool) -> Self {
+        match (check, report_failure) {
+            (false, _) => Self::Ignore,
+            (true, false) => Self::Quiet,
+            (true, true) => Self::Report,
+        }
+    }
+}
+
 fn default_check() -> bool {
     true
 }
@@ -1244,7 +1261,7 @@ impl HostCache {
             env,
             cwd,
             merge_stderr,
-            check,
+            CommandCheck::new(check, true),
             max_output_bytes,
             &BTreeMap::new(),
         )
@@ -1257,7 +1274,7 @@ impl HostCache {
         env: &BTreeMap<String, String>,
         cwd: Option<&Path>,
         merge_stderr: bool,
-        check: bool,
+        check: CommandCheck,
         max_output_bytes: u64,
         files: &BTreeMap<String, String>,
     ) -> Result<String> {
@@ -1268,7 +1285,7 @@ impl HostCache {
             files: files.clone(),
             cwd: cwd.map(Path::to_path_buf),
             merge_stderr,
-            check,
+            check: check != CommandCheck::Ignore,
             max_output_bytes,
         };
         let output = self.commands.get_or_compute(key, || {
@@ -1295,7 +1312,7 @@ impl HostCache {
         env: &BTreeMap<String, String>,
         cwd: Option<&Path>,
         merge_stderr: bool,
-        check: bool,
+        check: CommandCheck,
         max_output_bytes: u64,
     ) -> Result<(String, bool)> {
         let mut iter = argv.iter();
@@ -1323,7 +1340,10 @@ impl HostCache {
             success = status.success(),
             "analysis host command"
         );
-        if check && !status.success() {
+        if check == CommandCheck::Quiet && !status.success() {
+            anyhow::bail!("`{program}` exited with {status}");
+        }
+        if check == CommandCheck::Report && !status.success() {
             let rendered_args = command_args
                 .iter()
                 .map(|arg| arg.as_str())
@@ -1331,7 +1351,7 @@ impl HostCache {
                 .join(" ");
             let stderr = String::from_utf8_lossy(&stderr).trim().to_string();
             self.record_tool_failure(HostToolFailure {
-                program: resolved_program.clone(),
+                program: resolved_program,
                 status: status.to_string(),
                 stderr: stderr.clone(),
             });

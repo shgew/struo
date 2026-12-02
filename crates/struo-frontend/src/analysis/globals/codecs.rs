@@ -294,6 +294,39 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
         };
         Ok(json_to_value(eval.heap(), &value))
     }
+
+    /// Decode consecutive JSON values in stream order.
+    fn json_decode_stream<'v>(
+        src: &str,
+        #[starlark(require = named)] max_value_bytes: i32,
+        #[starlark(require = named)] max_values: i32,
+        #[starlark(require = named, default = false)] optional: bool,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        let limit = usize::try_from(max_value_bytes)?;
+        let count = usize::try_from(max_values)?;
+        let decoded = (|| {
+            let mut stream = serde_json::Deserializer::from_str(src).into_iter::<JsonValue>();
+            let mut values = Vec::new();
+            let mut previous_offset = 0;
+            while let Some(value) = stream.next() {
+                anyhow::ensure!(values.len() < count, "JSON stream exceeds {count} values");
+                let value = value?;
+                let offset = stream.byte_offset();
+                anyhow::ensure!(
+                    offset - previous_offset <= limit,
+                    "JSON stream value exceeds {limit} bytes"
+                );
+                values.push(json_to_value(eval.heap(), &value));
+                previous_offset = offset;
+            }
+            Ok(eval.heap().alloc(values))
+        })();
+        match decoded {
+            Err(_) if optional => Ok(Value::new_none()),
+            decoded => decoded,
+        }
+    }
 }
 
 fn yaml_to_json(src: &str, mapping_entries: bool) -> anyhow::Result<JsonValue> {
