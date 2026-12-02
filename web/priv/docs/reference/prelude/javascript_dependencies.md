@@ -52,6 +52,23 @@ to find other members.
 member layout, not this aggregate dependency target. The portable
 `javascript-locked-package` starter demonstrates the root `node_modules` target.
 
+pnpm layouts carry the root `pnpm-workspace.yaml` and credential-free `.npmrc`
+into each consumer's staged project when those files exist. Script execution
+therefore retains native workspace policy, including explicit
+`enablePrePostScripts: false`, without substituting defaults for absent settings.
+The selected package manager applies its own configuration precedence. Policy
+files must be regular files inside the owning package, not symlinks. Their
+contents are declared build inputs, so policy changes invalidate cached builds.
+
+Struo refuses malformed nonempty active registry and proxy URL settings before
+staging, even when a native package manager retains the raw configuration value.
+This staging-safety restriction applies to ordinary and scoped registry mappings
+in root pnpm configuration and to Yarn's recognized registry and proxy URL
+fields. It does not treat opaque catalog values as URLs or rewrite policy bytes.
+Comments do not require valid URL syntax. Credential checks in comments are
+best effort, without a guarantee against arbitrary or escaped secrets. Do not
+put secrets in policy files, including comments.
+
 Native-installer attributes `allow_network`, `install_args`, `package_manager`,
 `package_manager_executable`, `package_manager_files`, `package_json`, `npmrc`
 and `node` are unsupported on this owner. Supplying one produces an actionable

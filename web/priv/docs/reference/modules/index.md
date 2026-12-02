@@ -807,7 +807,21 @@ provide graph-owned locked dependency layouts. React Native providers select
 one `member` directory and carry declared workspace source overlays in
 `javascript_sources`. Generated layouts also expose the manifests required by
 their workspace closure through `javascript_sources`; `_workspace_manifests`
-is the corresponding resolver-owned attribute. `_yarn_launcher` carries a
+is the corresponding resolver-owned attribute. pnpm layouts additionally expose
+validated regular root `pnpm-workspace.yaml` and credential-free `.npmrc` files
+when present. Consumers stage these as declared inputs and the native script
+runner retains configuration precedence.
+
+Struo refuses malformed nonempty active registry and proxy URL settings before
+staging, even when a native package manager retains the raw configuration value.
+This staging-safety restriction applies to ordinary and scoped registry mappings
+in root pnpm configuration and to Yarn's recognized registry and proxy URL
+fields. It does not treat opaque catalog values as URLs or rewrite policy bytes.
+Comments do not require valid URL syntax. Credential checks in comments are
+best effort, without a guarantee against arbitrary or escaped secrets. Do not
+put secrets in policy files, including comments.
+
+`_yarn_launcher` carries a
 validated relative native `yarnPath`. Its portable path and content identity
 become `javascript_tools.staged_launcher` and `identity`, and each consumer
 copies the launcher into its own stage. Acquisition does not execute it;
