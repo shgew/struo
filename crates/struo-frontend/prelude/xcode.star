@@ -2432,6 +2432,10 @@ def _xcode_classic_phase_files(ctx, objects, target, file_paths, platform = "", 
                 else:
                     resources.append(path)
                     file_type = file_ref.get("explicitFileType") or file_ref.get("lastKnownFileType") or ""
+                    if not file_type:
+                        resource_path = _xcode_resolve_vars(path, subs).rstrip("/")
+                        if resource_path and not any([resource_path.endswith(suffix) for suffix in _XCODE_IMPLICIT_RESOURCE_BUNDLES]) and host_path_exists(_xcode_abs(resource_path) + "/."):
+                            file_type = "folder"
                     if file_type.startswith("folder") or ((file_type == "wrapper" or file_type.startswith("wrapper.")) and file_type not in _XCODE_PROCESSED_WRAPPER_TYPES):
                         structured_resources.append(path)
             elif isa == "PBXHeadersBuildPhase":
