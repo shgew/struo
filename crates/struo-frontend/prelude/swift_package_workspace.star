@@ -35,6 +35,7 @@ def _swift_package_workspace_resolver(ctx):
         "deferred": [defer_graph(
             key = prefix + "_Start", after = ["./" + producer], implementation = "swift_package_workspace_start",
             promises = {prefix: "swift_package_catalog"}, args = state,
+            selectors = {prefix + "_Snippet_": "./" + prefix},
             read = {"./" + producer: ["manifest.json"]},
         )],
     }
@@ -73,6 +74,23 @@ def swift_package_workspace_selected(ctx):
         implementation = "swift_package_workspace_lower", promises = {state["catalog"]: "swift_package_catalog"},
         args = state, read = {producer: ["**/*.swift", "*.swift", "**/*.modulemap", "*.modulemap", "**/.xccurrentversion", "**/*.xcdatamodel/contents", "**/Contents.json"] for producer in producers},
     )]}
+
+def _swiftpm_snippet_parse_as_library(source, tools_version):
+    if _xcode_version_key(tools_version) < _xcode_version_key("5.5"):
+        return False
+    multiline_comment = False
+    text = host_file_read(_xcode_abs(source), optional = True, capture_errors = True)["value"]
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if line.startswith("//"):
+            continue
+        if line.startswith("/*"):
+            multiline_comment = True
+        if line.endswith("*/"):
+            multiline_comment = False
+        if not multiline_comment and line.startswith("@main"):
+            return True
+    return False
 
 def swift_package_workspace_lower(ctx):
     state = ctx["args"]
@@ -119,6 +137,44 @@ def swift_package_workspace_lower(ctx):
             continue
         targets = graph["products"].get(root["identity"] + "\x1f" + product["name"]) or []
         products.extend(targets if type(targets) == "list" else [targets])
+    snippet_prefix = _xcode_join(root["path"], "Snippets") + "/"
+    exported_targets = {root["target_names"][name]: True for product in root["info"]["products"] for name in product["targets"]}
+    snippet_deps = []
+    for spec in graph["specs"]:
+        if spec["name"] not in exported_targets or spec["kind"] != "apple_library":
+            continue
+        resources = spec["attrs"]["resources"]
+        basenames = [_basename(source).lower().split(".") for source in spec["srcs"] if not _xcode_path_is_within(source, resources)]
+        if not any([len(parts) == 2 and parts[0] == "main" for parts in basenames]):
+            snippet_deps.append("./" + spec["name"])
+    snippet_names = {target["name"]: True for target in root["info"]["targets"]}
+    platform = attrs.get("platform") or "macos"
+    snippet_defines = ["SWIFT_PACKAGE", "DEBUG"] + selection["traits"][root["identity"].lower()]
+    for source in root["files"]:
+        if not source.startswith(snippet_prefix) or not source.endswith(".swift") or not host_file_exists(_xcode_abs(source)):
+            continue
+        name = _basename(source)[:-6]
+        if name in snippet_names:
+            fail("Swift package snippet `" + source + "` conflicts with another target named `" + name + "`")
+        snippet_names[name] = True
+        target = state["catalog"] + "_Snippet_" + _xcode_sanitized_target_name(name) + "_" + content_sha256(name)[:16]
+        graph["specs"].append({
+            "name": target,
+            "kind": "apple_executable",
+            "deps": snippet_deps,
+            "srcs": [_glob_literal(_xcode_target_input_path(ctx, source))],
+            "attrs": {
+                "product_name": name,
+                "platform": platform,
+                "minimum_os": _xcode_swift_package_minimum_os(root, platform, attrs.get("minimum_os") or "13.0"),
+                "sdk_variant": attrs.get("sdk_variant") or "simulator",
+                "defines": snippet_defines,
+                "swift_flags": ["-swift-version", _xcode_swift_package_language_mode(root)],
+                "swift_parse_as_library": _swiftpm_snippet_parse_as_library(source, state["tools_version"]),
+            },
+        })
+        if name not in product_names:
+            products.append(target)
     tests = [root["target_names"][target["name"]] for target in root["info"]["targets"] if target.get("type") == "test"]
     for spec in graph["specs"]:
         if spec["kind"] in ["apple_library", "apple_framework", "apple_application", "apple_executable", "apple_test_bundle", "swift_macro"]:

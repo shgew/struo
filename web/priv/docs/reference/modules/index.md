@@ -1841,6 +1841,11 @@ selection. Selection, trait convergence and native lock encoding run in Starlark
 The callback returns metadata requests until
 the selected closure settles; it never delegates version selection to SwiftPM.
 
+The Swift package workspace also discovers single-file executables under the
+root package's `Snippets/` directory. A snippet can import libraries exported
+by the package, inherits its enabled traits, and does not replace a declared
+product of the same name in the default build.
+
 Deferred arguments include `roots`, `packages`, `pins`, `selection_name`,
 `tools_version`, `swift`, and `toolchain_identity`. `current_tools_version`,
 when supplied, selects the running toolchain's version-specific Git tags and

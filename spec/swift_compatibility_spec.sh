@@ -22,6 +22,54 @@ SH
     cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/swift-package-workspace-native-project/." "$WORKSPACE/"
   }
 
+  swift_package_trait_tools_unavailable() {
+    swift_package_tools_unavailable && return 0
+    swift --version 2>/dev/null | awk '/Swift version / {sub(/^.*Swift version /, ""); split($1, v, "."); supported = v[1] > 6 || (v[1] == 6 && v[2] >= 1)} END {exit supported ? 1 : 0}'
+  }
+
+  build_native_snippet() {
+    mkdir -p "$WORKSPACE/Sources/API/Fixtures" "$WORKSPACE/Snippets/nested"
+    cat > "$WORKSPACE/Package.swift" <<'SWIFT'
+// swift-tools-version: 6.1
+import PackageDescription
+let package = Package(name: "Snippets", products: [
+    .library(name: "API", targets: ["API"]), .library(name: "shadowed", targets: ["API"]),
+], traits: ["Feature", .default(enabledTraits: ["Feature"])], targets: [.target(name: "API", resources: [.copy("Fixtures")])])
+SWIFT
+    printf '#if Feature\npublic let answer = 42\n#endif\n' > "$WORKSPACE/Sources/API/API.swift"
+    printf '// Not a compile source\n' > "$WORKSPACE/Sources/API/Fixtures/main.swift"
+    printf 'import API\n#if Feature\nprint(answer)\n#else\n#error("missing default trait")\n#endif\n' > "$WORKSPACE/Snippets/nested/basic-usage.swift"
+    printf 'print(44)\n' > "$WORKSPACE/Snippets/demo[1].swift"
+    printf 'print(45)\n' > "$WORKSPACE/Snippets/demo1.swift"
+    dd if=/dev/zero of="$WORKSPACE/Snippets/shadowed.swift" bs=1048576 count=17 2>/dev/null || return
+    ln -s does-not-exist "$WORKSPACE/Snippets/dangling.swift"
+    cat > "$WORKSPACE/Snippets/main.swift" <<'SWIFT'
+import API
+@main struct Example {
+    static func main() { print(answer + 1) }
+}
+SWIFT
+    struo build --quiet SwiftPackageGraph_414dee51f0d36e30_Snippet_basic-usage_79679fb0808ce382 > "$SPEC_ROOT/select.log" 2>&1 || { cat "$SPEC_ROOT/select.log"; return 1; }
+    local snippet entry_point bracket plain
+    snippet=$(find "$WORKSPACE/.struo/out" -type f -name basic-usage)
+    [ -x "$snippet" ] && "$snippet" || return 1
+    struo build --quiet > "$SPEC_ROOT/build.log" 2>&1 || { cat "$SPEC_ROOT/build.log"; return 1; }
+    entry_point=$(find "$WORKSPACE/.struo/out" -type f -name main)
+    bracket=$(find "$WORKSPACE/.struo/out" -type f -name 'demo[[]1]')
+    plain=$(find "$WORKSPACE/.struo/out" -type f -name demo1)
+    "$entry_point" && "$bracket" && "$plain"
+  }
+
+  It 'builds SwiftPM snippets from the root package with their public library dependencies'
+    Skip if 'Apple Swift 6.1 or newer unavailable on this host' swift_package_trait_tools_unavailable
+    When call build_native_snippet
+    The status should be success
+    The line 1 of output should equal '42'
+    The line 2 of output should equal '43'
+    The line 3 of output should equal '44'
+    The line 4 of output should equal '45'
+  End
+
   check_native_configuration_aliases() {
     copy_native_package
     rm "$WORKSPACE/struo.toml"

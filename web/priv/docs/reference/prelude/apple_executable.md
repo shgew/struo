@@ -15,6 +15,9 @@ The `run` capability requires macOS; Apple binaries do not execute on Linux.
 Set the required `platform` and declare Swift or C sources with `srcs`. Deployment
 version, SDK variant, developer directory, module name, compiler options, and
 linker options follow the [Apple target model](/guide/graph/apple).
+Set `swift_parse_as_library` only to override Swift entry-point parsing. When
+omitted, sources that include `main.swift` use top-level parsing and other
+Swift tools use library parsing.
 
 The `deps` role accepts `apple_linkable`, `apple_framework`,
 `apple_swift_plugin`, and `native_linkable` providers. Runtime frameworks and

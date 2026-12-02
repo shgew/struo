@@ -8891,7 +8891,7 @@ def _apple_executable_impl(ctx):
     if swift_srcs:
         argv.extend(["-module-cache-path", compile_module_cache])
     argv.extend(_apple_reproducible_link_flags())
-    if swift_srcs and not has_main_source:
+    if swift_srcs and attrs.get("swift_parse_as_library", not has_main_source):
         # A tool without `main.swift` uses `@main` or an entry-point
         # attribute, which requires library parsing so the compiler does
         # not expect top-level statements.
@@ -9125,6 +9125,7 @@ apple_executable = target_kind(
         attr("sdk_dylibs", "list<string>", default = "[]", docs = "Apple SDK dynamic libraries linked by name"),
         attr("linkopts", "list<string>", default = "[]", docs = "Extra linker flags"),
         attr("swift_flags", "list<string>", default = "[]", docs = "Extra Swift compiler flags"),
+        attr("swift_parse_as_library", "bool", docs = "Override Swift entry-point parsing. Defaults to library parsing when no main.swift is present.", configurable = False),
         attr("explicit_modules", "bool", default = "false", docs = "Discover and cache compiler module dependencies as individual build actions."),
         attr("dependency_check", "string", default = "off", docs = "Use error to reject undeclared imports during explicit module builds; off preserves native compatibility.", configurable = False, allowed_values = ["off", "error"]),
         attr("_declared_deps", "list<string>", docs = "Resolver-owned dependency declarations before import inference.", configurable = False),
