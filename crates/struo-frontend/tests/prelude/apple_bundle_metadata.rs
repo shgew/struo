@@ -42,7 +42,7 @@ def host_command(argv, env = None, merge_stderr = None):
         return "Swift version test\n"
     if "-print-resource-dir" in argv:
         return "/toolchain/resource\n"
-    if argv[0] == "/usr/bin/find" and argv[1].endswith("/Notice.txt"):
+    if argv[0] == "/usr/bin/find" and (argv[1].endswith("/Notice.txt") or argv[1].endswith("/Interface.storyboard")):
         return ""
     fail("unexpected host_command: " + str(argv))
 "#;
@@ -52,6 +52,7 @@ fn build_application(attrs: &str, files: &[(&str, &str)], deps: &str) -> Analysi
     std::fs::create_dir_all(workspace.path().join("app/Sources")).unwrap();
     std::fs::write(workspace.path().join("app/Sources/App.swift"), "").unwrap();
     std::fs::write(workspace.path().join("app/Notice.txt"), "Sample resource").unwrap();
+    std::fs::write(workspace.path().join("app/Interface.storyboard"), "").unwrap();
     let mut host_files = String::new();
     for (name, contents) in files {
         let path = workspace.path().join("app").join(name);
@@ -154,7 +155,7 @@ fn postbuild_scripts_see_packaged_resources_and_metadata_before_signing() {
             "resources": ["Notice.txt"],
             "postbuild_actions": ['{"id": "after", "argv": ["/bin/sh", "-c", "true"]}'],
         }"#,
-        None,
+        &[],
         "[]",
     );
 
@@ -181,6 +182,43 @@ fn postbuild_scripts_see_packaged_resources_and_metadata_before_signing() {
         .inputs
         .iter()
         .any(|input| input.ends_with("/App.app/Notice.txt")));
+}
+
+#[test]
+fn watch_application_seals_linked_storyboards_while_ios_seals_compiled_storyboards() {
+    for (platform, expected, other) in [
+        (
+            "watchos",
+            "Intermediates/LinkedWatchStoryboards",
+            "App.app/Interface.storyboardc",
+        ),
+        (
+            "ios",
+            "App.app/Interface.storyboardc",
+            "Intermediates/LinkedWatchStoryboards",
+        ),
+    ] {
+        let store = build_application(
+            &format!(
+                r#"{{"platform": "{platform}", "sdk_variant": "simulator", "resources": ["Interface.storyboard"]}}"#
+            ),
+            &[],
+            "[]",
+        );
+        let expected = format!(".struo/out/app/{expected}");
+        let other = format!(".struo/out/app/{other}");
+        assert!(store
+            .actions
+            .iter()
+            .any(|action| action.outputs.contains(&expected)));
+        assert!(store
+            .actions
+            .iter()
+            .all(|action| !action.outputs.contains(&other)));
+        let codesign = action_by_identifier(&store, "apple_application_codesign_App");
+        assert!(codesign.inputs.contains(&expected));
+        assert!(!codesign.inputs.contains(&other));
+    }
 }
 
 #[test]
@@ -358,7 +396,7 @@ fn testable_app_modules_allow_attribute_based_entry_points() {
             &format!(
                 r#"{{"platform": "ios", "enable_testing": True, "_xcode_batch_swift_framework": {native}, "swift_flags": ["-enable-batch-mode"]}}"#
             ),
-            None,
+            &[],
             "[]",
         );
         let module = action_by_identifier(&store, "apple_application_module_App");
