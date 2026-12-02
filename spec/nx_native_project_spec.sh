@@ -461,6 +461,75 @@ TOML
     struo --format json query affected-tests --changed-path "$1" | jq -r '.[].id' | sort | tr '\n' ' '
   }
 
+  It 'selects Nx tests without probing task execution tools'
+    Skip if 'node is required' missing_command node
+    mkdir -p "$SPEC_ROOT/bin" "$WORKSPACE/libs/core" "$WORKSPACE/libs/other"
+    touch "$WORKSPACE/libs/core/index.ts" "$WORKSPACE/libs/other/index.ts"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"graph":{"nodes":{
+  "core":{"data":{"root":"libs/core","targets":{"test":{"executor":"nx:run-commands","options":{"command":"true"}}}}},
+  "other":{"data":{"root":"libs/other","targets":{"test":{"executor":"nx:run-commands","options":{"command":"true"}}}}}
+}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+    cat > "$SPEC_ROOT/bin/node" <<SH
+#!/bin/sh
+printf 'node invoked\n' >> '$SPEC_ROOT/node-invocations'
+exec '$(command -v node)' "\$@"
+SH
+    chmod +x "$SPEC_ROOT/bin/node"
+
+    select_without_probe() (
+      set -o pipefail
+      export PATH="$SPEC_ROOT/bin:$PATH"
+      affected_by libs/core/index.ts || return
+      printf '\n'
+      if test -f "$SPEC_ROOT/node-invocations"; then cat "$SPEC_ROOT/node-invocations"; fi
+    )
+    When call select_without_probe
+    The status should be success
+    The stdout should equal 'core__test '
+  End
+
+  It 'still selects Nx coverage suites through provider-only inputs'
+    Skip if 'node is required' missing_command node
+    Skip if 'Python 3 is required' missing_command python3
+    mkdir -p "$WORKSPACE/libs/core" "$WORKSPACE/config" "$WORKSPACE/node_modules/.bin"
+    touch "$WORKSPACE/libs/core/index.ts" "$WORKSPACE/config/shared.js"
+    printf '#!/bin/sh\nprintf "30.0.0\\n"\n' > "$WORKSPACE/node_modules/.bin/jest"
+    chmod +x "$WORKSPACE/node_modules/.bin/jest"
+    cat > "$WORKSPACE/graph.json" <<'JSON'
+{"namedInputs":{},"graph":{"nodes":{
+  "core":{"data":{"root":"libs/core","targets":{"test":{"executor":"nx:run-commands","options":{"command":"jest"}}}}}
+}}}
+JSON
+    cat > "$WORKSPACE/struo.toml" <<'TOML'
+[[target]]
+name = "nx"
+kind = "nx_workspace"
+[target.attrs]
+graph_file = "graph.json"
+TOML
+
+    compare_selection() (
+      set -o pipefail
+      printf 'ordinary: '; affected_by config/shared.js || return
+      printf '\ncoverage: '
+      printf 'coverage_per_test = true\ncoverage_sources = ["libs/core/index.ts"]\n' >> "$WORKSPACE/struo.toml"
+      affected_by config/shared.js
+    )
+    When call compare_selection
+    The status should be success
+    The line 1 of stdout should equal 'ordinary: '
+    The line 2 of stdout should equal 'coverage: core__test '
+  End
+
   It 'selects tests for named workspace inputs but not unowned files'
     mkdir -p "$WORKSPACE/libs/core" "$WORKSPACE/libs/other" "$WORKSPACE/config" "$WORKSPACE/settings"
     touch "$WORKSPACE/libs/core/index.ts" "$WORKSPACE/libs/other/index.ts" "$WORKSPACE/config/shared.ts" "$WORKSPACE/settings/extra.json" "$WORKSPACE/README.md" "$WORKSPACE/pnpm-lock.yaml" "$WORKSPACE/tsconfig.base.json"

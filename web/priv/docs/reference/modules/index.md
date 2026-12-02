@@ -1656,6 +1656,14 @@ other owners, and the nearest-package fallback then skips targets that set
 directory for staging or input discovery but only some of its files can change
 the target's tests. The Cargo resolver sets them for workspace packages.
 
+A target kind can declare `capability("affected-inputs", [])` to answer
+affected test selection separately from execution metadata. For kinds that
+declare it, this capability replaces the metadata provider for affected test
+selection. Return additional workspace-relative `affected_inputs` or
+`affected_input_patterns`, or `{}` if the graph declarations cover all
+affected paths. This capability does not produce actions or change test
+discovery. Kinds without it can still supply those fields in metadata.
+
 A resolver can also connect tests to targets they do not build from. The
 non-configurable `_affected_deps` attribute, a `list<string>` of target names
 written like `deps` entries, makes a changed input of any named target select

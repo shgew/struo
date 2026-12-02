@@ -24,6 +24,10 @@ All attributes are shared with [`nx_task`](/docs/reference/prelude/nx_task),
 including `project`, `task`, `commands`, `command_cwd`, `command_env`, `outputs`,
 `executor_graph`, and `workspace_outputs`.
 
+The `affected-inputs` capability uses declared graph inputs for ordinary
+suites without loading execution metadata. Suites with per-test coverage
+also report inputs from their coverage provider.
+
 Set `coverage_per_test = true` with product `coverage_sources` to enable
 coverage-assisted selection for a single resolved Jest or Vitest command.
 This mode discovers and isolates native cases through the same collector as

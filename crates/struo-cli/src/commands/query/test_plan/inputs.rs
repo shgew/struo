@@ -339,20 +339,27 @@ fn metadata_provider(
     // Test kinds report the files their runs read, such as data and
     // configuration outside `srcs`, through the provider they emit for test
     // scheduling.
-    if !target
-        .capabilities
-        .iter()
-        .any(|capability| capability.name == "metadata")
-        && !target
+    let has_capability = |name| {
+        target
+            .capabilities
+            .iter()
+            .any(|capability| capability.name == name)
+    };
+    let capability = if has_capability("affected-inputs") {
+        "affected-inputs"
+    } else if has_capability("metadata")
+        || target
             .providers
             .iter()
             .any(|provider| provider == "struo_test_info")
     {
+        "metadata"
+    } else {
         return None;
-    }
+    };
     let analyzer = analyzer?;
     let analysis = analyzer
-        .analyze_target_capability(target, workspace, &[], "metadata")
+        .analyze_target_capability(target, workspace, &[], capability)
         .ok()?;
     Some(analysis.provider)
 }

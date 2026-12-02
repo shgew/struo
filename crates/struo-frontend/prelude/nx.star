@@ -836,6 +836,8 @@ def _nx_task_impl(ctx, is_test = False):
     return provider
 
 def _nx_test_impl(ctx):
+    if ctx["capability"] == "affected-inputs" and not _nx_attr(ctx, "coverage_per_test", False):
+        return {}
     return _nx_task_impl(ctx, is_test = True)
 
 nx_workspace = target_kind(
@@ -915,7 +917,7 @@ nx_test = target_kind(
     ],
     deps = [dep("deps", ["nx_task"], "Prerequisite Nx tasks built before the test suite.")],
     providers = ["nx_task", "struo_test_info"],
-    capabilities = [capability("build", []), capability("test", ["default", "test_results", "logs"]), capability("test-discovery", ["test_inventory"])],
+    capabilities = [capability("build", []), capability("test", ["default", "test_results", "logs"]), capability("test-discovery", ["test_inventory"]), capability("affected-inputs", [])],
     tools = [_NX_NODE_TOOL, _NX_TOOL],
     examples = [example("nx-test", name = "Nx test suite", use_when = "Run one Nx test command as a cacheable suite with normalized results.")],
     impl = _nx_test_impl,
