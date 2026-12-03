@@ -4239,7 +4239,7 @@ def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True
 def host_path_exists(path):
     return True
 files = {{
-    "sources": ["Garden/Balance/Balance.swift", "Garden/Words/Words.swift", "Garden/Clang/Value.m"],
+    "sources": ["Garden/Balance/Balance.swift", "Garden/Words/Words.swift", "Garden/Clang/Value.m", "main.c"],
     "headers": ["Garden/Headers/Value.h"],
     "project_header_dirs": ["Shared"],
     "frameworks": [], "sdk_dylibs": [], "source_flags": {{}},
@@ -4259,7 +4259,7 @@ result = repr([attrs["private_header_dirs"], attrs["_xcode_header_input_dirs"]])
     .unwrap();
     assert_eq!(
         result,
-        r#"[["Garden/Clang", "Garden/Headers", "Shared", "Garden/Balance"], ["Garden/Words"]]"#
+        r#"[["Garden/Clang", "Garden/Headers", "Shared", "Garden/Balance"], ["Garden/Words", "."]]"#
     );
 }
 

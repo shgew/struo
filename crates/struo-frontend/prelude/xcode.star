@@ -5876,7 +5876,7 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
     # relative includes, such as a bridging header's unlisted siblings.
     search_dirs = {path: True for path in private_header_dirs}
     header_input_dirs = []
-    for source_dir in _unique([_parent_dir(path) for path in files["sources"] if path.endswith(".swift")]):
+    for source_dir in _unique([_parent_dir(path) or "." for path in files["sources"] + files["headers"]]):
         header_dir = _xcode_workspace_input_path(source_dir)
         if header_dir and "*" not in header_dir and header_dir not in search_dirs:
             header_input_dirs.append(header_dir)

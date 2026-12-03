@@ -3837,7 +3837,8 @@ The native Xcode resolver sets `_xcode_header_input_dirs` on `apple_library`,
 `apple_test_bundle`. This non-configurable `list<string>` contains
 package-relative directories to scan for header inputs without adding compiler
 search paths. The resolver uses it for Swift source directories whose headers
-may participate in relative includes. Authors configure compiler search paths
+may participate in relative includes, and for sources or headers at the
+workspace root. Authors configure compiler search paths
 through `private_header_dirs`; Swift source membership alone does not add a
 Clang search path.
 
