@@ -13,7 +13,7 @@ Measure cold and incremental Debug builds of the same generated iOS simulator wo
 
 Each framework has eight Swift files. Frameworks share a shallow dependency graph, and the app links and embeds them. The app also compiles Objective-C, copies a text resource, compiles an asset catalog, and embeds two app extensions. Every tenth framework has a resource. Both timed build commands select the app, its dependencies and a standalone XCTest bundle. The generator writes a project, workspace and shared scheme from scratch; no project-generation tool or network access is needed.
 
-Both routes select the native architecture and iOS simulator SDK, compile unoptimized Swift, and use ad hoc signing plus DWARF debug information. The project disables Xcode's separate debug dylib and compilation cache for this workload; it leaves normal incremental compilation enabled. The harness uses the selected Xcode (or `DEVELOPER_DIR`) for both tools. It isolates the workspaces, Struo's home and Xcode's DerivedData, and does not change host defaults or contact a shared cache.
+The project requests the native architecture and iOS simulator SDK, unoptimized Swift, ad hoc signing and DWARF debug information. The harness checks product architecture and platform, but does not audit effective compiler flags or object debug information. Matching project settings alone does not establish equivalent compiler work. The project disables Xcode's separate debug dylib and compilation cache for this workload; it leaves normal incremental compilation enabled. The harness uses the selected Xcode (or `DEVELOPER_DIR`) for both tools. It isolates the workspaces, Struo's home and Xcode's DerivedData, and does not change host defaults or contact a shared cache.
 
 ## Run
 
@@ -60,5 +60,7 @@ The [600-framework run](runs/2026-12-03-4d143382-600/RESULTS.md) used the offici
 | One-file shared framework edit | 3 | 8.400 | 39.483 |
 
 Struo took longer in all three no-op pairs and all three app-edit pairs at this tier. On each no-op, Struo reported 605 cached targets and the Xcode log showed no Swift or Objective-C compilation. The data shows end-to-end wall time, not which work accounts for the gap.
+
+The retained run does not establish compiler-flag or DWARF equivalence between the two tools. Its timings remain observations of these commands, not an equivalent-compiler-work approval or a measurement of current Struo.
 
 The retained runner checksum identifies the script used for measurement. The current summarizer additionally rejects truncated evidence missing an untimed build; this does not change the recorded timings.
