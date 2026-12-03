@@ -5522,6 +5522,13 @@ def _xcode_swift_language_flags(settings):
     flags.extend(_xcode_swift_feature_flags(settings))
     return flags
 
+def _xcode_app_swift_debug_symbols(settings, subs):
+    generate = _xcode_resolve_vars(_xcode_scalar(settings.get("GCC_GENERATE_DEBUGGING_SYMBOLS")), subs).upper()
+    if generate in ["NO", "FALSE", "0"]:
+        return False
+    format = settings.get("SWIFT_DEBUG_INFORMATION_FORMAT", settings.get("DEBUG_INFORMATION_FORMAT", "dwarf"))
+    return _xcode_resolve_vars(_xcode_scalar(format), subs) in ["dwarf", "dwarf-with-dsym"]
+
 def _xcode_swift_compilation_flags(settings, swift_source_count = None, swift_flags = []):
     flags = []
     optimization = _xcode_scalar(settings.get("SWIFT_OPTIMIZATION_LEVEL"))
@@ -7370,6 +7377,8 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
                 attrs["_xcode_batch_swift_framework"] = True
         swift_flags = _xcode_swift_flags(settings, subs, swift_list_settings, modulemaps) + _xcode_swift_language_flags(settings)
         swift_flags.extend(_xcode_swift_compilation_flags(settings, swift_source_count, swift_flags))
+        if spec_kind == "apple_application" and _apple_execution_os() == "macos":
+            attrs["_xcode_swift_debug_default"] = "dwarf" if _xcode_app_swift_debug_symbols(settings, subs) else "none"
         if swift_flags:
             attrs["swift_flags"] = swift_flags
 

@@ -10698,22 +10698,23 @@ fn prelude_apple_swift_batch_outputs_follow_driver_modes() {
     let source = format!(
         r#"{prelude}
 result = repr([
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-disable-batch-mode"]),
-    _apple_swift_needs_batch_map(["-disable-batch-mode", "-enable-batch-mode"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-force-single-frontend-invocation"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-num-threads", "2"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-no-whole-module-optimization"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-file-compilation-dir", "-wmo"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-Xfrontend", "-disable-batch-mode"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-I", "-lto=llvm-thin"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-output-file-map=custom.json"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-save-temps"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-disable-batch-mode"]),
+    _apple_swift_output_mode(["-disable-batch-mode", "-enable-batch-mode"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-force-single-frontend-invocation"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-wmo", "-num-threads", "2"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-wmo", "-no-whole-module-optimization"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-file-compilation-dir", "-wmo"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-Xfrontend", "-disable-batch-mode"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-I", "-lto=llvm-thin"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-output-file-map=custom.json"], implicit_map = True),
+    _apple_swift_output_mode(["-enable-batch-mode", "-save-temps"], implicit_map = True),
+    _apple_swift_output_mode(["-enable-batch-mode", "--", "-output-file-map=custom.json"], implicit_map = True),
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        "[False, True, False, False, True, True, True, True, False, False]"
+        r#"["per-source", "batch", "single-object", "per-source", "batch", "batch", "batch", "batch", "", "", ""]"#
     );
 }
 

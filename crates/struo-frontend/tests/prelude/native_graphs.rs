@@ -2820,6 +2820,348 @@ result = _json_encode(selected)
     }
 }
 
+#[allow(clippy::too_many_lines)]
+fn build_xcode_swift_debug_actions(
+    settings: &[(&str, &str)],
+    extra_flags: &str,
+    response: Option<&str>,
+) -> AnalysisStore {
+    let workspace = TempDir::new().unwrap();
+    let mut objects = native_target(
+        "APP",
+        "App",
+        "com.apple.product-type.application",
+        &["SHARED", "WIDGET", "FRAMEWORK"],
+        &[],
+    );
+    objects.extend(native_target(
+        "WIDGET",
+        "Widget",
+        "com.apple.product-type.app-extension",
+        &[],
+        &[],
+    ));
+    objects.extend(native_target(
+        "SHARED",
+        "Shared",
+        "com.apple.product-type.library.static",
+        &[],
+        &[],
+    ));
+    objects.extend(native_target(
+        "FRAMEWORK",
+        "Framework",
+        "com.apple.product-type.framework",
+        &[],
+        &[],
+    ));
+    for (id, name) in [("FRAMEWORK", "Framework"), ("SHARED", "Shared")] {
+        let source = format!("{name}.c");
+        let file_ref = format!("{id}_C");
+        let build_file = format!("{id}_C_BUILD");
+        objects.insert(
+            file_ref.clone(),
+            serde_json::json!({"isa": "PBXFileReference", "sourceTree": "<group>", "path": source}),
+        );
+        objects.insert(
+            build_file.clone(),
+            serde_json::json!({"isa": "PBXBuildFile", "fileRef": file_ref}),
+        );
+        objects[&format!("{id}_SOURCES")]["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(build_file.into());
+        std::fs::write(workspace.path().join(source), "").unwrap();
+    }
+    for name in ["App", "Widget", "Shared", "Framework"] {
+        std::fs::write(workspace.path().join(format!("{name}.swift")), "").unwrap();
+    }
+    if let Some(response) = response {
+        std::fs::write(
+            workspace.path().join("SwiftFlags.rsp"),
+            "@\"Debug Flags.rsp\"\n",
+        )
+        .unwrap();
+        std::fs::write(workspace.path().join("Debug Flags.rsp"), response).unwrap();
+        std::fs::write(workspace.path().join("LinkFlags.rsp"), "").unwrap();
+    }
+    let mut build_settings =
+        serde_json::json!({"SDKROOT": "iphoneos", "IPHONEOS_DEPLOYMENT_TARGET": "18.0"});
+    for (name, value) in settings {
+        build_settings[*name] = (*value).into();
+    }
+    if !extra_flags.is_empty() {
+        objects["APP_DEBUG"]["buildSettings"]["OTHER_SWIFT_FLAGS"] = extra_flags.into();
+    }
+    objects.insert("ROOT".into(), serde_json::json!({"isa": "PBXProject", "buildConfigurationList": "PROJECT_CONFIGS", "targets": ["APP", "WIDGET", "SHARED", "FRAMEWORK"]}));
+    objects.insert(
+        "PROJECT_CONFIGS".into(),
+        serde_json::json!({"isa": "XCConfigurationList", "buildConfigurations": ["PROJECT_DEBUG"]}),
+    );
+    objects.insert("PROJECT_DEBUG".into(), serde_json::json!({"isa": "XCBuildConfiguration", "name": "Debug", "buildSettings": build_settings}));
+    let pbxproj = serde_json::json!({"rootObject": "ROOT", "objects": objects}).to_string();
+    let source = format!(
+        r#"{}
+def host_which(name):
+    return "/tools/" + name
+def host_command(argv, env = None, cwd = None, merge_stderr = None, check = True):
+    if argv[0] == "plutil":
+        return {pbxproj:?}
+    if "xcodebuild" in argv and "-version" in argv:
+        return "Xcode 27.2\nBuild version 27B52\n"
+    if "--find" in argv:
+        return "/tools/" + argv[-1]
+    if "--show-sdk-path" in argv:
+        return "/sdks/iPhoneSimulator.sdk"
+    if "--version" in argv:
+        return "Swift version test"
+    if "-print-resource-dir" in argv:
+        return "/tools/resource"
+    fail("unexpected tool probe: " + str(argv))
+def build(spec, deps):
+    name = spec["name"]
+    ctx = {{"label": {{"package": "", "id": name, "name": name}}, "attr": spec["attrs"],
+           "srcs": spec["srcs"], "deps": deps, "build_dir": ".struo/out/" + name, "capability": "build"}}
+    if name == "Framework":
+        return _apple_framework_impl(ctx)
+    return _apple_library_impl(ctx) if name == "Shared" else _apple_application_impl(ctx)
+seed = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "Demo.xcodeproj"}}}}
+targets = {{target["name"]: target for target in _xcode_workspace_resolver(seed)["targets"]}}
+library = build(targets["Shared"], [])
+extension = build(targets["Widget"], [])
+framework = build(targets["Framework"], [])
+app = build(targets["App"], [library, extension, framework])
+result = repr(app["app_path"])
+"#,
+        xcode_prelude_source(),
+    );
+    let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_prelude_source_to_repr(source)
+    });
+    result.unwrap();
+    store
+}
+
+fn assert_xcode_swift_debug_actions(
+    settings: &[(&str, &str)],
+    extra_flags: &str,
+    expected: &[&str; 4],
+) -> AnalysisStore {
+    let store = build_xcode_swift_debug_actions(settings, extra_flags, None);
+    for (id, debug) in [
+        "swift_module_compile_Shared",
+        "swift_module_compile_Framework",
+        "apple_application_compile_App",
+        "apple_application_compile_Widget",
+    ]
+    .into_iter()
+    .zip(expected)
+    {
+        let compile = action_by_identifier(&store, id);
+        let debug_flags: Vec<_> = compile
+            .argv
+            .iter()
+            .map(String::as_str)
+            .filter(|flag| matches!(*flag, "-g" | "-gnone"))
+            .collect();
+        assert_eq!(
+            debug_flags,
+            if debug.is_empty() {
+                vec![]
+            } else {
+                vec![*debug]
+            },
+            "{id}"
+        );
+        assert!(compile.cacheable, "{id}");
+        assert!(
+            compile
+                .argv
+                .windows(2)
+                .any(|args| args == ["-debug-prefix-map", "{{struo.execution_root}}=."]),
+            "{id}"
+        );
+        if id.starts_with("apple_application") {
+            if *debug == "-g" {
+                assert!(
+                    compile
+                        .argv
+                        .windows(2)
+                        .any(|args| args == ["-Xfrontend", "-g"]),
+                    "{id}"
+                );
+            }
+            assert!(
+                compile.argv.windows(4).any(|args| args
+                    == [
+                        "-Xlinker",
+                        "-oso_prefix",
+                        "-Xlinker",
+                        "{{struo.execution_root}}/",
+                    ]),
+                "{id}"
+            );
+            if compile
+                .argv
+                .iter()
+                .any(|flag| flag == "-whole-module-optimization")
+            {
+                let map_path = compile
+                    .argv
+                    .windows(2)
+                    .find(|args| args[0] == "-output-file-map")
+                    .map(|args| &args[1]);
+                if *debug == "-g" {
+                    let map_action =
+                        action_by_identifier(&store, &format!("write_path:{}", map_path.unwrap()));
+                    let Some(DeclaredActionOperation::WriteFile { bytes, .. }) =
+                        &map_action.operation
+                    else {
+                        panic!("expected the compiler output file map");
+                    };
+                    let map: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+                    let object = map[""]["object"].as_str().unwrap();
+                    let object_dir = object
+                        .strip_suffix("/Module.o")
+                        .unwrap_or_else(|| panic!("{id}: {map}"));
+                    assert!(
+                        compile.outputs.iter().any(|output| output == object_dir),
+                        "{id}: output map references an undeclared output directory: {object_dir}"
+                    );
+                } else {
+                    assert!(map_path.is_none(), "{id}");
+                }
+            }
+        }
+    }
+    store
+}
+
+macro_rules! xcode_swift_debug_cases {
+    ($($name:ident: $settings:expr, $extra_flags:expr, $expected:expr;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                assert_xcode_swift_debug_actions(&$settings, $extra_flags, &$expected);
+            }
+        )*
+    };
+}
+
+xcode_swift_debug_cases! {
+    xcode_swift_debug_actions_dwarf:
+        [("DEBUG_INFORMATION_FORMAT", "dwarf")], "", ["-g", "-g", "-g", "-g"];
+    xcode_swift_debug_actions_disabled:
+        [("GCC_GENERATE_DEBUGGING_SYMBOLS", "NO"),
+         ("SWIFT_OPTIMIZATION_LEVEL", "-O"), ("SWIFT_COMPILATION_MODE", "wholemodule")], "", ["-g", "-g", "", ""];
+    xcode_swift_debug_actions_explicit_compiler_override:
+        [("DEBUG_INFORMATION_FORMAT", "dwarf")], "-gnone", ["-g", "-g", "-gnone", "-g"];
+    xcode_swift_debug_actions_whole_module:
+        [("DEBUG_INFORMATION_FORMAT", "dwarf"), ("SWIFT_COMPILATION_MODE", "wholemodule")], "", ["-g", "-g", "-g", "-g"];
+    xcode_swift_debug_actions_unconfigured:
+        [], "", ["-g", "-g", "-g", "-g"];
+    xcode_swift_debug_actions_unconfigured_optimized:
+        [("SWIFT_OPTIMIZATION_LEVEL", "-O"), ("SWIFT_COMPILATION_MODE", "wholemodule")], "", ["-g", "-g", "-g", "-g"];
+    xcode_swift_debug_actions_blank_format:
+        [("DEBUG_INFORMATION_FORMAT", "")], "", ["-g", "-g", "", ""];
+    xcode_swift_debug_actions_explicit_swift_format:
+        [("DEBUG_INFORMATION_FORMAT", "dwarf"), ("SWIFT_DEBUG_INFORMATION_FORMAT", "none")], "", ["-g", "-g", "", ""];
+}
+
+#[test]
+fn xcode_swift_debug_actions_follow_nested_response_contents() {
+    for (response, emits_debug) in [
+        ("-whole-module-optimization\n", true),
+        ("-whole-module-optimization '-gnone'\n", false),
+    ] {
+        let store = build_xcode_swift_debug_actions(&[], "@SwiftFlags.rsp", Some(response));
+        let app = action_by_identifier(&store, "apple_application_compile_App");
+        assert!(app.argv.iter().any(|arg| arg.ends_with("SwiftFlags.rsp")));
+        for path in ["SwiftFlags.rsp", "Debug Flags.rsp"] {
+            assert!(app.inputs.iter().any(|input| input == path), "{path}");
+        }
+        assert_eq!(
+            app.argv.windows(2).any(|args| args == ["-Xfrontend", "-g"]),
+            emits_debug
+        );
+        assert_eq!(
+            app.outputs
+                .iter()
+                .any(|path| path.ends_with("Objects/Swift")),
+            emits_debug
+        );
+    }
+}
+
+#[test]
+fn xcode_swift_debug_actions_split_link_tracks_nested_swift_response_files() {
+    let store = build_xcode_swift_debug_actions(
+        &[("OTHER_LDFLAGS", "@LinkFlags.rsp")],
+        "@SwiftFlags.rsp",
+        Some("-gnone\n"),
+    );
+    let link = action_by_identifier(&store, "apple_application_link_App");
+    assert!(link.argv.iter().any(|arg| arg == "@SwiftFlags.rsp"));
+    for path in ["SwiftFlags.rsp", "Debug Flags.rsp"] {
+        assert!(link.inputs.iter().any(|input| input == path), "{path}");
+    }
+}
+
+#[test]
+fn xcode_swift_debug_actions_library_and_framework_compile_commands_unchanged() {
+    let unset = build_xcode_swift_debug_actions(&[], "", None);
+    for settings in [
+        [("DEBUG_INFORMATION_FORMAT", "dwarf")],
+        [("DEBUG_INFORMATION_FORMAT", "")],
+        [("GCC_GENERATE_DEBUGGING_SYMBOLS", "NO")],
+    ] {
+        let configured = build_xcode_swift_debug_actions(&settings, "", None);
+        for id in [
+            "swift_module_compile_Shared",
+            "swift_module_compile_Framework",
+            "clang_compile_Shared_Shared.c",
+            "clang_compile_Framework_Framework.c",
+        ] {
+            let baseline = action_by_identifier(&unset, id);
+            let action = action_by_identifier(&configured, id);
+            assert!(baseline.argv.iter().any(|flag| flag == "-g"), "{id}");
+            assert_eq!(action.argv, baseline.argv, "{id}: {settings:?}");
+        }
+    }
+}
+
+#[test]
+fn xcode_swift_debug_actions_release_opt_outs_match() {
+    let release = [
+        ("SWIFT_OPTIMIZATION_LEVEL", "-O"),
+        ("SWIFT_COMPILATION_MODE", "wholemodule"),
+    ];
+    let blank = assert_xcode_swift_debug_actions(
+        &[release[0], release[1], ("DEBUG_INFORMATION_FORMAT", "")],
+        "",
+        &["-g", "-g", "", ""],
+    );
+    let disabled = assert_xcode_swift_debug_actions(
+        &[
+            release[0],
+            release[1],
+            ("DEBUG_INFORMATION_FORMAT", "dwarf"),
+            ("GCC_GENERATE_DEBUGGING_SYMBOLS", "NO"),
+        ],
+        "",
+        &["-g", "-g", "", ""],
+    );
+    for id in [
+        "apple_application_compile_App",
+        "apple_application_compile_Widget",
+    ] {
+        let blank = action_by_identifier(&blank, id);
+        let disabled = action_by_identifier(&disabled, id);
+        assert_eq!(disabled.argv, blank.argv, "{id}");
+        assert_eq!(disabled.outputs, blank.outputs, "{id}");
+    }
+}
+
 fn native_target(
     id: &str,
     name: &str,
