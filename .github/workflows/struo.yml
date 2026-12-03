@@ -76,7 +76,7 @@ jobs:
           # that is behind main is not charged with main's own changes.
           git diff --name-only "$base...$head" > changed-files.txt
 
-          rust_ci=false
+          rust_ci="${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
           while IFS= read -r path; do
             case "$path" in
               .github/workflows/struo.yml|Cargo.toml|Cargo.lock|mise.toml|struo.toml|crates/*|spec/*|fixtures/*|mise/tasks/*|packages/bazel/*|.cargo/*)
@@ -569,6 +569,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+      - name: Provision Android SDK for artifact coverage
+        run: mise exec -- mise run android:install-sdk
+        env:
+          STRUO_ANDROID_SDK_ONLY: "1"
       - name: Run ShellSpec with the pinned Bazel bridge
         shell: bash
         run: |
