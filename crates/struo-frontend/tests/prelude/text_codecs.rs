@@ -266,6 +266,34 @@ result = "ok"
 }
 
 #[test]
+fn yaml_root_entries_preserve_source_order_and_existing_error_contracts() {
+    let source = r#"
+def check():
+    src = 'z: {nested: [3, false]}\na: &shared {value: yes}\n2: *shared\n'
+    expected = [['z', {'nested': [3, False]}], ['a', {'value': 'yes'}], ['2', {'value': 'yes'}]]
+    if yaml_decode(src, mapping_entries = True) != expected:
+        fail('root mapping order or nested values changed')
+    if yaml_decode(src) != {entry[0]: entry[1] for entry in expected}:
+        fail('default mapping changed')
+    if yaml_decode('{}', mapping_entries = True, capture_errors = True) != {'value': [], 'error': None}:
+        fail('empty mapping or success envelope changed')
+    if yaml_decode('a: 7\nz: 2', mapping_entries = True) != [['a', 7], ['z', 2]]:
+        fail('order was reversed')
+    for src in ['[1, 2]', 'null', 'private-invalid: [', '1: first\n"1": second', 'nested: {true: one, "true": two}']:
+        result = yaml_decode(src, mapping_entries = True, capture_errors = True)
+        if result != {'value': None, 'error': 'could not decode YAML'}:
+            fail('error envelope changed or source leaked')
+    return 'ok'
+result = check()
+"#;
+    assert_eq!(eval_prelude_source_to_repr(source.into()).unwrap(), "ok");
+    assert!(eval_prelude_source_to_repr(
+        "result = yaml_decode('[1, 2]', mapping_entries = True)".into()
+    )
+    .is_err());
+}
+
+#[test]
 fn data_codecs_reject_missing_json_values_and_colliding_yaml_keys() {
     for expression in [
         "json_decode('[,]', trailing_commas = True)",
@@ -298,11 +326,13 @@ fn yaml_decode_bounds_alias_expansion_and_preserves_small_aliases() {
         vec!["0"; 1024].join(","),
         vec!["*items"; 1024].join(",")
     );
-    let result = eval_prelude_source_to_repr(format!(
-        "result = repr(len(yaml_decode({})['copies']))",
-        serde_json::to_string(&source).unwrap()
-    ));
-    assert!(result.is_err(), "YAML alias expansion exceeded its budget");
+    for mapping_entries in ["False", "True"] {
+        let result = eval_prelude_source_to_repr(format!(
+            "result = repr(yaml_decode({}, mapping_entries = {mapping_entries}))",
+            serde_json::to_string(&source).unwrap()
+        ));
+        assert!(result.is_err(), "YAML alias expansion exceeded its budget");
+    }
 }
 
 #[test]
@@ -378,6 +408,17 @@ assert_eq(content_digest("616263", "sha256", input_encoding = "hex"), content_di
 assert_eq(content_digest("abc", "sha256", output_encoding = "base64"), "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=")
 assert_eq(content_digest("abc", "sha1", output_encoding = "base64"), "qZk+NkcGgWq6PiVxeFDCbJzQ2J0=")
 assert_eq(content_digest("00ff807f", "sha256", input_encoding = "hex", output_encoding = "base64"), "BJQmtXjMYRVKDf+24P4wXhKsSW1uNuDYM9Vf/8Nj+lE=")
+assert_eq(content_digest("", "xxh3_64", output_encoding = "decimal"), "3244421341483603138")
+assert_eq(content_digest(",", "xxh3_64", output_encoding = "decimal"), "3660690302424466814")
+assert_eq(content_digest("foo,bar", "xxh3_64", output_encoding = "decimal"), "10292076446133652019")
+assert_eq(content_digest("foo,,bar", "xxh3_64", output_encoding = "decimal"), "17231529310499303170")
+assert_eq(content_digest("naïve,東京,😀", "xxh3_64", output_encoding = "decimal"), "11781586963312510089")
+assert_eq(content_digest("a,b,c", "xxh3_64", output_encoding = "decimal"), "380853340397997038")
+assert_eq(content_digest("a" * 241, "xxh3_64", output_encoding = "decimal"), "17784696633448601904")
+assert_eq(content_digest("prefix," + "абв😀" * 70 + ",suffix", "xxh3_64", output_encoding = "decimal"), "5038609428629297667")
+assert_eq(content_digest("naïve,東京,😀", "xxh3_64"), "a3809aebee9d8489")
+assert_eq(content_digest("naïve,東京,😀", "xxh3_64", output_encoding = "base64"), "o4Ca6+6dhIk=")
+assert_eq(content_digest("6e61c3af76652ce69db1e4baac2cf09f9880", "xxh3_64", input_encoding = "hex", output_encoding = "decimal"), "11781586963312510089")
 result = "ok"
 "#;
     assert_eq!(
@@ -398,6 +439,8 @@ fn text_codecs_reject_invalid_utf8_and_unknown_algorithms() {
         "content_digest(\"abc\", \"md5\")",
         "content_digest(\"x\", \"sha256\", input_encoding = \"unknown\")",
         "content_digest(\"abc\", \"sha256\", output_encoding = \"unknown\")",
+        "content_digest(\"abc\", \"sha256\", output_encoding = \"decimal\")",
+        "content_digest(\"abc\", \"xxh3_64\", output_encoding = \"unknown\")",
         "content_digest(\"0\", \"sha256\", input_encoding = \"hex\")",
         "content_digest(\"gg\", \"sha256\", input_encoding = \"hex\")",
         "url_normalize(\"../relative/repository\")",
