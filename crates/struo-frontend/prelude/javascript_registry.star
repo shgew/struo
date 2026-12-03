@@ -25,7 +25,10 @@ def _js_resolution_members(manifests, member):
 def _js_pnpm_ini_text(value):
     value = value.strip().strip("\ufeff").strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in ["\"", "'"]:
-        return _js_unquote(value[1:-1] if value[0] == "'" else value)
+        if value[0] == "'":
+            value = value[1:-1]
+        decoded = json_decode(value, capture_errors = True)
+        return decoded["value"] if not decoded["error"] and type(decoded["value"]) == "string" else value
     result = []
     escaped = False
     for char in value.elems():

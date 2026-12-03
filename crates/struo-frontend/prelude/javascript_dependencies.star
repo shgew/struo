@@ -86,10 +86,26 @@ def _javascript_configuration_contains_credentials(value):
     markers = ["_authtoken", "_password", "_auth=", "npmauthtoken", "npmauthident", "token =", "token=", "password =", "password="]
     return any([marker in lowered for marker in markers])
 
-def _javascript_url_contains_credentials(url):
-    if type(url) != "string":
+def _javascript_url_contains_credentials(url, proxy = False, active = False):
+    if active and url != None and type(url) != "string" and not (proxy and url == False):
+        fail("Package manager configuration URL is invalid and cannot be staged.")
+    if type(url) != "string" or not url:
         return False
-    authority = url.replace("\\", "/").split("://", 1)[-1].lstrip("/").split("/", 1)[0]
+    if proxy and "://" not in url:
+        url = "http://" + url
+    elif not proxy and url.startswith("//"):
+        url = "http:" + url
+    parsed = url_normalize(url, capture_errors = True)
+    if parsed["error"]:
+        if active:
+            fail("Package manager configuration URL is invalid and cannot be staged.")
+        return False
+    remainder = parsed["value"].split(":", 1)[1]
+    if not remainder.startswith("//"):
+        return False
+    authority = remainder[2:]
+    for delimiter in "/?#".elems():
+        authority = authority.split(delimiter, 1)[0]
     return "@" in authority
 
 def _javascript_validate_configuration(ctx, path, contents):
@@ -114,9 +130,55 @@ def _javascript_validate_configuration(ctx, path, contents):
                 settings.extend([entry for entry in entries.values() if type(entry) == "dict"])
         for entry in settings:
             credentials = credentials or any([key in entry for key in auth_keys])
-            credentials = credentials or any([_javascript_url_contains_credentials(entry.get(key)) for key in url_keys])
+            credentials = credentials or any([_javascript_url_contains_credentials(entry.get(key), active = True) for key in url_keys])
     else:
         credentials = _javascript_configuration_contains_credentials(contents)
+        values = []
+        if _basename(path) == "pnpm-workspace.yaml":
+            config_values = yaml_decode(contents)
+            if type(config_values) == "dict":
+                values.extend(config_values.keys())
+                for key, value in config_values.items():
+                    if key.replace("-", "").lower() in ["httpproxy", "httpsproxy", "proxy"]:
+                        credentials = credentials or _javascript_url_contains_credentials(value, proxy = True, active = True)
+                    elif key == "registry" or (key.startswith("@") and key.endswith(":registry")):
+                        credentials = credentials or _javascript_url_contains_credentials(value, active = True)
+                    else:
+                        values.append(value)
+            else:
+                values.append(config_values)
+        elif _basename(path) == ".npmrc":
+            for raw in contents.replace("\r", "\n").split("\n"):
+                line = raw.strip()
+                comment = line.startswith("#") or line.startswith(";")
+                line = line.lstrip("#;").strip()
+                assignment = line.split("=", 1)
+                if len(assignment) == 2:
+                    key = assignment[0].strip().strip("\"'") if comment else _js_pnpm_ini_text(assignment[0])
+                    value = assignment[1].strip().strip("\"'") if comment else _js_pnpm_ini_text(assignment[1])
+                    proxy_key = key.replace("-", "").lower() in ["httpproxy", "httpsproxy", "proxy"]
+                    registry_key = key == "registry" or (key.startswith("@") and key.endswith(":registry"))
+                    credentials = credentials or _javascript_configuration_contains_credentials(key + "=" + value)
+                    credentials = credentials or _javascript_url_contains_credentials(value, proxy = proxy_key, active = not comment and (proxy_key or registry_key))
+                    if not proxy_key:
+                        values.append(value)
+                else:
+                    values.append(line)
+        if _basename(path) == "pnpm-workspace.yaml":
+            values.extend([line.lstrip().lstrip("#").strip() for line in contents.split("\n") if line.lstrip().startswith("#")])
+        for index in range(_JS_FOREVER):
+            if index >= len(values):
+                break
+            value = values[index]
+            if type(value) == "dict":
+                values.extend(value.keys())
+                values.extend(value.values())
+            elif type(value) == "list":
+                values.extend(value)
+            elif type(value) == "string":
+                credentials = credentials or _javascript_configuration_contains_credentials(value) or _javascript_url_contains_credentials(value)
+        if len(values) > _JS_FOREVER:
+            fail(ctx["label"]["id"] + ": configuration exceeds the value limit")
     if credentials:
         fail(ctx["label"]["id"] + ": " + path + " must not contain authentication tokens or passwords because dependency inputs may be stored in a shared cache")
     return config
@@ -1330,6 +1392,18 @@ def _javascript_node_modules_impl(ctx):
     else:
         executable = _resolve_host_executable(executable_name) or ""
         identity = "struo.javascript.manager\x00" + executable_name + "\x00" + executable
+    sources = [_js_join(package, path) for path in _configured_attr(ctx, "_workspace_manifests", [])]
+    if manager == "pnpm":
+        for path in ["pnpm-workspace.yaml", ".npmrc"]:
+            absolute = _js_owner_path(ctx, path)
+            if not host_file_exists(absolute, no_follow = True):
+                if host_path_exists(absolute) or host_symlink_target(absolute):
+                    fail(ctx["label"]["id"] + ": " + path + " must be a regular file inside its package, not a symlink")
+                continue
+            if not host_path_is_within(absolute, _js_owner_path(ctx, "")):
+                fail(ctx["label"]["id"] + ": " + path + " must stay inside its package")
+            _javascript_validate_configuration(ctx, path, host_file_read(absolute))
+            sources.append(_js_join(package, path))
     return {
         "label_id": ctx["label"]["id"],
         "target_kind": "javascript_node_modules",
@@ -1337,7 +1411,7 @@ def _javascript_node_modules_impl(ctx):
         "javascript_source_root": package,
         "node_modules": _js_join(root, _js_join(_configured_attr(ctx, "member", ""), "node_modules")),
         "javascript_tools": {"name": executable_name, "executable": executable, "staged_launcher": launcher, "identity": identity, "ignore_workspace": manager == "pnpm" and not host_file_exists(_js_owner_path(ctx, "pnpm-workspace.yaml"))},
-        "javascript_sources": [_js_join(package, path) for path in _configured_attr(ctx, "_workspace_manifests", [])],
+        "javascript_sources": _unique(sources),
         "javascript_workspace_bins": _configured_attr(ctx, "_workspace_bins", []),
         "installation": _configured_attr(ctx, "_installation", "") or ctx["label"]["id"],
         "javascript_dependency_set": True,

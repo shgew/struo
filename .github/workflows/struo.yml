@@ -28,7 +28,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.15"
       - id: rust
         name: check Rust version pins
         shell: python3 {0}
@@ -389,7 +389,7 @@ jobs:
         with:
           version: "2026.12.0"
           install_args: "github:bazelbuild/bazelisk jq python@3.13.18"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -565,7 +565,7 @@ jobs:
       - run: mise exec -- mix local.hex --force
       # The Rebar compile-hook specs skip without Mix's local Rebar 3.
       - run: mise exec -- mix local.rebar --force
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
