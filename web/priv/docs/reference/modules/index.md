@@ -1398,6 +1398,10 @@ path dependencies. Both native and projected evaluations use this identity.
 Resolver-owned `_mix_repository_root` keeps the acquired repository separate from
 `_mix_source_root`, the project subdirectory. Mix and Rebar compilation stage and
 digest the full repository tree while running from the project subdirectory.
+Checkout-owned Rebar dependencies evaluate configuration in their native
+directory and capture the resulting source tree with the sanitized configuration,
+including config-generated files. Acquired immutable sources evaluate
+configuration in their private stage. Both compile from staged sources.
 Generated `mix_source_metadata` targets carry `_mix_git_submodules = true` for
 native declarations requesting recursive submodules. Acquisition preserves
 each nested gitlink revision, and native locks retain `submodules: true`.
