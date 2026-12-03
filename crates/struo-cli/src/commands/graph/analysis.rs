@@ -26,6 +26,7 @@ mod materialization;
 mod output_state;
 mod pipeline;
 mod resolution_cache;
+mod roots;
 mod scheduler;
 mod source_digest_cache;
 mod target_outcomes;
