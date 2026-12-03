@@ -40,6 +40,9 @@ SH
     build_app && cat "$app/Switch.nib/runtime.nib" || return
 
     rm "$WORKSPACE/Switch.nib/runtime.nib" && rmdir "$WORKSPACE/Switch.nib" || return
+    printf 'flat\n' > "$WORKSPACE/Switch.nib"
+    build_app && cat "$app/Switch.nib" || return
+
     printf 'restored file\n' > "$WORKSPACE/Switch.nib"
     build_app && cat "$app/Switch.nib"
   }
@@ -53,6 +56,7 @@ bundle
 view 1
 flat
 directory
+flat
 restored file"
   End
 End
