@@ -683,11 +683,11 @@ PY
     cat > "$WORKSPACE/app/libs/shared/mix.exs" <<'EX'
 defmodule Shared.MixProject do
   use Mix.Project
-  def project, do: [app: :shared, version: "0.1.0", deps: [{:locked_greeting, "0.1.0"}, {:helper, path: "../../apps/helper", env: :test}]]
+  def project, do: [app: :shared, version: "0.1.0", deps: [{:locked_greeting, "0.1.0"}, {:helper, path: "../../apps/helper", env: Mix.env()}]]
 end
 EX
     printf 'defmodule Shared do\n  def greet, do: LockedGreeting.message("Shared " <> Helper.name())\nend\n' > "$WORKSPACE/app/libs/shared/lib/shared.ex"
-    sed -i.bak 's|{:helper, in_umbrella: true}|{:helper, in_umbrella: true}, {:shared, path: "../../libs/shared"}|' "$WORKSPACE/app/apps/greeter/mix.exs"
+    sed -i.bak 's|{:helper, in_umbrella: true}|{:helper, in_umbrella: true}, {:shared, path: "../../libs/shared", env: Mix.env()}|' "$WORKSPACE/app/apps/greeter/mix.exs"
     cat > "$WORKSPACE/app/apps/greeter/test/shared_test.exs" <<'EX'
 defmodule SharedTest do
   use ExUnit.Case
