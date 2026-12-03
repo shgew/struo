@@ -623,15 +623,22 @@ EOF_MANIFEST
     build_image_expect_cache miss || return
     test -s "$WORKSPACE/.struo/out/base_image/layer-cache/index.json" || return
     test -s "$WORKSPACE/.struo/out/image/image.docker.tar" || return
+    cp "$WORKSPACE/.struo/out/image/image.docker.tar" "$SPEC_ROOT/original.docker.tar" || return
     rm -rf "$WORKSPACE/.struo/out"
     build_image_expect_cache hit || return
+    cmp "$SPEC_ROOT/original.docker.tar" "$WORKSPACE/.struo/out/image/image.docker.tar" || return
+    printf '# changed consumer\n' >> "$WORKSPACE/context.Dockerfile"
+    build_image_expect_cache miss || return
     test -s "$WORKSPACE/.struo/out/base_image/layer-cache/index.json" || return
     test -s "$WORKSPACE/.struo/out/image/image.docker.tar" || return
+    latest_log="$(ls -t "$(struo_log_dir)"/*.log | head -1)"
+    jq -s -e 'any(.[]; .fields.identifier == "base_image:dockerfile-build" and .fields.cache == "hit")' "$latest_log" >/dev/null || return
     printf 'changed source\n' > "$WORKSPACE/message.txt"
     build_image_expect_cache miss || return
     layers="$(tar -xOf "$WORKSPACE/.struo/out/image/image.docker.tar" manifest.json | jq -r '.[0].Layers[]')" || return
     for layer in $layers; do
-      members="$(tar -xOf "$WORKSPACE/.struo/out/image/image.docker.tar" "$layer" | tar -tf -)" || return
+      tar -xOf "$WORKSPACE/.struo/out/image/image.docker.tar" "$layer" > "$SPEC_ROOT/layer.tar" || return
+      members="$(tar -tf "$SPEC_ROOT/layer.tar")" || return
       if printf '%s\n' "$members" | grep -E '(^|/)\.struo(/|$)'; then
         return 1
       fi
@@ -665,7 +672,7 @@ Describe 'Dockerfile instruction actions'
     export PATH="/usr/bin:$PATH"
     export DOCKER_CONFIG="${DOCKER_CONFIG:-$SPEC_ORIGINAL_HOME/.docker}"
     cat > "$WORKSPACE/Dockerfile" <<'EOF_RECIPE'
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base
+FROM alpine:3.24.4@sha256:1829893486be257df5049ab3b7fc95afbd0fc09d89803cbc580bda1ba5386b29 AS base
 WORKDIR /app
 COPY early.txt /app/early.txt
 RUN cat early.txt > built.txt
@@ -692,16 +699,19 @@ network = "none"
 EOF_MANIFEST
     build_instruction_image miss || return
     test -s "$WORKSPACE/.struo/out/image/instructions/4/image/index.json" || return
+    cp "$WORKSPACE/.struo/out/image/image.docker.tar" "$SPEC_ROOT/original.docker.tar" || return
     rm -rf "$WORKSPACE/.struo/out"
     build_instruction_image hit || return
-    test -s "$WORKSPACE/.struo/out/image/instructions/4/image/index.json" || return
+    cmp "$SPEC_ROOT/original.docker.tar" "$WORKSPACE/.struo/out/image/image.docker.tar" || return
     printf 'changed late source\n' > "$WORKSPACE/late.txt"
     build_instruction_image miss || return
+    test -s "$WORKSPACE/.struo/out/image/instructions/5/image/index.json" || return
     latest_log="$(ls -t "$(struo_log_dir)"/*.log | head -1)"
     jq -s -e 'any(.[]; .fields.identifier == "image:4:run" and .fields.cache == "hit")' "$latest_log" >/dev/null || return
     jq -s -e 'any(.[]; .fields.identifier == "image:6:copy" and .fields.cache == "miss")' "$latest_log" >/dev/null || return
     layer="$(tar -xOf "$WORKSPACE/.struo/out/image/image.docker.tar" manifest.json | jq -r '.[0].Layers[-1]')" || return
-    content="$(tar -xOf "$WORKSPACE/.struo/out/image/image.docker.tar" "$layer" | tar -xOf - result.txt)" || return
+    tar -xOf "$WORKSPACE/.struo/out/image/image.docker.tar" "$layer" > "$SPEC_ROOT/layer.tar" || return
+    content="$(tar -xOf "$SPEC_ROOT/layer.tar" result.txt)" || return
     [ "$content" = "$(printf 'early\nchanged late source')" ] || return
     struo --format json lint image || return
   }
@@ -718,7 +728,7 @@ EOF_MANIFEST
     export PATH="/usr/bin:$PATH"
     export DOCKER_CONFIG="${DOCKER_CONFIG:-$SPEC_ORIGINAL_HOME/.docker}"
     cat > "$WORKSPACE/Dockerfile" <<'EOF_RECIPE'
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.24.4@sha256:1829893486be257df5049ab3b7fc95afbd0fc09d89803cbc580bda1ba5386b29
 RUN echo built > /built.txt
 COPY early.txt /early.txt
 EOF_RECIPE
@@ -730,7 +740,7 @@ name = "cached_image"
 kind = "dockerfile_image"
 [target.attrs]
 builder = "$STRUO_DOCKER_TEST_BUILDER"
-platform = "$(docker buildx inspect "$STRUO_DOCKER_TEST_BUILDER" | awk -F': *' '/^Platforms:/ { split($2, p, ","); sub(/\*$/, "", p[1]); print p[1]; exit }')"
+platform = "linux/arm64"
 cacheable = true
 pull = false
 network = "none"
