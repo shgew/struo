@@ -4,7 +4,7 @@ Describe 'derived graph reuse after output journal eviction'
   BeforeEach 'setup_workspace'
   AfterEach 'cleanup_workspace'
   change_tracker_unavailable() {
-    case "$(uname -s)" in Linux|Darwin) return 1 ;; esac
+    case "$(uname -s)" in Linux) return 1 ;; esac
     return 0
   }
 
@@ -49,7 +49,7 @@ Describe 'derived graph reuse after output journal eviction'
   )
 
   It 'reuses the graph with source history and still rederives after a resolver input changes'
-    Skip if 'filesystem change tracker unavailable on this host' change_tracker_unavailable
+    Skip if 'watcher-authorized reuse is supported only on Linux' change_tracker_unavailable
     When call exercise_output_journal_eviction
     The status should be success
     The output should equal 'first

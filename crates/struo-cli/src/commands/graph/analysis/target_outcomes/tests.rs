@@ -144,6 +144,18 @@ fn a_target_nothing_touched_is_reused() {
     let reused = reopened.reuse(&target, "key", &changed(&["apps/other/src/lib.rs"], &[]));
 
     assert!(reused.is_some());
+    for changes in [
+        KnownChanges::Since {
+            sources: Some(BTreeSet::new()),
+            outputs: None,
+        },
+        KnownChanges::Since {
+            sources: None,
+            outputs: Some(BTreeSet::new()),
+        },
+    ] {
+        assert!(reopened.reuse(&target, "key", &changes).is_none());
+    }
 }
 
 /// Reusing an outcome must count every action behind it as used, including
