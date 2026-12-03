@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
+pub mod profile;
+
 /// How long [`RunEventBus::publish_all`] waits for the slowest subscriber to
 /// make progress before it stops pacing and lets that subscriber lag.
 const PACING_STALL: Duration = Duration::from_secs(5);
@@ -264,6 +266,7 @@ pub struct TestTotals {
 pub struct RunEventBus {
     inner: Arc<broadcast::Sender<RunEvent>>,
     capacity: usize,
+    profile: Option<Arc<dyn profile::ProfileSink>>,
 }
 
 impl RunEventBus {
@@ -277,7 +280,33 @@ impl RunEventBus {
         Self {
             inner: Arc::new(tx),
             capacity,
+            profile: None,
         }
+    }
+
+    /// Attach an invocation-local, lossless timing sink.
+    #[must_use]
+    pub fn with_profile(mut self, sink: Arc<dyn profile::ProfileSink>) -> Self {
+        self.profile = Some(sink);
+        self
+    }
+
+    #[must_use]
+    pub fn profile_enabled(&self) -> bool {
+        self.profile.is_some()
+    }
+
+    pub fn record_profile(&self, event: profile::ProfileEvent<'_>) {
+        if let Some(sink) = &self.profile {
+            sink.record(event);
+        }
+    }
+
+    #[must_use]
+    pub fn profile_phase(&self, phase: profile::ProfilePhase) -> Option<profile::PhaseSpan<'_>> {
+        self.profile
+            .as_deref()
+            .map(|sink| profile::PhaseSpan::new(sink, phase))
     }
 
     /// Publish an event. Silently succeeds when no subscribers are

@@ -1,0 +1,6 @@
+[modules]
+paths = ["modules/*.star"]
+
+[[target]]
+name = "profile_demo"
+kind = "profile_fixture"

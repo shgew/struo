@@ -286,6 +286,10 @@ pub enum Cmd {
         #[usage(long)]
         verify_reproducible: bool,
 
+        /// Write a local Chrome trace of build timings and action dependencies.
+        #[usage(long, value_name = "FILE", conflicts = "verify_reproducible")]
+        profile: Option<PathBuf>,
+
         /// Override the workspace build configuration. Recognized keys are
         /// `os`, `arch`, and `token` (repeatable), supplied as `KEY=VALUE`.
         /// Targets configured with `select` resolve against the merged

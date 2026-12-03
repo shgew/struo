@@ -9,7 +9,7 @@ use struo_frontend::analysis::SharedProvider;
 use struo_frontend::GraphTarget;
 
 use super::ranking::critical_depths;
-use super::{AvailableInput, BuildOutcome};
+use super::{AvailableInput, BuildOutcome, ProfileRelease, ScheduleProfile};
 
 mod definition_inputs;
 
@@ -19,6 +19,12 @@ pub(in super::super) struct DependencyInputs {
     pub action_digests: Vec<(String, Digest)>,
     pub available_inputs: BTreeMap<String, AvailableInput>,
     pub early_dependencies: bool,
+    pub profile_prerequisites: Vec<ProfileRelease>,
+}
+
+struct BuildProfile {
+    gates: Arc<ScheduleProfile>,
+    prerequisites: HashMap<String, Vec<ProfileRelease>>,
 }
 
 pub(super) struct BuildState {
@@ -30,6 +36,7 @@ pub(super) struct BuildState {
     incomplete_dependencies: HashSet<String>,
     released: HashMap<String, HashSet<String>>,
     definition_inputs: Arc<definition_inputs::DefinitionInputs>,
+    profile: Option<BuildProfile>,
     pub(super) ready: BinaryHeap<(usize, Reverse<String>)>,
     pub(super) outcomes: HashMap<String, BuildOutcome>,
     pub(super) completed: usize,
@@ -98,9 +105,36 @@ impl BuildState {
             ),
             resources,
             ready,
+            profile: None,
             completed: outcomes.len(),
             outcomes,
         })
+    }
+
+    pub(super) fn with_profile(mut self, profile: Option<Arc<ScheduleProfile>>) -> Self {
+        self.profile = profile.map(|gates| {
+            let mut prerequisites: HashMap<String, Vec<ProfileRelease>> = HashMap::new();
+            for id in self.outcomes.keys() {
+                if let Some(dependents) = self.dependents.get(id) {
+                    let origins = gates.target_releases(id, false);
+                    if !origins.is_empty() {
+                        for dependent in dependents {
+                            if !self.outcomes.contains_key(dependent) {
+                                prerequisites
+                                    .entry(dependent.clone())
+                                    .or_default()
+                                    .extend(origins.iter().cloned());
+                            }
+                        }
+                    }
+                }
+            }
+            BuildProfile {
+                gates,
+                prerequisites,
+            }
+        });
+        self
     }
 
     pub(super) fn record_completion(
@@ -134,6 +168,7 @@ impl BuildState {
     ) -> Result<()> {
         let mut released = Vec::new();
         if let Some(next_targets) = self.dependents.get(target_id) {
+            let mut profile_releases = None;
             for next_id in next_targets {
                 if eligible.is_some_and(|eligible| !eligible.contains(next_id))
                     || self
@@ -142,6 +177,18 @@ impl BuildState {
                         .is_some_and(|released| released.contains(next_id))
                 {
                     continue;
+                }
+                if let Some(profile) = &mut self.profile {
+                    let origins = profile_releases.get_or_insert_with(|| {
+                        profile.gates.target_releases(target_id, eligible.is_some())
+                    });
+                    if !origins.is_empty() {
+                        profile
+                            .prerequisites
+                            .entry(next_id.clone())
+                            .or_default()
+                            .extend(origins.iter().cloned());
+                    }
                 }
                 released.push(next_id.clone());
                 let remaining = self
@@ -236,12 +283,23 @@ impl BuildState {
                 available_inputs.extend(inputs);
             }
         }
+        let profile_prerequisites = self.profile.as_mut().map_or_else(Vec::new, |profile| {
+            let mut definitions = profile.gates.definition_releases(&target.label.id);
+            if let Some(mut releases) = profile.prerequisites.remove(&target.label.id) {
+                if definitions.is_empty() {
+                    return releases;
+                }
+                definitions.append(&mut releases);
+            }
+            definitions
+        });
         Ok(DependencyInputs {
             providers,
             providers_by_role,
             action_digests,
             available_inputs: available_inputs.into_iter().collect(),
             early_dependencies,
+            profile_prerequisites,
         })
     }
 

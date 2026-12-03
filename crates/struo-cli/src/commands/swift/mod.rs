@@ -47,6 +47,7 @@ pub async fn run(
                 resource_limits,
                 &resolved,
                 None,
+                None,
             ))
             .await
         }
@@ -80,6 +81,7 @@ pub async fn run(
                     SandboxMode::Off,
                     resource_limits,
                     &resolved,
+                    None,
                     None,
                 ))
                 .await;

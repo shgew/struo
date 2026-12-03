@@ -8,6 +8,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use struo_cas::{ActionResult, CacheProvider, Digest};
+use struo_core::events::profile::{ActionProfile, ProfileActivity, ProfileCache};
 use struo_core::{
     validate_action_contract_with_options, workspace_mise_command, workspace_prepared_tool_env,
     workspace_tool_env_with_executables, Action, ActionContractOptions, ActionOutputObserver,
@@ -84,6 +85,7 @@ struct DeclaredActionRun<'a> {
     producers: &'a Producers,
     worker: Option<&'a WorkerLease<'a>>,
     pipeline: Option<&'a super::pipeline::Pipeline>,
+    profile: Option<&'a ActionProfile>,
 }
 
 struct DeclaredActionOutcome {
@@ -309,6 +311,7 @@ struct DeclaredActionContext<'a> {
     worker: Option<&'a WorkerLease<'a>>,
     input_discovery: Option<&'a DeclaredInputDiscovery>,
     pipeline: Option<&'a super::pipeline::Pipeline>,
+    profile: Option<&'a ActionProfile>,
 }
 
 impl DeclaredActionContext<'_> {
@@ -945,6 +948,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         producers,
         worker,
         pipeline,
+        profile,
     } = run;
     let identifier_for_error = declared
         .identifier
@@ -955,6 +959,9 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         observer.observe(struo_core::ActionOutputStream::Stdout, message.as_bytes());
     }
     let cacheable = declared.cacheable;
+    if let Some(profile) = profile.filter(|_| !cacheable) {
+        profile.set_cache(ProfileCache::Bypass);
+    }
     if let Some(state) = &declared.local_state {
         producers.register_state_owner(&state.path, target_id, index)?;
     }
@@ -1023,7 +1030,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
     .await?;
     let preparation = producers
         .executors(resources)?
-        .acquire_materialization()
+        .acquire_materialization_profiled(profile)
         .await;
     if let Some(inputs) = unmaterialized_inputs_for(&declared, available_inputs) {
         producers
@@ -1114,6 +1121,7 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
         worker,
         input_discovery,
         pipeline,
+        profile,
     };
 
     let execute_started = std::time::Instant::now();
@@ -1361,6 +1369,7 @@ fn record_producer(
             }),
         inputs,
         outputs: result.outputs.clone(),
+        profile: context.profile.cloned(),
     });
 }
 
@@ -1381,7 +1390,7 @@ async fn resolve_cacheable_declared_action(
             struo_core::RunOpts::default(),
         )
         .with_executor_resources(resources.clone())
-        .run(action)
+        .run_profiled(action, context.profile)
         .await?;
         if let Some(cache) = context.source_digest_cache {
             cache.record_outputs(&outcome.result, context.workspace);
@@ -1406,6 +1415,9 @@ async fn resolve_cacheable_declared_action(
             return Ok((outcome, pending_outputs::Restoration::default()));
         }
     }
+    if let Some(profile) = context.profile {
+        profile.set_cache(ProfileCache::Miss);
+    }
     action.validate_execution_policy()?;
     // Inputs go on disk before admission: restoring one can mean running its
     // producer again, which needs capacity of its own.
@@ -1426,7 +1438,8 @@ async fn resolve_cacheable_declared_action(
             .chain(&declared.clean_paths)
             .map(String::as_str),
         action.resource_request(),
-        || resources.acquire(executor, action.resource_request()),
+        context.profile,
+        || resources.acquire_profiled(executor, action.resource_request(), context.profile),
         |lease| async move {
             // Another task or process may have produced the result since the
             // probe above, and may have released the lock before this one
@@ -1524,6 +1537,9 @@ async fn probe_cached_action(
                     tracing::debug!(target = context.target_id, identifier = context.identifier,
                         %error, "could not mark a reused variant as recent");
                 }
+            }
+            if let Some(profile) = context.profile {
+                profile.set_cache(ProfileCache::Hit);
             }
             return Ok(Some(struo_core::Outcome {
                 action: action_digest,
@@ -1796,15 +1812,31 @@ async fn restore_outputs(
     result: &ActionResult,
     source_digest_cache: Option<&SourceDigestCache>,
     lease: struo_core::ExecutionPermit,
+    producers: Option<&Producers>,
 ) -> Result<()> {
-    match source_digest_cache {
-        Some(digests) => digests
+    let producers = producers.filter(|producers| producers.profile_enabled());
+    match (source_digest_cache, producers) {
+        (Some(digests), Some(producers)) => digests
+            .materialize_outputs_profiled(result, workspace, cache, Some(lease), |required| {
+                producers.restore_profiles(required)
+            })
+            .await
+            .map_err(anyhow::Error::from),
+        (Some(digests), None) => digests
             .materialize_outputs(result, workspace, cache, Some(lease))
             .await
             .map_err(anyhow::Error::from),
-        None => struo_core::materialize_outputs_admitted(result, workspace, cache, lease)
-            .await
-            .map_err(anyhow::Error::from),
+        (None, producers) => {
+            let profiles =
+                producers.map_or_else(Vec::new, |producers| producers.restore_profiles(result));
+            let _restore: Vec<_> = profiles
+                .iter()
+                .map(|profile| profile.span(ProfileActivity::CacheRestore))
+                .collect();
+            struo_core::materialize_outputs_admitted(result, workspace, cache, lease)
+                .await
+                .map_err(anyhow::Error::from)
+        }
     }
 }
 
@@ -1864,7 +1896,8 @@ async fn run_uncacheable_declared_action(
                 .chain(&declared.clean_paths)
                 .map(String::as_str),
             &request,
-            || resources.acquire(executor, &request),
+            context.profile,
+            || resources.acquire_profiled(executor, &request, context.profile),
             |lease| {
                 let context = &context;
                 let action = &action;

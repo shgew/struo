@@ -6,6 +6,7 @@ use std::sync::Arc;
 use struo_cas::{CacheProvider, Digest};
 
 use super::{host_error, CleanupFailure, OutputStaging};
+use crate::events::profile::ProfileActivity;
 use crate::remote::path::Directory;
 use crate::{ExecutionPermit, RemoteIoLimits, Result, WorkspacePath};
 
@@ -82,6 +83,7 @@ async fn import_inner(
         limits.for_memory(permit.request().memory_bytes)
     });
     let phase = crate::remote::phase_permit(lease, limits.max_staging_bytes).await?;
+    let _capture = lease.and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture));
     let roots = crate::remote::output_roots(outputs);
     let copy_roots = roots.clone();
     let copy_limits = receipt_limits.cloned();

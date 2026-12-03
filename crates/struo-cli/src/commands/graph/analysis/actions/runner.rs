@@ -3,13 +3,16 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use struo_cas::{CacheProvider, Digest};
+use struo_core::events::profile::{observe_resource_queue, ProfileActivity, ProfileCache};
 use struo_core::{ActionOutputObserver, ResourcePool, ResourceRequest, SandboxMode, WorkspacePath};
 use struo_frontend::analysis::{AnalysisResult, DeclaredAction, DeclaredActionOperation};
 use struo_frontend::GraphTarget;
 
+use super::super::scheduler::{ProfileRelease, ScheduleProfile};
 use super::{
     expose_target_tools, pending_outputs, run_declared_action, scheduling, AvailableInput,
     BuildOutcome, DeclaredActionRun, DeclaredActionsState, Producers, Repair, SourceDigestCache,
@@ -115,6 +118,8 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions<'a>(
             workers,
             &producers,
             None,
+            None,
+            Vec::new(),
         )
         .await
     })
@@ -147,6 +152,8 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
     workers: &'a crate::bus_events::WorkerSlots,
     producers: &'a Producers,
     pipeline: Option<&'a super::super::pipeline::Pipeline>,
+    profile_gates: Option<&'a ScheduleProfile>,
+    profile_prerequisites: Vec<ProfileRelease>,
 ) -> Pin<Box<dyn Future<Output = Result<BuildOutcome>> + Send + 'a>> {
     Box::pin(async move {
         producers.report_to(event_bus, workers);
@@ -230,6 +237,9 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 )
             });
 
+        let profile_bus = event_bus.filter(|bus| bus.profile_enabled());
+        let mut schedule =
+            profile_bus.map(|_| scheduling::BatchProfile::new(profile_prerequisites));
         let mut pending = VecDeque::from(actions);
         let mut producer_artifacts = BTreeMap::<String, Digest>::new();
         let mut planner = analyzer.cloned();
@@ -245,6 +255,9 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                         "planner input `{path}` has no successful local regular file capture"
                     );
                 }
+                let profile = schedule.as_mut().zip(profile_bus).map(|(schedule, bus)| {
+                    schedule.action(bus, &target.label.id, capability, &declared)
+                });
                 let workspace_inputs = || {
                     declared
                         .inputs
@@ -254,22 +267,49 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 if let Some(pipeline) = pipeline {
                     state.available_inputs.extend(
                         pipeline
-                            .inputs(&target.label.id, workspace_inputs().map(String::as_str))
+                            .inputs(
+                                &target.label.id,
+                                workspace_inputs()
+                                    .map(String::as_str)
+                                    .zip(std::iter::repeat(profile.as_ref())),
+                            )
                             .await?,
+                    );
+                }
+                if let Some((schedule, profile)) = schedule.as_ref().zip(profile.as_ref()) {
+                    schedule.dependencies(
+                        profile,
+                        &declared,
+                        &state.available_inputs,
+                        Some(read_artifacts),
                     );
                 }
                 if let Some(inputs) =
                     super::unmaterialized_input_paths(workspace_inputs(), &state.available_inputs)
                 {
+                    let _wait = profile
+                        .as_ref()
+                        .map(|profile| profile.span(ProfileActivity::InputWait));
                     repair.restore(&inputs).await?;
                 }
+                if let Some(profile) = &profile {
+                    profile.instant(ProfileActivity::Ready);
+                }
                 let permit = if read_artifacts.is_empty() {
-                    resources.acquire(ResourceRequest::default()).await
+                    observe_resource_queue(
+                        resources.acquire(ResourceRequest::default()),
+                        profile.as_ref(),
+                    )
+                    .await
                 } else {
                     let request = planner_artifact_request(read_artifacts);
                     producers.ensure_memory_admission(resources, &request)?;
-                    resources.acquire_required(request).await?
+                    observe_resource_queue(resources.acquire_required(request), profile.as_ref())
+                        .await?
                 };
+                if let Some(profile) = &profile {
+                    profile.instant(ProfileActivity::Admission);
+                }
                 if planner.is_none() {
                     anyhow::bail!("deferred actions require the target's analysis engine");
                 }
@@ -299,18 +339,35 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                         .with_context(|| format!("captured planner input `{path}` is not UTF-8"))?;
                     artifacts.insert(path.clone(), (digest.to_string(), text));
                 }
-                let (engine, expansion) = tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    let result = engine.expand_actions_with_artifacts(
-                        &expansion_target,
-                        &expansion_workspace,
-                        &declared,
-                        &artifacts,
-                    );
-                    (engine, result)
-                })
-                .await?;
+                let (engine, expansion, profile, completed_at) =
+                    tokio::task::spawn_blocking(move || {
+                        let _permit = permit;
+                        let result = {
+                            let _execution = profile
+                                .as_ref()
+                                .map(|profile| profile.span(ProfileActivity::Execution));
+                            engine.expand_actions_with_artifacts(
+                                &expansion_target,
+                                &expansion_workspace,
+                                &declared,
+                                &artifacts,
+                            )
+                        };
+                        let completed_at = profile.as_ref().map(|profile| {
+                            let at = Instant::now();
+                            profile.finish(ProfileCache::Bypass);
+                            at
+                        });
+                        (engine, result, profile, completed_at)
+                    })
+                    .await?;
                 planner = Some(engine);
+                if let Some(((schedule, profile), completed_at)) =
+                    schedule.as_mut().zip(profile.as_ref()).zip(completed_at)
+                {
+                    schedule.start_frontier();
+                    schedule.complete(profile, [], completed_at);
+                }
                 let expansion = expansion?;
                 let mut expanded = expansion.actions;
                 anyhow::ensure!(
@@ -338,16 +395,33 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 resources.limits().max_parallel_actions(),
             );
             let batch_limits = artifact_limits.drain(..batch.len()).collect::<Vec<_>>();
+            let profiles = schedule.as_mut().zip(profile_bus).map(|(schedule, bus)| {
+                batch
+                    .iter()
+                    .map(|declared| schedule.action(bus, &target.label.id, capability, declared))
+                    .collect::<Vec<_>>()
+            });
             if let Some(pipeline) = pipeline {
                 let inputs = pipeline
                     .inputs(
                         &target.label.id,
-                        batch
-                            .iter()
-                            .flat_map(|action| action.inputs.iter().map(String::as_str)),
+                        batch.iter().enumerate().flat_map(|(offset, action)| {
+                            let profile = profiles.as_ref().map(|profiles| &profiles[offset]);
+                            action
+                                .inputs
+                                .iter()
+                                .map(String::as_str)
+                                .zip(std::iter::repeat(profile))
+                        }),
                     )
                     .await?;
                 state.available_inputs.extend(inputs);
+            }
+            if let Some((schedule, profiles)) = schedule.as_ref().zip(profiles.as_ref()) {
+                for (declared, profile) in batch.iter().zip(profiles) {
+                    schedule.dependencies(profile, declared, &state.available_inputs, None);
+                    profile.instant(ProfileActivity::Ready);
+                }
             }
             let input_digests = batch
                 .iter()
@@ -367,11 +441,13 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
             } else {
                 super::PendingResults::default()
             };
+            let mut profiles = profiles.into_iter().flatten();
             let outcomes =
                 futures::future::join_all(batch.into_iter().zip(&input_digests).enumerate().map(
                     |(offset, (declared, input_action_digests))| {
                         let available_inputs = &state.available_inputs;
                         let artifact_paths = &batch_limits[offset];
+                        let profile = profiles.next();
                         Box::pin(async move {
                             let start_at = crate::bus_events::now_ms();
                             let started = std::time::Instant::now();
@@ -420,14 +496,32 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                                 producers,
                                 worker: Some(&worker),
                                 pipeline,
+                                profile: profile.as_ref(),
                             }))
                             .await;
+                            let completed_at = profile.as_ref().map(|profile| {
+                                let at = Instant::now();
+                                let cache = match &outcome {
+                                    Ok(outcome) => scheduling::cache_status(outcome.cache_state),
+                                    Err(error)
+                                        if error
+                                            .downcast_ref::<super::ActionExecutionFailure>()
+                                            .is_some_and(|failure| failure.was_cached) =>
+                                    {
+                                        ProfileCache::Hit
+                                    }
+                                    Err(_) => ProfileCache::Unknown,
+                                };
+                                profile.finish(cache);
+                                at
+                            });
                             if let (Some(pipeline), Ok(outcome)) = (pipeline, &outcome) {
                                 pipeline
                                     .action_complete(
                                         &target.label.id,
                                         &outcome.result.outputs,
                                         outcome.cache_state != struo_core::EvidenceCacheState::Hit,
+                                        profile.as_ref(),
                                     )
                                     .await?;
                             }
@@ -511,16 +605,32 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                                     duration_ms: i64::try_from(duration_ms).unwrap_or(i64::MAX),
                                     exit_code,
                                 });
-                                (outcome, retained, policy)
+                                (outcome, retained, policy, profile.zip(completed_at))
                             })
                         })
                     },
                 ))
                 .await;
+            if let Some(schedule) = &mut schedule {
+                schedule.start_frontier();
+            }
             let mut failure = None;
             for outcome in outcomes {
                 match outcome {
-                    Ok((outcome, retained, policy)) => {
+                    Ok((outcome, retained, policy, profile)) => {
+                        if let Some((schedule, (profile, released))) =
+                            schedule.as_mut().zip(profile.as_ref())
+                        {
+                            schedule.complete(
+                                profile,
+                                outcome
+                                    .result
+                                    .outputs
+                                    .keys()
+                                    .chain(outcome.artifacts.keys()),
+                                *released,
+                            );
+                        }
                         producer_artifacts.retain(|path, _| {
                             !policy
                                 .touched
@@ -549,6 +659,9 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 let records = state.take_evidence_records();
                 crate::commands::evidence::append_records(workspace, &records).await;
             }
+        }
+        if let Some((gates, schedule)) = profile_gates.zip(schedule) {
+            gates.record_frontier(&target.label.id, schedule.into_frontier());
         }
 
         let records = state.take_evidence_records();

@@ -5,6 +5,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::staging::{CapturePermit, StagingPermit, StagingPool};
 use super::{Executor, RemoteIoLimits, ResourceDomain};
+use crate::events::profile::{observe_resource_queue, ActionProfile, ActionSpan, ProfileActivity};
 use crate::resources::ResourcePermit;
 use crate::{ResourcePool, ResourceRequest};
 
@@ -102,6 +103,7 @@ impl ExecutorResources {
             io_limits: self.io_limits.for_memory(host.request().memory_bytes),
             staging: self.staging.clone(),
             owners: Vec::new(),
+            profile: None,
             executor: Some(Executor::Local),
         })
     }
@@ -139,6 +141,7 @@ impl ExecutorResources {
             }),
             owners: Vec::new(),
             executor: Some(executor),
+            profile: None,
         };
         tracing::debug!(
             executor = executor.name(),
@@ -148,6 +151,24 @@ impl ExecutorResources {
             "executor admitted"
         );
         permit
+    }
+
+    /// Observe only the time an execution permit is pending, not surrounding
+    /// filesystem locks, setup, or time spent running on a provider.
+    pub async fn acquire_profiled(
+        &self,
+        executor: Executor,
+        request: &ResourceRequest,
+        profile: Option<&ActionProfile>,
+    ) -> ExecutionPermit {
+        observe_resource_queue(self.acquire(executor, request), profile).await
+    }
+
+    pub async fn acquire_materialization_profiled(
+        &self,
+        profile: Option<&ActionProfile>,
+    ) -> ExecutionPermit {
+        observe_resource_queue(self.acquire_materialization(), profile).await
     }
 
     /// Cache lookup and output restoration only need the host, not a worker.
@@ -165,6 +186,7 @@ impl ExecutorResources {
             }),
             owners: Vec::new(),
             executor: None,
+            profile: None,
         }
     }
 }
@@ -177,6 +199,7 @@ pub struct ExecutionPermit {
     staging: StagingPool,
     owners: Vec<Arc<LifetimeOwner>>,
     executor: Option<Executor>,
+    profile: Option<ActionProfile>,
 }
 
 struct LifetimeOwner {
@@ -190,6 +213,17 @@ impl std::fmt::Debug for LifetimeOwner {
 }
 
 impl ExecutionPermit {
+    /// Attribute execution performed with this action permit.
+    #[must_use]
+    pub fn with_action_profile(mut self, profile: Option<&ActionProfile>) -> Self {
+        self.profile = profile.cloned();
+        self
+    }
+
+    pub fn profile_span(&self, activity: ProfileActivity) -> Option<ActionSpan<'_>> {
+        self.profile.as_ref().map(|profile| profile.span(activity))
+    }
+
     /// Retain a caller-owned lock or guard through physical cleanup.
     /// Attach before cloning; earlier clones do not inherit the owner.
     /// Owners are runtime state and never participate in action identity.

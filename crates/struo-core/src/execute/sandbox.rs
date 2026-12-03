@@ -19,6 +19,7 @@ use struo_cas::{ActionResult, CacheProvider};
 use super::{
     copy_sandbox_output_blocking, create_symlink_blocking, remove_path_blocking, spawn_admitted,
 };
+use crate::events::profile::ProfileActivity;
 use crate::stream::ActionOutputObserver;
 use crate::{
     access_trace, contract, local, outputs, Action, Error, ExecutionPermit, OutputSymlinkMode,
@@ -118,6 +119,9 @@ pub(super) async fn execute_sandboxed_command(
     let mut sandbox = sandbox;
     if let super::OutputCapture::PrivateArtifacts { limits, receipts } = policy.capture {
         if action.accepts_exit_code(result.exit_code) {
+            let _capture = policy
+                .lease
+                .and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture));
             let limits = limits.clone();
             let outputs = policy.outputs.to_vec();
             let capture_root = execroot.clone();
@@ -690,6 +694,9 @@ async fn copy_sandbox_outputs(
     workspace_root: &Path,
     lease: Option<&ExecutionPermit>,
 ) -> Result<()> {
+    let _capture = (!outputs.is_empty())
+        .then(|| lease.and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture)))
+        .flatten();
     let output_paths = outputs.to_vec();
     let execroot = sandbox.root().join("execroot");
     let label = execroot.display().to_string();

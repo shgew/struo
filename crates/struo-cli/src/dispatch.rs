@@ -12,12 +12,15 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use struo_cas::CacheProvider;
+use struo_core::events::profile::ProfilePhase;
 use struo_core::{RemoteExecution, ResourceLimits, ResourcePool, SandboxMode, Xdg};
 
+use crate::build_profile::BuildProfile;
 use crate::cli::{self, Cli, Cmd, Output};
 use crate::commands;
 
-pub(crate) async fn dispatch(cli: Cli) -> Result<ExitCode> {
+pub(crate) async fn dispatch(cli: Cli, profile: Option<&BuildProfile>) -> Result<ExitCode> {
+    let startup = profile.map(BuildProfile::startup);
     let output = Output::new(cli.format, cli.quiet)
         .with_color(cli.color)
         .with_terminal_controls(cli.terminal_controls)
@@ -52,10 +55,13 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<ExitCode> {
             ..
         }
     );
+    drop(startup);
+    let discovery = profile.map(|profile| profile.phase(ProfilePhase::GraphDiscovery));
     let native =
         struo_frontend::analysis::with_analysis_resources_blocking(resources.clone(), || {
             crate::native_invocation::prepare(&directory, &mut command)
         })?;
+    drop(discovery);
     let workspace = native
         .as_ref()
         .map_or(&directory, |invocation| &invocation.workspace);
@@ -93,6 +99,7 @@ pub(crate) async fn dispatch(cli: Cli) -> Result<ExitCode> {
                 command,
                 native.as_ref(),
                 bare_build,
+                profile,
             )),
         )
         .await?;
@@ -148,6 +155,7 @@ fn resolve_workspace(directory: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 #[allow(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "the exhaustive command dispatch keeps every top-level route visible in one match"
 )]
@@ -159,6 +167,7 @@ async fn run_command(
     command: Cmd,
     native: Option<&struo_frontend::NativeInvocation>,
     bare_build: bool,
+    profile: Option<&BuildProfile>,
 ) -> Result<ExitCode> {
     let resolve_configuration =
         |config: &[String]| -> Result<commands::graph::ResolvedConfiguration> {
@@ -238,6 +247,7 @@ async fn run_command(
             graph_inventory_attrs,
             remote,
             compute,
+            profile: _,
         } => {
             anyhow::ensure!(
                 !graph_inventory || output.format == crate::cli::Format::Json,
@@ -285,6 +295,7 @@ async fn run_command(
                     attrs: graph_inventory_attrs,
                 }),
                 bare_build,
+                profile,
             )
             .await
         }
@@ -558,7 +569,9 @@ async fn dispatch_build(
     mut resolved: commands::graph::ResolvedConfiguration,
     graph_inventory: Option<commands::graph::InventoryProjection>,
     bare_build: bool,
+    profile: Option<&BuildProfile>,
 ) -> Result<ExitCode> {
+    let discovery = profile.map(|profile| profile.phase(ProfilePhase::GraphDiscovery));
     if target.is_none() {
         if let Err(error) = resolved.prepare_build_selection(workspace) {
             tracing::debug!(%error, "selection could not retain its graph; using normal loading");
@@ -567,6 +580,7 @@ async fn dispatch_build(
     let targets = resolve_capability_targets(workspace, target, all, "build", &resolved)?;
     let roots = without_targets_built_by_selected_resolvers(workspace, targets.clone(), &resolved);
     resolved.finish_build_selection();
+    drop(discovery);
     let cache = crate::cache_provider::resolve(workspace, xdg)?;
     if bare_build
         && commands::graph::build_bare(
@@ -578,9 +592,11 @@ async fn dispatch_build(
             resource_limits,
             &resolved,
             graph_inventory.as_ref(),
+            profile,
         )
         .await?
     {
+        let _finalize = profile.map(|profile| profile.phase(ProfilePhase::Finalize));
         commands::artifacts::after_build(
             workspace,
             &cache,
@@ -608,6 +624,7 @@ async fn dispatch_build(
             resource_limits.clone(),
             &resolved,
             graph_inventory.as_ref(),
+            profile,
         ))
         .await?;
     } else {
@@ -622,9 +639,11 @@ async fn dispatch_build(
             resource_limits.clone(),
             &resolved,
             graph_inventory.as_ref(),
+            profile,
         ))
         .await?;
     }
+    let _finalize = profile.map(|profile| profile.phase(ProfilePhase::Finalize));
     commands::artifacts::after_build(
         workspace,
         &cache,

@@ -16,7 +16,7 @@ mod digest_writer;
 mod directory_blob;
 mod env;
 mod error;
-mod events;
+pub mod events;
 pub use struo_presentation::{ActionContext, ActionPackage, ActionPlatform, ActionPresentation};
 mod evidence;
 mod execute;

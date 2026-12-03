@@ -11,6 +11,7 @@ use std::sync::{Arc, LazyLock};
 use struo_cas::{ActionResult, CacheProvider, Cas, Digest};
 use tracing::{debug, instrument, warn};
 
+use crate::events::profile::{ActionProfile, ProfileActivity, ProfileCache};
 use crate::stream::ActionOutputObserver;
 use crate::{
     execute, outputs, Action, Executor, ExecutorResources, ResourceLimits, ResourcePool, Result,
@@ -226,11 +227,20 @@ impl Runner {
     }
 
     pub async fn run(&self, action: &Action) -> Result<Outcome> {
-        self.run_inner(action, false).await
+        self.run_inner(action, false, None).await
+    }
+
+    /// Run with the caller's action identity for local profile reporting.
+    pub async fn run_profiled(
+        &self,
+        action: &Action,
+        profile: Option<&ActionProfile>,
+    ) -> Result<Outcome> {
+        self.run_inner(action, false, profile).await
     }
 
     pub async fn run_streaming(&self, action: &Action) -> Result<Outcome> {
-        self.run_inner(action, true).await
+        self.run_inner(action, true, None).await
     }
 
     /// Execute without reading or writing the action cache, with shared admission.
@@ -254,12 +264,17 @@ impl Runner {
         .await
     }
 
-    async fn run_inner(&self, action: &Action, stream_to_parent: bool) -> Result<Outcome> {
+    async fn run_inner(
+        &self,
+        action: &Action,
+        stream_to_parent: bool,
+        profile: Option<&ActionProfile>,
+    ) -> Result<Outcome> {
         let executor = Executor::resolve(action)?;
         let key = action.digest();
         let observation_lock = if let Action::FetchResponse { destination, .. } = action {
             action.validate_workspace_paths(&self.workspace_root)?;
-            Some(observation_lock::acquire(&self.workspace_root, destination).await?)
+            Some(observation_lock::acquire(&self.workspace_root, destination, profile).await?)
         } else {
             None
         };
@@ -270,16 +285,31 @@ impl Runner {
             &key,
             Some(&self.resources),
             observation_lock.clone(),
+            profile,
         )
         .await?
         {
+            if let Some(profile) = profile {
+                profile.set_cache(ProfileCache::Hit);
+            }
             return Ok(hit);
+        }
+        if let Some(profile) = profile {
+            profile.set_cache(if action_uses_cache(action) {
+                ProfileCache::Miss
+            } else {
+                ProfileCache::Bypass
+            });
         }
         action.validate_execution_policy()?;
         let permit = self
             .resources
-            .acquire(executor, action.resource_request())
-            .await;
+            .acquire_profiled(executor, action.resource_request(), profile)
+            .await
+            .with_action_profile(profile);
+        if let Some(profile) = profile {
+            profile.instant(ProfileActivity::Admission);
+        }
         let permit = match &observation_lock {
             Some(lock) => permit.with_lifetime_owner(Arc::clone(lock)),
             None => permit,
@@ -291,9 +321,13 @@ impl Runner {
             &key,
             None,
             observation_lock,
+            profile,
         )
         .await?
         {
+            if let Some(profile) = profile {
+                profile.set_cache(ProfileCache::Hit);
+            }
             return Ok(hit);
         }
         let result = Box::pin(execute::run_admitted(
@@ -316,6 +350,7 @@ impl Runner {
                     &self.workspace_root,
                     &self.cache,
                     Some(permit),
+                    profile,
                 )
                 .await?;
             }
@@ -517,7 +552,7 @@ pub async fn materialize_outputs(
     outputs::restore(result, workspace_root, cache).await
 }
 
-#[instrument(skip(action, cache, resources, observation_lock), fields(action_digest = %key))]
+#[instrument(skip(action, cache, resources, observation_lock, profile), fields(action_digest = %key))]
 async fn lookup_cached(
     action: &Action,
     cache: &CacheProvider,
@@ -525,6 +560,7 @@ async fn lookup_cached(
     key: &Digest,
     resources: Option<&ExecutorResources>,
     observation_lock: Option<Arc<Vec<std::fs::File>>>,
+    profile: Option<&ActionProfile>,
 ) -> Result<Option<Outcome>> {
     if !action_uses_cache(action) {
         return Ok(None);
@@ -534,22 +570,25 @@ async fn lookup_cached(
         let Some(result) = crate::lookup_retained_observation(action, cache).await? else {
             return Ok(None);
         };
+        if let Some(profile) = profile {
+            profile.set_cache(ProfileCache::Hit);
+        }
         let permit = match resources {
-            Some(resources) => Some(resources.acquire_materialization().await),
+            Some(resources) => Some(resources.acquire_materialization_profiled(profile).await),
             None => None,
         };
         let permit = permit.map(|permit| match observation_lock {
             Some(lock) => permit.with_lifetime_owner(lock),
             None => permit,
         });
-        restore_observation(action, &result, workspace_root, cache, permit).await?;
+        restore_observation(action, &result, workspace_root, cache, permit, profile).await?;
         return Ok(Some(Outcome {
             action: *key,
             result,
             cache: CacheState::Hit,
         }));
     }
-    match lookup_cached_available(action, cache, workspace_root, key, resources).await {
+    match lookup_cached_available(action, cache, workspace_root, key, resources, profile).await {
         Err(crate::Error::Cas(error)) if error.is_unavailable() => {
             warn!(action_digest = %key, error = %error, "cache unavailable; executing the action instead of reusing it");
             Ok(None)
@@ -564,7 +603,9 @@ async fn restore_observation(
     workspace_root: &Path,
     cache: &CacheProvider,
     permit: Option<crate::ExecutionPermit>,
+    profile: Option<&ActionProfile>,
 ) -> Result<()> {
+    let _restore = profile.map(|profile| profile.span(ProfileActivity::CacheRestore));
     outputs::restore_admitted(result, workspace_root, cache, permit)
         .await
         .map_err(|error| {
@@ -587,6 +628,7 @@ async fn lookup_cached_available(
     workspace_root: &Path,
     key: &Digest,
     resources: Option<&ExecutorResources>,
+    profile: Option<&ActionProfile>,
 ) -> Result<Option<Outcome>> {
     if let Some(hit) = cache.lookup_action_result(key).await? {
         let result = hit.result;
@@ -603,7 +645,7 @@ async fn lookup_cached_available(
         }
         let permit = match resources {
             Some(resources) if !result.outputs.is_empty() => {
-                Some(resources.acquire_materialization().await)
+                Some(resources.acquire_materialization_profiled(profile).await)
             }
             _ => None,
         };
@@ -623,6 +665,9 @@ async fn lookup_cached_available(
                     source: error,
                 })?;
         }
+        let _restore = profile
+            .filter(|_| !result.outputs.is_empty())
+            .map(|profile| profile.span(ProfileActivity::CacheRestore));
         match outputs::restore_admitted(&result, workspace_root, cache, permit).await {
             Ok(()) => {
                 debug!("cache hit");

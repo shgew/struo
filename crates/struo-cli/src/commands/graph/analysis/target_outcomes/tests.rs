@@ -602,6 +602,96 @@ fn a_reused_outcome_reports_a_hit_however_it_was_produced() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn profiled_retained_producer_releases_new_dependent_action() {
+    use std::sync::{Arc, Mutex};
+    use struo_cas::CacheProvider;
+    use struo_core::events::profile::{
+        ProfileActionId, ProfileActivity, ProfileDependencyKind, ProfileEvent, ProfileSink,
+    };
+    use struo_core::RunEventBus;
+    use struo_frontend::analysis::AnalysisEngine;
+
+    use super::super::tests::{test_target, GRAPH_TEST_PRELUDE};
+    use super::super::BuildSession;
+
+    #[derive(Default)]
+    struct Sink(Mutex<Vec<ProfileActionId>>);
+
+    impl ProfileSink for Sink {
+        fn record(&self, event: ProfileEvent<'_>) {
+            if let ProfileEvent::Action {
+                id,
+                kind,
+                attempt,
+                activities,
+                dependencies,
+                ..
+            } = event
+            {
+                if id.target.as_ref() == "Producer" && kind == "retained" && attempt == 0 {
+                    self.0.lock().unwrap().push(id.clone());
+                }
+                if id.target.as_ref() == "Dependent"
+                    && activities
+                        .iter()
+                        .any(|span| span.activity == ProfileActivity::Execution)
+                {
+                    let [edge] = dependencies else {
+                        panic!("expected exactly one release edge for the executed dependent");
+                    };
+                    assert_eq!(edge.kind, ProfileDependencyKind::Target);
+                    assert_eq!(edge.producer, ProfileActionId::new("Producer", "build", 0));
+                    self.0.lock().unwrap().push(id.clone());
+                }
+            }
+        }
+    }
+
+    let workspace = TempDir::new().unwrap();
+    let cache = CacheProvider::open_local(workspace.path().join(".struo/cache"));
+    let producer = test_target("Producer", &[], "printf producer > \"$1\"");
+    let dependent = test_target("Dependent", &["Producer"], "printf dependent > \"$1\"");
+    let session = |graph| {
+        BuildSession::new_with_analyzer(
+            workspace.path(),
+            &cache,
+            graph,
+            AnalysisEngine::from_source(GRAPH_TEST_PRELUDE).unwrap(),
+            SandboxMode::Off,
+        )
+    };
+    let mut cold = session(vec![producer.clone()]);
+    Arc::get_mut(&mut cold.target_outcomes).unwrap().persisted = true;
+    cold.build_with_analysis(&producer).await.unwrap().unwrap();
+    let position = position();
+    cold.record_target_outcomes(Some(&position));
+    drop(cold);
+
+    let sink = Arc::new(Sink::default());
+    let mut warm = session(vec![producer, dependent.clone()])
+        .with_event_bus(RunEventBus::new(32).with_profile(sink.clone()));
+    warm.target_outcomes = Arc::new(TargetOutcomes::open(
+        workspace.path(),
+        "build",
+        SandboxMode::Off,
+        "",
+        Some(&position),
+        warm.analyzer.transitive_sets(),
+    ));
+    warm.with_known_changes(changed(&[], &[]));
+    warm.build_with_analysis(&dependent).await.unwrap().unwrap();
+
+    assert_eq!(
+        *sink.0.lock().unwrap(),
+        [
+            ProfileActionId::new("Producer", "build", 0),
+            ProfileActionId::new("Dependent", "build", 0),
+        ]
+    );
+}
+
 /// The build that wrote a record put its outputs on disk, but by the next
 /// invocation any of them may be gone, so a dependent must restore what it
 /// reads rather than trust that they are still there.

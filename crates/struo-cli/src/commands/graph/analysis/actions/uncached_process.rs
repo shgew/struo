@@ -14,21 +14,33 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use struo_cas::{CacheProvider, Digest};
-use struo_core::ActionProcessGroup;
+use struo_core::events::profile::{ActionSpan, ProfileActivity};
+use struo_core::{ActionProcessGroup, ExecutionPermit};
 use tokio::process::{ChildStderr, Command};
 
 /// How long a descendant may keep stderr open after the command exits.
 const STDERR_GRACE: Duration = Duration::from_secs(2);
 
 /// A spawned command leading its own supervised process group.
-pub(super) struct ProcessGroup {
+pub(super) struct ProcessGroup<'a> {
     group: ActionProcessGroup,
+    lease: Option<&'a ExecutionPermit>,
+    execution: Option<ActionSpan<'a>>,
 }
 
-impl ProcessGroup {
-    pub(super) fn spawn(command: &mut Command, context: &'static str) -> Result<Self> {
+impl<'a> ProcessGroup<'a> {
+    pub(super) fn spawn(
+        command: &mut Command,
+        context: &'static str,
+        lease: Option<&'a ExecutionPermit>,
+    ) -> Result<Self> {
+        let execution = lease.and_then(|lease| lease.profile_span(ProfileActivity::Execution));
         let group = ActionProcessGroup::spawn(command).context(context)?;
-        Ok(Self { group })
+        Ok(Self {
+            group,
+            lease,
+            execution,
+        })
     }
 
     pub(super) fn take_stderr(&mut self) -> Option<ChildStderr> {
@@ -43,9 +55,14 @@ impl ProcessGroup {
         stderr: Option<ChildStderr>,
         cache: &CacheProvider,
     ) -> Result<(ExitStatus, Option<Digest>)> {
+        let lease = self.lease;
         let drain = async {
             match stderr {
-                Some(pipe) => cache.put_stream(pipe).await.map(Some),
+                Some(pipe) => {
+                    let _capture =
+                        lease.and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture));
+                    cache.put_stream(pipe).await.map(Some)
+                }
                 None => Ok(None),
             }
         };
@@ -62,6 +79,7 @@ impl ProcessGroup {
                 }
             }
         }
+        drop(self.execution.take());
         let stderr = if let Some(stderr) = drained {
             stderr
         } else if let Ok(result) = tokio::time::timeout(STDERR_GRACE, &mut drain).await {
@@ -99,6 +117,7 @@ mod tests {
         let mut group = ProcessGroup::spawn(
             &mut command("printf started >&2; sleep 30 & exit 3"),
             "spawning test",
+            None,
         )
         .unwrap();
         let stderr = group.take_stderr();
@@ -118,7 +137,7 @@ mod tests {
         let marker = workspace.path().join("survived");
         let mut command = command(&format!("(sleep 1; touch {}) & wait", marker.display()));
         command.stderr(std::process::Stdio::null());
-        let group = ProcessGroup::spawn(&mut command, "spawning test").unwrap();
+        let group = ProcessGroup::spawn(&mut command, "spawning test", None).unwrap();
 
         drop(group);
         tokio::time::sleep(Duration::from_millis(1500)).await;

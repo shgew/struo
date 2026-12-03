@@ -4,7 +4,9 @@ use super::*;
 #[allow(clippy::too_many_lines)]
 async fn published_requests_inherit_cached_and_late_producer_readiness() {
     use crate::commands::graph::analysis::BuildSession;
+    use std::time::Instant;
     use struo_cas::CacheProvider;
+    use struo_core::events::profile::ProfileActionId;
     use struo_frontend::analysis::AnalysisOptions;
 
     for full in [false, true] {
@@ -82,6 +84,20 @@ project = target_kind(resolver = _seed)
             &reachable,
             &session.uncached_work,
         );
+        let profile = Arc::new(super::super::ScheduleProfile::default());
+        scheduler.context.profile_gates = Some(Arc::clone(&profile));
+        let complete_profile = |id| {
+            profile.start_target(id);
+            profile.record_frontier(
+                id,
+                vec![ProfileRelease {
+                    producer: Arc::new(ProfileActionId::new(id, "build", 0)),
+                    available_at: Instant::now(),
+                }],
+            );
+            profile.observe_completion(id);
+        };
+        complete_profile("left");
         scheduler.max_in_flight = 1;
         let mut running = JoinSet::new();
         state.schedule_ready(&scheduler, &mut running).unwrap();
@@ -91,6 +107,7 @@ project = target_kind(resolver = _seed)
             panic!("expected seed publication")
         };
         if full {
+            complete_profile("right");
             state.record_completion("right", right.clone()).unwrap();
         }
         state
@@ -104,6 +121,7 @@ project = target_kind(resolver = _seed)
             "a cached producer did not notify the new request"
         );
         if !full {
+            complete_profile("right");
             state.record_completion("right", right).unwrap();
         }
         let Completion::Expanded(target, result, permit, producers) =
@@ -116,11 +134,19 @@ project = target_kind(resolver = _seed)
         } else {
             vec!["left"]
         };
-        assert_eq!(producers, expected);
+        assert_eq!(producers.producers, expected);
         state
             .apply_expansion(&scheduler, &target, result, &producers)
             .unwrap();
         drop(permit);
+        let definition_releases = profile.definition_releases("product");
+        assert_eq!(
+            definition_releases
+                .iter()
+                .map(|release| release.producer.target.as_ref())
+                .collect::<Vec<_>>(),
+            expected,
+        );
         assert_eq!(state.targets["product"].definition_deps, expected);
         assert_eq!(
             state.targets["product"].attrs["seen"],

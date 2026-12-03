@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use struo_cas::{ActionResult, CacheProvider, Digest};
+use struo_core::events::profile::ProfileActivity;
 use struo_core::{
     resolve_execution_argv, resolve_execution_env, Action, SandboxMode, WorkspacePath,
 };
@@ -259,10 +260,11 @@ async fn run_uncached_action_admitted(
                     *timeout_ms,
                     workspace,
                     cache,
+                    lease.as_ref(),
                 )
                 .await?
             } else {
-                run_uncached_discarding_stdout(command, *timeout_ms, cache).await?
+                run_uncached_discarding_stdout(command, *timeout_ms, cache, lease.as_ref()).await?
             };
             if let Err(error) = action.normalize_result(&mut result) {
                 return Err(render_execution_error(error, cache).await);
@@ -354,11 +356,12 @@ async fn run_uncached_discarding_stdout(
     mut command: Command,
     timeout_ms: Option<u64>,
     cache: &CacheProvider,
+    lease: Option<&struo_core::ExecutionPermit>,
 ) -> Result<ActionResult> {
     command.stdout(Stdio::null());
     command.stderr(Stdio::piped());
     let mut group =
-        uncached_process::ProcessGroup::spawn(&mut command, "spawning declared action")?;
+        uncached_process::ProcessGroup::spawn(&mut command, "spawning declared action", lease)?;
     let stderr_pipe = group
         .take_stderr()
         .context("capturing declared action stderr")?;
@@ -388,6 +391,7 @@ async fn run_uncached_redirected(
     timeout_ms: Option<u64>,
     workspace: &Path,
     cache: &CacheProvider,
+    lease: Option<&struo_core::ExecutionPermit>,
 ) -> Result<ActionResult> {
     let stdout_file = match stdout_path {
         Some(path) => Some(open_redirect_file(path, workspace)?),
@@ -410,8 +414,11 @@ async fn run_uncached_redirected(
     let capture_stderr = stderr_file.is_none();
     command.stderr(stderr_file.map_or_else(Stdio::piped, Stdio::from));
 
-    let mut group =
-        uncached_process::ProcessGroup::spawn(&mut command, "spawning redirected declared action")?;
+    let mut group = uncached_process::ProcessGroup::spawn(
+        &mut command,
+        "spawning redirected declared action",
+        lease,
+    )?;
     let stderr_pipe = group.take_stderr();
     let wait = group.wait(stderr_pipe, cache);
     let (status, stderr_blob) = match timeout_ms {
@@ -496,6 +503,9 @@ async fn capture_outputs(
     requested: &BTreeMap<String, u32>,
     artifacts: &mut BTreeMap<String, Digest>,
 ) -> Result<BTreeMap<String, Digest>> {
+    let _capture = lease
+        .filter(|_| !outputs.is_empty())
+        .and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture));
     let mut captured = BTreeMap::new();
     for output in outputs {
         let absolute = output.resolve(workspace);

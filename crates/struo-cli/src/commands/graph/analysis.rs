@@ -43,6 +43,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use struo_cas::{ActionResult, CacheProvider, Digest};
+use struo_core::events::profile::{
+    ActionProfile, ProfileActionId, ProfileCache, ProfileDependencyKind, ProfilePhase,
+};
 use struo_core::{
     ActionOutputObserver, EvidenceCacheState, InputFingerprintManifest, ResourceLimits,
     ResourcePool, SandboxMode,
@@ -188,6 +191,7 @@ pub(super) struct AnalyzedCapability {
     pub analysis: struo_frontend::analysis::AnalysisResult,
     pub dep_action_digests: Vec<(String, Digest)>,
     pub available_inputs: BTreeMap<String, AvailableInput>,
+    profile_prerequisites: Vec<scheduler::ProfileRelease>,
 }
 
 /// Command-scoped graph build session.
@@ -238,6 +242,7 @@ pub(super) struct BuildSession {
     /// `TargetStarted` / `TargetCompleted` per graph target while it
     /// walks the dependency closure.
     event_bus: Option<struo_core::RunEventBus>,
+    profile_gates: Option<Arc<scheduler::ScheduleProfile>>,
     suppressed_target_lifecycle: Arc<HashSet<String>>,
     /// What produced each output this session saw, so a deferred output the
     /// cache lost can be produced again.
@@ -669,6 +674,7 @@ impl BuildSession {
             sandbox,
             output_observer: None,
             event_bus: None,
+            profile_gates: None,
             suppressed_target_lifecycle: Arc::new(HashSet::new()),
             producers: Producers::default(),
         }
@@ -792,8 +798,21 @@ impl BuildSession {
     /// scheduler is silent per-target and only the outer run's own
     /// events fire.
     pub(super) fn with_event_bus(mut self, bus: struo_core::RunEventBus) -> Self {
+        self.profile_gates = bus.profile_enabled().then(Arc::default);
         self.event_bus = Some(bus);
         self
+    }
+
+    pub(super) fn profile_bus(&self) -> Option<&struo_core::RunEventBus> {
+        self.event_bus.as_ref().filter(|bus| bus.profile_enabled())
+    }
+
+    pub(super) fn profile_definition_ready(&self, action: &ActionProfile) {
+        if let Some(gates) = &self.profile_gates {
+            for release in gates.definition_releases(&action.id().target) {
+                release.observe(action, ProfileDependencyKind::Target);
+            }
+        }
     }
 
     pub(super) fn suppress_target_lifecycle(mut self, target_id: &str) -> Self {
@@ -991,6 +1010,7 @@ impl BuildSession {
                 analysis,
                 dep_action_digests,
                 available_inputs,
+                profile_prerequisites,
             } = self.analyze_capability(&target, capability).await?;
             validate_provider(&target, &analysis.provider)?;
             let workers = crate::bus_events::WorkerSlots::new(
@@ -1019,6 +1039,8 @@ impl BuildSession {
                         &workers,
                         &self.producers,
                         None,
+                        None,
+                        profile_prerequisites,
                     )
                     .await
                     .with_context(|| format!("executing {capability} for {}", target.label.id))?;
@@ -1049,6 +1071,9 @@ impl BuildSession {
             );
         }
         let dep_outcomes = self.build_direct_analysis_deps(&target).await?;
+        let profile_prerequisites = self.profile_gates.as_ref().map_or_else(Vec::new, |gates| {
+            gates.capability_prerequisites(&target.label.id, dep_outcomes.iter().map(|(id, _)| id))
+        });
         tracing::debug!(
             target = %target.label.id,
             capability,
@@ -1092,7 +1117,11 @@ impl BuildSession {
         let analysis_target = target.as_ref().clone();
         let workspace = self.workspace.clone();
         let analysis_capability = capability.to_string();
+        let analysis_bus = self.profile_bus().cloned();
         let analysis = tokio::task::spawn_blocking(move || {
+            let _phase = analysis_bus
+                .as_ref()
+                .and_then(|bus| bus.profile_phase(ProfilePhase::Analysis));
             analyze_with_memo(
                 &analyzer,
                 &memo,
@@ -1111,6 +1140,7 @@ impl BuildSession {
             analysis,
             dep_action_digests,
             available_inputs,
+            profile_prerequisites,
         })
     }
 
@@ -1124,7 +1154,7 @@ impl BuildSession {
         let AnalyzedCapability {
             analysis,
             dep_action_digests,
-            available_inputs: _,
+            ..
         } = self.analyze_capability(&target, capability).await?;
         validate_declared_actions(
             &self.workspace,
@@ -1401,6 +1431,7 @@ impl BuildSession {
             resources: Arc::clone(&self.resources),
             output_observer: self.output_observer.clone(),
             event_bus: self.event_bus.clone(),
+            profile_gates: self.profile_gates.clone(),
             suppressed_target_lifecycle: Arc::clone(&self.suppressed_target_lifecycle),
             workers,
             producers: self.producers.clone(),
@@ -1544,6 +1575,7 @@ struct BuildContext {
     /// render live per-dependency progress rather than only the
     /// top-level target's phase transitions.
     pub event_bus: Option<struo_core::RunEventBus>,
+    pub profile_gates: Option<Arc<scheduler::ScheduleProfile>>,
     pub suppressed_target_lifecycle: Arc<HashSet<String>>,
     /// Bounded pool of executor slots. Each action acquires a slot
     /// before running and inherits the slot's stable `worker_id` for
@@ -1664,6 +1696,7 @@ async fn build_one(
         resources,
         output_observer,
         event_bus,
+        profile_gates,
         suppressed_target_lifecycle,
         workers,
         producers,
@@ -1679,6 +1712,7 @@ async fn build_one(
         action_digests,
         available_inputs,
         early_dependencies,
+        profile_prerequisites,
     } = inputs;
 
     ensure_graph_target_valid(&target)?;
@@ -1759,7 +1793,24 @@ async fn build_one(
                 let duration_ms =
                     u64::try_from(build_started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
                 let was_cached = matches!(outcome.cache_state, struo_core::EvidenceCacheState::Hit);
+                let mut frontier = profile_gates
+                    .as_ref()
+                    .map(|_| Vec::with_capacity(outcome.per_action_outcomes.len()));
                 for action in &outcome.per_action_outcomes {
+                    if let Some(profile) = ActionProfile::new(
+                        Some(bus),
+                        || ProfileActionId::new(&target_id, "build", action.index as usize),
+                        action.identifier.as_deref(),
+                        "retained",
+                    ) {
+                        profile.attempt(0).finish(ProfileCache::Hit);
+                        if let Some(frontier) = &mut frontier {
+                            frontier.push(scheduler::ProfileRelease {
+                                producer: Arc::new(profile.id().clone()),
+                                available_at: std::time::Instant::now(),
+                            });
+                        }
+                    }
                     crate::bus_events::action_completed(
                         bus,
                         &target_id,
@@ -1780,6 +1831,9 @@ async fn build_one(
                         &action.action_digest.to_string(),
                         0,
                     );
+                }
+                if let Some((gates, frontier)) = profile_gates.as_ref().zip(frontier) {
+                    gates.record_frontier(&target_id, frontier);
                 }
                 if publish_lifecycle {
                     crate::bus_events::target_completed(
@@ -1807,7 +1861,14 @@ async fn build_one(
     let analysis_workspace = workspace.clone();
     let memo_key = analysis_key.clone();
     let planner = analyzer.clone();
+    let analysis_bus = event_bus
+        .as_ref()
+        .filter(|bus| bus.profile_enabled())
+        .cloned();
     let analysis = tokio::task::spawn_blocking(move || {
+        let _phase = analysis_bus
+            .as_ref()
+            .and_then(|bus| bus.profile_phase(ProfilePhase::Analysis));
         analyze_with_memo(
             &analyzer,
             &analysis_memo,
@@ -1872,6 +1933,8 @@ async fn build_one(
         &workers,
         &producers,
         pipeline.as_deref(),
+        profile_gates.as_deref(),
+        profile_prerequisites,
     )
     .await?;
     target_outcomes.note_used(&outcome);

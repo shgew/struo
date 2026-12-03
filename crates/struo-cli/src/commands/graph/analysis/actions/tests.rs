@@ -244,6 +244,7 @@ async fn same_target_outputs_materialize_before_a_later_miss() {
         &result,
         None,
         resources.acquire_materialization().await,
+        None,
     )
     .await
     .unwrap();
@@ -1267,6 +1268,8 @@ async fn run_deferred_artifact_engine_with_producers(
         test_workers(),
         producers,
         None,
+        None,
+        Vec::new(),
     )
     .await
 }

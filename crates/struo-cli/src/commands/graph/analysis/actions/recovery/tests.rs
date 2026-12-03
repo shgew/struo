@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+#[cfg(unix)]
+use struo_core::events::profile::{ProfileEvent, ProfileSink};
 use struo_core::{EvidenceCacheState, SandboxMode};
 use struo_frontend::analysis::{AnalysisObservations, AnalysisResult, DeclaredAction};
 use struo_frontend::GraphTarget;
@@ -55,6 +57,7 @@ async fn missing_observation_content_never_reobserves_or_replaces_retained_ident
         setup: None,
         inputs: BTreeMap::new(),
         outputs: retained.outputs.clone(),
+        profile: None,
     };
     let repair = Repair {
         workspace: workspace.path(),
@@ -368,6 +371,8 @@ impl Workspace {
             &workers,
             producers,
             None,
+            None,
+            Vec::new(),
         )
         .await
     }
@@ -431,6 +436,83 @@ impl Workspace {
         let (prefix, rest) = hex.split_at(2);
         self.path().join("cas/cas").join(prefix).join(rest)
     }
+}
+
+#[cfg(unix)]
+#[derive(Default)]
+struct ProfileRecord {
+    cache: ProfileCache,
+    activities: Vec<(ProfileActivity, Instant, Option<Instant>)>,
+}
+
+#[cfg(unix)]
+impl ProfileRecord {
+    fn timing(&self, activity: ProfileActivity) -> Option<(Instant, Option<Instant>)> {
+        self.activities
+            .iter()
+            .find_map(|&(kind, start, end)| (kind == activity).then_some((start, end)))
+    }
+}
+
+#[cfg(unix)]
+#[derive(Default)]
+struct TestProfile(Mutex<BTreeMap<(usize, u32), ProfileRecord>>);
+
+#[cfg(unix)]
+impl ProfileSink for TestProfile {
+    fn record(&self, event: ProfileEvent<'_>) {
+        if let ProfileEvent::Action {
+            id,
+            attempt,
+            cache,
+            activities,
+            ..
+        } = event
+        {
+            let mut records = self.0.lock().unwrap();
+            let record = records.entry((id.index, attempt)).or_default();
+            if cache != ProfileCache::Unknown {
+                record.cache = cache;
+            }
+            record.activities.extend(
+                activities
+                    .iter()
+                    .map(|timing| (timing.activity, timing.start, timing.end)),
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn profiling_attributes_deferred_restore_to_the_cached_producer() {
+    let workspace = Workspace::new();
+    workspace.build(analysis(&counting("first"))).await.unwrap();
+
+    let sink = Arc::new(TestProfile::default());
+    let bus = RunEventBus::new(1).with_profile(sink.clone());
+    let producers = Producers::default();
+    workspace
+        .build_with(analysis(&counting("first")), &producers, Some(&bus))
+        .await
+        .unwrap();
+    drop(producers);
+
+    let records = sink.0.lock().unwrap();
+    let producer = &records[&(0, 1)];
+    assert_eq!(producer.cache, ProfileCache::Hit);
+    assert!(producer.timing(ProfileActivity::Execution).is_none());
+    let (restored, restore_end) = producer.timing(ProfileActivity::CacheRestore).unwrap();
+    assert!(producer.timing(ProfileActivity::Completed).unwrap().0 <= restored);
+
+    let consumer = &records[&(2, 1)];
+    assert_eq!(consumer.cache, ProfileCache::Bypass);
+    assert!(consumer.timing(ProfileActivity::CacheRestore).is_none());
+    let (executed, _) = consumer.timing(ProfileActivity::Execution).unwrap();
+    assert!(restore_end.unwrap() <= executed);
+    assert!(consumer.timing(ProfileActivity::OutputCapture).is_some());
+    assert_eq!(workspace.read(".struo/out/consumed.txt"), "first");
+    assert_eq!(workspace.runs(), 1);
 }
 
 #[cfg(unix)]
@@ -808,6 +890,7 @@ async fn producers_that_need_each_other_fail_instead_of_waiting_forever() {
             setup: None,
             inputs: BTreeMap::from([(input.0.to_string(), input.1)]),
             outputs: BTreeMap::from([(output.0.to_string(), output.1)]),
+            profile: None,
         }
     };
     producers.record(producer("left", (left, left_digest), (right, right_digest)));
@@ -839,6 +922,7 @@ async fn producers_that_need_each_other_fail_instead_of_waiting_forever() {
 
 #[cfg(unix)]
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn ordered_pending_inputs_reassert_current_bytes_after_producer_repair() {
     use super::super::{pending_outputs, AvailableInput, PendingResults};
 
@@ -886,6 +970,7 @@ async fn ordered_pending_inputs_reassert_current_bytes_after_producer_repair() {
             setup: None,
             inputs: BTreeMap::from([("z.txt".into(), old)]),
             outputs: BTreeMap::from([("a.txt".into(), produced)]),
+            profile: None,
         });
         let mut pending = vec![single_output("z.txt", current)];
         if repair_in_first_pass {
@@ -949,7 +1034,8 @@ async fn ordered_pending_inputs_reassert_current_bytes_after_producer_repair() {
 async fn a_repair_is_reported_as_another_attempt_of_the_same_action() {
     let workspace = Workspace::new();
     let producers = Producers::default();
-    let bus = RunEventBus::new(1024);
+    let sink = Arc::new(TestProfile::default());
+    let bus = RunEventBus::new(1024).with_profile(sink.clone());
     let mut events = bus.subscribe();
     let mut reported = analysis(&counting("first"));
     reported.actions[0].display_name = Some("Produce the file".to_string());
@@ -1008,6 +1094,16 @@ async fn a_repair_is_reported_as_another_attempt_of_the_same_action() {
         cache_key,
         first.per_action_outcomes[0].action_digest.to_string()
     );
+
+    drop(producers);
+    let records = sink.0.lock().unwrap();
+    let repair = records
+        .get(&(0, REPAIR_ATTEMPT))
+        .expect("repair uses the producer's action identity and second attempt");
+    assert_eq!(repair.cache, ProfileCache::Miss);
+    assert!(repair.timing(ProfileActivity::Admission).is_some());
+    assert!(repair.timing(ProfileActivity::Execution).is_some());
+    assert!(repair.timing(ProfileActivity::OutputCapture).is_some());
 }
 
 #[tokio::test]

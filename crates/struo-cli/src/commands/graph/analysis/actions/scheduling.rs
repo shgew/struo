@@ -1,6 +1,157 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::Instant;
 
+use struo_core::events::profile::{
+    ActionProfile, ProfileActionId, ProfileCache, ProfileDependencyKind,
+};
+use struo_core::{EvidenceCacheState, RunEventBus};
 use struo_frontend::analysis::DeclaredAction;
+
+use super::super::scheduler::ProfileRelease;
+use super::AvailableInput;
+
+pub(super) struct BatchProfile {
+    frontier: Vec<ProfileRelease>,
+    frontier_kind: ProfileDependencyKind,
+    outputs: BTreeMap<String, ProfileRelease>,
+    next_index: usize,
+}
+
+impl BatchProfile {
+    pub(super) fn new(frontier: Vec<ProfileRelease>) -> Self {
+        Self {
+            frontier,
+            frontier_kind: ProfileDependencyKind::Target,
+            outputs: BTreeMap::new(),
+            next_index: 0,
+        }
+    }
+
+    pub(super) fn action(
+        &mut self,
+        bus: &RunEventBus,
+        target: &str,
+        capability: &str,
+        declared: &DeclaredAction,
+    ) -> ActionProfile {
+        let index = self.next_index;
+        self.next_index += 1;
+        ActionProfile::new(
+            Some(bus),
+            || ProfileActionId::new(target, capability, index),
+            declared.identifier.as_deref(),
+            action_kind(declared),
+        )
+        .expect("batch profiling requires a profile sink")
+    }
+
+    pub(super) fn dependencies<'a>(
+        &'a self,
+        profile: &ActionProfile,
+        declared: &DeclaredAction,
+        available: &BTreeMap<String, AvailableInput>,
+        artifacts: Option<&BTreeMap<String, u32>>,
+    ) {
+        let mut producers = HashSet::new();
+        let mut observe = |release: &'a ProfileRelease, kind| {
+            if producers.insert(release.producer.as_ref()) {
+                release.observe(profile, kind);
+            }
+        };
+        for input in &declared.inputs {
+            if artifacts.is_some_and(|paths| paths.contains_key(input)) {
+                continue;
+            }
+            if let Some((path, value)) =
+                super::lowering::enclosing_available_output(available, input)
+            {
+                if value.same_target {
+                    if let Some(release) = self.outputs.get(path) {
+                        observe(release, ProfileDependencyKind::Input);
+                    }
+                }
+            } else {
+                for (path, _) in super::lowering::generated_input_children(available, input)
+                    .filter(|(_, input)| input.same_target)
+                {
+                    if let Some(release) = self.outputs.get(path) {
+                        observe(release, ProfileDependencyKind::Input);
+                    }
+                }
+            }
+        }
+        if let Some(artifacts) = artifacts {
+            for path in artifacts.keys() {
+                if let Some(release) = self.outputs.get(path) {
+                    observe(release, ProfileDependencyKind::Input);
+                }
+            }
+        }
+        // The entire previous batch is joined, not just its input producers.
+        for release in &self.frontier {
+            observe(release, self.frontier_kind);
+        }
+    }
+
+    pub(super) fn start_frontier(&mut self) {
+        self.frontier.clear();
+        self.frontier_kind = ProfileDependencyKind::Batch;
+    }
+
+    pub(super) fn complete<'a>(
+        &mut self,
+        profile: &ActionProfile,
+        outputs: impl IntoIterator<Item = &'a String>,
+        available_at: Instant,
+    ) {
+        let release = ProfileRelease {
+            producer: Arc::new(profile.id().clone()),
+            available_at,
+        };
+        self.frontier.push(release.clone());
+        self.outputs.extend(
+            outputs
+                .into_iter()
+                .map(|path| (path.clone(), release.clone())),
+        );
+    }
+
+    pub(super) fn into_frontier(self) -> Vec<ProfileRelease> {
+        self.frontier
+    }
+}
+
+pub(super) fn cache_status(state: EvidenceCacheState) -> ProfileCache {
+    match state {
+        EvidenceCacheState::Hit => ProfileCache::Hit,
+        EvidenceCacheState::Miss => ProfileCache::Miss,
+        EvidenceCacheState::Bypass => ProfileCache::Bypass,
+    }
+}
+
+fn action_kind(action: &DeclaredAction) -> &'static str {
+    use struo_frontend::analysis::DeclaredActionOperation as Operation;
+    match action.operation.as_ref() {
+        None => "command",
+        Some(Operation::ExpandActions { .. }) => "expand_actions",
+        Some(Operation::WriteFile { .. }) => "write_file",
+        Some(Operation::CopyPath { .. }) => "copy_path",
+        Some(Operation::LinkPath { .. }) => "link_path",
+        Some(Operation::MaterializeHostFile { .. }) => "materialize_host_file",
+        Some(Operation::MaterializeHostTree { .. }) => "materialize_host_tree",
+        Some(Operation::PreparePath { .. }) => "prepare_path",
+        Some(Operation::WriteTreeDigest { .. }) => "write_tree_digest",
+        Some(Operation::MergeTestCoverage { .. }) => "merge_test_coverage",
+        Some(Operation::WriteArchive { .. }) => "write_archive",
+        Some(Operation::DownloadFile { .. }) => "download_file",
+        Some(Operation::ExtractArchive { .. }) => "extract_archive",
+        Some(Operation::GitAcquire { .. }) => "git_acquire",
+        Some(Operation::FetchResponse { .. }) => "fetch_response",
+        Some(Operation::Download { .. }) => "download",
+        Some(Operation::ExtractZip { .. }) => "extract_zip",
+    }
+}
 
 pub(super) fn take_batch(
     first: DeclaredAction,

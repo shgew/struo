@@ -708,7 +708,16 @@ async fn install_outputs(
     };
     let staging_ms = elapsed_ms(staging_started);
     let capture_started = Instant::now();
-    let captured = staging.capture(&outputs, captured_outputs, cache).await?;
+    let captured = {
+        let _capture = command
+            .lease
+            .as_ref()
+            .filter(|_| !captured_outputs.is_empty())
+            .and_then(|lease| {
+                lease.profile_span(crate::events::profile::ProfileActivity::OutputCapture)
+            });
+        staging.capture(&outputs, captured_outputs, cache).await?
+    };
     let capture_ms = elapsed_ms(capture_started);
     let publish_started = Instant::now();
     staging.install_admitted(&outputs, workspace, phase).await?;

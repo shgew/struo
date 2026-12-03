@@ -79,7 +79,7 @@ pub async fn capture_read_only_command(
         )
     };
     let (status, (stdout, stderr)) =
-        supervise::supervise(group, program, Some(timeout_ms), capture).await?;
+        supervise::supervise(group, program, Some(timeout_ms), capture, None).await?;
     drop(scratch);
     Ok(Output {
         status,

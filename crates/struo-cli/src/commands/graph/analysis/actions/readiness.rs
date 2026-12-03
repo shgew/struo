@@ -222,7 +222,7 @@ pub(super) async fn execute(
                     std::slice::from_ref(&path), context.workspace, &context.cache.local_tier(),
                     OutputSymlinkMode::default(), Some(&lease),
                 ).await?;
-                context.pipeline.unwrap().ready(context.target_id, path.as_str(), captured[path.as_str()]).await?;
+                context.pipeline.unwrap().ready(context.target_id, path.as_str(), captured[path.as_str()], context.profile).await?;
                 tracing::debug!(target = context.target_id, path = path.as_str(), "published early action output");
             }
             result = &mut execution => {

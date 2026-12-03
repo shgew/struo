@@ -16,13 +16,14 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 
-use struo_cas::{ActionResult, CacheProvider};
+use struo_cas::{ActionResult, CacheProvider, Digest};
 use tokio::process::Command;
 use tracing::debug;
 
 use self::process_group::GroupChild;
+use crate::events::profile::ProfileActivity;
 use crate::stream::ActionOutputObserver;
 use crate::{
     resolve_execution_argv, resolve_execution_env, Error, NetworkPolicy, Result, WorkspacePath,
@@ -307,23 +308,16 @@ async fn spawn_and_capture(
     );
 
     let started = std::time::Instant::now();
-    let mut group =
-        spawn(&mut command, network, stdout, stderr, workspace_root).map_err(|source| {
-            Error::Spawn {
-                program: program.clone(),
-                source,
-            }
-        })?;
-    let stdout_pipe = group.take_stdout();
-    let stderr_pipe = group.take_stderr();
-    // A remote upload can outlast the pipe drain deadline even after EOF.
-    let local_cache = cache.local_tier();
-    let pipes = capture::capture_pipes(capture, &local_cache, stdout_pipe, stderr_pipe, redirect);
-    let (status, (mut stdout, mut stderr)) =
-        Box::pin(supervise::supervise(group, program, timeout_ms, pipes)).await?;
-    if read_only_workspace {
-        restore_redirects(redirect, &mut stdout, &mut stderr, workspace_root, cache).await?;
-    }
+    let (status, (stdout, stderr)) = spawn_and_supervise(
+        &mut command,
+        invocation,
+        program,
+        workspace_root,
+        cache,
+        capture,
+        (stdout, stderr),
+    )
+    .await?;
     let exit_code = status.code().unwrap_or(-1);
     let captured_outputs = private_outputs::capture(
         invocation,
@@ -340,6 +334,10 @@ async fn spawn_and_capture(
         "local command finished"
     );
     let digests: Vec<_> = [stdout, stderr].into_iter().flatten().collect();
+    let _capture = invocation
+        .lease
+        .filter(|_| !digests.is_empty())
+        .and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture));
     cache.publish_blobs(&digests).await?;
     Ok(ActionResult {
         exit_code,
@@ -347,6 +345,62 @@ async fn spawn_and_capture(
         stderr,
         outputs: captured_outputs,
     })
+}
+
+async fn spawn_and_supervise(
+    command: &mut Command,
+    invocation: Invocation<'_>,
+    program: &str,
+    workspace_root: &Path,
+    cache: &CacheProvider,
+    capture: Capture<'_>,
+    (stdout, stderr): (Option<std::fs::File>, Option<std::fs::File>),
+) -> Result<(ExitStatus, (Option<Digest>, Option<Digest>))> {
+    let execution = invocation
+        .lease
+        .and_then(|lease| lease.profile_span(ProfileActivity::Execution));
+    let mut group =
+        spawn(command, invocation.network, stdout, stderr, workspace_root).map_err(|source| {
+            Error::Spawn {
+                program: program.to_owned(),
+                source,
+            }
+        })?;
+    let stdout_pipe = group.take_stdout();
+    let stderr_pipe = group.take_stderr();
+    // A remote upload can outlast the pipe drain deadline even after EOF.
+    let local_cache = cache.local_tier();
+    let pipes = async {
+        let _capture = invocation
+            .lease
+            .filter(|_| stdout_pipe.is_some() || stderr_pipe.is_some())
+            .and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture));
+        capture::capture_pipes(
+            capture,
+            &local_cache,
+            stdout_pipe,
+            stderr_pipe,
+            invocation.redirect,
+        )
+        .await
+    };
+    let (status, (mut stdout, mut stderr)) = Box::pin(supervise::supervise(
+        group,
+        program,
+        invocation.timeout_ms,
+        pipes,
+        execution,
+    ))
+    .await?;
+    if invocation.read_only_workspace {
+        let redirect = invocation.redirect;
+        let _capture = invocation
+            .lease
+            .filter(|_| redirect.stdout.is_some() || redirect.stderr.is_some())
+            .and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture));
+        restore_redirects(redirect, &mut stdout, &mut stderr, workspace_root, cache).await?;
+    }
+    Ok((status, (stdout, stderr)))
 }
 
 fn read_only_scratch(

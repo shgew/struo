@@ -12,6 +12,7 @@ use crate::directory_blob::{
     digest_atomic_directory_blob, digest_directory_blob, is_directory_blob,
     restore_directory_blob_from_reader, write_directory_blob_with_publication,
 };
+use crate::events::profile::ProfileActivity;
 use crate::file_blob::{
     digest_file_blob, digest_raw_file, file_blob_header, file_blob_len,
     restore_file_blob_from_reader, write_file_blob, FILE_BLOB_MAGIC,
@@ -546,6 +547,9 @@ pub async fn capture_admitted(
     symlink_mode: OutputSymlinkMode,
     lease: Option<&crate::ExecutionPermit>,
 ) -> Result<BTreeMap<String, Digest>> {
+    let _capture = (!outputs.is_empty())
+        .then(|| lease.and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture)))
+        .flatten();
     let work = Box::pin(capture_scoped(
         outputs,
         workspace_root,
@@ -578,6 +582,9 @@ pub(crate) async fn capture_prefixed_directories_admitted(
     lease: Option<&crate::ExecutionPermit>,
     prefix: &[u8],
 ) -> Result<BTreeMap<String, Digest>> {
+    let _capture = (!outputs.is_empty())
+        .then(|| lease.and_then(|lease| lease.profile_span(ProfileActivity::OutputCapture)))
+        .flatten();
     let work = capture_scoped(
         outputs,
         workspace_root,

@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 use struo_cas::CacheProvider;
+use struo_core::events::profile::ProfilePhase;
 use struo_core::{EvidenceCacheState, ResourceLimits, RunEventBus, SandboxMode};
 
 use super::capability::build_outcome_record;
@@ -50,12 +51,16 @@ pub(crate) async fn build_roots(
     resource_limits: ResourceLimits,
     resolved: &ResolvedConfiguration,
     graph_inventory: Option<&InventoryProjection>,
+    profile: Option<&crate::build_profile::BuildProfile>,
 ) -> Result<()> {
     let Some(run_id) = roots.first() else {
         return Ok(());
     };
-    let bus = RunEventBus::new(EVENT_BUS_CAPACITY);
-    let reporters = BuildReporters::start(&bus, workspace, output, run_id, resolved).await;
+    let bus = super::build_event_bus(profile, EVENT_BUS_CAPACITY);
+    let reporters = {
+        let _startup = bus.profile_phase(ProfilePhase::Startup);
+        BuildReporters::start(&bus, workspace, output, run_id, resolved).await
+    };
     let result = Box::pin(build_roots_on(
         &bus,
         workspace,
@@ -68,6 +73,7 @@ pub(crate) async fn build_roots(
         graph_inventory,
     ))
     .await;
+    let _finalize = bus.profile_phase(ProfilePhase::Finalize);
     bus_events::run_completed(&bus, i32::from(result.is_err()));
     reporters.finish().await;
     let records = result?;
@@ -96,6 +102,7 @@ async fn build_roots_on(
     let started_at = Instant::now();
     let run_id = &roots[0];
     let xdg = struo_core::Xdg::from_env();
+    let receipt_validation = bus.profile_phase(ProfilePhase::ReceiptValidation);
     let stored_receipts = if graph_inventory.is_some() {
         roots.iter().map(|_| None).collect()
     } else {
@@ -140,6 +147,7 @@ async fn build_roots_on(
         }
         records.push(record);
     }
+    drop(receipt_validation);
     let pending = roots
         .iter()
         .zip(&records)
@@ -148,6 +156,7 @@ async fn build_roots_on(
         .collect::<Vec<_>>();
     if !pending.is_empty() {
         let changes = analysis::known_changes(initial_snapshot.as_ref(), digest_position.as_ref());
+        let loading = bus.profile_phase(ProfilePhase::GraphLoading);
         let mut session = analysis::BuildSession::load_workspace_with_configuration(
             workspace, cache, sandbox, resolved, &changes,
         )
@@ -155,6 +164,7 @@ async fn build_roots_on(
         .with_resource_limits(resource_limits)
         .with_event_bus(bus.clone())
         .with_output_observer(BusOutputObserver::new(bus.clone(), run_id.clone()));
+        drop(loading);
         session.with_known_changes(changes);
         let session = session;
         let mut built = Vec::with_capacity(pending.len());
@@ -171,6 +181,7 @@ async fn build_roots_on(
             record_capability_run(workspace, &record).await;
             built.push((record, deferred));
         }
+        let _finalize = bus.profile_phase(ProfilePhase::Finalize);
         // Dependencies can perform mandatory uncached work even when a root's
         // own actions are cache hits. A receipt must never skip that work.
         if session.performed_uncached_work()
@@ -267,6 +278,7 @@ async fn build_roots_on(
         }
         return Ok(ordered);
     }
+    let _finalize = bus.profile_phase(ProfilePhase::Finalize);
     let mut ordered = Vec::with_capacity(records.len());
     for record in records.into_iter().flatten() {
         write_record(output, &record).await?;

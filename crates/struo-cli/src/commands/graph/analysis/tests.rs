@@ -7,7 +7,7 @@ use super::*;
 
 use struo_frontend::{AttrValue, Capability, TargetLabel};
 
-static GRAPH_TEST_PRELUDE: &str = r#"
+pub(super) static GRAPH_TEST_PRELUDE: &str = r#"
 def target_kind(kind = None, impl = None):
     return {"_struo_target_kind": True, "kind": kind, "impl": impl}
 
@@ -61,7 +61,7 @@ test_kind = target_kind(impl = _impl)
 metadata_kind = target_kind()
 "#;
 
-fn test_target(name: &str, deps: &[&str], script: impl Into<String>) -> GraphTarget {
+pub(super) fn test_target(name: &str, deps: &[&str], script: impl Into<String>) -> GraphTarget {
     target_with_capabilities(
         name,
         deps,

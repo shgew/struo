@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use futures::future::{BoxFuture, FutureExt as _, Shared};
 use struo_cas::{ActionResult, CacheProvider, Digest};
+use struo_core::events::profile::{ActionProfile, ProfileActivity, ProfileCache};
 use struo_core::{ResourcePool, ResourceRequest, RunEvent, RunEventBus, TargetResult};
 
 use super::legacy_outputs::{self, FingerprintKind};
@@ -114,6 +115,7 @@ pub(in crate::commands::graph::analysis) struct Producer {
     pub(super) inputs: BTreeMap<String, Digest>,
     /// What it produced the time it was recorded.
     pub(super) outputs: BTreeMap<String, Digest>,
+    pub(super) profile: Option<ActionProfile>,
 }
 
 /// What the producer's own events carried, so its repair reports the same
@@ -511,6 +513,30 @@ impl Producers {
             .cloned()
     }
 
+    pub(super) fn profile_enabled(&self) -> bool {
+        self.inner
+            .reporting
+            .get()
+            .is_some_and(|reporting| reporting.bus.profile_enabled())
+    }
+
+    pub(super) fn restore_profiles(&self, result: &ActionResult) -> Vec<ActionProfile> {
+        let by_output = lock(&self.inner.by_output);
+        let mut seen = HashSet::new();
+        let mut profiles = Vec::new();
+        for (path, digest) in &result.outputs {
+            if let Some(profile) = by_output
+                .get(&(path.clone(), *digest))
+                .and_then(|producer| producer.profile.as_ref())
+            {
+                if seen.insert(profile.id()) {
+                    profiles.push(profile.clone());
+                }
+            }
+        }
+        profiles
+    }
+
     fn validate_zip_outputs(&self, workspace: &Path, result: &ActionResult) -> Result<()> {
         for (path, digest) in &result.outputs {
             if let Some(producer) = self.producer_of(path, *digest) {
@@ -659,6 +685,7 @@ impl Repair<'_> {
             let matches = with_output_locks_and_permit(
                 locks,
                 Digest::of_bytes(b"output-validation"),
+                None,
                 || resources.acquire_materialization(),
                 |lease| async move {
                     let _lease = lease;
@@ -680,6 +707,7 @@ impl Repair<'_> {
             Digest::of_bytes(b"output-restoration"),
             result.outputs.keys().map(String::as_str),
             &ResourceRequest::default(),
+            None,
             || resources.acquire_materialization(),
             |lease| async move {
                 self.producers
@@ -709,6 +737,7 @@ impl Repair<'_> {
                         &local,
                         self.source_digest_cache,
                         lease.clone(),
+                        Some(self.producers),
                     )
                     .await?;
                 }
@@ -721,6 +750,7 @@ impl Repair<'_> {
                     &restorable,
                     self.source_digest_cache,
                     lease,
+                    Some(self.producers),
                 )
                 .await
             },
@@ -878,6 +908,8 @@ impl Repair<'_> {
             .context("restoring the producer's inputs")?;
         }
         let reporting = self.producers.inner.reporting.get();
+        let repair_profile = producer.profile.as_ref().map(RepairProfile::start);
+        let profile = repair_profile.as_ref().map(|repair| &repair.0);
         let resources = self.producers.executors(self.resources)?;
         let executor = struo_core::Executor::resolve(action)?;
         if executor.resource_domain() == struo_core::ResourceDomain::Host {
@@ -891,7 +923,8 @@ impl Repair<'_> {
             digest,
             paths.map(String::as_str),
             action.resource_request(),
-            || resources.acquire(executor, action.resource_request()),
+            profile,
+            || resources.acquire_profiled(executor, action.resource_request(), profile),
             |lease| async move {
                 let attempt = match reporting {
                     Some(reporting) => Some(AttemptReport::start(reporting, producer).await),
@@ -981,6 +1014,22 @@ impl Repair<'_> {
         }
         let outputs = producer.outputs.keys().cloned().collect::<Vec<_>>();
         super::preparation::output_parents(self.workspace, action, &outputs, lease).await
+    }
+}
+
+struct RepairProfile(ActionProfile);
+
+impl RepairProfile {
+    fn start(producer: &ActionProfile) -> Self {
+        let profile = producer.attempt(REPAIR_ATTEMPT);
+        profile.set_cache(ProfileCache::Miss);
+        Self(profile)
+    }
+}
+
+impl Drop for RepairProfile {
+    fn drop(&mut self) {
+        self.0.finish(ProfileCache::Miss);
     }
 }
 
@@ -1087,6 +1136,7 @@ pub(super) async fn with_action_lock_and_permit<'a, T, A, Admit, F, Fut>(
     digest: Digest,
     outputs: impl IntoIterator<Item = &'a str>,
     request: &ResourceRequest,
+    profile: Option<&ActionProfile>,
     acquire: A,
     work: F,
 ) -> Result<T>
@@ -1098,12 +1148,13 @@ where
 {
     let mut locks = OutputLock::open_all(workspace, digest, outputs)?;
     locks.extend(OutputLock::open_slots(request)?);
-    with_output_locks_and_permit(locks, digest, acquire, work).await
+    with_output_locks_and_permit(locks, digest, profile, acquire, work).await
 }
 
 async fn with_output_locks_and_permit<T, A, Admit, F, Fut>(
     locks: Vec<OutputLock>,
     digest: Digest,
+    profile: Option<&ActionProfile>,
     acquire: A,
     work: F,
 ) -> Result<T>
@@ -1119,11 +1170,17 @@ where
         let permit = acquire().await;
         let busy = try_lock_all(&locks).with_context(|| format!("locking action {digest}"))?;
         let Some(busy) = busy else {
-            let permit = permit.with_lifetime_owner(Arc::clone(&locks));
+            if let Some(profile) = profile {
+                profile.instant(ProfileActivity::Admission);
+            }
+            let permit = permit
+                .with_lifetime_owner(Arc::clone(&locks))
+                .with_action_profile(profile);
             let work = work.take().context("action work already ran")?;
             return work(permit).await;
         };
         drop(permit);
+        let _waiting = profile.map(|profile| profile.span(ProfileActivity::OutputLockWait));
         wait_for_action_lock(&locks[busy], digest).await?;
     }
 }

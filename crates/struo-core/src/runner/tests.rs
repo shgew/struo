@@ -75,6 +75,91 @@ async fn caller_owned_admission_and_lock_do_not_change_cache_identity() {
     );
 }
 
+#[tokio::test]
+async fn profiled_runner_separates_pool_wait_from_execution_and_output_capture() {
+    use crate::events::profile::{ProfileActionId, ProfileEvent, ProfileSink};
+    use crate::RunEventBus;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    #[derive(Default)]
+    struct Sink(Mutex<Vec<(ProfileActivity, Instant, Option<Instant>)>>);
+
+    impl ProfileSink for Sink {
+        fn record(&self, event: ProfileEvent<'_>) {
+            if let ProfileEvent::Action { activities, .. } = event {
+                self.0.lock().unwrap().extend(
+                    activities
+                        .iter()
+                        .map(|timing| (timing.activity, timing.start, timing.end)),
+                );
+            }
+        }
+    }
+
+    let workspace = TempDir::new().unwrap();
+    let (_storage, cas) = fresh_cas();
+    let budget = 32 * 1024 * 1024;
+    let resources =
+        ExecutorResources::new(Arc::new(ResourcePool::new(ResourceLimits::new(1, budget))));
+    let held = resources
+        .host()
+        .acquire(ResourceRequest::new(1, budget))
+        .await;
+    let runner = Runner::new(cas, workspace.path(), RunOpts::default())
+        .with_executor_resources(resources.clone());
+    let action = Action::WriteFile {
+        path: WorkspacePath::try_from("out.txt").unwrap(),
+        bytes: bytes::Bytes::from_static(b"profiled output"),
+        input_digest: None,
+    };
+    let sink = Arc::new(Sink::default());
+    let bus = RunEventBus::new(1).with_profile(sink.clone());
+    let profile = ActionProfile::new(
+        Some(&bus),
+        || ProfileActionId::new("profile-fixture", "build", 0),
+        None,
+        "write_file",
+    )
+    .unwrap();
+    let released;
+    {
+        let mut run = std::pin::pin!(runner.run_profiled(&action, Some(&profile)));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !resources.host().has_queued_memory_pressure() {
+                assert!(futures::poll!(&mut run).is_pending());
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("runner reached the resource queue");
+        released = Instant::now();
+        drop(held);
+        assert_eq!(run.await.unwrap().cache, CacheState::Miss);
+    }
+    drop(profile);
+
+    let timings = sink.0.lock().unwrap();
+    let timing = |wanted| {
+        timings
+            .iter()
+            .copied()
+            .find(|(activity, ..)| *activity == wanted)
+            .expect("expected action timing")
+    };
+    let (_, queued, dequeued) = timing(ProfileActivity::ResourceQueue);
+    let (_, admitted, _) = timing(ProfileActivity::Admission);
+    let (_, executed, exited) = timing(ProfileActivity::Execution);
+    let (_, captured, _) = timing(ProfileActivity::OutputCapture);
+    assert!(queued <= released && released <= dequeued.unwrap());
+    assert!(dequeued.unwrap() <= admitted && admitted <= executed);
+    assert!(exited.unwrap() <= captured);
+    assert_eq!(
+        std::fs::read(workspace.path().join("out.txt")).unwrap(),
+        b"profiled output"
+    );
+}
+
 fn echo_action(msg: &str) -> Action {
     Action::RunCommand {
         argv: vec!["/bin/sh".into(), "-c".into(), format!("printf '{msg}'")],

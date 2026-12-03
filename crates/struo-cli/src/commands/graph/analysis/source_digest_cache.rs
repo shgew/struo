@@ -327,6 +327,20 @@ impl SourceDigestCache {
         cache: &struo_cas::CacheProvider,
         lease: Option<struo_core::ExecutionPermit>,
     ) -> struo_core::Result<()> {
+        self.materialize_outputs_profiled(result, workspace, cache, lease, |_| Vec::new())
+            .await
+    }
+
+    pub(super) async fn materialize_outputs_profiled(
+        &self,
+        result: &struo_cas::ActionResult,
+        workspace: &Path,
+        cache: &struo_cas::CacheProvider,
+        lease: Option<struo_core::ExecutionPermit>,
+        profiles: impl FnOnce(
+            &struo_cas::ActionResult,
+        ) -> Vec<struo_core::events::profile::ActionProfile>,
+    ) -> struo_core::Result<()> {
         let mut required = struo_cas::ActionResult {
             exit_code: result.exit_code,
             stdout: result.stdout,
@@ -355,12 +369,21 @@ impl SourceDigestCache {
             // cheapest possible outcome.
             return Ok(());
         }
-        match lease {
-            Some(lease) => {
-                struo_core::materialize_outputs_admitted(&required, workspace, cache, lease)
-                    .await?;
+        {
+            let profiles = profiles(&required);
+            let _restore: Vec<_> = profiles
+                .iter()
+                .map(|profile| {
+                    profile.span(struo_core::events::profile::ProfileActivity::CacheRestore)
+                })
+                .collect();
+            match lease {
+                Some(lease) => {
+                    struo_core::materialize_outputs_admitted(&required, workspace, cache, lease)
+                        .await?;
+                }
+                None => struo_core::materialize_outputs(&required, workspace, cache).await?,
             }
-            None => struo_core::materialize_outputs(&required, workspace, cache).await?,
         }
         self.record_outputs(&required, workspace);
         Ok(())

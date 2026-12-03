@@ -25,6 +25,7 @@ use fs::{
     copy_tree_contents_blocking, create_symlink_blocking, remove_path_blocking, tree_digest_bytes,
 };
 
+use crate::events::profile::{ActionSpan, ProfileActivity};
 use crate::stream::ActionOutputObserver;
 use crate::{
     archive, local, outputs, remote, Action, CopyPathMode, Error, ExecutionPermit, Executor,
@@ -251,11 +252,18 @@ async fn execute_portable_action(
     cache: &CacheProvider,
     lease: Option<&ExecutionPermit>,
 ) -> Result<ActionResult> {
+    let execution = lease.and_then(|lease| lease.profile_span(ProfileActivity::Execution));
     match action {
         Action::WriteFile { path, bytes, .. } => {
             write_file(path, bytes, workspace_root, lease).await?;
-            capture_file_action_outputs(std::slice::from_ref(path), workspace_root, cache, lease)
-                .await
+            capture_file_action_outputs(
+                std::slice::from_ref(path),
+                workspace_root,
+                cache,
+                lease,
+                execution,
+            )
+            .await
         }
         Action::CopyPath {
             sources,
@@ -295,6 +303,7 @@ async fn execute_portable_action(
                         workspace_root,
                         cache,
                         lease,
+                        execution,
                     )
                     .await;
                 }
@@ -304,6 +313,7 @@ async fn execute_portable_action(
                 workspace_root,
                 cache,
                 lease,
+                execution,
             )
             .await
         }
@@ -336,6 +346,7 @@ async fn execute_portable_action(
                 workspace_root,
                 cache,
                 lease,
+                execution,
             )
             .await
         }
@@ -352,6 +363,7 @@ async fn execute_portable_action(
                 workspace_root,
                 cache,
                 lease,
+                execution,
             )
             .await
         }
@@ -367,6 +379,7 @@ async fn execute_portable_action(
                     workspace_root,
                     cache,
                     lease,
+                    execution,
                 )
                 .await
             }
@@ -378,8 +391,14 @@ async fn execute_portable_action(
             ..
         } => {
             write_tree_digest(root, output, include_suffixes, workspace_root, lease).await?;
-            capture_file_action_outputs(std::slice::from_ref(output), workspace_root, cache, lease)
-                .await
+            capture_file_action_outputs(
+                std::slice::from_ref(output),
+                workspace_root,
+                cache,
+                lease,
+                execution,
+            )
+            .await
         }
         Action::MergeTestCoverage {
             target,
@@ -421,6 +440,7 @@ async fn execute_portable_action(
                 workspace_root,
                 cache,
                 lease,
+                execution,
             )
             .await?;
             if !passed {
@@ -453,7 +473,7 @@ async fn execute_portable_action(
             {
                 outputs.push(path.clone());
             }
-            capture_file_action_outputs(&outputs, workspace_root, cache, lease).await
+            capture_file_action_outputs(&outputs, workspace_root, cache, lease, execution).await
         }
         Action::DownloadFile {
             url,
@@ -476,6 +496,7 @@ async fn execute_portable_action(
                 workspace_root,
                 cache,
                 lease,
+                execution,
             )
             .await
         }
@@ -500,6 +521,7 @@ async fn execute_portable_action(
                 workspace_root,
                 cache,
                 lease,
+                execution,
             )
             .await
         }
@@ -520,6 +542,7 @@ async fn execute_portable_action(
                 lease,
             )
             .await?;
+            drop(execution);
             let mut result = empty_file_action_result();
             let prefix = if submodules == "recursive" {
                 git::snapshot::header(&sources)?
@@ -538,6 +561,7 @@ async fn execute_portable_action(
         }
         Action::FetchResponse { destination, .. } => {
             fetch_response::fetch_response(action, workspace_root, lease).await?;
+            drop(execution);
             let mut result = empty_file_action_result();
             result.outputs = outputs::capture_atomic_directories_admitted(
                 std::slice::from_ref(destination),
@@ -575,6 +599,7 @@ async fn execute_portable_action(
                 workspace_root,
                 cache,
                 lease,
+                execution,
             )
             .await
         }
@@ -589,6 +614,7 @@ async fn execute_portable_action(
                 workspace_root,
                 cache,
                 lease,
+                execution,
             )
             .await
         }
@@ -747,6 +773,10 @@ async fn execute_command(
             _,
             _,
         ) => {
+            // The coordinator observes the provider call as a whole, not its guest phases.
+            let _execution = lease
+                .as_ref()
+                .and_then(|lease| lease.profile_span(ProfileActivity::ProviderExecution));
             Box::pin(remote::execute_command(
                 executor,
                 remote.as_deref().expect("remote executor has a binding"),
@@ -835,7 +865,9 @@ async fn capture_file_action_outputs(
     workspace_root: &Path,
     cache: &CacheProvider,
     lease: Option<&ExecutionPermit>,
+    execution: Option<ActionSpan<'_>>,
 ) -> Result<ActionResult> {
+    drop(execution);
     let mut result = empty_file_action_result();
     result.outputs = outputs::capture_admitted(
         action_outputs,

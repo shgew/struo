@@ -3,11 +3,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::events::profile::{ActionProfile, ProfileActivity};
 use crate::{Error, Result, WorkspacePath};
 
 pub(super) async fn acquire(
     workspace: &Path,
     destination: &WorkspacePath,
+    profile: Option<&ActionProfile>,
 ) -> Result<Arc<Vec<File>>> {
     let open = || -> std::io::Result<Vec<(File, bool)>> {
         let directory = workspace.join(".struo/locks/actions");
@@ -30,6 +32,7 @@ pub(super) async fn acquire(
     };
     let locks = open().map_err(fail)?;
     for (file, exclusive) in &locks {
+        let mut waiting = None;
         loop {
             let result = if *exclusive {
                 file.try_lock()
@@ -39,6 +42,10 @@ pub(super) async fn acquire(
             match result {
                 Ok(()) => break,
                 Err(TryLockError::WouldBlock) => {
+                    if let Some(profile) = profile {
+                        waiting
+                            .get_or_insert_with(|| profile.span(ProfileActivity::OutputLockWait));
+                    }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
                 Err(TryLockError::Error(error)) => return Err(fail(error)),

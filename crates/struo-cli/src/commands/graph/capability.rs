@@ -10,6 +10,7 @@ use std::path::Path;
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use struo_cas::{ActionResult, CacheProvider, Digest};
+use struo_core::events::profile::{ActionProfile, ProfileActionId, ProfileActivity, ProfileCache};
 use struo_core::{
     EvidenceCacheState, EvidenceSubject, InputFingerprintManifest, RunOpts, SandboxMode,
 };
@@ -157,11 +158,29 @@ pub(super) async fn run_target_capability(
     let outputs = action::output_paths(target, capability_name)?;
     let mut action = action::action_for(target, capability_name, &outputs)?;
     set_sandbox(&mut action, sandbox);
+    let profile = ActionProfile::new(
+        session.profile_bus(),
+        || ProfileActionId::new(&target.label.id, capability_name, 0),
+        Some(capability_name),
+        "command",
+    );
+    if let Some(profile) = &profile {
+        session.profile_definition_ready(profile);
+        profile.instant(ProfileActivity::Ready);
+    }
     let outcome = struo_core::Runner::with_cache(cache.clone(), workspace, RunOpts::default())
         .with_executor_resources(session.executor_resources()?.clone())
-        .run(&action)
-        .await
-        .with_context(|| format!("executing {capability_name} for {}", target.label.id))?;
+        .run_profiled(&action, profile.as_ref())
+        .await;
+    if let Some(profile) = &profile {
+        profile.finish(match &outcome {
+            Ok(outcome) if outcome.cache == struo_core::CacheState::Hit => ProfileCache::Hit,
+            Ok(_) => ProfileCache::Miss,
+            Err(_) => ProfileCache::Unknown,
+        });
+    }
+    let outcome =
+        outcome.with_context(|| format!("executing {capability_name} for {}", target.label.id))?;
     if outcome.result.exit_code != 0 {
         crate::commands::evidence::record_outcome(
             workspace,

@@ -14,10 +14,12 @@ mod deferred;
 mod deferred_budget;
 mod deferred_cache;
 mod deferred_inputs;
+mod profile;
 mod ranking;
 mod state;
 
 pub(super) use deferred_budget::ExpansionBudget;
+pub(super) use profile::{ProfileRelease, ScheduleProfile};
 pub(super) use state::DependencyInputs;
 
 pub(super) struct BuildScheduler<'a> {
@@ -85,7 +87,8 @@ impl<'a> BuildScheduler<'a> {
             self.retained,
             std::mem::take(&mut self.completed),
             Arc::clone(&self.context.resources),
-        )?;
+        )?
+        .with_profile(self.context.profile_gates.clone());
         let mut running = JoinSet::new();
         let eligible = self
             .targets
@@ -103,8 +106,11 @@ impl<'a> BuildScheduler<'a> {
             .flat_map(|id| self.targets[id].dependency_ids())
             .cloned()
             .collect();
-        let (pipeline, mut ready_outputs) =
-            super::pipeline::Pipeline::new(self.reachable.len(), completed_producers);
+        let (pipeline, mut ready_outputs) = super::pipeline::Pipeline::new(
+            self.reachable.len(),
+            completed_producers,
+            self.context.profile_gates.clone(),
+        );
         self.context.pipeline = Some(Arc::new(pipeline));
 
         if let Some(bus) = &self.context.event_bus {
@@ -136,6 +142,9 @@ impl<'a> BuildScheduler<'a> {
                 joined = running.join_next() => joined.context("build task set ended unexpectedly")?,
             };
             let (target_id, outcome) = joined.context("joining graph build task")??;
+            if let Some(profile) = &self.context.profile_gates {
+                profile.observe_completion(&target_id);
+            }
             tracing::trace!(
                 target = %target_id,
                 cache = outcome.cache_tag,
@@ -172,6 +181,9 @@ impl<'a> BuildScheduler<'a> {
                     .with_context(|| format!("target `{target_id}` vanished from graph"))?,
             );
             let inputs = state.dependency_inputs(&target, self.reachable)?;
+            if let Some(profile) = &self.context.profile_gates {
+                profile.start_target(&target_id);
+            }
             if target_id != self.root_id
                 && !self
                     .context

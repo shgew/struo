@@ -1,9 +1,14 @@
 use std::ffi::OsStr;
 use std::process::ExitCode;
+use std::time::Instant;
+
+use anyhow::Result;
+use struo_core::events::profile::ProfilePhase;
 
 use tracing::Instrument;
 use usage::Error;
 
+use crate::build_profile::BuildProfile;
 use crate::cli::{self, Cli};
 use crate::{dispatch, errors, logging, sound};
 
@@ -19,7 +24,7 @@ pub(crate) fn run() -> ExitCode {
         .iter()
         .map(std::ffi::OsString::as_os_str)
         .collect::<Vec<_>>();
-    let cli = match Cli::try_parse_from(&argv) {
+    let mut cli = match Cli::try_parse_from(&argv) {
         Ok(cli) => cli,
         Err(error) => return handle_parse_error(&argv, &error),
     };
@@ -60,14 +65,21 @@ pub(crate) fn run() -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    let profile = match cli.command.as_mut() {
+        Some(cli::Cmd::Build { profile, .. }) if !cli.list => profile
+            .take()
+            .map(|path| BuildProfile::open(path, Instant::now()))
+            .transpose(),
+        _ => Ok(None),
+    };
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("creating CLI runtime")
-        .block_on(run_cli(cli))
+        .block_on(run_cli(cli, profile))
 }
 
-async fn run_cli(cli: Cli) -> ExitCode {
+async fn run_cli(cli: Cli, profile: Result<Option<BuildProfile>>) -> ExitCode {
     let command = cli.surface_path().join(" ");
     let format = cli.format;
     let verbose = cli.verbose;
@@ -109,10 +121,21 @@ async fn run_cli(cli: Cli) -> ExitCode {
     } else {
         None
     };
-    let outcome = Box::pin(dispatch::dispatch(cli).instrument(session)).await;
-    // The cache hangs off a process-wide map that nothing drops, so the run
-    // has to hand back what it learned before it ends.
-    struo_frontend::flush_host_tree_digest_caches();
+    let outcome = match profile {
+        Ok(profile) => {
+            let outcome =
+                Box::pin(dispatch::dispatch(cli, profile.as_ref()).instrument(session)).await;
+            {
+                let _finalize = profile
+                    .as_ref()
+                    .map(|profile| profile.phase(ProfilePhase::Finalize));
+                // The process-wide digest caches have no destructor at shutdown.
+                struo_frontend::flush_host_tree_digest_caches();
+            }
+            finish_profile(profile, outcome)
+        }
+        Err(error) => Err(error),
+    };
     let code = match outcome {
         Ok(code) => {
             tracing::info!(target: "struo", session_id = %session_id, exit_code = ?code, "session finished");
@@ -132,6 +155,17 @@ async fn run_cli(cli: Cli) -> ExitCode {
     // ends. No-op when --sound is off.
     sound::wait_for_tail();
     code
+}
+
+fn finish_profile(profile: Option<BuildProfile>, outcome: Result<ExitCode>) -> Result<ExitCode> {
+    let saved = profile.map_or(Ok(()), |profile| {
+        profile.finish(matches!(&outcome, Ok(code) if *code == ExitCode::SUCCESS))
+    });
+    match (outcome, saved) {
+        (outcome, Ok(())) => outcome,
+        (Ok(_), Err(error)) => Err(error),
+        (Err(build_error), Err(profile_error)) => Err(build_error.context(profile_error)),
+    }
 }
 
 fn handle_parse_error(argv: &[&OsStr], error: &Error<'static, '_>) -> ExitCode {

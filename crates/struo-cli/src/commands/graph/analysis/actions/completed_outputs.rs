@@ -1,5 +1,6 @@
 use anyhow::Result;
 use struo_cas::ActionResult;
+use struo_core::events::profile::ProfileActivity;
 use struo_core::{Action, ExecutionPermit, OutputSymlinkMode, SandboxMode};
 use struo_frontend::analysis::DeclaredAction;
 
@@ -44,21 +45,24 @@ pub(super) async fn capture(
         .cloned()
         .collect::<Vec<_>>();
     let workspace = context.workspace.to_path_buf();
-    let digests = lease
-        .run_blocking(move || {
-            paths
-                .into_iter()
-                .filter_map(|path| {
-                    struo_core::digest_output_file(&path.resolve(&workspace))
-                        .transpose()
-                        .map(|digest| digest.map(|digest| (path, digest)))
-                })
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .await??;
+    let digests = {
+        let _capture = lease.profile_span(ProfileActivity::OutputCapture);
+        lease
+            .run_blocking(move || {
+                paths
+                    .into_iter()
+                    .filter_map(|path| {
+                        struo_core::digest_output_file(&path.resolve(&workspace))
+                            .transpose()
+                            .map(|digest| digest.map(|digest| (path, digest)))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .await??
+    };
     for (path, digest) in &digests {
         pipeline
-            .ready(context.target_id, path.as_str(), *digest)
+            .ready(context.target_id, path.as_str(), *digest, context.profile)
             .await?;
         tracing::debug!(
             target = context.target_id,

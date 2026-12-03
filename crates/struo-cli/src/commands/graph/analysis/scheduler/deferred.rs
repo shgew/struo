@@ -3,13 +3,14 @@ use std::io::{self, BufWriter, Write};
 
 use serde::Serialize;
 use struo_cas::Digest;
+use struo_core::events::profile::ProfilePhase;
 use struo_core::ResourcePermit;
 use struo_frontend::analysis::ExpandedGraph;
 use struo_frontend::deferred_graph::DeferredExpansion;
 
 use super::{
     build_one, materialize_completed, Arc, BuildOutcome, BuildScheduler, BuildState, Context,
-    GraphTarget, JoinSet, Ordering, Result, Reverse,
+    GraphTarget, JoinSet, Ordering, ProfileRelease, Result, Reverse,
 };
 
 mod partial_readiness;
@@ -24,7 +25,17 @@ use partial_readiness::PartialReadiness;
 
 enum Completion {
     Built(String, Box<BuildOutcome>),
-    Expanded(Arc<GraphTarget>, ExpandedGraph, ResourcePermit, Vec<String>),
+    Expanded(
+        Arc<GraphTarget>,
+        ExpandedGraph,
+        ResourcePermit,
+        ExpansionInputs,
+    ),
+}
+
+struct ExpansionInputs {
+    producers: Vec<String>,
+    profile_releases: Vec<ProfileRelease>,
 }
 
 struct DeferredState {
@@ -53,7 +64,8 @@ impl BuildScheduler<'_> {
             &reachable,
             std::mem::take(&mut self.completed),
             Arc::clone(&self.context.resources),
-        )?;
+        )?
+        .with_profile(self.context.profile_gates.clone());
         let mut running = JoinSet::<Result<Completion>>::new();
         let mut state = DeferredState {
             partial_requests: PartialReadiness::new(&targets, &reachable, &builds.outcomes),
@@ -95,6 +107,9 @@ impl BuildScheduler<'_> {
                         &outcome.per_action_outcomes,
                     ) {
                         self.uncached_work.store(true, Ordering::Relaxed);
+                    }
+                    if let Some(profile) = &self.context.profile_gates {
+                        profile.observe_completion(&id);
                     }
                     state.record_completion(&id, *outcome)?;
                 }
@@ -155,6 +170,9 @@ impl DeferredState {
                 continue;
             }
             let inputs = self.builds.dependency_inputs(&target, &self.reachable)?;
+            if let Some(profile) = &scheduler.context.profile_gates {
+                profile.start_target(&target_id);
+            }
             self.active.insert(target_id.clone());
             let context = scheduler.context.clone();
             running.spawn(async move {
@@ -216,13 +234,28 @@ impl DeferredState {
                 (id.clone(), outcome.result.outputs.clone())
             })
             .collect::<BTreeMap<_, _>>();
-        let completed = outputs.keys().cloned().collect();
+        let completed = ExpansionInputs {
+            producers: outputs.keys().cloned().collect(),
+            profile_releases: scheduler
+                .context
+                .profile_gates
+                .as_ref()
+                .map_or_else(Vec::new, |profile| {
+                    profile.capability_prerequisites(&target.label.id, outputs.keys())
+                }),
+        };
         let engine = scheduler.context.analyzer.clone();
         let memo = scheduler.context.analysis_memo.clone();
         let workspace = scheduler.context.workspace.clone();
         let deferred_target = target.clone();
         let resources = scheduler.context.resources.clone();
         let producers = scheduler.context.producers.clone();
+        let analysis_bus = scheduler
+            .context
+            .event_bus
+            .as_ref()
+            .filter(|bus| bus.profile_enabled())
+            .cloned();
         running.spawn(async move {
             producers.ensure_memory_admission(
                 &resources,
@@ -238,6 +271,9 @@ impl DeferredState {
                 let mut inputs =
                     super::deferred_inputs::gather(&workspace, &deferred_target, &outputs)?;
                 inputs["digests"] = serde_json::to_value(digests)?;
+                let _analysis = analysis_bus
+                    .as_ref()
+                    .and_then(|bus| bus.profile_phase(ProfilePhase::Analysis));
                 let result = super::deferred_cache::evaluate(
                     &engine,
                     &memo,
@@ -258,8 +294,9 @@ impl DeferredState {
         scheduler: &BuildScheduler<'_>,
         target: &GraphTarget,
         result: ExpandedGraph,
-        producers: &[String],
+        inputs: &ExpansionInputs,
     ) -> Result<()> {
+        let producers = &inputs.producers;
         let expansion = target
             .deferred
             .as_ref()
@@ -318,15 +355,21 @@ impl DeferredState {
             &self.reachable,
             previous,
             Arc::clone(&self.builds.resources),
-        )?;
+        )?
+        .with_profile(scheduler.context.profile_gates.clone());
         self.partial_requests =
             PartialReadiness::new(&self.targets, &self.reachable, &self.builds.outcomes);
-        scheduler
-            .context
-            .resolved_targets
-            .lock()
-            .expect("resolved graph lock")
-            .extend(additions);
+        {
+            let mut resolved = scheduler
+                .context
+                .resolved_targets
+                .lock()
+                .expect("resolved graph lock");
+            if let Some(profile) = &scheduler.context.profile_gates {
+                profile.publish_definitions(additions.keys(), &inputs.profile_releases);
+            }
+            resolved.extend(additions);
+        }
         scheduler
             .context
             .completed_expansions
@@ -623,7 +666,7 @@ project = target_kind(resolver = _seed)
             panic!("expected the shared expansion");
         };
         assert_eq!(target.label.id, "alias");
-        assert_eq!(producers, ["left"]);
+        assert_eq!(producers.producers, ["left"]);
         state
             .apply_expansion(&scheduler, &target, result, &producers)
             .unwrap();

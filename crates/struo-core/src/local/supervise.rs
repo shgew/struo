@@ -8,6 +8,7 @@ use std::time::Duration;
 use tracing::{debug, warn};
 
 use super::process_group::GroupChild;
+use crate::events::profile::ActionSpan;
 use crate::{Error, Result};
 
 /// How long output pipes may stay open after the leader exits, and how long a
@@ -34,6 +35,7 @@ pub(super) async fn supervise<T>(
     program: &str,
     timeout_ms: Option<u64>,
     capture: impl Future<Output = Result<T>>,
+    execution: Option<ActionSpan<'_>>,
 ) -> Result<(ExitStatus, T)> {
     tokio::pin!(capture);
     let timeout = timeout_ms.map(Duration::from_millis);
@@ -81,6 +83,7 @@ pub(super) async fn supervise<T>(
             }
         }
     }
+    drop(execution);
 
     let captured = if let Some(captured) = captured {
         captured

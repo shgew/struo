@@ -3,6 +3,7 @@
 //! resulting exit code.
 
 mod argv_normalize;
+mod build_profile;
 mod bus_events;
 mod cache_provider;
 mod cli;

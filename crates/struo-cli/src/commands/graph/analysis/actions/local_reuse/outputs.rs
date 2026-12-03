@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
+use struo_core::events::profile::ProfileActivity;
 use struo_frontend::analysis::DeclaredLocalState;
 
 use super::super::{completed_outputs, workspace_path, DeclaredActionContext};
@@ -15,6 +16,9 @@ pub(in crate::commands::graph::analysis::actions) async fn complete(
 ) -> Result<()> {
     super::validate_inputs(context, declared, expected, lease).await?;
     if let Some(state) = &declared.local_state {
+        let _capture = (!state.outputs.is_empty())
+            .then(|| lease.profile_span(ProfileActivity::OutputCapture))
+            .flatten();
         publish(context.workspace, state).await?;
     }
     if struo_core::Executor::resolve(action)? == struo_core::Executor::Local

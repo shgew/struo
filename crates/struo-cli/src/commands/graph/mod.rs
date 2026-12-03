@@ -33,6 +33,7 @@ use std::time::Instant;
 
 use anyhow::{anyhow, Context, Result};
 use struo_cas::{CacheProvider, Digest};
+use struo_core::events::profile::ProfilePhase;
 use struo_core::{EvidenceCacheState, LintSeverity, ResourceLimits, RunEventBus, SandboxMode};
 use struo_frontend::analysis::AnalysisOptions;
 use struo_frontend::GraphTarget;
@@ -45,6 +46,7 @@ use self::capability::{
 use self::lint::{
     lint_provider_output_path, persist_lint_results, validate_lint_provider, write_lint_results,
 };
+use crate::build_profile::BuildProfile;
 use crate::bus_events::{self, BusOutputObserver};
 use crate::cli::{ColorChoice, Format, Output};
 use crate::reporter::{ColorMode, ReporterOptions, TerminalReporter, Verbosity};
@@ -53,6 +55,14 @@ use crate::reporter::{ColorMode, ReporterOptions, TerminalReporter, Verbosity};
 /// phase and log events cannot make a slow subscriber drop its own
 /// snapshot updates.
 const EVENT_BUS_CAPACITY: usize = 1024;
+
+fn build_event_bus(profile: Option<&BuildProfile>, capacity: usize) -> RunEventBus {
+    let bus = RunEventBus::new(capacity);
+    match profile {
+        Some(profile) => profile.attach(bus),
+        None => bus,
+    }
+}
 
 pub(crate) struct InventoryProjection {
     pub srcs: bool,
@@ -200,20 +210,26 @@ pub(crate) async fn build_bare(
     limits: &ResourceLimits,
     resolved: &ResolvedConfiguration,
     projection: Option<&InventoryProjection>,
+    profile: Option<&BuildProfile>,
 ) -> Result<bool> {
     let Some(run_id) = roots.first() else {
         return Ok(false);
     };
     let changes = analysis::known_changes(None, None);
+    let loading = profile.map(|profile| profile.phase(ProfilePhase::GraphLoading));
     let session = analysis::BuildSession::load_workspace_with_configuration(
         workspace, cache, sandbox, resolved, &changes,
     )
     .await?;
+    drop(loading);
     if !session.has_bare_build(roots) {
         return Ok(false);
     }
-    let bus = RunEventBus::new(EVENT_BUS_CAPACITY);
-    let reporters = BuildReporters::start(&bus, workspace, output, run_id, resolved).await;
+    let bus = build_event_bus(profile, EVENT_BUS_CAPACITY);
+    let reporters = {
+        let _startup = bus.profile_phase(ProfilePhase::Startup);
+        BuildReporters::start(&bus, workspace, output, run_id, resolved).await
+    };
     let session = session
         .with_resource_limits(limits.clone())
         .with_event_bus(bus.clone())
@@ -227,6 +243,7 @@ pub(crate) async fn build_bare(
             } else {
                 run_target_capability(workspace, cache, &target, "build", sandbox, &session).await?
             };
+            let _finalize = bus.profile_phase(ProfilePhase::Finalize);
             if let Some(projection) = projection {
                 session
                     .prepare_build_inventory(&record, projection)?
@@ -240,13 +257,14 @@ pub(crate) async fn build_bare(
         Ok::<_, anyhow::Error>(true)
     }
     .await;
+    let _finalize = bus.profile_phase(ProfilePhase::Finalize);
     bus_events::run_completed(&bus, i32::from(result.is_err()));
     reporters.finish().await;
     result
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-pub async fn build(
+pub(crate) async fn build(
     workspace: &Path,
     cache: &CacheProvider,
     output: Output,
@@ -255,16 +273,21 @@ pub async fn build(
     resource_limits: ResourceLimits,
     resolved: &configuration::ResolvedConfiguration,
     graph_inventory: Option<&InventoryProjection>,
+    profile: Option<&BuildProfile>,
 ) -> Result<ExitCode> {
     let started_at = Instant::now();
-    let bus = RunEventBus::new(EVENT_BUS_CAPACITY);
-    let reporters = BuildReporters::start(&bus, workspace, output, target_id, resolved).await;
+    let bus = build_event_bus(profile, EVENT_BUS_CAPACITY);
+    let reporters = {
+        let _startup = bus.profile_phase(ProfilePhase::Startup);
+        BuildReporters::start(&bus, workspace, output, target_id, resolved).await
+    };
     bus_events::target_cache_checking(&bus, target_id);
     // Publish captured child output as `LogChunk` events so the terminal
     // reporter and the server-side live reporter can render it.
     let bus_observer: std::sync::Arc<dyn struo_core::ActionOutputObserver> =
         BusOutputObserver::new(bus.clone(), target_id.to_string());
     let xdg = struo_core::Xdg::from_env();
+    let receipt_validation = bus.profile_phase(ProfilePhase::ReceiptValidation);
     let stored_receipt = if graph_inventory.is_some() {
         None
     } else {
@@ -280,7 +303,7 @@ pub async fn build(
     let prior_position = earliest_position(receipt_position, digest_position.as_ref());
     let initial_snapshot =
         crate::commands::change_tracker::snapshot(workspace, &xdg, &[], prior_position).await;
-    if let Some(record) = build_receipt::load(
+    let receipt = build_receipt::load(
         cache,
         workspace,
         target_id,
@@ -289,8 +312,10 @@ pub async fn build(
         initial_snapshot.as_ref(),
         stored_receipt,
     )
-    .await
-    {
+    .await;
+    drop(receipt_validation);
+    if let Some(record) = receipt {
+        let _finalize = bus.profile_phase(ProfilePhase::Finalize);
         let duration_ms: u64 = started_at
             .elapsed()
             .as_millis()
@@ -302,6 +327,7 @@ pub async fn build(
         return Ok(ExitCode::SUCCESS);
     }
     let changes = analysis::known_changes(initial_snapshot.as_ref(), digest_position.as_ref());
+    let loading = bus.profile_phase(ProfilePhase::GraphLoading);
     let mut session = match analysis::BuildSession::load_workspace_with_configuration(
         workspace, cache, sandbox, resolved, &changes,
     )
@@ -312,6 +338,8 @@ pub async fn build(
             .with_event_bus(bus.clone())
             .with_output_observer(bus_observer.clone()),
         Err(error) => {
+            drop(loading);
+            let _finalize = bus.profile_phase(ProfilePhase::Finalize);
             let duration_ms: u64 = started_at
                 .elapsed()
                 .as_millis()
@@ -328,6 +356,8 @@ pub async fn build(
     let target = match session.select_target(target_id).await {
         Ok(target) => target,
         Err(error) => {
+            drop(loading);
+            let _finalize = bus.profile_phase(ProfilePhase::Finalize);
             let duration_ms: u64 = started_at
                 .elapsed()
                 .as_millis()
@@ -338,11 +368,13 @@ pub async fn build(
             return Err(error);
         }
     };
+    drop(loading);
     let target = target.as_ref();
     let (record, deferred) =
         match build_target_deferring(workspace, cache, target, &session, sandbox).await {
             Ok(built) => built,
             Err(error) => {
+                let _finalize = bus.profile_phase(ProfilePhase::Finalize);
                 let duration_ms: u64 = started_at
                     .elapsed()
                     .as_millis()
@@ -353,6 +385,7 @@ pub async fn build(
                 return Err(error);
             }
         };
+    let _finalize = bus.profile_phase(ProfilePhase::Finalize);
     let inventory = if let Some(projection) = graph_inventory {
         match session.prepare_build_inventory(&record, projection) {
             Ok(inventory) => Some(inventory),

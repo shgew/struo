@@ -437,3 +437,80 @@ fn partial_definition_inputs_do_not_replace_completed_outputs() {
     }
     assert!(state.outcomes.is_empty());
 }
+
+#[test]
+fn profile_keeps_the_early_release_when_a_consumer_dispatches_after_completion() {
+    use std::time::Instant;
+    use struo_core::events::profile::ProfileActionId;
+
+    let producer = target("producer", &[], &[]);
+    let early = target("early", &["producer"], &[]);
+    let mut full = target("full", &[], &[]);
+    Arc::make_mut(&mut full).definition_deps = vec!["producer".into()];
+    let targets = HashMap::from([
+        ("producer".to_owned(), producer),
+        ("early".to_owned(), Arc::clone(&early)),
+        ("full".to_owned(), Arc::clone(&full)),
+    ]);
+    let reachable = targets.keys().cloned().collect();
+    let profile = Arc::new(ScheduleProfile::default());
+    let mut state = BuildState::new(
+        &targets,
+        &reachable,
+        &reachable,
+        HashMap::new(),
+        struo_frontend::analysis::analysis_resource_pool(),
+    )
+    .unwrap()
+    .with_profile(Some(Arc::clone(&profile)));
+    let release = |index| ProfileRelease {
+        producer: Arc::new(ProfileActionId::new("producer", "build", index)),
+        available_at: Instant::now(),
+    };
+    profile.start_target("producer");
+    let published = release(0);
+    profile.publish_early("producer", published.clone());
+    state
+        .record_early(
+            super::super::super::pipeline::EarlyTarget {
+                target_id: "producer".to_owned(),
+                provider: serde_json::json!({}).into(),
+                available_inputs: BTreeMap::new(),
+            },
+            &HashSet::from(["early".to_owned()]),
+        )
+        .unwrap();
+    profile.record_frontier("producer", vec![release(1)]);
+    profile.observe_completion("producer");
+    state.record_completion("producer", outcome()).unwrap();
+
+    let early = state.dependency_inputs(&early, &reachable).unwrap();
+    let [early_gate] = early.profile_prerequisites.as_slice() else {
+        panic!("expected exactly one early release");
+    };
+    assert_eq!(early_gate.producer, published.producer);
+    assert_eq!(early_gate.available_at, published.available_at);
+
+    let full_inputs = state.dependency_inputs(&full, &reachable).unwrap();
+    let [full_gate] = full_inputs.profile_prerequisites.as_slice() else {
+        panic!("expected exactly one completion release");
+    };
+    assert_eq!(full_gate.producer.index, 1);
+    assert!(full_gate.available_at >= early_gate.available_at);
+
+    let mut rebuilt = BuildState::new(
+        &targets,
+        &reachable,
+        &reachable,
+        state.outcomes,
+        struo_frontend::analysis::analysis_resource_pool(),
+    )
+    .unwrap()
+    .with_profile(Some(profile));
+    let full_inputs = rebuilt.dependency_inputs(&full, &reachable).unwrap();
+    let [rebuilt_gate] = full_inputs.profile_prerequisites.as_slice() else {
+        panic!("expected exactly one completion release after rebuilding the state");
+    };
+    assert_eq!(rebuilt_gate.producer, full_gate.producer);
+    assert_eq!(rebuilt_gate.available_at, full_gate.available_at);
+}
