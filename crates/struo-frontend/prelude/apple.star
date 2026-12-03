@@ -9123,12 +9123,18 @@ apple_resource_bundle = target_kind(
     ],
 )
 
+_APPLE_XCODE_COMPILER_ATTRS = [
+    attr("_xcode_xcframework_search_inputs", "map<string,string>", docs = "Resolver-owned compiler search paths mapped to their selected XCFramework bundle.", configurable = False),
+    attr("_xcode_product_modulemaps", "map<string,map<string,string>>", docs = "Resolver-owned compiler flag indices mapped to native module-map producer references, keyed by flag attribute.", configurable = False),
+]
+
 _APPLE_XCODE_MODULEMAP_PRODUCTS = dep("modulemap_products", ["apple_linkable"], "Native Xcode framework products providing explicit compiler module maps without adding link dependencies")
 
 apple_library = target_kind(
     docs = "Compiles Swift, Objective-C, C, and C++ sources into a linkable Apple module.",
     impl = _apple_library_impl,
-    attrs = [
+    attrs = _APPLE_XCODE_COMPILER_ATTRS + [
+        attr("_xcode_provides_product_modulemap", "bool", docs = "Resolver-owned marker exposing this product's Clang interface to compiler-only consumers.", configurable = False),
         attr("prepackage_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after linking and before resource packaging.", configurable = False),
         attr("postbuild_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after product assembly and before final signing. Undeclared side effects require cache bypass.", configurable = False),
         attr("platform", "string", required = True, docs = "Apple platform such as ios, macos, tvos, watchos, or visionos", configurable = False),
@@ -9276,7 +9282,8 @@ apple_framework = target_kind(
     docs = "Builds a dynamic Apple framework bundle (`Foo.framework/Foo` dylib) with module metadata and resources.",
     impl = _apple_framework_impl,
     accepts_ready_dependencies = True,
-    attrs = [
+    attrs = _APPLE_XCODE_COMPILER_ATTRS + [
+        attr("_xcode_provides_product_modulemap", "bool", docs = "Resolver-owned marker exposing this product's Clang interface to compiler-only consumers.", configurable = False),
         attr("prepackage_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after linking and before resource packaging.", configurable = False),
         attr("postbuild_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after product assembly and before final signing. Undeclared side effects require cache bypass.", configurable = False),
         attr("platform", "string", required = True, docs = "Apple platform for the framework", configurable = False),
@@ -9720,7 +9727,7 @@ def _apple_executable_impl(ctx):
 apple_executable = target_kind(
     docs = "Builds a Swift-only or C-only Apple command-line tool: a Mach-O executable without an `.app` wrapper, ad-hoc codesigned in place. Xcode command-line tools and host-build tools lower into this kind. Frameworks and resource bundles are staged next to the binary.",
     impl = _apple_executable_impl,
-    attrs = [
+    attrs = _APPLE_XCODE_COMPILER_ATTRS + [
         attr("prepackage_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after linking and before resource packaging.", configurable = False),
         attr("postbuild_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after product assembly and before final signing. Undeclared side effects require cache bypass.", configurable = False),
         attr("platform", "string", required = True, docs = "Apple platform for the executable", configurable = False),
@@ -9782,7 +9789,7 @@ apple_executable = target_kind(
 apple_application = target_kind(
     docs = "Builds a signed Apple application bundle (`Foo.app`) or app extension (`Foo.appex`). Signing is ad hoc by default; `signing = \"development\"` signs a device build with a development identity and provisioning profile, embeds the profile, and derives entitlements from it. Embedded frameworks and resource bundles are signed with the same identity before the bundle; extension dependencies sign themselves and are embedded in the host's PlugIns directory before signing. macOS uses Contents/MacOS, Contents/Resources, and Contents/Frameworks; other platforms use a flat bundle. Distribution signing and notarization belong in a separate credential-isolated workflow operating on a copy of the bundle.",
     impl = _apple_application_impl,
-    attrs = [
+    attrs = _APPLE_XCODE_COMPILER_ATTRS + [
         attr("prepackage_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after linking and before resource packaging.", configurable = False),
         attr("postbuild_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after product assembly and before final signing. Undeclared side effects require cache bypass.", configurable = False),
         attr("platform", "string", required = True, docs = "Apple platform for the application", configurable = False),
@@ -9936,7 +9943,7 @@ apple_thinned_package = target_kind(
 apple_test_bundle = target_kind(
     docs = "Builds Apple test targets and can run Swift Testing tests through the generic Struo test capability.",
     impl = _apple_test_bundle_impl,
-    attrs = [
+    attrs = _APPLE_XCODE_COMPILER_ATTRS + [
         attr("coverage_per_test", "bool", default = "false", docs = "Measure the complete bundle invocation as one atomic LLVM coverage unit.", configurable = False),
         attr("coverage_sources", "list<string>", default = "[]", docs = "Instrumented product source globs, separate from test registration sources.", configurable = False),
         attr("prepackage_actions", "list<string>", default = "[]", docs = "Ordered serialized scripts run after linking and before resource packaging.", configurable = False),

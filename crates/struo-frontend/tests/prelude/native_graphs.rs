@@ -4209,6 +4209,7 @@ SLICE_FILES = [SLICE + path for path in ["/Authored", "/Headers/Public.h", "/Fra
 NATIVE = ".struo/out/BuildCore/module.modulemap"
 objects = json_decode({pbxproj:?})["objects"]
 ctx = {{"label": {{"package": "", "name": "xcode", "id": "xcode"}}, "attr": {{"project": "Reader.xcodeproj", "configuration": "Debug"}}}}
+resolved_targets = []
 def inspect(use_native, unlinked = False, cycle = False, host_tool = False):
     objects["STORE"]["dependencies"] = ["STORE_FORWARDER"] if use_native else []
     if unlinked:
@@ -4218,6 +4219,7 @@ def inspect(use_native, unlinked = False, cycle = False, host_tool = False):
     if host_tool:
         objects["STORE"]["productType"] = "com.apple.product-type.tool.host-build"
     targets = _xcode_workspace_resolver(ctx)["targets"]
+    resolved_targets.extend(targets)
     store = [target for target in targets if target["name"] == "Store"][0]
     source = [target for target in targets if target["name"] == "BuildCore"][0]
     attrs = store["attrs"]
@@ -4234,13 +4236,25 @@ result = repr([inspect(False), inspect(True), inspect(False, unlinked = True)[2]
 "#,
     ));
     assert_eq!(
-        eval_prelude_source_to_repr(source).unwrap(),
+        eval_prelude_source_to_repr(source.clone()).unwrap(),
         concat!(
             r#"[[[], ["Vendor.xcframework/macos/Authored.framework/PrivateHeaders/Includes", ".struo/out/Store/Authored.framework/Headers", ".struo/out/Store/Generated.framework/Headers"], ["-fmodule-map-file=Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap", "Vendor.xcframework/macos/Authored.framework/Frameworks"], ["-fmodule-map-file=Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap", "-fmodule-map-file=.struo/out/Store/Authored.framework/Modules/module.modulemap", "-fmodule-map-file=Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap"], ["Vendor.xcframework/macos/Authored.framework/Frameworks/Child.framework/Headers/Child.h", "Vendor.xcframework/macos/Authored.framework/Modules/module.modulemap", "Vendor.xcframework/macos/Authored.framework/PrivateHeaders/Includes/Needed.h"]], "#,
             r#"[["./Forwarder"], [".struo/out/Store/Authored.framework/PrivateHeaders/Includes", ".struo/out/Store/Authored.framework/Headers", ".struo/out/Store/Generated.framework/Headers"], ["-fmodule-map-file=.struo/out/BuildCore/module.modulemap"], ["-fmodule-map-file=.struo/out/BuildCore/module.modulemap", "-fmodule-map-file=.struo/out/Store/Authored.framework/Modules/module.modulemap", "-fmodule-map-file=.struo/out/BuildCore/module.modulemap"], [".struo/out/BuildCore/module.modulemap"]], "#,
             r#"["-fmodule-map-file=.struo/out/BuildCore/module.modulemap", "Vendor.xcframework/macos/Authored.framework/Frameworks"], ["-fmodule-map-file=.struo/out/Store/SourceOnly.framework/Modules/module.modulemap", "Vendor.xcframework/macos/Authored.framework/Frameworks"], [["./Store"], ["-fmodule-map-file=.struo/out/Store/SourceOnly.framework/Modules/module.modulemap"]]]"#
         )
     );
+    let targets: Vec<struo_frontend::TargetSpec> = serde_json::from_str(
+        &eval_prelude_source_to_repr(format!(
+            "{source}\nresult = _json_encode(resolved_targets)\n"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let schemas = struo_frontend::built_in_target_kind_schemas();
+    for target in targets {
+        let diagnostics = struo_frontend::validate_target(&target, &schemas);
+        assert!(diagnostics.is_empty(), "{}: {diagnostics:?}", target.name);
+    }
 }
 
 fn binary_precedence_configuration_project(excluded_source: bool, explicit_source: bool) -> String {

@@ -361,6 +361,18 @@ silently applying them only while linking. The split contract forwards profile
 generation and coverage mapping to compilation, while linker-only response edits
 can reuse compilation.
 
+Native Xcode compiler paths on `apple_library`, `apple_framework`,
+`apple_executable`, `apple_application`, and `apple_test_bundle` may retain
+two non-configurable resolver-owned maps. `_xcode_xcframework_search_inputs`
+maps selected compiler input paths to their containing XCFramework bundle.
+`_xcode_product_modulemaps` maps each compiler flag attribute to a map of
+string-encoded flag indices and native producer references. The
+`modulemap_products` dependency role supplies those producers' Clang interfaces
+without adding link dependencies. Library and framework producers carry the
+non-configurable boolean `_xcode_provides_product_modulemap`. These fields
+preserve native product-path lookup and compiler inputs; they are not authored
+compiler overrides.
+
 Apple bundle target kinds preserve embedded framework trees, including versioned
 macOS frameworks. Framework signing declares the complete signed tree as its
 output instead of assuming where the signature lives. macOS applications expose
