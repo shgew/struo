@@ -9,13 +9,20 @@ analysing, or running anything again.
 
 ## How it works by default
 
-The first time Struo builds in a working copy, it starts a small background
+On Linux, the first time Struo builds in a working copy, it starts a small background
 change tracker that watches sources and build outputs. While the tracker runs,
 an unchanged build only has to ask it whether anything moved, so building an
 unchanged target in a large workspace takes a few tens of milliseconds.
 
 The tracker exits on its own when the working copy goes quiet. The next build
 after that is slower while the tracker starts again.
+
+On macOS, Struo skips watcher-based reuse and validates against the filesystem.
+The watcher can report its synchronization marker before earlier edits in
+other directories, so an unchanged watcher position cannot prove that build
+inputs or outputs are unchanged. `STRUO_CHANGE_TRACKER=1` does not override this
+safety fallback. Unchanged builds can take longer, but actions with unchanged
+inputs still use the action cache.
 
 Without a tracker, Struo compares the size, mode, modification time, and inode
 change time of every file the previous build read or produced. It gives the
