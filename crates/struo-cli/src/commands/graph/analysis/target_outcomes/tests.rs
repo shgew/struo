@@ -82,8 +82,8 @@ fn inputs(paths: &[&str]) -> struo_frontend::analysis::DeclaredInputs {
 
 fn changed(sources: &[&str], outputs: &[&str]) -> KnownChanges {
     KnownChanges::Since {
-        sources: sources.iter().map(|p| (*p).to_string()).collect(),
-        outputs: outputs.iter().map(|p| (*p).to_string()).collect(),
+        sources: Some(sources.iter().map(|p| (*p).to_string()).collect()),
+        outputs: Some(outputs.iter().map(|p| (*p).to_string()).collect()),
     }
 }
 

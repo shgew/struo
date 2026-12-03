@@ -88,15 +88,15 @@ pub(super) fn known_changes(
     if snapshot.position.instance_id != recorded_at.instance_id {
         return KnownChanges::Unknown;
     }
-    let (Some(sources), Some(outputs)) = (
-        snapshot.source_changes.as_ref(),
-        snapshot.output_changes.as_ref(),
-    ) else {
-        return KnownChanges::Unknown;
-    };
     KnownChanges::Since {
-        sources: sources.iter().cloned().collect(),
-        outputs: outputs.iter().cloned().collect(),
+        sources: snapshot
+            .source_changes
+            .as_ref()
+            .map(|paths| paths.iter().cloned().collect()),
+        outputs: snapshot
+            .output_changes
+            .as_ref()
+            .map(|paths| paths.iter().cloned().collect()),
     }
 }
 
@@ -2083,7 +2083,7 @@ mod handoff_tests {
             &cache,
             SandboxMode::default(),
             &child_resolved,
-            &KnownChanges::Unknown,
+            &KnownChanges::default(),
         )
         .await
         .is_err());

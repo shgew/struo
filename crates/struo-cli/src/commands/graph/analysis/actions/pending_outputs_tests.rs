@@ -94,8 +94,8 @@ async fn assembled_directory_inputs_include_deferred_children_and_keep_their_key
     }
     digests.with_known_changes(
         super::super::super::source_digest_cache::KnownChanges::Since {
-            sources: BTreeSet::new(),
-            outputs: BTreeSet::new(),
+            sources: Some(BTreeSet::new()),
+            outputs: Some(BTreeSet::new()),
         },
     );
     let restored = run_with_digests(workspace.path(), &cache, actions(), Some(&digests)).await;
