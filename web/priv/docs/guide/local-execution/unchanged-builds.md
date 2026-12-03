@@ -37,6 +37,9 @@ On top of that, Struo reuses earlier work when nothing it depends on changed:
   dependencies did not rebuild;
 - the graph derived from package manifests, so the package manager's resolver
   does not run again;
+- the graph that resolving deferred dependencies settled into, as long as every
+  manifest, lockfile, directory listing, probed path, and environment variable
+  that resolution consulted still gives the same answer;
 - the commands a target kind produced, as long as every environment variable,
   tool lookup, version probe, and glob it consulted still gives the same answer.
 
