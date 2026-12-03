@@ -20,7 +20,7 @@ def _swift_package_workspace_resolver(ctx):
         "selection_name": prefix + "_Selection",
         "swift": swift,
         "toolchain_identity": compiler["identity"],
-        "current_tools_version": host_command([compiler["swiftc_path"], "--version"], env = compiler["env"]).strip().split("version ")[1].split(" ")[0],
+        "current_tools_version": _swiftpm_compiler_tools_version(compiler),
         "environment": native_context["environment"],
         "previous_lock": ctx["files"].get(_swiftpm_package_file(attrs, "Package.resolved")),
         "registry_configuration": _swiftpm_registry_configuration_at(absolute, native_context),
