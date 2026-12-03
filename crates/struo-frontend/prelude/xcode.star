@@ -6401,6 +6401,7 @@ def _xcode_application_attrs(ctx, target, settings, subs, platform, files):
             attrs["accent_color"] = accent_color
         if _xcode_scalar(settings.get("ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS")) == "NO":
             attrs["asset_symbols"] = False
+        attrs["asset_symbol_extensions"] = _xcode_scalar(settings.get("ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS")).upper() in ["YES", "1", "TRUE"]
     if files["resources"]:
         attrs["resources"] = files["resources"]
     if files["structured_resources"]:

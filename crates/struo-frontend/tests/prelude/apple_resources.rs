@@ -2,6 +2,96 @@ use super::*;
 
 #[cfg(unix)]
 #[test]
+fn asset_symbol_extensions_follow_native_settings_and_preserve_authored_defaults() {
+    let workspace = TempDir::new().unwrap();
+    std::fs::create_dir(workspace.path().join("Assets.xcassets")).unwrap();
+    std::fs::write(workspace.path().join("App.swift"), "").unwrap();
+    for (settings, authored, expected) in [
+        ("{}", "None", Some("NO")),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "YES"}"#,
+            "None",
+            Some("YES"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "yes"}"#,
+            "None",
+            Some("YES"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "1"}"#,
+            "None",
+            Some("YES"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "true"}"#,
+            "None",
+            Some("YES"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "NO"}"#,
+            "None",
+            Some("NO"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": ""}"#,
+            "None",
+            Some("NO"),
+        ),
+        ("None", "{}", None),
+        ("None", r#"{"asset_symbol_extensions": False}"#, Some("NO")),
+        ("None", r#"{"asset_symbol_extensions": True}"#, Some("YES")),
+    ] {
+        let source = format!(
+            r#"{}
+def host_os():
+    return "macos"
+def host_which(name):
+    return "/usr/bin/" + name
+def host_command(argv, **kwargs):
+    if "--find" in argv:
+        return "/toolchain/" + argv[len(argv) - 1] + "\n"
+    if "--show-sdk-path" in argv:
+        return "/sdks/iPhoneSimulator.sdk\n"
+    if "--version" in argv:
+        return "Swift version test\n"
+    if "-print-resource-dir" in argv:
+        return "/toolchain/resource\n"
+    fail("unexpected host command: " + repr(argv))
+def check():
+    settings = {settings}
+    attrs = {authored}
+    if settings != None:
+        files = {{"sources": ["App.swift"], "headers": [], "resources": [], "structured_resources": [], "asset_catalogs": ["Assets.xcassets"], "frameworks": [], "source_flags": {{}}, "project_header_dirs": []}}
+        attrs, product = _xcode_application_attrs({{"attr": {{}}}}, {{"name": "App"}}, settings, {{}}, "ios", files)
+    attrs.update({{"platform": "ios", "bundle_id": "dev.struo.App", "sdk_variant": "simulator", "asset_catalogs": ["Assets.xcassets"]}})
+    ctx = {{"label": {{"package": "", "name": "App", "id": "App"}}, "attr": attrs, "deps": [], "srcs": ["App.swift"], "build_dir": ".struo/out/App", "capability": "build"}}
+    return _apple_application_impl(ctx)["app_path"]
+result = repr(check())
+"#,
+            xcode_prelude_source()
+        );
+        let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_prelude_source_to_repr(source)
+        });
+        result.unwrap();
+        let symbols = action_by_identifier(&store, "apple_application_asset_symbols_App");
+        let actual = symbols
+            .argv
+            .windows(2)
+            .find(|pair| pair[0] == "--generate-swift-asset-symbol-extensions")
+            .map(|pair| pair[1].as_str());
+        assert_eq!(actual, expected, "settings={settings}, authored={authored}");
+        let assets = action_by_identifier(&store, "apple_application_assets_App");
+        assert!(!assets
+            .argv
+            .iter()
+            .any(|arg| arg == "--generate-swift-asset-symbol-extensions"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn resource_directory_classification_revalidates_without_following_final_symlinks() {
     use std::os::unix::fs::symlink;
     use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, UnchangedWorkspace};

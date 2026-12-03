@@ -3972,6 +3972,17 @@ file. The application declares the Swift object directory when it must
 retain objects for the executable's debug map. Linux execution does not apply
 this native Xcode debug default.
 
+## Native Asset Symbol Extensions
+
+`apple_application.asset_symbol_extensions` is an optional Boolean controlling
+framework extensions in generated Swift asset symbols. Omission preserves the
+asset compiler's default for handwritten targets. The native Xcode resolver
+selects this attribute from
+`ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS`: `YES`, `1`, and
+`TRUE` enable extensions, case-insensitively; absent, empty, and `NO` settings
+disable them, matching native Xcode.
+This selection affects Swift symbol generation, not asset catalog compilation.
+
 ## Swift Framework Debug Information
 
 `apple_framework` honors `emit_dsym` for Swift-only framework compilation,

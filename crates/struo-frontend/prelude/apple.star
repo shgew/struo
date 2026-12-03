@@ -6517,6 +6517,8 @@ def _apple_application_impl(ctx):
                 "--bundle-identifier",
                 bundle_id,
             ]
+            if attrs.get("asset_symbol_extensions") != None:
+                symbol_argv += ["--generate-swift-asset-symbol-extensions", "YES" if attrs["asset_symbol_extensions"] else "NO"]
             run_action(
                 display_name = "Generate asset symbols · " + ctx["label"]["name"],
                 source_files = _action_source_files(asset_catalogs),
@@ -9957,6 +9959,7 @@ apple_application = target_kind(
         attr("app_icon", "string", docs = "Asset catalog app-icon set name (`ASSETCATALOG_COMPILER_APPICON_NAME`) compiled into the app icon"),
         attr("accent_color", "string", docs = "Asset catalog color set name (`ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`) used as the app's global accent color"),
         attr("asset_symbols", "bool", default = "true", docs = "Generate Swift asset symbols from `asset_catalogs` (`ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS`)"),
+        attr("asset_symbol_extensions", "bool", docs = "Generate framework extensions for Swift asset symbols; when omitted, preserve the asset compiler's default"),
         attr("enable_testing", "bool", default = "false", docs = "Compile Swift with testability enabled so hosted test bundles can `@testable import` the application module"),
     ],
     deps = [
