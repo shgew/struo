@@ -115,6 +115,8 @@ jobs:
         with:
           shared-key: browser-sdk
       - run: mise run sdk:build-browser
+        env:
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
       - run: npm ci
         working-directory: packages/js
       - run: npx playwright install chromium --with-deps
