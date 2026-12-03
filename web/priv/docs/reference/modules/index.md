@@ -3906,6 +3906,17 @@ not arbitrary Xcode builds. Explicit modules, Swift macro compilation, SwiftPM
 build-tool plugins, Catalyst, and Apple test/run runtimes are rejected. See
 [Docker execution](/guide/infrastructure/docker) for configuration and limits.
 
+## Apple Compiler Warning Flags
+
+The native Xcode resolver sets `_xcode_clang_warning_flags` on
+`apple_library`, `apple_framework`, `apple_executable`, `apple_application`,
+and `apple_test_bundle`. This non-configurable `map<string,string>` defaults
+to `{}` and maps Clang language names to JSON-encoded flag lists. The Apple
+kinds apply these flags before `clang_flags` and per-source flags, so authored
+flags can override the warning policy. The resolver derives Swift warning flags
+from `SWIFT_SUPPRESS_WARNINGS` and `SWIFT_TREAT_WARNINGS_AS_ERRORS` and includes
+them in `swift_flags`.
+
 ## Apple Generated Files
 
 `swift_package_build_tools` exposes the `apple_generated_files` provider to
