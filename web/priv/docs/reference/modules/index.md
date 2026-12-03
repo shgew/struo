@@ -3830,6 +3830,17 @@ not arbitrary Xcode builds. Explicit modules, Swift macro compilation, SwiftPM
 build-tool plugins, Catalyst, and Apple test/run runtimes are rejected. See
 [Docker execution](/guide/infrastructure/docker) for configuration and limits.
 
+## Apple Header Inputs
+
+The native Xcode resolver sets `_xcode_header_input_dirs` on `apple_library`,
+`apple_framework`, `apple_executable`, `apple_application`, and
+`apple_test_bundle`. This non-configurable `list<string>` contains
+package-relative directories to scan for header inputs without adding compiler
+search paths. The resolver uses it for Swift source directories whose headers
+may participate in relative includes. Authors configure compiler search paths
+through `private_header_dirs`; Swift source membership alone does not add a
+Clang search path.
+
 ## Apple Generated Files
 
 `swift_package_build_tools` exposes the `apple_generated_files` provider to
