@@ -1,5 +1,59 @@
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn resource_directory_classification_revalidates_without_following_final_symlinks() {
+    use std::os::unix::fs::symlink;
+    use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, UnchangedWorkspace};
+
+    let workspace = TempDir::new().unwrap();
+    let resource = workspace.path().join("View.nib");
+    let prelude = apple_prelude_source();
+    let evaluate = |expression: &str| {
+        let source = format!("{prelude}\nresult = repr({expression})");
+        let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_prelude_source_to_repr(source)
+        });
+        (store.observations, result.unwrap())
+    };
+    let classify = || evaluate("_apple_is_directory(\"View.nib\")");
+    let engine = AnalysisEngine::from_source("").unwrap();
+    let holds = |observations| {
+        engine.observations_hold(
+            workspace.path(),
+            observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        )
+    };
+
+    let (missing, result) = classify();
+    assert_eq!(result, "False");
+    std::fs::write(&resource, "flat").unwrap();
+    assert!(holds(&missing), "a regular file is still not a directory");
+    std::fs::remove_file(&resource).unwrap();
+    std::fs::create_dir(&resource).unwrap();
+    assert!(!holds(&missing));
+
+    let (directory, result) = classify();
+    assert_eq!(result, "True");
+    let target = workspace.path().join("Original.nib");
+    std::fs::rename(&resource, &target).unwrap();
+    symlink(&target, &resource).unwrap();
+    assert!(!holds(&directory));
+
+    let (link, result) = classify();
+    assert_eq!(result, "False");
+    let (followed, result) = evaluate("host_directory_exists(workspace_root() + \"/View.nib\")");
+    assert_eq!(result, "True");
+    std::fs::remove_dir(&target).unwrap();
+    assert!(
+        holds(&link),
+        "the symlink target does not affect the answer"
+    );
+    assert!(!holds(&followed));
+}
+
 #[test]
 fn swift_package_coverage_instruments_only_reachable_product_sources() {
     let workspace = TempDir::new().unwrap();

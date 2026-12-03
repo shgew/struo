@@ -1,0 +1,57 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ objectVersion = 56;
+ objects = {
+  000000000000000000000001 = {isa = PBXProject; mainGroup = 000000000000000000000002; buildConfigurationList = 000000000000000000000007; targets = (00000000000000000000000B); };
+  000000000000000000000002 = {isa = PBXGroup; sourceTree = "<group>"; children = (000000000000000000000003, 000000000000000000000004); };
+  000000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
+  000000000000000000000004 = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = RuntimePaths; sourceTree = BUILT_PRODUCTS_DIR; };
+  000000000000000000000005 = {isa = PBXBuildFile; fileRef = 000000000000000000000003; };
+  000000000000000000000006 = {isa = PBXSourcesBuildPhase; files = (000000000000000000000005); };
+  000000000000000000000007 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000008, 00000000000000000000000C, 00000000000000000000000D); defaultConfigurationName = Debug; };
+  000000000000000000000008 = {
+   isa = XCBuildConfiguration;
+   name = Debug;
+   buildSettings = {
+    ARCHS = arm64;
+    CODE_SIGNING_ALLOWED = NO;
+    LD_RUNPATH_SEARCH_PATHS = "@loader_path/Inherited";
+    MACOSX_DEPLOYMENT_TARGET = 13.0;
+    SDKROOT = macosx;
+   };
+  };
+  000000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000000A, 00000000000000000000000E, 00000000000000000000000F); defaultConfigurationName = Debug; };
+  00000000000000000000000A = {
+   isa = XCBuildConfiguration;
+   name = Debug;
+   buildSettings = {
+    LD_RUNPATH_SEARCH_PATHS = "$(inherited) $(PATHS) \"@loader_path/With Spaces\"";
+    PATHS = "@loader_path/First @loader_path/Second";
+    PRODUCT_NAME = RuntimePaths;
+   };
+  };
+  00000000000000000000000B = {isa = PBXNativeTarget; name = RuntimePaths; productName = RuntimePaths; productReference = 000000000000000000000004; productType = "com.apple.product-type.tool"; buildConfigurationList = 000000000000000000000009; buildPhases = (000000000000000000000006); dependencies = (); };
+  00000000000000000000000C = {
+   isa = XCBuildConfiguration;
+   name = CustomRunpath;
+   buildSettings = {ARCHS = arm64; CODE_SIGNING_ALLOWED = NO; MACOSX_DEPLOYMENT_TARGET = 13.0; SDKROOT = macosx; };
+  };
+  00000000000000000000000D = {
+   isa = XCBuildConfiguration;
+   name = UnsetRunpath;
+   buildSettings = {ARCHS = arm64; CODE_SIGNING_ALLOWED = NO; MACOSX_DEPLOYMENT_TARGET = 13.0; SDKROOT = macosx; };
+  };
+  00000000000000000000000E = {
+   isa = XCBuildConfiguration;
+   name = CustomRunpath;
+   buildSettings = {LD_RUNPATH_SEARCH_PATHS = "@loader_path/Custom"; PRODUCT_NAME = RuntimePaths; };
+  };
+  00000000000000000000000F = {
+   isa = XCBuildConfiguration;
+   name = UnsetRunpath;
+   buildSettings = {PRODUCT_NAME = RuntimePaths; };
+  };
+ };
+ rootObject = 000000000000000000000001;
+}

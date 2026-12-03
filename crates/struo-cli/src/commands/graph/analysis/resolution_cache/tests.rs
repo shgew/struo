@@ -82,8 +82,8 @@ fn a_stored_graph_round_trips_and_is_invalidated_by_manifest_changes() {
     cache.store("graph-key", Some(&position), &graph, &record);
     let analyzer = struo_frontend::analysis::AnalysisEngine::from_source("").unwrap();
     let changes = |sources| super::KnownChanges::Since {
-        sources,
-        outputs: BTreeSet::new(),
+        sources: Some(sources),
+        outputs: Some(BTreeSet::new()),
     };
     assert_eq!(
         cache.reuse(
@@ -110,6 +110,52 @@ fn a_stored_graph_round_trips_and_is_invalidated_by_manifest_changes() {
             &changes(changed(&["project.lock"]))
         )
         .is_none());
+}
+
+#[test]
+fn graph_reuse_needs_source_history_but_not_output_history() {
+    use crate::commands::change_tracker::{ChangePosition, ChangeSnapshot};
+    use crate::commands::graph::analysis::known_changes;
+
+    let workspace = tempfile::TempDir::new().unwrap();
+    let cache = super::ResolutionCache {
+        path: workspace.path().join(".struo/resolution.json"),
+        enabled: true,
+    };
+    let position = ChangePosition {
+        instance_id: "tracker".to_owned(),
+        source_generation: 1,
+        output_generation: 1,
+    };
+    cache.store(
+        "graph-key",
+        Some(&position),
+        &[],
+        &record("", &["project.lock"], &["project.lock"]),
+    );
+    let analyzer = struo_frontend::analysis::AnalysisEngine::from_source("").unwrap();
+    for (source_changes, reusable) in [
+        (Some(vec!["src/main".to_owned()]), true),
+        (Some(vec!["project.lock".to_owned()]), false),
+        (None, false),
+    ] {
+        let snapshot = ChangeSnapshot {
+            position: ChangePosition {
+                source_generation: 2,
+                output_generation: 20_000,
+                ..position.clone()
+            },
+            source_changes,
+            output_changes: None,
+        };
+        let changes = known_changes(Some(&snapshot), Some(&position));
+        assert_eq!(
+            cache
+                .reuse(&analyzer, workspace.path(), "graph-key", &changes)
+                .is_some(),
+            reusable
+        );
+    }
 }
 
 #[test]

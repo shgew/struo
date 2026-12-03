@@ -792,6 +792,7 @@ mod observation_completeness_tests {
         "host_arch",
         "host_cached_command",
         "host_command",
+        "host_directory_exists",
         "host_git_checkout",
         "host_git_checkouts",
         "host_env",

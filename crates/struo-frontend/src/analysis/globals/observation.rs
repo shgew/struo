@@ -375,6 +375,14 @@ pub(super) fn host_is_file(path: &str, no_follow: bool) -> bool {
     }
 }
 
+pub(super) fn host_is_directory(path: &str, no_follow: bool) -> bool {
+    if no_follow {
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+    } else {
+        Path::new(path).is_dir()
+    }
+}
+
 /// Replay a recorded answer about one host path.
 pub(super) fn file_attribute_holds(observation: &Observation) -> bool {
     match observation {
@@ -389,6 +397,11 @@ pub(super) fn file_attribute_holds(observation: &Observation) -> bool {
             exists,
             no_follow,
         } => host_is_file(path, *no_follow) == *exists,
+        Observation::DirectoryExists {
+            path,
+            exists,
+            no_follow,
+        } => host_is_directory(path, *no_follow) == *exists,
         Observation::PathExists { path, exists } => Path::new(path).exists() == *exists,
         _ => false,
     }
@@ -454,6 +467,7 @@ pub(in crate::analysis) fn observe_recorded_paths(
         | Observation::SymlinkTarget { path, .. }
         | Observation::TreeDigest { path, .. }
         | Observation::FileExists { path, .. }
+        | Observation::DirectoryExists { path, .. }
         | Observation::PathExists { path, .. }
         | Observation::FileText { path, .. }
         | Observation::FileContains { path, .. }
@@ -551,6 +565,7 @@ pub(super) fn observation_holds(
         Observation::SymlinkTarget { .. }
         | Observation::FileSize { .. }
         | Observation::FileExists { .. }
+        | Observation::DirectoryExists { .. }
         | Observation::PathExists { .. } => file_attribute_holds(observation),
         Observation::FileDigest { path, sha256 } => host_cache
             .host_file_digest(Path::new(path), || file_sha256_hex(Path::new(path)))

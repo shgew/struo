@@ -361,6 +361,24 @@ silently applying them only while linking. The split contract forwards profile
 generation and coverage mapping to compilation, while linker-only response edits
 can reuse compilation.
 
+Imported Xcode libraries, applications and extensions track nested Swift compiler
+response files as action inputs, including when native debug generation is
+disabled. Editing only a response file invalidates the affected compilation.
+Swift-only frameworks continue to reject compiler response arguments that could
+replace managed header outputs.
+
+Native Xcode compiler paths on `apple_library`, `apple_framework`,
+`apple_executable`, `apple_application`, and `apple_test_bundle` may retain
+two non-configurable resolver-owned maps. `_xcode_xcframework_search_inputs`
+maps selected compiler input paths to their containing XCFramework bundle.
+`_xcode_product_modulemaps` maps each compiler flag attribute to a map of
+string-encoded flag indices and native producer references. The
+`modulemap_products` dependency role supplies those producers' Clang interfaces
+without adding link dependencies. Library and framework producers carry the
+non-configurable boolean `_xcode_provides_product_modulemap`. These fields
+preserve native product-path lookup and compiler inputs; they are not authored
+compiler overrides.
+
 Apple bundle target kinds preserve embedded framework trees, including versioned
 macOS frameworks. Framework signing declares the complete signed tree as its
 output instead of assuming where the signature lives. macOS applications expose
@@ -2679,6 +2697,9 @@ separate update workflow.
 - `host_file_exists(path, no_follow = False)` checks whether a host path is a
   regular file. Set `no_follow = True` to reject symbolic links at that path.
   Replay uses the same link-following policy.
+- `host_directory_exists(path, no_follow = False)` checks whether a host path
+  is a directory. Set `no_follow = True` to reject a symbolic link at the final
+  path component. The answer is recorded and rechecked with the same policy.
 - `host_path_exists(path)` checks whether a host path currently exists,
   including directories and symbolic links. Use it when a resolver probes a
   source tree rather than reads a regular file.
@@ -3912,6 +3933,92 @@ This cross-host path supports ordinary C/Swift compilation and ad-hoc signing,
 not arbitrary Xcode builds. Explicit modules, Swift macro compilation, SwiftPM
 build-tool plugins, Catalyst, and Apple test/run runtimes are rejected. See
 [Docker execution](/guide/infrastructure/docker) for configuration and limits.
+
+## Native Swift Optimization
+
+Native Xcode targets use `-O` when `SWIFT_OPTIMIZATION_LEVEL` is absent,
+including in a configuration named Debug. An explicitly empty value emits no
+optimization flag; explicit values such as `-Onone` retain their native meaning.
+These compilation defaults precede `OTHER_SWIFT_FLAGS`, so an authored
+optimization flag takes precedence as it does in Xcode.
+
+## Native Clang Optimization And Debug Information
+
+Native Xcode targets compile C-family sources with `-Os` when
+`GCC_OPTIMIZATION_LEVEL` is absent. An explicitly empty setting emits bare
+`-O`; explicit levels such as `0`, `2`, and `s` emit `-O0`, `-O2`, and `-Os`.
+Native debug settings default to DWARF. Disabled
+`GCC_GENERATE_DEBUGGING_SYMBOLS` or an empty `DEBUG_INFORMATION_FORMAT` disables
+Clang debug generation. Authored compiler flags follow these defaults, so an
+explicit `-g0` or optimization flag takes precedence.
+
+The resolver sets the non-configurable `list<string>`
+`_xcode_clang_link_flags` on `apple_application` and `apple_executable`.
+These native optimization flags apply only when Clang links the product,
+never to a Swift linker or a dependent target. An explicitly empty optimization
+setting emits no link optimization flag. `OTHER_CFLAGS` and
+`OTHER_CPLUSPLUSFLAGS` remain compile-only.
+
+## Native Application Swift Debug Information
+
+The native Xcode resolver sets the non-configurable string
+`_xcode_swift_debug_default` on `apple_application` to `dwarf` or `none`,
+according to `GCC_GENERATE_DEBUGGING_SYMBOLS` and
+`SWIFT_DEBUG_INFORMATION_FORMAT`, falling back to `DEBUG_INFORMATION_FORMAT`.
+On macOS, the Apple kind adds
+frontend DWARF generation after authored Swift flags when the setting requests
+it, matching Xcode's effective precedence even after `-gnone` or a response
+file. The application declares the Swift object directory when it must
+retain objects for the executable's debug map. Linux execution does not apply
+this native Xcode debug default.
+
+## Swift Framework Debug Information
+
+`apple_framework` honors `emit_dsym` for Swift-only framework compilation,
+including native Xcode frameworks. For authored targets, when no debug level is present,
+it emits frontend DWARF without implicitly running `dsymutil`. Explicit Swift
+debug flags retain precedence on authored targets. The framework declares and retains the object
+directory needed by its debug map in both batch and whole-module compilation.
+
+The native Xcode resolver also selects `emit_dsym` for libraries and frameworks
+from the same generation and format settings as applications, and appends
+frontend DWARF generation after authored flags when enabled. The default
+retains DWARF even after `-gnone`; `GCC_GENERATE_DEBUGGING_SYMBOLS = NO` or an empty
+`DEBUG_INFORMATION_FORMAT` disables it unless an authored Swift debug flag
+requests it.
+
+## Apple Compiler Warning Flags
+
+The native Xcode resolver sets `_xcode_clang_warning_flags` on
+`apple_library`, `apple_framework`, `apple_executable`, `apple_application`,
+and `apple_test_bundle`. This non-configurable `map<string,string>` defaults
+to `{}` and maps Clang language names to JSON-encoded flag lists. The Apple
+kinds apply these flags before `clang_flags` and per-source flags, so authored
+flags can override the warning policy. The resolver derives Swift warning flags
+from `SWIFT_SUPPRESS_WARNINGS` and `SWIFT_TREAT_WARNINGS_AS_ERRORS` and includes
+them in `swift_flags`.
+
+## Apple Header Inputs
+
+The native Xcode resolver sets `_xcode_header_input_dirs` on `apple_library`,
+`apple_framework`, `apple_executable`, `apple_application`, and
+`apple_test_bundle`. This non-configurable `list<string>` contains
+package-relative directories to scan for header inputs without adding compiler
+search paths. The resolver uses it for Swift source directories whose headers
+may participate in relative includes, and for sources or headers at the
+workspace root. Authors configure compiler search paths
+through `private_header_dirs`; Swift source membership alone does not add a
+Clang search path.
+
+## Apple Runtime Search Paths
+
+`apple_application` and `apple_executable` accept the non-configurable boolean
+`_omit_default_runpath`, which defaults to `false`. The native Xcode resolver
+sets it to `true` and emits the resolved `LD_RUNPATH_SEARCH_PATHS` in linker
+order instead of adding an implicit framework runpath. An unset native setting
+therefore adds no framework runpath. Authored targets retain their default
+framework runpath unless they set this marker; an identical explicit linker
+runpath is not added twice.
 
 ## Apple Generated Files
 
