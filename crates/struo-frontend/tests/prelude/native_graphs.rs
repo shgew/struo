@@ -4141,6 +4141,7 @@ fn scheme_configuration_copies_targets_with_different_resolved_module_maps() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn xcode_searches_selected_xcframeworks_by_staged_product_path() {
     let mut objects = test_configuration_objects(true);
     let framework = "com.apple.product-type.framework";
