@@ -3906,6 +3906,19 @@ not arbitrary Xcode builds. Explicit modules, Swift macro compilation, SwiftPM
 build-tool plugins, Catalyst, and Apple test/run runtimes are rejected. See
 [Docker execution](/guide/infrastructure/docker) for configuration and limits.
 
+## Native Application Swift Debug Information
+
+The native Xcode resolver sets the non-configurable string
+`_xcode_swift_debug_default` on `apple_application` to `dwarf` or `none`,
+according to `GCC_GENERATE_DEBUGGING_SYMBOLS` and
+`SWIFT_DEBUG_INFORMATION_FORMAT`, falling back to `DEBUG_INFORMATION_FORMAT`.
+On macOS, the Apple kind adds
+frontend DWARF generation when the setting requests it and the effective Swift
+flags specify no debug level. Explicit debug flags, including `-gnone`, take
+precedence. The application declares the Swift object directory when it must
+retain objects for the executable's debug map. Linux execution does not apply
+this native Xcode debug default.
+
 ## Apple Generated Files
 
 `swift_package_build_tools` exposes the `apple_generated_files` provider to
