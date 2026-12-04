@@ -89,8 +89,8 @@ impl ResolutionCache {
         if !self.enabled {
             return None;
         }
-        let KnownChanges::Since { sources, .. } = changes else {
-            // No watcher, or one that cannot account for the whole window.
+        let Some(sources) = changes.sources() else {
+            tracing::debug!("source history is unavailable; deriving the graph again");
             return None;
         };
         let stored = serde_json::from_slice::<Stored>(&std::fs::read(&self.path).ok()?).ok()?;

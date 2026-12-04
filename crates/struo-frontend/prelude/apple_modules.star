@@ -2,7 +2,7 @@ def _apple_module_scan_argv(argv, cache_path):
     # Swift 6.3's swiftc rejects `-scan-dependencies ... -o file.json` when the
     # invocation carries more than one .swift source, because it wants one output
     # per file. Whole-module mode collapses the sources into a single scan output
-    # and is a no-op for single-file scans, so it is safe to add unconditionally.
+    # unless -num-threads makes the driver expect an output per source again.
     result = [argv[0], "-scan-dependencies", "-wmo"]
     skip = False
     remove_values = ["-o", "-emit-module-path", "-emit-module-doc-path", "-emit-objc-header-path", "-output-file-map", "-module-cache-path", "-emit-module-interface-path", "-emit-private-module-interface-path", "-Xlinker"]
@@ -18,7 +18,7 @@ def _apple_module_scan_argv(argv, cache_path):
             pass
         else:
             result.append(arg)
-    return result + ["-disable-bridging-pch", "-module-cache-path", cache_path]
+    return result + ["-num-threads", "0", "-disable-bridging-pch", "-module-cache-path", cache_path]
 
 def _apple_module_scan_skips_link_input(path):
     # The scanner rejects link inputs; a static framework binary has no extension.
@@ -112,11 +112,35 @@ _APPLE_SWIFT_DRIVER_ONE_OPERAND = {flag: True for flag in ("""
 -windows-sdk-version -working-directory
 """).replace("\n", " ").split(" ") if flag}
 
-def _apple_swift_driver_jobs(argv):
-    # SwiftDriver defines -j as joined-or-separate and reads its last value.
-    value = ""
+def _apple_swift_debug_level(flags):
+    levels = ["-g", "-gnone", "-gline-tables-only", "-gdwarf-types"]
+    driver = ""
+    frontend = ""
     skip = 0
-    for i in range(1, len(argv)):
+    for i in range(len(flags)):
+        flag = flags[i]
+        if skip:
+            skip -= 1
+        elif flag == "--":
+            break
+        elif flag == "-Xfrontend" and i + 1 < len(flags):
+            if flags[i + 1] in levels:
+                frontend = flags[i + 1]
+            skip = 1
+        elif flag == "-scanner-prefix-map-paths":
+            skip = 2
+        elif flag in _APPLE_SWIFT_DRIVER_ONE_OPERAND:
+            skip = 1
+        elif flag in levels:
+            driver = flag
+    # SwiftDriver forwards -Xfrontend options after its own debug level.
+    return frontend or driver
+
+def _apple_swift_driver_job_value(argv, start = 1):
+    # SwiftDriver defines -j as joined-or-separate and reads its last value.
+    value = None
+    skip = 0
+    for i in range(start, len(argv)):
         arg = argv[i]
         if skip:
             skip -= 1
@@ -131,6 +155,10 @@ def _apple_swift_driver_jobs(argv):
             skip = 1
         elif arg.startswith("-j"):
             value = arg[2:]
+    return value
+
+def _apple_swift_driver_jobs(argv):
+    value = _apple_swift_driver_job_value(argv) or ""
     if value.startswith("+"):
         value = value[1:]
     if not value or not all([digit in "0123456789" for digit in value.elems()]):

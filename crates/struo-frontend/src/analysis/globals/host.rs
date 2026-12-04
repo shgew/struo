@@ -595,9 +595,9 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             observe_unrecordable();
             return with_store(|store| {
                 let store = store.context("host_cached_command called outside analysis")?;
-                super::command_files::with_files(&files, &env, |env| {
+                super::command_files::with_files(&files, &resolved_argv, &env, |argv, env| {
                     store.host_cache.run_command(
-                        &resolved_argv,
+                        argv,
                         env,
                         Some(&cwd),
                         merge_stderr,
@@ -669,16 +669,21 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                             Ok(stamp)
                         })
                         .collect::<Result<Vec<_>>>()?;
-                    let output = super::command_files::with_files(&files, &env, |env| {
-                        store.host_cache.run_command(
-                            &resolved_argv,
-                            env,
-                            Some(&cwd),
-                            merge_stderr,
-                            check,
-                            HOST_COMMAND_OUTPUT_LIMIT,
-                        )
-                    })?;
+                    let output = super::command_files::with_files(
+                        &files,
+                        &resolved_argv,
+                        &env,
+                        |argv, env| {
+                            store.host_cache.run_command(
+                                argv,
+                                env,
+                                Some(&cwd),
+                                merge_stderr,
+                                check,
+                                HOST_COMMAND_OUTPUT_LIMIT,
+                            )
+                        },
+                    )?;
                     for (observation, stamp) in observations.iter().zip(stamps) {
                         let (Observation::FileDigest { path, .. }
                         | Observation::TreeDigest { path, .. }) = observation
@@ -832,6 +837,24 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         let no_follow = no_follow.unwrap_or(false);
         let exists = super::observation::host_is_file(path, no_follow);
         observe(Observation::FileExists {
+            path: path.to_string(),
+            exists,
+            no_follow,
+        });
+        Ok(exists)
+    }
+
+    /// Return whether one host path currently exists as a directory.
+    fn host_directory_exists(
+        path: &str,
+        #[starlark(require = named, default = false)] no_follow: bool,
+    ) -> anyhow::Result<bool> {
+        if !analysis_active() {
+            return Ok(false);
+        }
+        observe_host_path(Path::new(path))?;
+        let exists = super::observation::host_is_directory(path, no_follow);
+        observe(Observation::DirectoryExists {
             path: path.to_string(),
             exists,
             no_follow,

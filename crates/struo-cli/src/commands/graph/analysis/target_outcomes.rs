@@ -325,7 +325,7 @@ impl TargetOutcomes {
         if !self.enabled {
             return None;
         }
-        let KnownChanges::Since { sources, outputs } = changes else {
+        let (Some(sources), Some(outputs)) = (changes.sources(), changes.outputs()) else {
             return None;
         };
         let Some(record) = self.load(&target.label.id) else {

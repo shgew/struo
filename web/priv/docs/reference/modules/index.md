@@ -339,6 +339,46 @@ can omit a redundant `-framework` option when the first framework search
 directory names the exact archive already supplied by a typed dependency.
 If another linker option can change the lookup, Struo leaves the flags intact.
 
+Imported dynamic frameworks may carry the resolver-owned
+`_xcode_linker_response` map of string lists. It preserves ordered `flags`,
+`prefix` and `suffix` options, with a single `working_directory` entry naming
+the native project source root relative to the workspace. Outer response paths
+are already workspace-relative; nested includes resolve from that same native
+working directory, not the containing response file. Expansion uses Swift's
+response tokenizer, rejects cycles and paths outside the workspace, and tracks
+every included file as an action input. Relative archive, object, search-directory
+and file-bearing linker operands inside responses also use the native project
+working directory; runtime install names such as `@loader_path` stay unchanged.
+Response-derived `-filelist` options are rejected because their listed object
+inputs are not tracked; pass archive and object paths explicitly instead.
+This field is not an authored linker override and cannot replace Struo's managed
+Swift output paths.
+
+Imported applications retain combined Swift compilation and linking when
+response arguments include driver options outside the supported split contract.
+This preserves compiler effects such as sanitizer instrumentation rather than
+silently applying them only while linking. The split contract forwards profile
+generation and coverage mapping to compilation, while linker-only response edits
+can reuse compilation.
+
+Imported Xcode libraries, applications and extensions track nested Swift compiler
+response files as action inputs, including when native debug generation is
+disabled. Editing only a response file invalidates the affected compilation.
+Swift-only frameworks continue to reject compiler response arguments that could
+replace managed header outputs.
+
+Native Xcode compiler paths on `apple_library`, `apple_framework`,
+`apple_executable`, `apple_application`, and `apple_test_bundle` may retain
+two non-configurable resolver-owned maps. `_xcode_xcframework_search_inputs`
+maps selected compiler input paths to their containing XCFramework bundle.
+`_xcode_product_modulemaps` maps each compiler flag attribute to a map of
+string-encoded flag indices and native producer references. The
+`modulemap_products` dependency role supplies those producers' Clang interfaces
+without adding link dependencies. Library and framework producers carry the
+non-configurable boolean `_xcode_provides_product_modulemap`. These fields
+preserve native product-path lookup and compiler inputs; they are not authored
+compiler overrides.
+
 Apple bundle target kinds preserve embedded framework trees, including versioned
 macOS frameworks. Framework signing declares the complete signed tree as its
 output instead of assuming where the signature lives. macOS applications expose
@@ -453,10 +493,15 @@ optimization and debug information, not the build-script executable's profile.
 ## Gradle dependency graphs
 
 [`gradle_workspace`](/reference/prelude/gradle_workspace) discovers the main
-`compileJava` target of a supported single-project Java-library build. Native
-build scripts, settings, properties, catalogs, locks, verification metadata and
-Java sources are captured for the uncached declaration producer. The deferred
-continuation publishes `compileJava` and its `compileClasspath` promise;
+`compileJava` target of a supported single-project Java build. Struo evaluates
+bounded Groovy and Kotlin DSL declarations directly, without invoking Gradle or
+Java to load the graph. Native build scripts, settings, properties, catalogs,
+locks and verification metadata are tracked as configuration text. Sources and
+resources are inventoried separately as bytes. Gradle discovery defers to
+explicit `react_native_android_application` targets whose `srcs` cover a build
+script after subtracting `exclude_srcs`, without suppressing discovery of
+excluded or unrelated projects. The resolver publishes
+`compileJava` and its `compileClasspath` promise;
 [`gradle_java_compile`](/reference/prelude/gradle_java_compile) invokes `javac`
 directly once that classpath settles. Runtime-only dependencies do not block
 compilation. The result is a deterministic classes-only archive, not the
@@ -470,13 +515,15 @@ dependency configuration needs no verification file; any activating external
 requirement still requires native artifact trust. Custom task actions,
 annotation processors, modular sources, compiler argument providers, forked or
 different compilers and custom source paths fail explicitly. Generated sources
-must be modeled as graph actions instead. Java sources must be captured UTF-8
-files; non-UTF-8 sources fail rather than producing an incomplete source set.
+must be modeled as graph actions instead. Non-UTF-8 source membership is
+preserved, with interpretation left to the native compiler.
 Native Java compilation rejects selected AARs instead of extracting their
 nested classes. Explicit Android graphs retain their separate AAR support.
-This does not establish complete
-executable-input authority: native evaluation stays uncached, affected queries
-fail closed, and native-derived lock publication remains unsupported.
+Kotlin and Android plugins, mixed supported/unsupported plugins, multiproject
+builds and unsupported executed configuration report structured diagnostics
+instead of returning partial Java graphs or falling back to Gradle. Kotlin DSL
+support does not include Kotlin's general static name/type validation.
+Script-derived lock publication remains unsupported.
 
 [`gradle_dependencies`](/reference/prelude/gradle_dependencies) imports native
 lock state or selects dependencies in Starlark from declared or acquired Maven
@@ -807,7 +854,21 @@ provide graph-owned locked dependency layouts. React Native providers select
 one `member` directory and carry declared workspace source overlays in
 `javascript_sources`. Generated layouts also expose the manifests required by
 their workspace closure through `javascript_sources`; `_workspace_manifests`
-is the corresponding resolver-owned attribute. `_yarn_launcher` carries a
+is the corresponding resolver-owned attribute. pnpm layouts additionally expose
+validated regular root `pnpm-workspace.yaml` and credential-free `.npmrc` files
+when present. Consumers stage these as declared inputs and the native script
+runner retains configuration precedence.
+
+Struo refuses malformed nonempty active registry and proxy URL settings before
+staging, even when a native package manager retains the raw configuration value.
+This staging-safety restriction applies to ordinary and scoped registry mappings
+in root pnpm configuration and to Yarn's recognized registry and proxy URL
+fields. It does not treat opaque catalog values as URLs or rewrite policy bytes.
+Comments do not require valid URL syntax. Credential checks in comments are
+best effort, without a guarantee against arbitrary or escaped secrets. Do not
+put secrets in policy files, including comments.
+
+`_yarn_launcher` carries a
 validated relative native `yarnPath`. Its portable path and content identity
 become `javascript_tools.staged_launcher` and `identity`, and each consumer
 copies the launcher into its own stage. Acquisition does not execute it;
@@ -975,6 +1036,15 @@ discovery.
   restored before use rather than assumed to be materialized. Outputs that
   another action in the target may rewrite retain the completion barrier, as
   do targets with deferred action expansion.
+- `action_completion_outputs`: optional provider field listing declared output
+  paths that consumers may use as soon as their producing action completes,
+  without waiting for sibling actions in the same target. Consumers must opt in
+  with `accepts_ready_dependencies` and declare each generated input. Only
+  non-intermediate command and file-write actions qualify. Paths overlapping
+  another action's outputs, argument files, writes or cleanup retain the target
+  completion barrier. Deferred action expansion excludes this optimization.
+  Cache hits restore outputs before releasing consumers; a later producer
+  failure still fails the build. This field does not change action identity.
 - `capabilities`: command surfaces this target kind supports, such as
   `build`, `lint`, `run`, `test`, or `metadata`.
 - `tools`: `tool(...)` declarations for workspace tools the implementation
@@ -1117,7 +1187,9 @@ native = native_project(
   take priority. The default is `[]`, preserving ordinary workspace discovery.
 - `claimed_by` lists target kinds that already describe the project. A target
   of one of these kinds whose sources or resolver inputs cover the first marker
-  suppresses the discovered seed. A native seed in the same package can make
+  suppresses the discovered seed. Source coverage subtracts the target's
+  `exclude_srcs` patterns; an explicit `resolver_inputs` match still claims the
+  marker independently. A native seed in the same package can make
   this claim regardless of discovery order. Only seeds that survive selection
   claim other seeds, and cyclic claims are rejected. Authored targets whose kind
   has a resolver claim covered markers without being listed.
@@ -1317,8 +1389,16 @@ lock bytes. `mix_hex_source` verifies and extracts pinned packages;
 `mix_hex_metadata` acquires signed candidate records; `mix_source_metadata`
 evaluates source manifests and can acquire a resolver-owned immutable Git source;
 and `mix_resolved_dependencies` aggregates the
-settled closure with a lock proposal. Metadata acquisition and native manifest
-evaluation do not choose versions. Builds do not apply source edits. Legacy Hex
+settled closure with a lock proposal. Source manifest evaluation uses Struo's
+owned Mix project DSL on BEAM, not native Mix graph APIs. Native project
+discovery uses the same owned evaluator. Supported executable Elixir retains
+helper-module and environment semantics; unsupported Mix APIs fail without a
+native fallback. Selected native Mix module names are reserved against source
+compilation and overrides. Lockfiles must contain literal maps. Metadata
+acquisition and manifest evaluation do not choose versions. This is not a
+tamper-proof execution boundary: immutable runtime/input closure and stronger
+private result transport remain incomplete, and metadata actions stay
+uncached. Builds do not apply source edits. Legacy Hex
 pins request authenticated outer checksums before acquisition. Git reference
 selection and lock-option matching belong to the prelude. Matching native pins
 need no reference refresh; missing pins use retained advertised references,
@@ -1326,12 +1406,20 @@ including peeled annotated tags, followed by immutable commit acquisition.
 The generated source target exposes `mix_metadata` and `mix_source` providers;
 its compile target depends on that source and its direct compiled dependencies.
 Mix and Rebar manifests are evaluated privately without resolving their children.
+Mix project configuration compares regex patterns and options, not the runtime's
+compiled regex representation. Distinct regex values with the same pattern and
+options in one configuration are rejected. Manually assembled or modified regex
+structs and regex dependency requirements are unsupported.
 Generated source metadata targets carry `_mix_source_app` and
 `_mix_source_manager` for both local and acquired sources, including Rebar-only
 path dependencies. Both native and projected evaluations use this identity.
 Resolver-owned `_mix_repository_root` keeps the acquired repository separate from
 `_mix_source_root`, the project subdirectory. Mix and Rebar compilation stage and
 digest the full repository tree while running from the project subdirectory.
+Checkout-owned Rebar dependencies evaluate configuration in their native
+directory and capture the resulting source tree with the sanitized configuration,
+including config-generated files. Acquired immutable sources evaluate
+configuration in their private stage. Both compile from staged sources.
 Generated `mix_source_metadata` targets carry `_mix_git_submodules = true` for
 native declarations requesting recursive submodules. Acquisition preserves
 each nested gitlink revision, and native locks retain `submodules: true`.
@@ -1888,6 +1976,9 @@ The Swift package workspace also discovers single-file executables under the
 root package's `Snippets/` directory. A snippet can import libraries exported
 by the package, inherits its enabled traits, and does not replace a declared
 product of the same name in the default build.
+The seed exposes its catalog promise and one selector covering every target
+name the catalog lowers, so an explicit package target can be built or tested
+before the graph has settled.
 When the root package contains a test module, its synthesized
 `<PackageName>PackageTests` product takes precedence over an implicit
 executable of the same name in the default build.
@@ -2562,7 +2653,7 @@ separate update workflow.
   rather than one slot per source edit.
   `files` maps canonical relative paths to UTF-8 contents, with at most 4096 files
   and 16 MiB of combined names and contents. Before a cache miss launches, these
-  files are materialized under a private temporary root. Only explicitly supplied
+  files are materialized under a private temporary root. Command arguments and explicitly supplied
   environment values replace `{{struo.command_files}}` with that root; `HOME` is
   not changed implicitly. Names and contents select the cached answer, not the
   random root. Setup errors prevent launch, and cleanup follows supervised process
@@ -2606,6 +2697,9 @@ separate update workflow.
 - `host_file_exists(path, no_follow = False)` checks whether a host path is a
   regular file. Set `no_follow = True` to reject symbolic links at that path.
   Replay uses the same link-following policy.
+- `host_directory_exists(path, no_follow = False)` checks whether a host path
+  is a directory. Set `no_follow = True` to reject a symbolic link at the final
+  path component. The answer is recorded and rechecked with the same policy.
 - `host_path_exists(path)` checks whether a host path currently exists,
   including directories and symbolic links. Use it when a resolver probes a
   source tree rather than reads a regular file.
@@ -3001,6 +3095,12 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   evaluation on invalid TOML. TOML source is limited to 16 MiB, and exceeding
   that limit fails evaluation even with error capture enabled.
   `yaml_decode(src, capture_errors = True)` returns the same envelope for YAML.
+  `yaml_decode(src, mapping_entries = True)` requires a root mapping and returns
+  its entries as `[[key, value], ...]` in source order. Keys retain the default
+  scalar-to-string conversion; nested values retain the default decoding.
+  Duplicate and colliding keys, invalid input and alias-expansion limits follow
+  the same policies as default YAML decoding. Both options can be combined;
+  error capture wraps the ordered entry list on success.
   `hcl_decode(src)` decodes HCL into Starlark values, returning `None` for invalid
   HCL. It leaves expressions as interpolation strings rather than evaluating them.
   HCL source is limited to 16 MiB; exceeding that limit fails evaluation.
@@ -3086,7 +3186,11 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   input bytes and returns lowercase hexadecimal by default. Use
   `output_encoding = "base64"` for standard padded Base64 of the raw digest,
   not of its hexadecimal text. Supported algorithms are `sha1`, `sha256`, `sha384`,
-  `sha512`, and `blake3`. Input encoding is `utf8`, `utf16le` (without a byte
+  `sha512`, `blake3`, and `xxh3_64`. XXH3 uses the unseeded 64-bit variant;
+  hexadecimal and Base64 encode its eight bytes in big-endian order.
+  `output_encoding = "decimal"` is available only for `xxh3_64` and returns
+  its unsigned integer as decimal text. XXH3 is noncryptographic and must not
+  authenticate content. Input encoding is `utf8`, `utf16le` (without a byte
   order mark), or `hex` (strict hexadecimal byte pairs). Invalid encodings
   fail. This pure function performs no file reads or Unicode
   normalization. Use `unicode_normalize` first when a format requires it.
@@ -3829,6 +3933,103 @@ This cross-host path supports ordinary C/Swift compilation and ad-hoc signing,
 not arbitrary Xcode builds. Explicit modules, Swift macro compilation, SwiftPM
 build-tool plugins, Catalyst, and Apple test/run runtimes are rejected. See
 [Docker execution](/guide/infrastructure/docker) for configuration and limits.
+
+## Native Swift Optimization
+
+Native Xcode targets use `-O` when `SWIFT_OPTIMIZATION_LEVEL` is absent,
+including in a configuration named Debug. An explicitly empty value emits no
+optimization flag; explicit values such as `-Onone` retain their native meaning.
+These compilation defaults precede `OTHER_SWIFT_FLAGS`, so an authored
+optimization flag takes precedence as it does in Xcode.
+
+## Native Clang Optimization And Debug Information
+
+Native Xcode targets compile C-family sources with `-Os` when
+`GCC_OPTIMIZATION_LEVEL` is absent. An explicitly empty setting emits bare
+`-O`; explicit levels such as `0`, `2`, and `s` emit `-O0`, `-O2`, and `-Os`.
+Native debug settings default to DWARF. Disabled
+`GCC_GENERATE_DEBUGGING_SYMBOLS` or an empty `DEBUG_INFORMATION_FORMAT` disables
+Clang debug generation. Authored compiler flags follow these defaults, so an
+explicit `-g0` or optimization flag takes precedence.
+
+The resolver sets the non-configurable `list<string>`
+`_xcode_clang_link_flags` on `apple_application` and `apple_executable`.
+These native optimization flags apply only when Clang links the product,
+never to a Swift linker or a dependent target. An explicitly empty optimization
+setting emits no link optimization flag. `OTHER_CFLAGS` and
+`OTHER_CPLUSPLUSFLAGS` remain compile-only.
+
+## Native Application Swift Debug Information
+
+The native Xcode resolver sets the non-configurable string
+`_xcode_swift_debug_default` on `apple_application` to `dwarf` or `none`,
+according to `GCC_GENERATE_DEBUGGING_SYMBOLS` and
+`SWIFT_DEBUG_INFORMATION_FORMAT`, falling back to `DEBUG_INFORMATION_FORMAT`.
+On macOS, the Apple kind adds
+frontend DWARF generation after authored Swift flags when the setting requests
+it, matching Xcode's effective precedence even after `-gnone` or a response
+file. The application declares the Swift object directory when it must
+retain objects for the executable's debug map. Linux execution does not apply
+this native Xcode debug default.
+
+## Native Asset Symbol Extensions
+
+`apple_application.asset_symbol_extensions` is an optional Boolean controlling
+framework extensions in generated Swift asset symbols. Omission preserves the
+asset compiler's default for handwritten targets. The native Xcode resolver
+selects this attribute from
+`ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS`: `YES`, `1`, and
+`TRUE` enable extensions, case-insensitively; absent, empty, and `NO` settings
+disable them, matching native Xcode.
+This selection affects Swift symbol generation, not asset catalog compilation.
+
+## Swift Framework Debug Information
+
+`apple_framework` honors `emit_dsym` for Swift-only framework compilation,
+including native Xcode frameworks. For authored targets, when no debug level is present,
+it emits frontend DWARF without implicitly running `dsymutil`. Explicit Swift
+debug flags retain precedence on authored targets. The framework declares and retains the object
+directory needed by its debug map in both batch and whole-module compilation.
+
+The native Xcode resolver also selects `emit_dsym` for libraries and frameworks
+from the same generation and format settings as applications, and appends
+frontend DWARF generation after authored flags when enabled. The default
+retains DWARF even after `-gnone`; `GCC_GENERATE_DEBUGGING_SYMBOLS = NO` or an empty
+`DEBUG_INFORMATION_FORMAT` disables it unless an authored Swift debug flag
+requests it.
+
+## Apple Compiler Warning Flags
+
+The native Xcode resolver sets `_xcode_clang_warning_flags` on
+`apple_library`, `apple_framework`, `apple_executable`, `apple_application`,
+and `apple_test_bundle`. This non-configurable `map<string,string>` defaults
+to `{}` and maps Clang language names to JSON-encoded flag lists. The Apple
+kinds apply these flags before `clang_flags` and per-source flags, so authored
+flags can override the warning policy. The resolver derives Swift warning flags
+from `SWIFT_SUPPRESS_WARNINGS` and `SWIFT_TREAT_WARNINGS_AS_ERRORS` and includes
+them in `swift_flags`.
+
+## Apple Header Inputs
+
+The native Xcode resolver sets `_xcode_header_input_dirs` on `apple_library`,
+`apple_framework`, `apple_executable`, `apple_application`, and
+`apple_test_bundle`. This non-configurable `list<string>` contains
+package-relative directories to scan for header inputs without adding compiler
+search paths. The resolver uses it for Swift source directories whose headers
+may participate in relative includes, and for sources or headers at the
+workspace root. Authors configure compiler search paths
+through `private_header_dirs`; Swift source membership alone does not add a
+Clang search path.
+
+## Apple Runtime Search Paths
+
+`apple_application` and `apple_executable` accept the non-configurable boolean
+`_omit_default_runpath`, which defaults to `false`. The native Xcode resolver
+sets it to `true` and emits the resolved `LD_RUNPATH_SEARCH_PATHS` in linker
+order instead of adding an implicit framework runpath. An unset native setting
+therefore adds no framework runpath. Authored targets retain their default
+framework runpath unless they set this marker; an identical explicit linker
+runpath is not added twice.
 
 ## Apple Generated Files
 

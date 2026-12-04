@@ -157,6 +157,50 @@ EOF
     The stdout should equal 'workspace library'
   End
 
+  check_pnpm_script_policy_cache() {
+    install_pnpm_esm_package >/dev/null || return
+    printf '%s\n' 'enable-pre-post-scripts=false' > "$WORKSPACE/.npmrc"
+    struo --format json build cli > "$SPEC_ROOT/policy-initial.json" || return
+    local initial_key changed_key
+    initial_key=$(jq -er '.action_digest' "$SPEC_ROOT/policy-initial.json") || return
+
+    printf '%s\n' 'packages: ["packages/*"]' 'enablePrePostScripts: true' > "$WORKSPACE/pnpm-workspace.yaml"
+    if struo --quiet build cli > "$SPEC_ROOT/policy-enabled.out" 2> "$SPEC_ROOT/policy-enabled.log"; then
+      return 1
+    fi
+    grep -q 'exit code 23' "$SPEC_ROOT/policy-enabled.log" || return
+
+    printf '%s\n' 'packages: ["packages/*"]' 'enablePrePostScripts: false' > "$WORKSPACE/pnpm-workspace.yaml"
+    printf '%s\n' 'enable-pre-post-scripts=true' > "$WORKSPACE/.npmrc"
+    struo --format json build cli > "$SPEC_ROOT/policy-changed.json" || return
+    changed_key=$(jq -er '.action_digest' "$SPEC_ROOT/policy-changed.json") || return
+    test "$initial_key" != "$changed_key" || return
+    struo --format json build cli > "$SPEC_ROOT/policy-warm.json" || return
+    jq -e '.cache == "hit"' "$SPEC_ROOT/policy-warm.json" >/dev/null || return
+    test "$changed_key" = "$(jq -er '.action_digest' "$SPEC_ROOT/policy-warm.json")" || return
+
+    rm "$WORKSPACE/.npmrc"
+    printf '%s\n' 'packages: ["packages/*"]' > "$WORKSPACE/pnpm-workspace.yaml"
+    if struo --quiet build cli > "$SPEC_ROOT/policy-absent.out" 2> "$SPEC_ROOT/policy-absent.log"; then
+      return 1
+    fi
+    grep -q 'exit code 23' "$SPEC_ROOT/policy-absent.log" || return
+
+    printf '%s\n' 'packages: ["packages/*"]' 'enablePrePostScripts: false' > "$WORKSPACE/pnpm-workspace.yaml"
+    printf '%s\n' 'enable-pre-post-scripts=false' > "$WORKSPACE/.npmrc"
+    struo --format json build cli > "$SPEC_ROOT/policy-restored.json" || return
+    test "$initial_key" = "$(jq -er '.action_digest' "$SPEC_ROOT/policy-restored.json")" || return
+    jq -e '.cache == "hit"' "$SPEC_ROOT/policy-restored.json" >/dev/null || return
+    cat "$WORKSPACE/.struo/out/cli/project/packages/cli/product.txt"
+  }
+
+  It 'preserves pnpm script policy precedence and invalidates cached builds'
+    Skip if 'pnpm is required' pnpm_missing
+    When call check_pnpm_script_policy_cache
+    The status should be success
+    The stdout should equal 'workspace library'
+  End
+
   install_pnpm_under_unrelated_workspace() {
     export PATH="$(dirname "$NODE_EXE"):$PATH"
     printf '%s\n' '{"name":"standalone","scripts":{"build":"echo independent > product.txt"}}' > "$WORKSPACE/package.json"
