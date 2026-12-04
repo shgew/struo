@@ -451,7 +451,9 @@ def apple_explicit_module_plan(ctx):
                 if not path.startswith(scan_cache + "/"):
                     fail("compiler module output escaped its declared cache directory: " + path)
                 normalized = []
-                for arg in command:
+                for index, arg in enumerate(command):
+                    if arg == workspace_root() and ((index > 0 and command[index - 1] == "-working-directory") or (index >= 2 and command[index - 2:index] == ["-working-directory", "-Xcc"])):
+                        arg = execution_path("")
                     if arg.startswith("-fdebug-prefix-map=" + workspace_root() + "="):
                         arg = "-fdebug-prefix-map=" + execution_path("") + arg[len("-fdebug-prefix-map=" + workspace_root()):]
                     if scan_cache in arg:

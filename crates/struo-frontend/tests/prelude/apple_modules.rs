@@ -331,7 +331,8 @@ fn scan_fixture() -> serde_json::Value {
                         "-Xcc", "-fdebug-prefix-map=/workspace=.",
                         "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers/project.hmap",
                         "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers",
-                        "-o", ".struo/out/modules/test/Native.pcm"]
+                        "-o", ".struo/out/modules/test/Native.pcm",
+                        "-Xcc", "-working-directory", "-Xcc", "/workspace"]
                 }}
             }
         ]
@@ -392,6 +393,10 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     assert!(native
         .argv
         .contains(&"-fdebug-prefix-map={{struo.execution_root}}=.".into()));
+    assert!(native
+        .argv
+        .windows(3)
+        .any(|args| args == ["-working-directory", "-Xcc", "{{struo.execution_root}}"]));
     let wrapper = &store.actions[1];
     assert!(wrapper.inputs.contains(&native.outputs[0]));
     assert!(wrapper.inputs.contains(&"Wrapper.swiftinterface".into()));
