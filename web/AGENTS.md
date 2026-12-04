@@ -15,7 +15,7 @@ This is a Phoenix application that serves the Struo marketing site and the docum
 
 ## Links To Tuist
 
-- Tag links to tuist.dev with `utm_source=struo.run&utm_medium=referral&utm_campaign=cross-site&utm_content=<placement>`, before any `#fragment`, so Tuist's Atlas `get_web_traffic` ranks each placement. Configuration defaults and structured-data IDs stay plain.
+- `assets/js/campaign_links.js` tags links to tuist.dev when they are followed, so pages need no hand-written campaign. Hand-tag only links read without JavaScript, such as Markdown served to agents (`/docs-markdown`), with `utm_source=struo.run&utm_medium=referral&utm_campaign=cross-site&utm_content=<placement>` before any `#fragment`. Configuration defaults and structured-data IDs stay plain.
 
 ## Changelog
 

@@ -38,6 +38,9 @@ mod swift_macro_testing;
 #[path = "prelude/swift_package_linking.rs"]
 mod swift_package_linking;
 
+#[path = "prelude/swift_package_plugins.rs"]
+mod swift_package_plugins;
+
 #[path = "prelude/swift_testing_library.rs"]
 mod swift_testing_library;
 
@@ -8605,6 +8608,14 @@ fn prelude_apple_swift_framework_preserves_header_and_linker_flags() {
     let headers = workspace.path().join("framework/Vendor/include/yoga");
     std::fs::create_dir_all(&sources).unwrap();
     std::fs::create_dir_all(&headers).unwrap();
+    let generated_headers = workspace.path().join(".struo/out/Plugin/Headers");
+    std::fs::create_dir_all(&generated_headers).unwrap();
+    std::fs::write(generated_headers.join("Plugin-Swift.h"), "generated\n").unwrap();
+    std::fs::write(
+        workspace.path().join("Authored.h"),
+        "typedef int Authored;\n",
+    )
+    .unwrap();
     let runtime_path_collision = workspace.path().join("loader_path");
     std::fs::create_dir(&runtime_path_collision).unwrap();
     std::fs::write(runtime_path_collision.join("Frameworks"), b"").unwrap();
@@ -8646,6 +8657,7 @@ ctx = {{
         "minimum_os": "17.0",
         "sdk_variant": "simulator",
         "private_header_dirs": ["Vendor/include"],
+        "_xcode_header_input_dirs": ["."],
         "defines": ["SHARED"],
         "swift_defines": ["SWIFT_ONLY"],
         "clang_defines": ["CLANG_ONLY"],
@@ -8714,6 +8726,8 @@ result = repr([
         compile,
         "framework/Vendor/include/yoga/YGEnums.h"
     ));
+    assert!(action_has_input_suffix(compile, "Authored.h"));
+    assert!(!action_has_input_suffix(compile, "Plugin-Swift.h"));
 }
 
 #[cfg(unix)]
@@ -9460,7 +9474,7 @@ result = repr(provider["test_info"]["command"]["argv"])
         let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
 
         let out = out.unwrap();
-        assert!(out.contains("/usr/bin/xcodebuild"), "{out}");
+        assert!(out.contains("/toolchain/xcodebuild"), "{out}");
         assert!(out.contains("test-without-building"), "{out}");
         let xctestrun = action_by_identifier(
             &store,
@@ -9476,6 +9490,8 @@ result = repr(provider["test_info"]["command"]["argv"])
         );
         assert_eq!(contents.contains(&app_executable), hosted, "{contents}");
         assert_eq!(contents.contains("libXCTestBundleInject.dylib"), hosted);
+        let host_frameworks = format!(".struo/out/app/App/App.app/{contents_dir}Frameworks");
+        assert_eq!(contents.contains(&host_frameworks), hosted, "{contents}");
         if !hosted {
             assert!(
                 contents
@@ -9677,8 +9693,6 @@ fn apple_test_bundle_source(capability: &str, test_block: &str) -> String {
 def host_which(name):
     if name == "xcrun":
         return "/usr/bin/xcrun"
-    if name == "xcodebuild":
-        return "/usr/bin/xcodebuild"
     if name == "codesign":
         return "/usr/bin/codesign"
     if name == "sh":
@@ -9689,6 +9703,8 @@ def host_which(name):
 
 def host_command(argv, env = None, merge_stderr = None):
     if "--find" in argv:
+        if argv[len(argv) - 1] == "xcodebuild":
+            return "/usr/bin/xcodebuild"
         if argv[len(argv) - 1] == "swiftc":
             return "/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc\n"
         return "/toolchain/" + argv[len(argv) - 1] + "\n"

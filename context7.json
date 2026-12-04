@@ -1,0 +1,6 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Struo",
+  "description": "Struo is an open-source, multi-language build system for existing projects. It derives build targets from scripts and native definitions such as Cargo, Swift Package Manager, Xcode, Mix, and Bazel modules, shares a content-addressed build cache across machines, selects affected tests, and can run eligible actions remotely. It exposes a typed, queryable build graph to coding agents through a CLI and an MCP server.",
+  "folders": ["web/priv/docs"]
+}

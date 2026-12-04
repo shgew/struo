@@ -25,7 +25,12 @@ regression changes a source while the output lock is held, rejects publication,
 then verifies the reverted source builds its own output rather than reusing
 the intervening bytes.
 
-Workspace-private commands suppress pre-exit readiness events. After successful
+Workspace-private commands publish pre-exit readiness events, such as rustc's
+metadata notification, like any other producer. A failed producer, failed input
+validation or a later publication with different bytes fails the build, and
+early consumers already carry incomplete dependency identities, so no
+whole-target outcome is recorded from them. Outputs copied from a state
+family's `outputs` map after exit cannot be ready outputs. After successful
 process completion and input validation, stable regular-file outputs can
 release eligible consumers before cache capture finishes. The scoped action
 retains its output locks and resource reservation through capture and verifies
@@ -298,8 +303,9 @@ workspace, not independent crate compilations or separate workspaces.
    before spawning the compiler. Mutate the directory in place.
 3. After successful process-tree completion and input validation, let existing
    pipelining expose stable regular-file outputs with workspace scope. Hash the
-   exact output encoding before announcing materialized paths. Suppress pre-exit
-   compiler events, deferred expansions and outputs another action may rewrite.
+   exact output encoding before announcing materialized paths. Pre-exit compiler
+   events follow the readiness contract above; suppress deferred expansions and
+   outputs another action may rewrite.
 4. Capture bounded output streams into the local tier while retaining output
    locks and the resource reservation. Match captured digests to announcements
    and revalidate inputs before committing the successful working-result receipt

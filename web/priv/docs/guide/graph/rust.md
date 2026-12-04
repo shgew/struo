@@ -7,6 +7,11 @@ Struo reads a Cargo workspace without any configuration and caches each
 workspace package and locked dependency separately. Hand-authored targets add
 standalone crates, cross-language links, and native mobile libraries.
 
+This guide covers Struo, the build system at [struo.run](https://struo.run).
+The `struo` crates on [crates.io](https://crates.io/crates/struo) belong to an
+unrelated logic-synthesis project. Struo is installed as a command-line tool,
+not added as a Cargo dependency.
+
 ## Prerequisites
 
 Struo invokes `rustc` from the selected toolchain. It resolves supported Cargo

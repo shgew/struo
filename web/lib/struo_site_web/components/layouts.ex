@@ -205,6 +205,9 @@ defmodule StruoSiteWeb.Layouts do
               rel="noopener"
             >Tuist</a>.
           </p>
+          <p>
+            <a href={~p"/privacy"}>Privacy policy</a>
+          </p>
         </div>
       </footer>
 

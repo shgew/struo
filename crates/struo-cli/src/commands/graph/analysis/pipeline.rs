@@ -253,6 +253,12 @@ impl Pipeline {
                 .get_mut(id)
                 .context("missing early-output producer")?;
             let output = target.outputs.get(path).context("unknown early output")?;
+            if let Some(early) = *output.borrow() {
+                anyhow::ensure!(
+                    early.blob_digest == input.blob_digest,
+                    "early output `{path}` changed after readiness"
+                );
+            }
             output.send_replace(Some(input));
             if target.announced {
                 None

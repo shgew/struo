@@ -221,6 +221,8 @@ maintenance. No controlled Bazel or Buck2 performance comparison is claimed
 here. For the next step, [cache one script](#run-a-cacheable-script), inspect
 [your ecosystem](/guide/graph/ecosystems), or configure
 [remote execution](/guide/infrastructure/remote-execution) for an eligible action.
+For other build systems teams evaluate in Bazel's place, see
+[Bazel alternatives, compared](/guide/bazel-alternatives).
 
 ## Optimize build and test runs
 
