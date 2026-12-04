@@ -3517,9 +3517,13 @@ and includes its identity in the action's cache key.
   Explicit diagnostic-format or color flags also retain that barrier rather than
   overriding the requested diagnostics.
   Incremental compiler state is opt-in through workspace-local execution state.
-  Workspace-private producers never publish pre-exit readiness notifications;
-  they wait for successful execution and input validation instead. Their results
-  and transitive consumers stay private to that workspace.
+  Workspace-private producers publish readiness notifications the same way, so
+  stateful libraries still release metadata to their consumers before codegen
+  finishes. The build fails if the producer then fails, fails input validation,
+  or publishes different bytes for an announced output. Outputs that
+  `local_execution_state` copies from its `outputs` map after the command exits
+  cannot be ready outputs. Results of private producers and their transitive
+  consumers stay private to that workspace.
 - `intermediate`: `False` by default. Set `True` on an action whose outputs only
   later actions of the same target read, such as a step that feeds the next
   one. When the action is a cache hit, its outputs stay in the cache instead of
