@@ -64,6 +64,8 @@ targets when their path or download URL names a static library
 
 Swift executable products, including those Swift Package Manager infers from an
 `executableTarget` with Swift sources, are built as `apple_application` targets.
+When the package contains a test module, the synthesized `<PackageName>PackageTests`
+product takes precedence over an implicit executable with the same name.
 C-only implicit executable products are not built. `struo build`
 produces `<Name>.app/Contents/MacOS/<Name>` rather than the bare `<Name>`
 binary that `swift build` writes to `.build/debug`. The bundle lets a test
@@ -76,6 +78,13 @@ command-line executables. Each links the package's exported library modules.
 `struo build` selects the package when it is the only discovered build root.
 `struo test` runs first-party test bundles only. Use `struo test --all` when
 you want the complete resolved test graph, including dependencies' tests.
+
+Package targets are named `<catalog>_<Package>_<Target>`, where the catalog is
+the `SwiftPackageGraph_…` target of the package seed. Pass one of those names
+to `struo build` or `struo test` to build or test a single target. This works
+on a fresh checkout: Struo resolves the package first and then selects the
+target. `struo query targets` lists the names once a build has settled the
+graph.
 
 ### Keep swift commands
 
@@ -262,10 +271,13 @@ for requirements and limits.
 
 ## Build-tool plugins
 
-Selected packages with build-tool plugins currently fail with an explicit
-diagnostic. The importer does not fall back to native planning that could
-select dependencies. Resolution-free plugin planning is not yet integrated
-with the selected graph.
+Struo plans build-tool plugins itself. It compiles each plugin once against
+the selected toolchain's plugin library, tells it about the package graph
+Struo resolved, and runs the prebuild and build commands it declares. Swift
+Package Manager does not resolve or build anything for the plugin, so the
+plugin sees the dependency versions the rest of the build uses. The
+[`swift_package_build_tools`](/reference/prelude/swift_package_build_tools)
+reference lists what a plugin is not yet told.
 
 Exported command plugins do not block building the rest of the package. Run
 them through Swift Package Manager; Struo does not invoke them.
@@ -292,6 +304,8 @@ them through Swift Package Manager; Struo does not invoke them.
 
 - [`swift_package_workspace`](/reference/prelude/swift_package_workspace): the
   package seed and its complete contract.
+- [`swift_package_plugin`](/reference/prelude/swift_package_plugin): one
+  compiled build-tool plugin.
 - [`swift_package_build_tools`](/reference/prelude/swift_package_build_tools):
   build-tool plugin commands.
 - [`swift_package_dependencies`](/reference/prelude/swift_package_dependencies)

@@ -965,7 +965,9 @@ def _xcode_xcproj_to_pbxproj(project, project_dir = ""):
 _XCODE_SWIFT_CONDITIONS = "SWIFT_ACTIVE_COMPILATION_CONDITIONS"
 _XCODE_CLANG_DEFINITIONS = "GCC_PREPROCESSOR_DEFINITIONS"
 _XCODE_LIBRARY_SEARCH_PATHS = "LIBRARY_SEARCH_PATHS"
+_XCODE_SUPPORTED_PLATFORMS = "SUPPORTED_PLATFORMS"
 _XCODE_ORDERED_SETTINGS = [_XCODE_SWIFT_CONDITIONS, _XCODE_CLANG_DEFINITIONS, _XCODE_LIBRARY_SEARCH_PATHS]
+_XCODE_ORDERED_ASSIGNMENTS = _XCODE_ORDERED_SETTINGS + [_XCODE_SUPPORTED_PLATFORMS]
 
 # Settings that Xcode stores as whitespace- or comma-separated lists even when
 # they look scalar in the editor. plutil surfaces these as JSON arrays when the
@@ -976,6 +978,7 @@ _XCODE_LIST_SETTINGS = {
     "OTHER_LDFLAGS": True,
     "OTHER_CFLAGS": True,
     "OTHER_CPLUSPLUSFLAGS": True,
+    "WARNING_CFLAGS": True,
     "FRAMEWORK_SEARCH_PATHS": True,
     "HEADER_SEARCH_PATHS": True,
     "LD_RUNPATH_SEARCH_PATHS": True,
@@ -983,25 +986,6 @@ _XCODE_LIST_SETTINGS = {
     "SYSTEM_FRAMEWORK_SEARCH_PATHS": True,
     "USER_HEADER_SEARCH_PATHS": True,
     "ALWAYS_SEARCH_USER_PATHS": True,
-}
-
-_XCODE_LINKER_OPTION_ARITY = {
-    "-alias": 2,
-    "-compatibility_version": 1,
-    "-current_version": 1,
-    "-exported_symbols_list": 1,
-    "-filelist": 1,
-    "-force_load": 1,
-    "-install_name": 1,
-    "-order_file": 1,
-    "-rpath": 1,
-    "-sectcreate": 3,
-    "-segprot": 3,
-    "-u": 1,
-    "-undefined": 1,
-    "-unexported_symbols_list": 1,
-    "-weak_framework": 1,
-    "-weak_library": 1,
 }
 
 def _xcode_xcconfig_value(value):
@@ -1037,7 +1021,7 @@ def _xcode_split_setting(value, subs = None, settings = {}, expanding = (), budg
     if budget != None:
         budget[0] -= len(stripped) + 1
         if budget[0] < 0:
-            fail("OTHER_SWIFT_FLAGS expansion exceeds the build-setting size limit")
+            fail("Xcode flag list expansion exceeds the build-setting size limit")
     parts = []
     current = [prefix] if prefix != None else []
     quote = ""
@@ -1078,7 +1062,7 @@ def _xcode_split_setting(value, subs = None, settings = {}, expanding = (), budg
                 items = [reference]
                 if inherits or (name not in expanding and len([entry for entry in expanding if entry != None]) < 16):
                     if len(expanding) >= 18:
-                        fail("OTHER_SWIFT_FLAGS expansion exceeds the build-setting inheritance depth limit")
+                        fail("Xcode flag list expansion exceeds the build-setting inheritance depth limit")
                     lower = inherited if inherited != None else (outer[0] if inherits else None)
                     remaining = (outer if inherited != None else outer[1:]) if inherits else ()
                     items = _xcode_swift_flag_items(lower if inherits else settings[name], subs, settings, expanding + (None if inherits else name,), budget = budget, as_string = as_string or bool(quote), probe_subs = probe_subs, outer = remaining, assignment = assignment if inherits else name)
@@ -1246,9 +1230,10 @@ def _xcode_read_xcconfig(ctx, path, visited = None):
             continue
         pair = _xcode_parse_setting(line)
         if pair != None:
-            if pair[0].split("[", 1)[0].strip() in _XCODE_ORDERED_SETTINGS:
+            name = pair[0].split("[", 1)[0].strip()
+            if name in _XCODE_ORDERED_ASSIGNMENTS:
                 ordered.append(pair)
-            else:
+            if name not in _XCODE_ORDERED_SETTINGS:
                 _xcode_apply_setting(flattened, pair[0], pair[1])
     config = {"settings": flattened, "ordered": ordered}
     if cache != None:
@@ -1363,11 +1348,11 @@ def _xcode_select_conditional_settings(settings, parameters):
         selected[name] = value
     return selected
 
-def _xcode_resolve_ordered_settings(settings, layers, parameters, sdk_names, overrides):
+def _xcode_resolve_ordered_settings(settings, layers, parameters, sdk_names, overrides, names = _XCODE_ORDERED_SETTINGS):
     # A matching assignment inherits from earlier matches in its own layer
     # and from lower layers, never from a nonmatching assignment.
     for assignments in layers:
-        parsed = [(_xcode_conditional_setting_key(key), value) for key, value in assignments]
+        parsed = [(_xcode_conditional_setting_key(key), value) for key, value in assignments if key.split("[", 1)[0].strip() in names]
         sdk_by_setting = {}
         for sdk in sdk_names:
             for key, _ in parsed:
@@ -1376,7 +1361,7 @@ def _xcode_resolve_ordered_settings(settings, layers, parameters, sdk_names, ove
         for key, value in parsed:
             if key and _xcode_setting_conditions_match(key["conditions"], dict(parameters, sdk = sdk_by_setting.get(key["name"]))):
                 _xcode_apply_ordered_setting(settings, key, value)
-    for key, value in _xcode_ordered_assignments(overrides):
+    for key, value in _xcode_ordered_assignments(overrides, names):
         parsed = _xcode_conditional_setting_key(key)
         if parsed and any([_xcode_setting_conditions_match(parsed["conditions"], dict(parameters, sdk = sdk)) for sdk in sdk_names or [None]]):
             _xcode_apply_ordered_setting(settings, parsed, value)
@@ -1853,9 +1838,9 @@ def _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_
         "ordered": [xcconfig["ordered"], _xcode_ordered_assignments(settings)],
     }
 
-def _xcode_ordered_assignments(settings):
+def _xcode_ordered_assignments(settings, names = _XCODE_ORDERED_ASSIGNMENTS):
     # Project dictionaries use key order; xcconfig files use source order.
-    return [(key, settings[key]) for key in sorted(settings) if key.split("[", 1)[0].strip() in _XCODE_ORDERED_SETTINGS]
+    return [(key, settings[key]) for key in sorted(settings) if key.split("[", 1)[0].strip() in names]
 
 def _xcode_merge_setting_layers(lower, layers, overrides = {}):
     layered = dict(lower)
@@ -2432,6 +2417,10 @@ def _xcode_classic_phase_files(ctx, objects, target, file_paths, platform = "", 
                 else:
                     resources.append(path)
                     file_type = file_ref.get("explicitFileType") or file_ref.get("lastKnownFileType") or ""
+                    if not file_type:
+                        resource_path = _xcode_resolve_vars(path, subs).rstrip("/")
+                        if resource_path and not any([resource_path.endswith(suffix) for suffix in _XCODE_IMPLICIT_RESOURCE_BUNDLES]) and host_path_exists(_xcode_abs(resource_path) + "/."):
+                            file_type = "folder"
                     if file_type.startswith("folder") or ((file_type == "wrapper" or file_type.startswith("wrapper.")) and file_type not in _XCODE_PROCESSED_WRAPPER_TYPES):
                         structured_resources.append(path)
             elif isa == "PBXHeadersBuildPhase":
@@ -2561,6 +2550,7 @@ def _xcode_lowered_attrs(ctx, attrs, kind, absolute_resource_bundles = {}):
         "exported_header_dirs",
         "exported_headers",
         "private_header_dirs",
+        "_xcode_header_input_dirs",
         "modulemap_headers",
         "auxiliary_modulemaps",
         "asset_catalogs",
@@ -3463,18 +3453,20 @@ def _xcode_fail_outside_workspace_package(package, raw_path):
     path = _xcode_normalize_path(raw_path)
     if not path.startswith("/") or path == root or not host_file_exists(path + "/Package.swift"):
         return
+    _diagnostic_fail(
+        "swift_package_path_outside_workspace",
+        "srcs",
+        "Swift package `" + (package.get("identity") or "") + "` depends on .package(path:) `" + path + "`, which is outside the workspace root `" + root + "`",
+        _xcode_common_parent_repair(root, path),
+    )
+
+def _xcode_common_parent_repair(root, path):
     common = []
     for left, right in zip(root.split("/"), path.split("/")):
         if left != right:
             break
         common.append(left)
-    common = "/".join(common) or "/"
-    _diagnostic_fail(
-        "swift_package_path_outside_workspace",
-        "srcs",
-        "Swift package `" + (package.get("identity") or "") + "` depends on .package(path:) `" + path + "`, which is outside the workspace root `" + root + "`",
-        "Run Struo from a directory that contains both packages, such as `struo -C " + common + "`",
-    )
+    return "Run Struo from a directory that contains both packages, such as `struo -C " + ("/".join(common) or "/") + "`"
 
 def _xcode_swift_package_target_id(identity, target_name, target_prefix = "SwiftPackage"):
     return target_prefix + "_" + _xcode_sanitized_target_name(identity) + "_" + _xcode_sanitized_target_name(target_name)
@@ -3503,6 +3495,28 @@ def _xcode_swift_package_target_path(target):
         return path
     directory = "Tests" if (target.get("type") or "") == "test" else "Sources"
     return directory + "/" + (target.get("name") or "")
+
+def _xcode_swift_package_with_conventional_paths(package_dir, info, files):
+    # A target without `path` lives in the first conventional directory the
+    # package has, which is not always `Sources`.
+    found = {}
+    for tests in [False, True]:
+        for directory in (["Tests"] if tests else []) + ["Sources", "Source", "src", "srcs"]:
+            if _xcode_package_is_directory(_xcode_join(package_dir, directory), files):
+                found[tests] = directory
+                break
+    targets = []
+    changed = False
+    for target in info.get("targets") or []:
+        kind = target.get("type") or ""
+        directory = found.get(kind == "test")
+        if directory and not target.get("path") and kind in ["regular", "executable", "test", "macro", "system"]:
+            candidate = directory + "/" + (target.get("name") or "")
+            if candidate != _xcode_swift_package_target_path(target):
+                target = dict(target, path = candidate)
+                changed = True
+        targets.append(target)
+    return dict(info, targets = targets) if changed else info
 
 def _xcode_package_files(path, files = None):
     if files != None:
@@ -3943,135 +3957,160 @@ def _xcode_swift_package_depends_on_macro(target, identity, target_ids, product_
     return False
 
 def _xcode_swift_bare_regex_end(source, start):
-    if start > 0 and source[start - 1] not in " \t\r\n([{=,:;" and source[start - 2:start] != "*/":
+    if start > 0 and source[start - 1] not in b" \t\r\n([{=,:;" and source[start - 2:start] != b"*/":
         return 0
-    if source[start + 1:start + 2] in ["", " ", "\t", "\n", "\r", "/", "*"]:
+    if start + 1 == len(source) or source[start + 1] in b" \t\r\n/*":
         return 0
+    slash, backslash = ord("/"), ord("\\")
+    open_class, close_class = ord("["), ord("]")
+    open_group, close_group = ord("("), ord(")")
     escaped = False
     classes = 0
     groups = 0
     trailing_space = False
     for index in range(start + 1, len(source)):
         ch = source[index]
-        if ch in "\r\n":
+        if ch in b"\r\n":
             return 0
         if escaped:
             escaped = False
             trailing_space = False
-        elif ch == "/":
-            return index + 1 if not classes and not groups and not trailing_space and source[index + 1:index + 2] not in ["/", "*"] else 0
+        elif ch == slash:
+            return index + 1 if not classes and not groups and not trailing_space and (index + 1 == len(source) or source[index + 1] not in b"/*") else 0
         else:
-            if ch == "[":
+            if ch == open_class:
                 classes += 1
-            elif ch == "]" and classes:
+            elif ch == close_class and classes:
                 classes -= 1
-            elif not classes and ch == "(":
+            elif not classes and ch == open_group:
                 groups += 1
-            elif not classes and ch == ")":
+            elif not classes and ch == close_group:
                 groups -= 1
                 if groups < 0:
                     return 0
-            escaped = ch == "\\"
-            trailing_space = ch in " \t"
+            escaped = ch == backslash
+            trailing_space = ch in b" \t"
     return 0
+
+def _xcode_swift_delimiter_suffix_matches(source, cursor, delimiter):
+    if cursor + len(delimiter) > len(source):
+        return False
+    for offset in range(1, len(delimiter)):
+        if source[cursor + offset] != delimiter[offset]:
+            return False
+    return True
 
 def _xcode_swift_import_source(source):
     if "/" not in source and '"""' not in source:
         return source
+    # Swift's delimiters are ASCII. Byte offsets avoid rescanning the prefix
+    # for every lookup, and retained spans still start and end at UTF-8 boundaries.
+    source = bytes(source)
+    length = len(source)
+    newline, slash, star, quote, hash_sign, backslash = ord("\n"), ord("/"), ord("*"), ord('"'), ord("#"), ord("\\")
+    open_group, close_group = ord("("), ord(")")
     parts = []
     start = 0
     cursor = 0
     block_depth = 0
-    closing_quote = ""
-    escape = ""
-    hashes = ""
+    line_comment = False
+    closing_quote = b""
+    escape = b""
+    hashes = 0
     interpolations = []
-    for _ in range(len(source)):
-        if cursor >= len(source):
+    for _ in range(length):
+        if cursor >= length:
             break
         ch = source[cursor]
-        pair = source[cursor:cursor + 2]
         if block_depth:
-            if pair in ["/*", "*/"]:
-                block_depth += 1 if pair == "/*" else -1
-                cursor += 2
-                if block_depth == 0 and not interpolations:
-                    start = cursor
-                continue
-            if ch == "\n":
-                parts.append(ch)
-        elif closing_quote:
-            if source.startswith(closing_quote, cursor):
-                cursor += len(closing_quote)
-                closing_quote = ""
-                if not interpolations:
-                    start = cursor
-                continue
-            if source.startswith(escape, cursor):
-                cursor += len(escape)
-                if not closing_quote.startswith("/") and source[cursor:cursor + 1] == "(":
-                    interpolations.append([closing_quote, escape, 1])
-                    closing_quote = ""
-                cursor += 1
-                continue
-            if ch == "\n":
-                parts.append(ch)
-        elif ch == "#":
-            hashes += ch
-        else:
-            regex_end = _xcode_swift_bare_regex_end(source, cursor) if ch == "/" and not hashes else 0
-            if regex_end:
-                if not interpolations:
-                    parts.extend([source[start:cursor], " "])
-                    start = regex_end
-                cursor = regex_end
-                continue
-            if ch == "/" and hashes:
-                if not interpolations:
-                    parts.extend([source[start:cursor - len(hashes)], " "])
-                closing_quote = "/" + hashes
-                escape = "\\"
-                hashes = ""
-            elif pair == "//":
-                if not interpolations:
-                    parts.append(source[start:cursor])
-                cursor = source.find("\n", cursor)
-                if cursor < 0:
-                    return "".join(parts)
+            if ch == newline:
+                parts.append("\n")
+            elif ch in b"/*" and cursor + 1 < length:
+                following = source[cursor + 1]
+                if ch == slash and following == star:
+                    block_depth += 1
+                    cursor += 2
+                    continue
+                if ch == star and following == slash:
+                    block_depth -= 1
+                    cursor += 2
+                    if block_depth == 0 and not interpolations:
+                        start = cursor
+                    continue
+        elif line_comment:
+            if ch == newline:
+                line_comment = False
                 if interpolations:
                     parts.append("\n")
                 else:
                     start = cursor
-                hashes = ""
-            elif pair == "/*":
+        elif closing_quote:
+            if ch == closing_quote[0] and _xcode_swift_delimiter_suffix_matches(source, cursor, closing_quote):
+                cursor += len(closing_quote)
+                closing_quote = b""
                 if not interpolations:
-                    parts.extend([source[start:cursor], " "])
-                block_depth = 1
-                cursor += 2
-                hashes = ""
+                    start = cursor
                 continue
-            elif ch == '"':
+            if ch == backslash and _xcode_swift_delimiter_suffix_matches(source, cursor, escape):
+                cursor += len(escape)
+                if closing_quote[0] != slash and cursor < length and source[cursor] == open_group:
+                    interpolations.append([closing_quote, escape, 1])
+                    closing_quote = b""
+                cursor += 1
+                continue
+            if ch == newline:
+                parts.append("\n")
+        elif ch == hash_sign:
+            hashes += 1
+        else:
+            if ch == slash:
+                if hashes:
+                    if not interpolations:
+                        parts.extend([str(source[start:cursor - hashes]), " "])
+                    closing_quote = b"/" + b"#" * hashes
+                    escape = b"\\"
+                else:
+                    following = source[cursor + 1] if cursor + 1 < length else 0
+                    if following == slash:
+                        if not interpolations:
+                            parts.append(str(source[start:cursor]))
+                        line_comment = True
+                    elif following == star:
+                        if not interpolations:
+                            parts.extend([str(source[start:cursor]), " "])
+                        block_depth = 1
+                        cursor += 2
+                        continue
+                    else:
+                        regex_end = _xcode_swift_bare_regex_end(source, cursor)
+                        if regex_end:
+                            if not interpolations:
+                                parts.extend([str(source[start:cursor]), " "])
+                                start = regex_end
+                            cursor = regex_end
+                            continue
+            elif ch == quote:
                 if not interpolations:
-                    parts.extend([source[start:cursor - len(hashes)], " "])
-                quote = '"""' if source.startswith('"""', cursor) else '"'
-                closing_quote = quote + hashes
-                escape = "\\" + hashes
-                cursor += len(quote)
-                hashes = ""
+                    parts.extend([str(source[start:cursor - hashes]), " "])
+                delimiter = b'"""' if source[cursor:cursor + 3] == b'"""' else b'"'
+                closing_quote = delimiter + b"#" * hashes
+                escape = b"\\" + b"#" * hashes
+                cursor += len(delimiter)
+                hashes = 0
                 continue
             elif interpolations:
-                if ch == "(":
+                if ch == open_group:
                     interpolations[-1][2] += 1
-                elif ch == ")":
+                elif ch == close_group:
                     interpolations[-1][2] -= 1
                     if interpolations[-1][2] == 0:
                         closing_quote, escape, _depth = interpolations.pop()
-                elif ch == "\n":
-                    parts.append(ch)
-            hashes = ""
+                elif ch == newline:
+                    parts.append("\n")
+            hashes = 0
         cursor += 1
-    if not block_depth and not closing_quote and not interpolations:
-        parts.append(source[start:])
+    if not block_depth and not line_comment and not closing_quote and not interpolations:
+        parts.append(str(source[start:]))
     return "".join(parts)
 
 def _xcode_swift_imports(sources, public_only = False):
@@ -4203,7 +4242,213 @@ def _xcode_swift_package_trait_flags(traits):
         flags.extend(["-D", trait])
     return flags
 
-def _xcode_swift_package_build_tools_spec(ctx, package, packages, target_name, target_id, traits, role, platform, minimum_os, sdk_variant, configuration, clang_warnings):
+def _xcode_swift_package_tools_version(info):
+    parts = ((info.get("toolsVersion") or {}).get("_version") or "5.3.0").split(".")
+    return [_xcode_digits(parts[index]) if index < len(parts) else 0 for index in range(3)]
+
+def _xcode_swift_package_target_dependency_names(package, target, platform, traits):
+    # Each dependency a target declares for this platform, as a sibling target
+    # or as a product and the identity of the package that vends it.
+    siblings = {sibling.get("name"): True for sibling in package["info"].get("targets") or []}
+    aliases = _xcode_swift_package_dependency_aliases(package["info"])
+    names = []
+    for dependency in target.get("dependencies") or []:
+        for key in ["byName", "product", "target"]:
+            values = dependency.get(key) or []
+            if not values:
+                continue
+            condition = {}
+            for value in values[1:]:
+                if type(value) == "dict" and (value.get("platformNames") or value.get("traits")):
+                    condition = value
+            if not _xcode_package_condition_allows(condition, platform, traits):
+                continue
+            if key == "target" or (key == "byName" and values[0] in siblings):
+                names.append(["target", values[0]])
+            else:
+                owner = values[1] if key == "product" and len(values) > 1 and type(values[1]) == "string" else ""
+                names.append(["product", values[0], aliases.get(owner.lower()) or owner])
+    return names
+
+def _xcode_swift_package_plugin_description(package, platform, traits, with_files):
+    # What a build-tool plugin is told about one package. File lists are kept
+    # for the package whose target the plugin runs on; a plugin sees its
+    # dependencies' packages, products, and targets without their files.
+    info = package["info"]
+    package_path = package["path"]
+    files = package.get("files")
+    tools_version = _xcode_swift_package_tools_version(info)
+    allows_sibling_resources = tools_version[0] >= 6
+    kinds = {}
+    targets = []
+    for target in info.get("targets") or []:
+        kind = target.get("type") or ""
+        name = target.get("name") or ""
+        if not name or kind not in ["regular", "library", "executable", "test", "macro", "system", "binary"]:
+            continue
+        kinds[name] = kind
+        target_path = _xcode_swift_package_target_path(target)
+        directory = _xcode_join(package_path, target_path)
+        record = {
+            "name": name,
+            "type": kind,
+            "path": directory,
+            "module": _apple_swift_module_name(name),
+            "dependencies": _xcode_swift_package_target_dependency_names(package, target, platform, traits),
+        }
+        if kind == "system":
+            record["pkg_config"] = target.get("pkgConfig")
+        elif kind == "binary":
+            url = target.get("url") or ""
+            record["url"] = url
+            record["artifact"] = _xcode_join(package_path, target.get("path") or name + (".artifactbundle" if ".artifactbundle" in url else ".xcframework"))
+        elif with_files:
+            sources = _xcode_swift_package_target_sources(package_path, target, files)
+            resources = _xcode_swift_package_resource_paths(package_path, target, allows_sibling_resources, files)[0]
+            claimed = {path: True for path in sources}
+            entries = [[path, "source"] for path in sources] + [[path, "resource"] for path in resources]
+            root = package_path + "/" if package_path else ""
+            for path in _xcode_package_files(directory, files):
+                if path in claimed or any([path == resource or path.startswith(resource + "/") for resource in resources]):
+                    continue
+                if not _xcode_swift_package_target_path_is_excluded(root, target_path, target.get("exclude") or [], path):
+                    entries.append([path, "unknown"])
+            record["files"] = entries
+            if sources and not any([source.endswith(".swift") for source in sources]):
+                record["clang"] = True
+                record["public_headers"] = _xcode_join(directory, _xcode_swift_package_public_headers_path(target))
+        targets.append(record)
+    products = []
+    for product in info.get("products") or []:
+        kind = product.get("type") or {}
+        members = [name for name in product.get("targets") or [] if name in kinds]
+        mains = [name for name in members if kinds[name] == "executable"]
+        if "executable" in kind and mains:
+            products.append({"name": product.get("name") or "", "type": "executable", "main": mains[0], "targets": members})
+        elif "library" in kind:
+            products.append({"name": product.get("name") or "", "type": "library", "linkage": (kind.get("library") or ["automatic"])[0], "targets": members})
+    pin = package.get("pin") or {}
+    state = pin.get("state") or pin
+    origin = ["local"]
+    if not pin or pin.get("root"):
+        origin = ["root"]
+    elif pin.get("kind") == "registry":
+        origin = ["registry", package["identity"], state.get("version") or ""]
+    elif pin.get("kind") in ["localSourceControl", "remoteSourceControl"]:
+        origin = ["repository", pin.get("location") or "", state.get("version") or "", state.get("revision") or ""]
+    return {
+        "identity": package["identity"],
+        "name": info.get("name") or package["identity"],
+        "path": package_path,
+        "origin": origin,
+        "tools_version": tools_version,
+        "dependencies": [entry["identity"] for dependency in info.get("dependencies") or [] for kind in ["sourceControl", "fileSystem", "registry"] for entry in dependency.get(kind) or [] if entry.get("identity")],
+        "products": products,
+        "targets": targets,
+    }
+
+def _xcode_swift_package_plugin_plan(package, packages, target, target_ids, product_ids, platform, resolved_traits, descriptions):
+    # A target's build-tool plugins, in the order it applies them, with the
+    # package graph each one is told about. The plugins are compiled once by
+    # their own targets; this target only runs them.
+    identity = package["identity"]
+    plugins = []
+    missing = []
+    for usage in target.get("pluginUsages") or []:
+        values = usage.get("plugin") or []
+        if not values:
+            continue
+        owner = values[1] if len(values) > 1 else None
+        dependency = {"product": [values[0], owner]} if owner else {"byName": [values[0], None]}
+        labels = _xcode_swift_package_dependencies({"dependencies": [dependency]}, identity, target_ids, product_ids, "macos", [], {}, "", _xcode_swift_package_dependency_aliases(package["info"]))
+        if labels:
+            plugins.append({"name": values[0], "label": labels[0]})
+        else:
+            missing.append(values[0])
+    by_identity = {entry["identity"].lower(): entry for entry in packages}
+    by_identity[identity.lower()] = package
+    order = [identity.lower()]
+    for index in range(len(by_identity)):
+        if index >= len(order):
+            break
+        reached = []
+        for dependency in by_identity[order[index]]["info"].get("dependencies") or []:
+            for kind in ["sourceControl", "fileSystem", "registry"]:
+                for source in dependency.get(kind) or []:
+                    name = (source.get("identity") or "").lower()
+                    if name in by_identity and name not in order and name not in reached:
+                        reached.append(name)
+        order = order + reached
+    described = []
+    for current in order:
+        key = (current, current == identity.lower(), platform)
+        if key not in descriptions:
+            descriptions[key] = _xcode_swift_package_plugin_description(by_identity[current], platform, resolved_traits.get(current) or [], key[1])
+        described.append(descriptions[key])
+
+    # A package at the workspace root takes its identity from the checkout
+    # directory's name. The plan leaves that identity empty, so the graph does
+    # not depend on where the workspace is checked out; the plugin request
+    # fills it in.
+    rooted = {entry["identity"].lower(): True for entry in described if not entry["path"]}
+    described = [dict(
+        entry,
+        identity = "" if entry["identity"].lower() in rooted else entry["identity"],
+        dependencies = ["" if name.lower() in rooted else name for name in entry["dependencies"]],
+    ) for entry in described]
+    return {
+        "package": "" if identity.lower() in rooted else identity,
+        "plugins": plugins,
+        "missing": missing,
+        "run_output_free": _xcode_swift_package_tools_version(package["info"])[0] >= 6,
+        "packages": described,
+    }
+
+def _xcode_swift_package_plugin_spec(ctx, package, target, target_id, target_ids, host_target_ids, host_product_ids, traits, lazy_products, lazy_dependency):
+    # A build-tool plugin compiles once, for every target that applies it. The
+    # tools its commands run are its dependencies, built for the host.
+    capability = target.get("pluginCapability")
+    if type(capability) != "dict" or "buildTool" not in capability:
+        return None
+    identity = package["identity"]
+    package_path = package["path"]
+    files = package.get("files")
+    name = target["name"]
+    sources = [path for path in _xcode_swift_package_target_sources(package_path, target if target.get("path") else dict(target, path = "Plugins/" + name), files) if path.endswith(".swift")]
+    siblings = {sibling.get("name"): sibling for sibling in package["info"].get("targets") or []}
+    tools = []
+    deps = []
+    for dependency in target.get("dependencies") or []:
+        values = dependency.get("byName") or dependency.get("target") or dependency.get("product") or []
+        if not values:
+            continue
+        sibling = None if dependency.get("product") else siblings.get(values[0])
+        if sibling and (sibling.get("type") or "") == "binary":
+            artifact = _xcode_swift_package_binary_artifact(ctx, package_path, target_ids[identity + "\x1f" + values[0]], sibling, files)
+            if artifact and artifact.get("kind") == "apple_artifact_bundle_import":
+                tools.append({"bundle": artifact["bundle"]})
+                if artifact.get("target"):
+                    deps.append("./" + artifact["target"])
+            continue
+        labels = _xcode_swift_package_dependencies({"dependencies": [dependency]}, identity, host_target_ids, host_product_ids, "macos", traits, lazy_products, lazy_dependency, _xcode_swift_package_dependency_aliases(package["info"]))
+        if labels:
+            tools.append({"name": values[0], "deps": labels})
+            deps.extend(labels)
+    return {
+        "name": target_id,
+        "kind": "swift_package_plugin",
+        "deps": _unique(deps),
+        "srcs": sources,
+        "attrs": {
+            "package_path": package_path or ".",
+            "plugin_name": name,
+            "tools_version": ".".join([str(part) for part in _xcode_swift_package_tools_version(package["info"])]),
+            "tools": _json_encode(tools),
+            "xcode_developer_dir": (ctx.get("attrs") or ctx.get("attr") or {}).get("xcode_developer_dir") or "",
+        },
+    }
+
+def _xcode_swift_package_build_tools_spec(ctx, package, packages, target_name, target_id, traits, role, platform, minimum_os, sdk_variant, configuration, clang_warnings, plan):
     dependencies = {}
     for entry in packages:
         pin = entry.get("pin")
@@ -4220,11 +4465,12 @@ def _xcode_swift_package_build_tools_spec(ctx, package, packages, target_name, t
     return {
         "name": target_id + "_BuildTools",
         "kind": "swift_package_build_tools",
-        "deps": [],
+        "deps": _unique([plugin["label"] for plugin in plan["plugins"]]),
         "srcs": [],
         "attrs": {
             "package_path": package["path"] or ".",
             "target_name": target_name,
+            "plugin_plan": _json_encode(plan),
             "dependencies": dependencies,
             "per_language_clang_flags": {language: _json_encode(flags) for language, flags in clang_warnings.items()},
             "traits": traits,
@@ -4301,6 +4547,7 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                 host_product_ids[product_name] = host_product_id
 
     specs = []
+    plugin_descriptions = {}
     package_configuration = _xcode_swift_package_configuration(configuration)
     debug_defines = ["DEBUG"] if package_configuration == "debug" else []
     for package in package_infos:
@@ -4320,6 +4567,11 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
         for target in package["info"].get("targets") or []:
             target_type = target.get("type") or ""
             name = target.get("name") or ""
+            if name and target_type == "plugin":
+                spec = _xcode_swift_package_plugin_spec(ctx, package, target, target_ids[identity + "\x1f" + name], target_ids, host_target_ids, host_product_ids, package_traits, lazy_products, lazy_dependency)
+                if spec:
+                    specs.append(spec)
+                continue
             if not name or target_type not in ["regular", "library", "test", "executable", "binary", "macro", "system"]:
                 continue
             target_id = target_ids[identity + "\x1f" + name]
@@ -4396,7 +4648,7 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                 flags = _xcode_swift_package_target_flags(target, "macos", default_language_mode, package_traits, package_configuration)
                 build_tools = []
                 if has_build_tools:
-                    spec = _xcode_swift_package_build_tools_spec(ctx, package, package_infos, name, target_id, package_traits, "tools", "macos", package_host_minimum_os, "simulator", configuration, {})
+                    spec = _xcode_swift_package_build_tools_spec(ctx, package, package_infos, name, target_id, package_traits, "tools", "macos", package_host_minimum_os, "simulator", configuration, {}, _xcode_swift_package_plugin_plan(package, package_infos, target, target_ids, product_ids, "macos", resolved_traits, plugin_descriptions))
                     specs.append(spec)
                     build_tools = ["./" + spec["name"]]
                 dependencies = _xcode_swift_package_dependencies(target, identity, host_target_ids, host_product_ids, "macos", package_traits, lazy_products, lazy_dependency, package_aliases) + build_tools
@@ -4464,7 +4716,7 @@ def _xcode_local_swift_package_specs(ctx, package_infos, platform, minimum_os, s
                         clang_standards[language].append("-std=" + standard)
                 build_tools = []
                 if has_build_tools:
-                    spec = _xcode_swift_package_build_tools_spec(ctx, package, package_infos, name, variant_id, package_traits, variant["role"], variant_platform, variant["minimum_os"], variant["sdk_variant"], configuration, clang_standards)
+                    spec = _xcode_swift_package_build_tools_spec(ctx, package, package_infos, name, variant_id, package_traits, variant["role"], variant_platform, variant["minimum_os"], variant["sdk_variant"], configuration, clang_standards, _xcode_swift_package_plugin_plan(package, package_infos, target, target_ids, product_ids, variant_platform, resolved_traits, plugin_descriptions))
                     specs.append(spec)
                     build_tools = ["./" + spec["name"]]
                 prebuild_actions = []
@@ -4594,11 +4846,13 @@ def _xcode_spm_min_os(ctx, objects, native_targets, platform, configuration, pro
 # Target graph
 # ---------------------------------------------------------------------------
 
-def _xcode_target_dependencies(objects, target):
+def _xcode_target_dependencies(objects, target, platform = ""):
     # Resolve PBXTargetDependency -> target name for native target dependencies.
     names = []
     for dep_id in target.get("dependencies") or []:
         dep = objects.get(dep_id) or {}
+        if not _xcode_build_file_matches_platform(dep, platform):
+            continue
         proxy = objects.get(dep.get("targetProxy")) or {}
         remote = dep.get("target")
         if remote == None:
@@ -4695,7 +4949,7 @@ def _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, 
             names.append(name)
     return names
 
-def _xcode_xcframework_dependencies(objects, target, file_paths, xcframework_names, platform):
+def _xcode_xcframework_dependencies(objects, target, file_paths, xcframework_names, platform, linked = None):
     # A prebuilt XCFramework has no PBXTargetDependency. Its ownership is
     # expressed by a build phase, including custom Copy Files phases used for
     # static XCFramework dependencies, so recover the graph edge from the
@@ -4718,6 +4972,8 @@ def _xcode_xcframework_dependencies(objects, target, file_paths, xcframework_nam
             dependency = xcframework_names.get(bundle) or xcframework_names.get(_xcode_realpath(bundle)) or ""
             if dependency and dependency not in dependencies:
                 dependencies.append(dependency)
+            if linked != None and dependency and phase["isa"] == "PBXFrameworksBuildPhase" and dependency not in linked:
+                linked.append(dependency)
     return dependencies
 
 def _xcode_xcframework_module_map(objects, file_paths, xcframework_names):
@@ -4903,7 +5159,7 @@ def _xcode_modulemap_provided_names(modulemap):
         frontier = following
     fail("external module-map references exceed 1024 levels: " + modulemap)
 
-def _xcode_xcframework_provided_modules(spec):
+def _xcode_xcframework_provided_modules(spec, require_link_input = False):
     library = _xcode_xcframework_selected_library(spec)
     if library == None:
         return []
@@ -4913,6 +5169,17 @@ def _xcode_xcframework_provided_modules(spec):
     if not library_path or any([path.startswith("/") or ".." in path.split("/") for path in [identifier, library_path, headers]]):
         return []
     slice_path = spec["attrs"]["bundle"] + "/" + identifier
+    if require_link_input:
+        # A standalone dynamic library can expose a module map without
+        # contributing a link input in the Apple graph.
+        is_framework = library_path.endswith(".framework")
+        if not is_framework and not library_path.endswith(".a"):
+            return []
+        binary_path = library.get("BinaryPath") or (library_path + "/" + _basename(library_path)[:-len(".framework")] if is_framework else library_path)
+        if binary_path.startswith("/") or ".." in binary_path.split("/") or not host_file_exists(_xcode_abs(slice_path + "/" + binary_path)):
+            return []
+        if not is_framework and binary_path != library_path and not host_file_exists(_xcode_abs(slice_path + "/" + library_path)):
+            return []
     if library_path.endswith(".framework"):
         name = _basename(library_path)[:-len(".framework")]
         modules = slice_path + "/" + library_path + "/Modules"
@@ -5205,6 +5472,14 @@ def _xcode_framework_is_static(settings, product_type):
         return True
     return _xcode_scalar(settings.get("MACH_O_TYPE")) == "staticlib"
 
+def _xcode_supported_sdk_names(settings, substitutions):
+    sdks = _xcode_setting_to_list(settings.get(_XCODE_SUPPORTED_PLATFORMS))
+    if any(["$" in sdk for sdk in sdks]):
+        subs = {key: " ".join(_xcode_setting_to_list(value)) for key, value in settings.items()}
+        subs.update(substitutions)
+        sdks = _xcode_setting_to_list(_xcode_resolve_vars(" ".join(sdks), subs))
+    return [sdk.lower() for sdk in sdks]
+
 def _xcode_effective_platform(settings, project_settings):
     # Prefer `SDKROOT`, then infer from whichever deployment-target setting or
     # `SUPPORTED_PLATFORMS` value is present, since projects that keep their
@@ -5298,11 +5573,26 @@ def _xcode_clang_defines(settings, subs = {}):
         out.append(_xcode_resolve_vars(definition, subs))
     return _xcode_clean_flags(_unique(out))
 
-def _xcode_swift_flags(settings, subs, list_settings = {}, modulemaps = None):
+_XCODE_PRODUCTS_DIR_PROBE = "__STRUO_BUILT_PRODUCTS_DIR__"
+
+def _xcode_products_framework_path(resolved, probe, subs):
+    prefix = subs.get("BUILT_PRODUCTS_DIR", "") + "/"
+    if not resolved.startswith(prefix):
+        return ""
+    relative = resolved[len(prefix):]
+    if probe == _XCODE_PRODUCTS_DIR_PROBE + "/" + relative and relative.split("/", 1)[0].endswith(".framework") and ".." not in relative.split("/"):
+        return relative
+    return ""
+
+def _xcode_products_modulemap(flag, probe, subs):
     option = "-fmodule-map-file="
-    marker = "__STRUO_BUILT_PRODUCTS_DIR__"
-    probe_subs = dict(subs, BUILT_PRODUCTS_DIR = marker) if modulemaps != None else None
-    prefix = option + subs.get("BUILT_PRODUCTS_DIR", "") + "/"
+    if not flag.startswith(option):
+        return ""
+    path = _xcode_products_framework_path(flag[len(option):], probe[len(option):], subs)
+    return path if path.split("/")[1:] == ["Modules", "module.modulemap"] else ""
+
+def _xcode_swift_flags(settings, subs, list_settings = {}, modulemaps = None):
+    probe_subs = dict(subs, BUILT_PRODUCTS_DIR = _XCODE_PRODUCTS_DIR_PROBE) if modulemaps != None else None
     flags = []
     # Keep provenance attached to the argument as the real expansion splices
     # and filters it; the marker must never determine the shape of argv.
@@ -5310,10 +5600,9 @@ def _xcode_swift_flags(settings, subs, list_settings = {}, modulemaps = None):
         flag = item[0] if type(item) == "tuple" else item
         if not _xcode_clean_flags([flag]):
             continue
-        if type(item) == "tuple" and flags and flags[-1] == "-Xcc" and flag.startswith(prefix):
-            path = flag[len(prefix):]
-            parts = path.split("/")
-            if len(parts) == 3 and parts[0].endswith(".framework") and parts[1:] == ["Modules", "module.modulemap"] and item[1] == option + marker + "/" + path:
+        if type(item) == "tuple" and flags and flags[-1] == "-Xcc":
+            path = _xcode_products_modulemap(flag, item[1], subs)
+            if path:
                 modulemaps[len(flags)] = path
         flags.append(flag)
     # `SWIFT_INCLUDE_PATHS` names directories searched for binary Swift
@@ -5325,33 +5614,136 @@ def _xcode_swift_flags(settings, subs, list_settings = {}, modulemaps = None):
             flags.extend(["-I", resolved])
     return flags
 
-def _xcode_remap_xcframework_modulemaps(flags, candidates, dependencies, imports):
-    if any([dependency not in imports for dependency in dependencies]):
-        return flags
-    option = "-fmodule-map-file="
-    modulemaps = {}
-    for dependency in dependencies:
-        spec = imports[dependency]
+def _xcode_xcframework_products(imports):
+    products = {}
+    for name, spec in imports.items():
         selected = _xcode_xcframework_selected_library(spec) or {}
         identifier = selected.get("LibraryIdentifier") or ""
         library = selected.get("LibraryPath") or selected.get("BinaryPath") or ""
         if not identifier or not library.endswith(".framework") or any([path.startswith("/") or ".." in path.split("/") for path in [identifier, library]]):
             continue
-        staged = _basename(library) + "/Modules/module.modulemap"
-        if staged not in candidates.values():
+        attrs = spec["attrs"]
+        key = (attrs.get("platform", "macos"), _basename(library))
+        if key not in products:
+            products[key] = {}
+        products[key][name] = attrs["bundle"] + "/" + identifier + "/" + library
+    return products
+
+def _xcode_native_framework_products(specs):
+    products = {}
+    for spec in specs:
+        if spec and spec.get("_native_framework_product"):
+            key = (spec["attrs"].get("platform", "macos"), spec["_native_framework_product"])
+            products.setdefault(key, []).append(spec["name"])
+    return products
+
+def _xcode_reachable_specs(spec, specs_by_name, include_dependency_roles = False):
+    seen = {spec["name"]: True}
+    frontier = [spec]
+    reachable = []
+    for _ in range(len(specs_by_name)):
+        if not frontier:
+            break
+        reachable.extend(frontier)
+        following = []
+        for current in frontier:
+            refs = current["deps"]
+            if include_dependency_roles and current.get("dependencies"):
+                refs = refs + [ref for role_refs in current["dependencies"].values() for ref in role_refs]
+            for ref in refs:
+                name = ref[2:]
+                if name in specs_by_name and name not in seen:
+                    seen[name] = True
+                    following.append(specs_by_name[name])
+        frontier = following
+    return reachable
+
+def _xcode_resolve_xcframework_product(path, products, key, direct, inputs, directory = False):
+    name = key[1]
+    matches = products.get(key) or {}
+    linked = {matches[dep]: True for dep in direct if dep in matches}
+    choices = linked.keys() if linked else _unique(matches.values())
+    if len(choices) != 1:
+        return ""
+    framework = choices[0]
+    source = (framework + path[len(name):]).rstrip("/")
+    absolute = _xcode_abs(source)
+    if directory:
+        exists = host_path_exists(absolute) and not host_file_exists(absolute)
+    else:
+        exists = host_file_exists(absolute) and not host_symlink_target(absolute)
+    if not exists or (source != framework and not host_path_is_within(absolute, _xcode_abs(framework))):
+        return ""
+    inputs[source] = framework
+    return source
+
+def _xcode_unlinked_modulemap_products(spec, candidates, native_products, native_names, products, specs_by_name):
+    # An authored map can name a framework staged by another target in the
+    # Xcode build, even if the consumer doesn't link that framework.
+    platform = spec["attrs"]["platform"]
+    keys = {(platform, path.split("/", 1)[0]): True for attr in ["swift_flags", "clang_flags"] for path in candidates[attr].values()}
+    unlinked = {}
+    for key in keys:
+        if key in native_products or key in products:
             continue
-        framework = spec["attrs"]["bundle"] + "/" + identifier + "/" + library
-        modulemaps[staged] = (modulemaps.get(staged) or []) + [framework]
-    result = list(flags)
-    for index, path in candidates.items():
-        matches = _unique(modulemaps.get(path) or [])
-        if len(matches) != 1:
+        names = native_names.get(key) or []
+        if len(names) != 1:
             continue
-        source = matches[0] + "/Modules/module.modulemap"
-        absolute_map = _xcode_abs(source)
-        if host_file_exists(absolute_map) and not host_symlink_target(absolute_map) and host_path_is_within(absolute_map, _xcode_abs(matches[0])):
-            result[index] = option + source
-    return result
+        producer = specs_by_name[names[0]]
+        if not any([reachable["name"] == spec["name"] for reachable in _xcode_reachable_specs(producer, specs_by_name, include_dependency_roles = True)]):
+            unlinked[key] = names
+    return unlinked
+
+def _xcode_remap_products_paths(ctx, attrs, candidates, consumer, direct, products, native_products, unlinked_products = {}):
+    platform = attrs.get("platform", "macos")
+    inputs = {}
+    native_maps = {}
+    for attr in ["swift_flags", "clang_flags"]:
+        paths = candidates[attr]
+        if not paths:
+            continue
+        flags = list(attrs[attr])
+        native_flags = {}
+        for index, path in paths.items():
+            key = (platform, path.split("/", 1)[0])
+            targets = native_products.get(key) or unlinked_products.get(key)
+            if targets:
+                if len(targets) == 1 and targets[0] != consumer:
+                    native_flags[str(index)] = "./" + targets[0]
+            else:
+                source = _xcode_resolve_xcframework_product(path, products, key, direct, inputs)
+                if source:
+                    flags[index] = "-fmodule-map-file=" + source
+        attrs[attr] = flags
+        if native_flags:
+            native_maps[attr] = native_flags
+    framework_flags = []
+    header_dirs = {}
+    for original, path in candidates["headers"].items():
+        key = (platform, path.split("/", 1)[0])
+        source = "" if key in native_products else _xcode_resolve_xcframework_product(path, products, key, direct, inputs, directory = True)
+        if source:
+            header_dirs[original] = source
+    if header_dirs:
+        target_dirs = {_xcode_target_input_path(ctx, path): _xcode_target_input_path(ctx, source) for path, source in header_dirs.items()}
+        for attr in ["private_header_dirs", "exported_header_dirs"]:
+            if attrs.get(attr):
+                attrs[attr] = _unique([target_dirs.get(path, path) for path in attrs[attr]])
+        clang_flags = attrs.get("clang_flags") or []
+        attrs["clang_flags"] = [header_dirs.get(flag, flag) if i and clang_flags[i - 1] == "-I" else flag for i, flag in enumerate(clang_flags)]
+    for path in candidates["frameworks"].values():
+        key = (platform, path.split("/", 1)[0])
+        source = "" if key in native_products else _xcode_resolve_xcframework_product(path, products, key, direct, inputs, directory = True)
+        if source:
+            framework_flags.extend(["-F", source])
+    if framework_flags:
+        for attr in ["swift_flags", "clang_flags"]:
+            attrs[attr] = (attrs.get(attr) or []) + framework_flags
+    if inputs:
+        attrs["_xcode_xcframework_search_inputs"] = inputs
+    if native_maps:
+        attrs["_xcode_product_modulemaps"] = native_maps
+    return attrs
 
 def _xcode_unique_xcframework_imports(specs):
     seen = {}
@@ -5486,9 +5878,16 @@ def _xcode_swift_language_flags(settings):
     flags.extend(_xcode_swift_feature_flags(settings))
     return flags
 
-def _xcode_swift_compilation_flags(settings):
+def _xcode_swift_debug_symbols(settings, subs):
+    generate = _xcode_resolve_vars(_xcode_scalar(settings.get("GCC_GENERATE_DEBUGGING_SYMBOLS")), subs).upper()
+    if generate in ["NO", "FALSE", "0"]:
+        return False
+    format = settings.get("SWIFT_DEBUG_INFORMATION_FORMAT", settings.get("DEBUG_INFORMATION_FORMAT", "dwarf"))
+    return _xcode_resolve_vars(_xcode_scalar(format), subs) in ["dwarf", "dwarf-with-dsym"]
+
+def _xcode_swift_compilation_flags(settings, swift_source_count = None, swift_flags = []):
     flags = []
-    optimization = _xcode_scalar(settings.get("SWIFT_OPTIMIZATION_LEVEL"))
+    optimization = _xcode_scalar(settings.get("SWIFT_OPTIMIZATION_LEVEL", "-O"))
     if optimization == "-Owholemodule":
         flags.append("-O")
     elif optimization in ["-Onone", "-O", "-Osize", "-Ounchecked"]:
@@ -5501,19 +5900,169 @@ def _xcode_swift_compilation_flags(settings):
     if whole_module:
         flags.append("-whole-module-optimization")
     else:
-        flags.append("-j1")
-        if _xcode_scalar(settings.get("SWIFT_ENABLE_BATCH_MODE")).upper() == "NO":
-            flags.append("-disable-batch-mode")
-        else:
-            flags.append("-enable-batch-mode")
+        batch = _xcode_scalar(settings.get("SWIFT_ENABLE_BATCH_MODE")).upper() != "NO"
+        if not batch or swift_source_count == None or not _apple_swift_needs_batch_map(swift_flags + ["-enable-batch-mode"]):
+            flags.append("-j1")
+        elif _apple_swift_driver_job_value(swift_flags, start = 0) == None:
+            # Match the driver's default batch size without putting the host's
+            # CPU count in the command line (and therefore the shared cache key).
+            files_per_batch = 25
+            jobs = max(1, min(8, (swift_source_count + files_per_batch - 1) // files_per_batch))
+            flags.append("-j" + str(jobs))
+        flags.append("-enable-batch-mode" if batch else "-disable-batch-mode")
     return flags
 
-def _xcode_clang_flags(settings, subs, include_cxx = True):
+def _xcode_warning_value(settings, subs, name, default = "NO"):
+    return _xcode_resolve_vars(_xcode_scalar(settings.get(name, default)), subs).upper()
+
+# Clang.xcspec options in command-line order. Blank dialects apply to every
+# C-family compile; aliases name a previously resolved build-setting default.
+_XCODE_CLANG_WARNING_OPTIONS = [
+    ("CLANG_MODULES_DISABLE_PRIVATE_WARNING", "NO", "modules", {"YES": ["-Wno-private-module"]}),
+    ("CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES", "NO", "modules", {"NO": ["-Wnon-modular-include-in-framework-module", "-Werror=non-modular-include-in-framework-module"]}),
+    ("GCC_ENABLE_TRIGRAPHS", "NO", "", {"YES": ["-trigraphs"], "NO": ["-Wno-trigraphs"]}),
+    ("CLANG_WARN_UNSAFE_BUFFER_USAGE", "$_UNSAFE_BUFFER_USAGE_DEFAULT", "cxx", {"NO": ["-Wno-unsafe-buffer-usage"], "YES": ["-Wunsafe-buffer-usage"], "YES_ERROR": ["-Werror=unsafe-buffer-usage"]}),
+    ("GCC_TREAT_WARNINGS_AS_ERRORS", "NO", "", {"YES": ["-Werror"]}),
+    ("CLANG_ENABLE_SECURITY_COMPILER_WARNINGS", "$ENABLE_SECURITY_COMPILER_WARNINGS", "", {"YES": ["-Wbuiltin-memcpy-chk-size", "-Wformat-nonliteral", "-Warray-bounds", "-Warray-bounds-pointer-arithmetic", "-Wsuspicious-memaccess", "-Wsizeof-array-div", "-Wsizeof-pointer-div", "-Wreturn-stack-address"]}),
+    ("GCC_TREAT_IMPLICIT_FUNCTION_DECLARATIONS_AS_ERRORS", "NO", "c", {"YES": ["-Werror=implicit-function-declaration"]}),
+    ("GCC_TREAT_INCOMPATIBLE_POINTER_TYPE_WARNINGS_AS_ERRORS", "NO", "", {"YES": ["-Werror=incompatible-pointer-types"]}),
+    ("GCC_WARN_ABOUT_MISSING_FIELD_INITIALIZERS", "NO", "", {"YES": ["-Wmissing-field-initializers"], "NO": ["-Wno-missing-field-initializers"]}),
+    ("GCC_WARN_ABOUT_MISSING_PROTOTYPES", "NO", "", {"YES": ["-Wmissing-prototypes"], "NO": ["-Wno-missing-prototypes"]}),
+    ("GCC_WARN_ABOUT_RETURN_TYPE", "NO", "", {"NO": ["-Wno-return-type"], "YES_ERROR": ["-Werror=return-type"]}),
+    ("CLANG_WARN_DOCUMENTATION_COMMENTS", "NO", "", {"YES": ["-Wdocumentation"]}),
+    ("CLANG_WARN_UNREACHABLE_CODE", "NO", "", {"YES": ["-Wunreachable-code"], "YES_AGGRESSIVE": ["-Wunreachable-code-aggressive"]}),
+    ("CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER", "NO", "", {"YES": ["-Wquoted-include-in-framework-header"], "YES_ERROR": ["-Wquoted-include-in-framework-header", "-Werror=quoted-include-in-framework-header"]}),
+    ("CLANG_WARN_FRAMEWORK_INCLUDE_PRIVATE_FROM_PUBLIC", "NO", "", {"YES": ["-Wframework-include-private-from-public"]}),
+    ("CLANG_WARN_NULLABLE_TO_NONNULL_CONVERSION", "NO", "", {"YES": ["-Wnullable-to-nonnull-conversion"]}),
+    ("CLANG_WARN_OBJC_IMPLICIT_ATOMIC_PROPERTIES", "NO", "objc", {"YES": ["-Wimplicit-atomic-properties"], "NO": ["-Wno-implicit-atomic-properties"]}),
+    ("CLANG_WARN_DIRECT_OBJC_ISA_USAGE", "YES", "", {"NO": ["-Wno-deprecated-objc-isa-usage"], "YES_ERROR": ["-Werror=deprecated-objc-isa-usage"]}),
+    ("CLANG_WARN_OBJC_INTERFACE_IVARS", "NO", "objc", {"YES": ["-Wobjc-interface-ivars"], "NO": ["-Wno-objc-interface-ivars"], "YES_ERROR": ["-Werror=objc-interface-ivars"]}),
+    ("CLANG_WARN_OBJC_MISSING_PROPERTY_SYNTHESIS", "NO", "objc", {"YES": ["-Wobjc-missing-property-synthesis"]}),
+    ("CLANG_WARN_OBJC_ROOT_CLASS", "YES", "", {"NO": ["-Wno-objc-root-class"], "YES_ERROR": ["-Werror=objc-root-class"]}),
+    ("CLANG_WARN_OBJC_REPEATED_USE_OF_WEAK", "NO", "objc", {"NO": ["-Wno-arc-repeated-use-of-weak"], "YES": ["-Warc-repeated-use-of-weak", "-Wno-arc-maybe-repeated-use-of-weak"], "YES_AGGRESSIVE": ["-Warc-repeated-use-of-weak", "-Warc-maybe-repeated-use-of-weak"]}),
+    ("CLANG_WARN_OBJC_EXPLICIT_OWNERSHIP_TYPE", "NO", "objc", {"YES": ["-Wexplicit-ownership-type"]}),
+    ("CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF", "NO", "objc", {"YES": ["-Wimplicit-retain-self"]}),
+    ("GCC_WARN_NON_VIRTUAL_DESTRUCTOR", "NO", "cxx", {"YES": ["-Wnon-virtual-dtor"], "NO": ["-Wno-non-virtual-dtor"]}),
+    ("GCC_WARN_HIDDEN_VIRTUAL_FUNCTIONS", "NO", "cxx", {"YES": ["-Woverloaded-virtual"], "NO": ["-Wno-overloaded-virtual"]}),
+    ("CLANG_WARN__EXIT_TIME_DESTRUCTORS", "NO", "cxx", {"YES": ["-Wexit-time-destructors"], "NO": ["-Wno-exit-time-destructors"]}),
+    ("CLANG_WARN__ARC_BRIDGE_CAST_NONARC", "YES", "objc", {"NO": ["-Wno-arc-bridge-casts-disallowed-in-nonarc"]}),
+    ("CLANG_WARN__DUPLICATE_METHOD_MATCH", "NO", "objc", {"YES": ["-Wduplicate-method-match"]}),
+    ("GCC_WARN_TYPECHECK_CALLS_TO_PRINTF", "YES", "", {"NO": ["-Wno-format"]}),
+    ("GCC_WARN_INITIALIZER_NOT_FULLY_BRACKETED", "NO", "", {"YES": ["-Wmissing-braces"], "NO": ["-Wno-missing-braces"]}),
+    ("GCC_WARN_MISSING_PARENTHESES", "YES", "", {"YES": ["-Wparentheses"], "NO": ["-Wno-parentheses"]}),
+    ("GCC_WARN_CHECK_SWITCH_STATEMENTS", "YES", "", {"YES": ["-Wswitch"], "NO": ["-Wno-switch"]}),
+    ("CLANG_WARN_COMPLETION_HANDLER_MISUSE", "NO", "", {"YES": ["-Wcompletion-handler"]}),
+    ("GCC_WARN_UNUSED_FUNCTION", "NO", "", {"YES": ["-Wunused-function"], "NO": ["-Wno-unused-function"]}),
+    ("GCC_WARN_UNUSED_LABEL", "NO", "", {"YES": ["-Wunused-label"], "NO": ["-Wno-unused-label"]}),
+    ("CLANG_WARN_EMPTY_BODY", "$CLANG_ENABLE_SECURITY_COMPILER_WARNINGS", "", {"YES": ["-Wempty-body"], "NO": ["-Wno-empty-body"]}),
+    ("GCC_WARN_UNINITIALIZED_AUTOS", "NO", "", {"YES": ["-Wuninitialized"], "NO": ["-Wno-uninitialized"], "YES_AGGRESSIVE": ["-Wuninitialized", "-Wconditional-uninitialized"]}),
+    ("GCC_WARN_UNKNOWN_PRAGMAS", "NO", "", {"YES": ["-Wunknown-pragmas"], "NO": ["-Wno-unknown-pragmas"]}),
+    ("GCC_WARN_INHIBIT_ALL_WARNINGS", "$SUPPRESS_WARNINGS", "", {"YES": ["-w"]}),
+    ("GCC_WARN_PEDANTIC", "NO", "", {"YES": ["-pedantic"]}),
+    ("GCC_WARN_SHADOW", "$CLANG_ENABLE_SECURITY_COMPILER_WARNINGS", "", {"YES": ["-Wshadow"], "NO": ["-Wno-shadow"]}),
+    ("GCC_WARN_FOUR_CHARACTER_CONSTANTS", "NO", "", {"YES": ["-Wfour-char-constants"], "NO": ["-Wno-four-char-constants"]}),
+    ("CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "NO", "", {"YES": ["-Wconversion"], "NO": ["-Wno-conversion"], "YES_ERROR": ["-Werror=conversion"]}),
+    ("CLANG_WARN_CONSTANT_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wconstant-conversion"], "NO": ["-Wno-constant-conversion"], "YES_ERROR": ["-Werror=constant-conversion"]}),
+    ("CLANG_WARN_INT_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wint-conversion"], "NO": ["-Wno-int-conversion"], "YES_ERROR": ["-Werror=int-conversion"]}),
+    ("CLANG_WARN_BOOL_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wbool-conversion"], "NO": ["-Wno-bool-conversion"], "YES_ERROR": ["-Werror=bool-conversion"]}),
+    ("CLANG_WARN_ENUM_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wenum-conversion"], "NO": ["-Wno-enum-conversion"], "YES_ERROR": ["-Werror=enum-conversion"]}),
+    ("CLANG_WARN_FLOAT_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wfloat-conversion"], "NO": ["-Wno-float-conversion"], "YES_ERROR": ["-Werror=float-conversion"]}),
+    ("CLANG_WARN_NON_LITERAL_NULL_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wnon-literal-null-conversion"], "NO": ["-Wno-non-literal-null-conversion"], "YES_ERROR": ["-Werror=non-literal-null-conversion"]}),
+    ("CLANG_WARN_OBJC_LITERAL_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wobjc-literal-conversion"], "NO": ["-Wno-objc-literal-conversion"], "YES_ERROR": ["-Werror=objc-literal-conversion"]}),
+    ("CLANG_WARN_MISSING_NOESCAPE", "YES", "", {"NO": ["-Wno-missing-noescape"], "YES_ERROR": ["-Werror=missing-noescape"]}),
+    ("CLANG_WARN_PRAGMA_PACK", "YES", "", {"NO": ["-Wno-pragma-pack"], "YES_ERROR": ["-Werror=pragma-pack"]}),
+    ("CLANG_WARN_PRIVATE_MODULE", "YES", "", {"NO": ["-Wno-private-module"]}),
+    ("CLANG_WARN_VEXING_PARSE", "YES", "", {"NO": ["-Wno-vexing-parse"], "YES_ERROR": ["-Werror=vexing-parse"]}),
+    ("CLANG_WARN_DELETE_NON_VIRTUAL_DTOR", "YES", "", {"NO": ["-Wno-delete-non-virtual-dtor"], "YES_ERROR": ["-Werror=delete-non-virtual-dtor"]}),
+    ("CLANG_WARN_ASSIGN_ENUM", "NO", "", {"YES": ["-Wassign-enum"]}),
+    ("GCC_WARN_SIGN_COMPARE", "NO", "", {"YES": ["-Wsign-compare"]}),
+    ("GCC_WARN_MULTIPLE_DEFINITION_TYPES_FOR_SELECTOR", "NO", "objc", {"YES": ["-Wselector"], "NO": ["-Wno-selector"]}),
+    ("GCC_WARN_STRICT_SELECTOR_MATCH", "NO", "objc", {"YES": ["-Wstrict-selector-match"], "NO": ["-Wno-strict-selector-match"]}),
+    ("GCC_WARN_UNDECLARED_SELECTOR", "NO", "objc", {"YES": ["-Wundeclared-selector"], "NO": ["-Wno-undeclared-selector"]}),
+    ("CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS", "NO", "objc", {"YES": ["-Wdeprecated-implementations"], "NO": ["-Wno-deprecated-implementations"]}),
+    ("CLANG_WARN_CXX0X_EXTENSIONS", "NO", "cxx", {"YES": ["-Wc++11-extensions"], "NO": ["-Wno-c++11-extensions"]}),
+    ("CLANG_WARN_ATOMIC_IMPLICIT_SEQ_CST", "NO", "", {"YES": ["-Watomic-implicit-seq-cst"]}),
+    ("CLANG_WARN_IMPLICIT_FALLTHROUGH", "NO", "", {"YES": ["-Wimplicit-fallthrough"], "NO": ["-Wno-implicit-fallthrough"], "YES_ERROR": ["-Werror=implicit-fallthrough"]}),
+    ("GCC_WARN_UNUSED_PARAMETER", "NO", "", {"YES": ["-Wunused-parameter"], "NO": ["-Wno-unused-parameter"]}),
+    ("GCC_WARN_UNUSED_VARIABLE", "NO", "", {"YES": ["-Wunused-variable"], "NO": ["-Wno-unused-variable"]}),
+    ("GCC_WARN_UNUSED_VALUE", "YES", "", {"YES": ["-Wunused-value"], "NO": ["-Wno-unused-value"]}),
+    ("CLANG_WARN_XNU_TYPED_ALLOCATORS", "DEFAULT", "", {"NO": ["-Wno-xnu-typed-allocators"], "YES": ["-Wxnu-typed-allocators"], "YES_ERROR": ["-Werror=xnu-typed-allocators"]}),
+    ("GCC_WARN_ALLOW_INCOMPLETE_PROTOCOL", "YES", "objc", {"YES": ["-Wprotocol"], "NO": ["-Wno-protocol"]}),
+    ("GCC_WARN_ABOUT_DEPRECATED_FUNCTIONS", "YES", "", {"YES": ["-Wdeprecated-declarations"], "NO": ["-Wno-deprecated-declarations"]}),
+    ("GCC_WARN_ABOUT_INVALID_OFFSETOF_MACRO", "YES", "cxx", {"YES": ["-Winvalid-offsetof"], "NO": ["-Wno-invalid-offsetof"]}),
+    ("GCC_WARN_ABOUT_POINTER_SIGNEDNESS", "YES", "c", {"YES": ["-Wpointer-sign"], "NO": ["-Wno-pointer-sign"]}),
+    ("GCC_WARN_ABOUT_MISSING_NEWLINE", "NO", "", {"YES": ["-Wnewline-eof"], "NO": ["-Wno-newline-eof"]}),
+    ("CLANG_WARN_IMPLICIT_SIGN_CONVERSION", "NO", "", {"YES": ["-Wsign-conversion"], "NO": ["-Wno-sign-conversion"], "YES_ERROR": ["-Werror=sign-conversion"]}),
+    ("GCC_WARN_64_TO_32_BIT_CONVERSION", "NO", "", {"YES": ["-Wshorten-64-to-32"], "NO": ["-Wno-shorten-64-to-32"], "YES_ERROR": ["-Werror=shorten-64-to-32"]}),
+    ("CLANG_WARN_INFINITE_RECURSION", "NO", "", {"YES": ["-Winfinite-recursion"], "NO": ["-Wno-infinite-recursion"]}),
+    ("CLANG_WARN_SUSPICIOUS_MOVE", "NO", "cxx", {"YES": ["-Wmove"], "NO": ["-Wno-move"]}),
+    ("CLANG_WARN_COMMA", "NO", "", {"YES": ["-Wcomma"], "NO": ["-Wno-comma"], "YES_ERROR": ["-Werror=comma"]}),
+    ("CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING", "NO", "", {"YES": ["-Wblock-capture-autoreleasing"], "NO": ["-Wno-block-capture-autoreleasing"], "YES_ERROR": ["-Werror=block-capture-autoreleasing"]}),
+    ("CLANG_WARN_STRICT_PROTOTYPES", "NO", "", {"YES": ["-Wstrict-prototypes"], "NO": ["-Wno-strict-prototypes"], "YES_ERROR": ["-Werror=strict-prototypes"]}),
+    ("CLANG_WARN_RANGE_LOOP_ANALYSIS", "NO", "cxx", {"YES": ["-Wrange-loop-analysis"], "NO": ["-Wno-range-loop-analysis"]}),
+    ("CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY", "NO", "", {"YES": ["-Wsemicolon-before-method-body"], "NO": ["-Wno-semicolon-before-method-body"]}),
+    ("CLANG_WARN_UNGUARDED_AVAILABILITY", "YES", "", {"NO": ["-Wno-unguarded-availability"], "YES_AGGRESSIVE": ["-Wunguarded-availability"]}),
+]
+
+def _xcode_clang_warning_flags(settings, subs, list_settings = {}):
+    authored = _xcode_clean_flags(_xcode_swift_flag_items(
+        settings.get("WARNING_CFLAGS"),
+        subs,
+        list_settings,
+        budget = [1024 * 1024],
+        assignment = "WARNING_CFLAGS",
+    ))
+    dialects = {
+        "c": ["c"],
+        "objective-c": ["c", "objc"],
+        "c++": ["cxx"],
+        "objective-c++": ["cxx", "objc"],
+    }
+    if _xcode_warning_value(settings, subs, "CLANG_ENABLE_MODULES") == "YES":
+        dialects = {language: features + ["modules"] for language, features in dialects.items()}
+    flags = {language: [] for language in dialects}
+    defaults = {
+        "ENABLE_SECURITY_COMPILER_WARNINGS": _xcode_warning_value(settings, subs, "ENABLE_SECURITY_COMPILER_WARNINGS", _xcode_warning_value(settings, subs, "ENABLE_ENHANCED_SECURITY")),
+        "SUPPRESS_WARNINGS": _xcode_warning_value(settings, subs, "SUPPRESS_WARNINGS"),
+        "_UNSAFE_BUFFER_USAGE_DEFAULT": "YES_ERROR" if _xcode_warning_value(settings, subs, "ENABLE_CPLUSPLUS_BOUNDS_SAFE_BUFFERS") == "YES" else "DEFAULT",
+    }
+    for name, default, feature, choices in _XCODE_CLANG_WARNING_OPTIONS:
+        value = _xcode_warning_value(settings, subs, name, defaults[default[1:]] if default.startswith("$") else default)
+        defaults[name] = value
+        args = choices.get(value)
+        if args:
+            for language, features in dialects.items():
+                if not feature or feature in features:
+                    flags[language].extend(args)
+    if authored:
+        flags["assembler-with-cpp"] = []
+    return {language: _json_encode(args + authored) for language, args in flags.items()}
+
+def _xcode_swift_warning_flags(settings, subs):
     flags = []
+    if _xcode_warning_value(settings, subs, "SWIFT_SUPPRESS_WARNINGS", _xcode_warning_value(settings, subs, "SUPPRESS_WARNINGS")) == "YES":
+        flags.append("-suppress-warnings")
+    if _xcode_warning_value(settings, subs, "SWIFT_TREAT_WARNINGS_AS_ERRORS") == "YES":
+        flags.append("-warnings-as-errors")
+    return flags
+
+def _xcode_clang_optimization_flag(settings, subs):
+    return "-O" + _xcode_resolve_vars(_xcode_scalar(settings.get("GCC_OPTIMIZATION_LEVEL", "s")), subs)
+
+def _xcode_clang_flags(settings, subs, include_cxx = True, modulemaps = None):
+    probe_subs = dict(subs, BUILT_PRODUCTS_DIR = _XCODE_PRODUCTS_DIR_PROBE) if modulemaps != None else None
+    flags = [_xcode_clang_optimization_flag(settings, subs)]
+    generate = _xcode_resolve_vars(_xcode_scalar(settings.get("GCC_GENERATE_DEBUGGING_SYMBOLS", "YES")), subs).upper()
+    format = _xcode_resolve_vars(_xcode_scalar(settings.get("DEBUG_INFORMATION_FORMAT", "dwarf")), subs)
+    flags.append("-g" if generate not in ["NO", "FALSE", "0"] and format in ["dwarf", "dwarf-with-dsym"] else "-g0")
     for key in ["OTHER_CFLAGS"] + (["OTHER_CPLUSPLUSFLAGS"] if include_cxx else []):
         for flag in _xcode_setting_to_list(settings.get(key)):
             resolved = _xcode_resolve_vars(flag, subs)
             if resolved and resolved != "$(inherited)" and not resolved.startswith("$("):
+                if probe_subs != None and resolved.startswith("-fmodule-map-file=") and "$" in flag:
+                    path = _xcode_products_modulemap(resolved, _xcode_resolve_vars(flag, probe_subs), subs)
+                    if path:
+                        modulemaps[len(flags)] = path
                 flags.append(resolved)
     for path in _xcode_header_search_dirs(settings, subs):
         flags.extend(["-I", path])
@@ -5522,6 +6071,9 @@ def _xcode_clang_flags(settings, subs, include_cxx = True):
     return flags
 
 def _xcode_header_search_dirs(settings, subs):
+    return _xcode_search_dirs(settings, subs, ["HEADER_SEARCH_PATHS", "USER_HEADER_SEARCH_PATHS"])
+
+def _xcode_search_dirs(settings, subs, keys, candidates = None):
     paths = []
     project_dir = subs.get("PROJECT_DIR") or ""
     srcroot = subs.get("SRCROOT") or ""
@@ -5529,14 +6081,22 @@ def _xcode_header_search_dirs(settings, subs):
     # Keep expanded checkout paths distinct from paths relative to the project.
     if overridden_root:
         subs = dict(subs, SRCROOT = _xcode_abs(srcroot))
-    for key in ["HEADER_SEARCH_PATHS", "USER_HEADER_SEARCH_PATHS"]:
+    probe_subs = dict(subs, BUILT_PRODUCTS_DIR = _XCODE_PRODUCTS_DIR_PROBE) if candidates != None else None
+    for key in keys:
         for path in _xcode_setting_to_list(settings.get(key)):
             resolved = _xcode_resolve_vars(path, subs).replace('"', "")
             if resolved and "$(" not in resolved and "${" not in resolved:
+                staged = ""
+                if probe_subs != None and "$" in path:
+                    probe = _xcode_resolve_vars(path, probe_subs).replace('"', "")
+                    staged = _xcode_products_framework_path(resolved, probe, subs)
                 if not resolved.startswith("/") and project_dir and resolved != project_dir and not resolved.startswith(project_dir + "/"):
                     resolved = _xcode_join(project_dir, resolved)
                 resolved = _xcode_normalize_path(resolved)
-                paths.append(_xcode_workspace_relative(resolved) if overridden_root else resolved)
+                resolved = _xcode_workspace_relative(resolved) if overridden_root else resolved
+                paths.append(resolved)
+                if staged and "*" not in resolved:
+                    candidates[resolved] = staged
     return _unique(paths)
 
 def _xcode_auxiliary_modulemaps(settings, subs, primary_modulemap):
@@ -5701,10 +6261,26 @@ def _xcode_library_search_flags(settings, subs):
             flags.append("-L" + (directory or "."))
     return flags
 
-def _xcode_linkopts(settings, subs):
+def _xcode_runpath_flags(settings, subs, list_settings):
+    setting = "LD_RUNPATH_SEARCH_PATHS"
+    flags = []
+    for path in _xcode_swift_flag_items(settings.get(setting), subs, list_settings, budget = [1024 * 1024], assignment = setting):
+        if path and "$(" not in path and "${" not in path:
+            flags.extend(["-Xlinker", "-rpath", "-Xlinker", path])
+    return flags
+
+def _xcode_resolved_linkopts(settings, subs, resolve_response_paths = False):
     resolved_flags = []
     for flag in _xcode_setting_to_list(settings.get("OTHER_LDFLAGS")):
         resolved = _xcode_resolve_vars(flag, subs)
+        if resolve_response_paths and _apple_linker_response_arg(resolved):
+            if "$(" in flag or "${" in flag:
+                path_subs = {key: _xcode_abs(value) if key in ["PROJECT_DIR", "SRCROOT"] else value for key, value in subs.items()}
+                resolved = _xcode_resolve_vars(flag, path_subs)
+            path = resolved[1:]
+            if not path.startswith("/"):
+                path = _xcode_abs(subs.get("PROJECT_DIR") or ".").rstrip("/") + "/" + path
+            resolved = "@" + _xcode_workspace_relative(path)
         if resolved and resolved != "$(inherited)" and not resolved.startswith("$("):
             resolved_flags.append(resolved)
         else:
@@ -5712,50 +6288,12 @@ def _xcode_linkopts(settings, subs):
             # cannot be removed from the middle of an arity-bearing linker
             # option and make that option consume the next unrelated flag.
             resolved_flags.append("")
-    flags = []
-    skip_remaining = 0
-    for index in range(len(resolved_flags)):
-        if skip_remaining > 0:
-            skip_remaining -= 1
-            continue
-        resolved = resolved_flags[index]
-        if not resolved:
-            continue
-        if resolved == "-Xlinker" and index + 1 < len(resolved_flags):
-            argument = resolved_flags[index + 1]
-            if argument:
-                flags.extend([resolved, argument])
-            skip_remaining = 1
-            continue
-        if resolved == "-fprofile-instr-generate":
-            # Xcode applies this Clang spelling to the final Swift driver
-            # link as well. Swift exposes the equivalent instrumentation
-            # through its own driver option.
-            flags.append("-profile-generate")
-            continue
-        arity = _XCODE_LINKER_OPTION_ARITY.get(resolved)
-        if arity != None:
-            arguments = []
-            for offset in range(arity):
-                argument_index = index + offset + 1
-                argument = resolved_flags[argument_index] if argument_index < len(resolved_flags) else ""
-                if argument:
-                    arguments.append(argument)
-            if len(arguments) == arity:
-                flags.extend(["-Xlinker", resolved])
-                for argument in arguments:
-                    flags.extend(["-Xlinker", argument])
-            skip_remaining = arity
-            continue
-        if resolved.startswith("-Wl,"):
-            for option in resolved[len("-Wl,"):].split(","):
-                if option:
-                    flags.extend(["-Xlinker", option])
-            continue
-        if resolved.startswith("-") and not resolved.startswith("-l") and not resolved.startswith("-L") and not resolved.startswith("-F") and resolved != "-framework":
-            flags.extend(["-Xlinker", resolved])
-            continue
-        flags.append(resolved)
+    return resolved_flags
+
+def _xcode_linkopts(settings, subs, resolved_flags = None):
+    if resolved_flags == None:
+        resolved_flags = _xcode_resolved_linkopts(settings, subs)
+    flags = _apple_xcode_normalize_linkopts(resolved_flags)
     # Dead-code stripping is part of the link contract, not an optimization
     # detail: with it the linker demotes duplicate definitions among lazily
     # loaded archive members to warnings and strips the redundant copy, which
@@ -5805,9 +6343,12 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
     binary_swift_plugins = _xcode_binary_swift_plugins(settings, subs)
     if binary_swift_plugins:
         attrs["binary_swift_plugins"] = binary_swift_plugins
-    clang_flags = _xcode_clang_flags(settings, subs, include_cxx = include_cxx)
+    clang_modulemaps = {}
+    clang_flags = _xcode_clang_flags(settings, subs, include_cxx = include_cxx, modulemaps = clang_modulemaps)
     if clang_flags:
         attrs["clang_flags"] = clang_flags
+    if clang_modulemaps:
+        attrs["_xcode_clang_modulemaps"] = clang_modulemaps
     if files["source_flags"]:
         attrs["per_source_clang_flags"] = {path: _json_encode(flags) for path, flags in files["source_flags"].items()}
     source_languages = files.get("source_languages") or {}
@@ -5815,16 +6356,27 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
         attrs["per_source_language"] = source_languages
     product_type = target.get("productType") or ""
     kind = _xcode_product_kind(product_type)
+    if kind in ["tool", "application", "extension", "watch_app", "system_extension"]:
+        optimization = _xcode_clang_optimization_flag(settings, subs)
+        if optimization != "-O":
+            attrs["_xcode_clang_link_flags"] = [optimization]
     dynamic_framework = kind == "framework" and not _xcode_framework_is_static(settings, product_type)
-    linkopts = _xcode_linkopts(settings, subs)
-    if dynamic_framework or kind not in ["framework", "library"]:
-        linkopts = _xcode_library_search_flags(settings, subs) + linkopts
-    if [language for language in source_languages.values() if language.endswith("++")]:
-        linkopts = _apple_unique_linkopts(linkopts + ["-lc++"])
-    linkopts = _apple_unique_linkopts(linkopts + [_xcode_workspace_input_path(path) for path in files.get("vendored_archives") or []])
+    resolved_linkopts = _xcode_resolved_linkopts(settings, subs)
+    search_flags = _xcode_library_search_flags(settings, subs) if dynamic_framework or kind not in ["framework", "library"] else []
+    trailing_flags = ["-lc++"] if any([language.endswith("++") for language in source_languages.values()]) else []
+    trailing_flags.extend([_xcode_workspace_input_path(path) for path in files.get("vendored_archives") or []])
+    linkopts = _apple_unique_linkopts(search_flags + _xcode_linkopts(settings, subs, resolved_linkopts) + trailing_flags)
     if linkopts:
         attrs["_local_linkopts" if dynamic_framework else "linkopts"] = linkopts
     project_dir = subs.get("PROJECT_DIR") or "."
+    if dynamic_framework and any([_apple_linker_response_arg(flag) for flag in resolved_linkopts]):
+        # Preserve argv order and operand boundaries until the selected framework is analysed.
+        attrs["_xcode_linker_response"] = {
+            "flags": _xcode_resolved_linkopts(settings, subs, resolve_response_paths = True),
+            "working_directory": [_xcode_workspace_relative(_xcode_abs(project_dir))],
+            "prefix": search_flags,
+            "suffix": (["-Xlinker", "-dead_strip"] if _xcode_scalar(settings.get("DEAD_CODE_STRIPPING")).upper() == "YES" else []) + trailing_flags,
+        }
     header_subs = {name: _xcode_abs(value) if name != None and (name in ["PROJECT_DIR", "SRCROOT"] or value.startswith(".struo/out/")) else value for name, value in subs.items()}
     bridging_header = _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_OBJC_BRIDGING_HEADER")), header_subs).replace('"', "")
     if bridging_header and "$(" not in bridging_header and "${" not in bridging_header:
@@ -5858,12 +6410,25 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
         if _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_DISABLE_HEADERMAPS")), subs).upper() in ["YES", "1", "TRUE"]:
             attrs["project_quote_headers_clang_only"] = True
     private_header_dirs = []
-    for header_dir in [_parent_dir(path) for path in files["sources"] + files["headers"] if _parent_dir(path)] + files["project_header_dirs"] + _xcode_header_search_dirs(settings, subs):
+    # Swift source membership does not make its parent a Clang header search
+    # path. Actual header directories and authored search paths still apply.
+    clang_sources = [path for path in files["sources"] if not path.endswith(".swift")]
+    for header_dir in [_parent_dir(path) for path in clang_sources + files["headers"] if _parent_dir(path)] + files["project_header_dirs"] + _xcode_header_search_dirs(settings, subs):
         header_dir = _xcode_workspace_input_path(header_dir)
         if header_dir and "*" not in header_dir and header_dir not in private_header_dirs:
             private_header_dirs.append(header_dir)
     if private_header_dirs:
         attrs["private_header_dirs"] = private_header_dirs
+    # Removing a search directory must not remove inputs reached through
+    # relative includes, such as a bridging header's unlisted siblings.
+    search_dirs = {path: True for path in private_header_dirs}
+    header_input_dirs = []
+    for source_dir in _unique([_parent_dir(path) or "." for path in files["sources"] + files["headers"]]):
+        header_dir = _xcode_workspace_input_path(source_dir)
+        if header_dir and "*" not in header_dir and header_dir not in search_dirs:
+            header_input_dirs.append(header_dir)
+    if header_input_dirs:
+        attrs["_xcode_header_input_dirs"] = header_input_dirs
     sdk_frameworks = _xcode_sdk_frameworks(settings, files["frameworks"])
     if sdk_frameworks:
         attrs["sdk_frameworks"] = sdk_frameworks
@@ -5905,7 +6470,7 @@ def _xcode_library_attrs(ctx, target, settings, subs, platform, files):
         if private_umbrella:
             attrs["exported_headers"] = _unique((files.get("exported_headers") or []) + private_umbrella[:1])
             attrs["enable_modules"] = True
-    attrs["emit_dsym"] = True
+    attrs["emit_dsym"] = _xcode_swift_debug_symbols(settings, subs)
     if _xcode_scalar(settings.get("ENABLE_TESTABILITY")).upper() == "YES" or _xcode_scalar(settings.get("SWIFT_ENABLE_TESTABILITY")).upper() == "YES":
         attrs["enable_testing"] = True
     xctest_flavor = _xcode_detect_xctest_usage(files["sources"])
@@ -6026,9 +6591,14 @@ def _xcode_application_attrs(ctx, target, settings, subs, platform, files):
             entitlements = _xcode_join(subs["PROJECT_DIR"], entitlements)
         attrs["entitlements"] = entitlements
         contents = host_file_read(_xcode_abs(entitlements))
+        # The Apple rule derives the signing prefixes of simulator builds.
+        derived = ["AppIdentifierPrefix", "TeamIdentifierPrefix"] if attrs.get("sdk_variant") == "simulator" else []
         substitutions = {}
         for name in _xcode_variable_names(contents):
-            substitutions[name] = _xcode_expand_setting(name, subs) if name in subs else ""
+            if name in subs:
+                substitutions[name] = _xcode_expand_setting(name, subs)
+            elif name not in derived:
+                substitutions[name] = ""
         if substitutions:
             attrs["entitlements_substitutions"] = substitutions
     if files["asset_catalogs"]:
@@ -6044,6 +6614,7 @@ def _xcode_application_attrs(ctx, target, settings, subs, platform, files):
             attrs["accent_color"] = accent_color
         if _xcode_scalar(settings.get("ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS")) == "NO":
             attrs["asset_symbols"] = False
+        attrs["asset_symbol_extensions"] = _xcode_scalar(settings.get("ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS")).upper() in ["YES", "1", "TRUE"]
     if files["resources"]:
         attrs["resources"] = files["resources"]
     if files["structured_resources"]:
@@ -6333,7 +6904,12 @@ def _xcode_test_host_ref(objects, target, settings, name_map, subs):
             continue
         name = app.get("name") or ""
         product = (objects.get(app.get("productReference")) or {}).get("path") or ((app.get("productName") or name) + ".app")
-        if name and product.endswith(".app") and _basename(product) in components:
+        # A configuration can rename the bundle away from the target name.
+        declared = [
+            _xcode_scalar((objects.get(configuration) or {}).get("buildSettings", {}).get("PRODUCT_NAME")) + ".app"
+            for configuration in (objects.get(app.get("buildConfigurationList")) or {}).get("buildConfigurations") or []
+        ]
+        if name and any([bundle.endswith(".app") and _basename(bundle) in components for bundle in [product] + declared]):
             matches.append(name)
     if len(matches) == 1:
         return matches[0]
@@ -6434,11 +7010,14 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
     package_scopes = {}
     native_spec_names = {}
     test_plan_settings = _xcode_test_plan_settings(ctx)
+    native_records = {}
+    native_instances = {}
     scheme_test_configurations = _xcode_scheme_test_configurations(ctx)
     workspace_platforms = []
     for project in projects:
         project["platforms"] = _xcode_package_platforms(ctx, project, configuration)
         workspace_platforms = _unique(workspace_platforms + project["platforms"])
+    collect_variants = len(workspace_platforms) > 1
     framework_graphs = _xcode_workspace_framework_graphs(ctx, projects, workspace_platforms)
     framework_specs_by_name = {spec["name"]: spec for graph in framework_graphs.values() for spec in graph["specs"]}
     framework_modules_by_name = {}
@@ -6453,7 +7032,8 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             name = name_to_id.get(target.get("name") or "")
             if name in comparison_imports and _xcode_lower_target(ctx, project["objects"], target, project["project_settings"], name_to_id, project["native_by_name"], configuration, project["file_paths"], project["project_dir"], project["path_maps"], test_plan_settings, project_name = project_name) != None:
                 comparison_imports.pop(name)
-    for project in projects:
+    comparison_products = []
+    def emit_project(project):
         objects = project["objects"]
         native_targets = project["native_targets"]
         native_by_name = project["native_by_name"]
@@ -6472,11 +7052,17 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             products = _xcode_target_spm_products(objects, target, package_refs)
             per_target_products[target.get("name") or ""] = products
         package_graphs = {}
-        for package_platform in project["platforms"]:
+        def package_graph_for(package_platform):
+            if package_platform in package_graphs:
+                return package_graphs[package_platform]
             package_minimum_os = _xcode_spm_min_os(ctx, objects, native_targets, package_platform, configuration, project_settings["merged"], path_maps)
             scope = content_sha256(_json_encode([project_path, package_platform]))[:16]
             package_scopes[scope] = {"platform": package_platform, "minimum_os": package_minimum_os, "local_paths": sorted({_xcode_normalize_path(_xcode_abs(_xcode_join(project_dir, package_refs[reference]["path"]))): True for reference in project["root_project"].get("packageReferences") or [] if package_refs[reference]["kind"] == "local"})}
             package_graphs[package_platform] = {"products": {}, "modules": {}, "specs": [], "scope": scope}
+            return package_graphs[package_platform]
+
+        for package_platform in project["platforms"]:
+            package_graph_for(package_platform)
 
         # Shared enumeration cache for Xcode 16+ file-system synchronized
         # groups: `glob([base + "/**"])` per group is the hot path in a large
@@ -6488,10 +7074,10 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
         path_maps["synced_project_headers"] = _xcode_synced_project_headers(objects, path_maps, group_walk_cache)
         project_bundle = _parent_dir(project_path) if _ends_with(project_path, "/project.pbxproj") or _ends_with(project_path, "/project.xcproj") else project_path
         project_name = _basename(project_bundle)[:-len(".xcodeproj")]
-        def explicit_frameworks(target, spec):
+        def explicit_frameworks(target, spec, linked = None):
             platform = spec["attrs"].get("platform") or project["platforms"][0]
             graph = framework_graphs[platform]
-            return _xcode_xcframework_dependencies(objects, target, file_paths, graph["names"], platform)
+            return _xcode_xcframework_dependencies(objects, target, file_paths, graph["names"], platform, linked = linked)
 
         def inferred_modules(platform, frameworks, imports, source_specs):
             if not frameworks or not any([module in name_to_id for module in imports]):
@@ -6514,12 +7100,15 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                 inferred.append(module)
             return inferred
 
-        def add_spec(target, spec, rename = {}, source_specs = {}):
+        project_records = {}
+
+        def add_spec(target, spec, rename = {}, source_specs = {}, target_configuration = configuration, destination_copy = False):
             package_platform = spec["attrs"].get("platform") or project["platforms"][0]
-            package_graph = package_graphs[package_platform]
+            package_graph = package_graph_for(package_platform)
             xcframework_modules = framework_graphs[package_platform]["modules"]
-            direct_imports = explicit_frameworks(target, spec)
-            if spec.get("_build_products_modulemap_flags"):
+            linked = []
+            direct_imports = explicit_frameworks(target, spec, linked = linked)
+            if spec.get("_build_products_framework_paths"):
                 spec["_direct_xcframework_imports"] = direct_imports
             for dependency in direct_imports:
                 spec["deps"] = _unique(spec["deps"] + ["./" + dependency])
@@ -6532,11 +7121,17 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                     spec["deps"] = _unique(spec["deps"] + ["./" + dep_id])
             if ctx["attr"].get("dependency_check") == "error":
                 spec["attrs"]["_declared_deps"] = list(spec["deps"])
-            imports = _xcode_swift_imports(spec["srcs"]) + _xcode_disabled_autolink_modules(spec["attrs"].get("swift_flags") or [])
-            dependency_modules = inferred_modules(package_platform, direct_imports, imports, source_specs)
+            source_imports = _xcode_swift_imports(spec["srcs"])
+            autolink_modules = _xcode_disabled_autolink_modules(spec["attrs"].get("swift_flags") or [])
+            dependency_modules = inferred_modules(package_platform, direct_imports, source_imports + autolink_modules, source_specs)
             public_modules = _xcode_swift_imports(spec["srcs"], public_only = True) if spec["kind"] == "apple_framework" else []
             public_name_fallbacks = {}
-            package_edges.append({"name": spec["name"], "scope": package_graph["scope"], "products": per_target_products[target.get("name") or ""], "imports": [module for module in dependency_modules if module not in name_to_id], "public_imports": public_modules, "public_name_fallbacks": public_name_fallbacks})
+            package_imports = [module for module in dependency_modules if module not in name_to_id]
+            package_edge = {"name": spec["name"], "scope": package_graph["scope"], "products": per_target_products[target.get("name") or ""], "imports": package_imports, "public_imports": public_modules, "public_name_fallbacks": public_name_fallbacks}
+            if linked and package_imports:
+                package_edge["linked_xcframeworks"] = linked
+                package_edge["source_imports"] = [module for module in package_imports if module in source_imports and module not in autolink_modules]
+            package_edges.append(package_edge)
             public_linked_imports = []
             if public_modules:
                 for dependency in direct_imports:
@@ -6547,8 +7142,10 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                         public_linked_imports.append("./" + dependency)
             if public_linked_imports:
                 spec["attrs"]["exported_deps"] = _unique((spec["attrs"].get("exported_deps") or []) + public_linked_imports)
+            inferred_xcframeworks = []
             for module in dependency_modules:
-                dep_ids = name_to_id.get(module) or package_graph["modules"].get(module) or package_graph["products"].get(module) or xcframework_modules.get(_xcode_product_dependency_key(module))
+                xcframework_dep = xcframework_modules.get(_xcode_product_dependency_key(module))
+                dep_ids = name_to_id.get(module) or package_graph["modules"].get(module) or package_graph["products"].get(module) or xcframework_dep
                 if dep_ids and type(dep_ids) != "list":
                     dep_ids = [dep_ids]
                 for dep_id in dep_ids or []:
@@ -6557,11 +7154,15 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                     if dep_id != spec["name"] and "./" + dep_id not in spec["deps"]:
                         spec["deps"] = spec["deps"] + ["./" + dep_id]
                         import_deps[spec["name"]] = (import_deps.get(spec["name"]) or []) + ["./" + dep_id]
+                        if dep_id == xcframework_dep:
+                            inferred_xcframeworks.append("./" + dep_id)
                         if module in public_modules and module in name_to_id:
                             public_name_fallbacks[module] = _xcode_renamed_deps(["./" + dep_id], rename)[0]
+            if inferred_xcframeworks and spec["kind"] in ["apple_library", "apple_framework", "apple_application", "apple_executable", "apple_test_bundle"]:
+                spec["attrs"]["_xcode_inferred_xcframeworks"] = inferred_xcframeworks
             if spec["kind"] == "apple_library":
                 spec["attrs"]["exported_deps"] = list(spec["deps"])
-            for field in ["exported_deps", "_declared_deps", "watch_applications", "system_extensions"]:
+            for field in ["exported_deps", "_declared_deps", "_xcode_inferred_xcframeworks", "watch_applications", "system_extensions"]:
                 if field in spec["attrs"]:
                     spec["attrs"][field] = [dep for dep in _xcode_renamed_deps(spec["attrs"][field], rename) if dep != "./" + spec["name"]]
             if spec["attrs"].get("_xcode_test_host"):
@@ -6570,16 +7171,62 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             if spec["name"] in import_deps:
                 import_deps[spec["name"]] = _xcode_renamed_deps(import_deps[spec["name"]], rename)
             all_specs.append(spec)
+            if collect_variants:
+                logical_name = name_to_id.get(target.get("name") or "")
+                if logical_name in project_records:
+                    native_instances.setdefault(spec["name"], {
+                        "spec": spec,
+                        "record": project_records[logical_name],
+                        "configuration": target_configuration,
+                        "rename": rename,
+                        "source_specs": source_specs,
+                        "destination_copy": destination_copy,
+                    })
 
         settings_by_configuration = {configuration: project_settings}
 
-        def lower(target, target_configuration, output_name = ""):
+        def project_configuration(target_configuration):
             if target_configuration not in settings_by_configuration:
                 settings_by_configuration[target_configuration] = _xcode_project_settings(ctx, objects, project["root"], target_configuration, path_maps)
-            return _xcode_lower_target(ctx, objects, target, settings_by_configuration[target_configuration], name_to_id, native_by_name, target_configuration, file_paths, project_dir, path_maps, test_plan_settings, group_walk_cache = group_walk_cache, project_name = project_name, output_name = output_name)
+            return settings_by_configuration[target_configuration]
+
+        def lower(target, target_configuration, output_name = "", platform = ""):
+            return _xcode_lower_target(ctx, objects, target, project_configuration(target_configuration), name_to_id, native_by_name, target_configuration, file_paths, project_dir, path_maps, test_plan_settings, group_walk_cache = group_walk_cache, project_name = project_name, output_name = output_name, destination = platform)
+
+        def supports_destination(target, target_configuration, platform):
+            if _xcode_product_kind(target.get("productType") or "") not in ["framework", "library", "bundle"]:
+                return False
+            project_configuration_settings = project_configuration(target_configuration)
+            project_settings = project_configuration_settings["merged"]
+            layers = _xcode_config_setting_layers(ctx, objects, objects.get(target.get("buildConfigurationList")) or {}, target_configuration, path_maps)
+            overrides = ctx["attr"].get("build_settings") or {}
+            settings = _xcode_merge_setting_layers(project_settings, layers["settings"], overrides)
+            target_name = target.get("name") or ""
+            parameters = _xcode_target_parameters(ctx, platform, layers["configuration"], target_name)
+            settings = _xcode_select_conditional_settings(settings, parameters)
+            settings.pop(_XCODE_SUPPORTED_PLATFORMS, None)
+            _xcode_resolve_ordered_settings(settings, project_configuration_settings["ordered"] + layers["ordered"], parameters, [parameters["sdk"]], overrides, [_XCODE_SUPPORTED_PLATFORMS])
+            if _XCODE_SUPPORTED_PLATFORMS not in settings:
+                # Xcode lets an automatic SDK follow the imposed destination
+                # when the target does not declare supported platforms.
+                if _xcode_scalar(settings.get("SDKROOT")).lower() == "auto":
+                    return True
+                return platform == _xcode_effective_platform(settings, project_settings)
+            sdk = parameters["sdk"]
+            return sdk in _xcode_supported_sdk_names(settings, {
+                "CONFIGURATION": parameters["config"],
+                "CURRENT_ARCH": parameters["arch"],
+                "PLATFORM_NAME": sdk,
+                "TARGET_NAME": target_name,
+            })
 
         base_specs = {}
         for target in native_targets:
+            name = name_to_id.get(target.get("name") or "")
+            if collect_variants and name:
+                record = {"name": name, "target": target, "project": project_path, "lower": lower, "add": add_spec, "supports": supports_destination}
+                project_records[name] = record
+                native_records.setdefault(name, record)
             base_specs[target.get("name") or ""] = lower(target, configuration)
 
         # `xcodebuild test -scheme` builds a test bundle and everything it
@@ -6613,19 +7260,25 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                 if name not in lowered:
                     lowered[name] = lower(native_by_name[name], test_configuration)
                 spec = lowered[name]
+                copies = [spec] if spec != None else []
+                for platform in workspace_platforms:
+                    if spec != None and platform != spec["attrs"].get("platform", "macos") and supports_destination(native_by_name[name], test_configuration, platform):
+                        variant = lower(native_by_name[name], test_configuration, platform = platform)
+                        if variant != None:
+                            copies.append(variant)
                 ids = []
-                if spec != None:
-                    ids = [dep[2:] for dep in spec["deps"] if dep.startswith("./")]
-                    platform = spec["attrs"].get("platform") or project["platforms"][0]
-                    frameworks = explicit_frameworks(native_by_name[name], spec)
-                    imports = _xcode_swift_imports(spec["srcs"])
+                for copy in copies:
+                    ids += [dep[2:] for dep in copy["deps"] if dep.startswith("./")]
+                    platform = copy["attrs"].get("platform") or project["platforms"][0]
+                    frameworks = explicit_frameworks(native_by_name[name], copy)
+                    imports = _xcode_swift_imports(copy["srcs"])
                     if frameworks:
                         for module in imports:
                             if module in native_by_name and module not in lowered:
                                 lowered[module] = lower(native_by_name[module], test_configuration)
                     imports = inferred_modules(platform, frameworks, imports, lowered)
                     ids = ids + [name_to_id.get(module) or "" for module in imports]
-                    ids = _unique([dep_id for dep_id in ids if dep_id in workspace_ids and dep_id != spec["name"]])
+                ids = _unique([dep_id for dep_id in ids if dep_id in workspace_ids and dep_id != (spec or {}).get("name")])
                 edge_cache[name] = ids
                 return ids
 
@@ -6663,19 +7316,41 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             ]
             members = _unique([dep_id for name in tests for dep_id in reach(name)])
             suffix = "_" + _xcode_sanitized_target_name(test_configuration)
-            def comparable(name, spec):
-                if not spec or "_build_products_modulemap_flags" not in spec:
+            def normalized_spec(name, spec, specs_by_name, target_configuration):
+                if not spec:
                     return spec
                 comparable_spec = dict(spec)
-                candidates = comparable_spec.pop("_build_products_modulemap_flags")
+                candidates = comparable_spec.pop("_build_products_framework_paths", {})
+                if not candidates:
+                    return comparable_spec
                 attrs = dict(spec["attrs"])
                 platform = attrs.get("platform") or project["platforms"][0]
+                if not comparison_products:
+                    comparison_products.append(_xcode_xcframework_products(comparison_imports))
                 direct_imports = _xcode_xcframework_dependencies(objects, native_by_name[name], file_paths, framework_graphs[platform]["names"], platform)
-                if direct_imports:
-                    attrs["swift_flags"] = _xcode_remap_xcframework_modulemaps(attrs["swift_flags"], candidates, direct_imports, comparison_imports)
-                comparable_spec["attrs"] = attrs
+                dependencies = [spec]
+                for dep in reach(name):
+                    if dep not in names_by_id:
+                        continue
+                    dep_name = names_by_id[dep]
+                    dep_spec = specs_by_name.get(dep_name)
+                    if dep_spec != None and platform != dep_spec["attrs"].get("platform", "macos") and supports_destination(native_by_name[dep_name], target_configuration, platform):
+                        dep_spec = lower(native_by_name[dep_name], target_configuration, platform = platform)
+                    dependencies.append(dep_spec)
+                native_products = _xcode_native_framework_products(dependencies)
+                comparable_spec["attrs"] = _xcode_remap_products_paths(ctx, attrs, candidates, spec["name"], direct_imports, comparison_products[0], native_products)
                 return comparable_spec
-            changed = {dep_id: True for dep_id in members if comparable(names_by_id[dep_id], lowered[names_by_id[dep_id]]) != comparable(names_by_id[dep_id], base_specs[names_by_id[dep_id]])}
+
+            def comparable(name, specs_by_name, target_configuration):
+                spec = specs_by_name[name]
+                copies = [normalized_spec(name, spec, specs_by_name, target_configuration)]
+                for platform in workspace_platforms:
+                    if spec != None and platform != spec["attrs"].get("platform", "macos") and supports_destination(native_by_name[name], target_configuration, platform):
+                        variant = lower(native_by_name[name], target_configuration, platform = platform)
+                        copies.append(normalized_spec(name, variant, specs_by_name, target_configuration))
+                return copies
+
+            changed = {dep_id: True for dep_id in members if comparable(names_by_id[dep_id], lowered, test_configuration) != comparable(names_by_id[dep_id], base_specs, configuration)}
             rename = {}
             for dep_id in members:
                 if lowered[names_by_id[dep_id]] != None and [changed_id for changed_id in [dep_id] + reach(names_by_id[dep_id]) if changed.get(changed_id)]:
@@ -6684,7 +7359,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                 continue
             source_specs = dict(lowered)
             for name in tests:
-                variant_tests[name] = (lowered[name], rename, source_specs)
+                variant_tests[name] = (lowered[name], rename, source_specs, test_configuration)
             for dep_id in members:
                 if dep_id not in rename:
                     continue
@@ -6693,13 +7368,13 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                 if spec["kind"] in ["apple_library", "apple_framework"] and not spec["attrs"].get("module_name"):
                     spec["attrs"]["module_name"] = spec["name"]
                 spec["name"] = rename[dep_id]
-                add_spec(native_by_name[name], spec, rename, source_specs)
+                add_spec(native_by_name[name], spec, rename, source_specs, test_configuration)
 
         for target in native_targets:
             name = target.get("name") or ""
             if name in variant_tests:
-                spec, rename, source_specs = variant_tests[name]
-                add_spec(target, spec, rename, source_specs)
+                spec, rename, source_specs, test_configuration = variant_tests[name]
+                add_spec(target, spec, rename, source_specs, test_configuration)
             elif base_specs[name] != None:
                 add_spec(target, base_specs[name])
             else:
@@ -6714,6 +7389,10 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                         spec["attrs"]["dependency_check"] = ctx["attr"]["dependency_check"]
             all_specs.extend(package_graph["specs"])
 
+    for project in projects:
+        emit_project(project)
+    if collect_variants:
+        _xcode_workspace_platform_variants(native_records, native_instances, framework_specs_by_name, len(workspace_platforms), configuration, import_deps, package_edges)
     for framework_graph in framework_graphs.values():
         all_specs.extend(framework_graph["specs"])
 
@@ -6742,6 +7421,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
     host_tools = {spec["name"]: True for spec in specs if (spec.get("attrs") or {}).get("_xcode_host_build")}
     package_edges_by_name = {edge["name"]: edge for edge in package_edges}
     modules_by_id = {spec["name"]: _apple_swift_module_name(spec["attrs"].get("module_name") or spec["attrs"].get("product_name") or spec["name"]) for spec in specs if spec["kind"] in ["apple_library", "apple_framework"]}
+    pending_path_remaps = []
     for spec in specs:
         platform = spec_platforms[spec["name"]]
         foreign = [dep for dep in import_deps.get(spec["name"]) or [] if spec_platforms.get(dep[2:], platform) != platform]
@@ -6773,10 +7453,31 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
             spec["attrs"]["exported_deps"] = _unique((spec["attrs"].get("exported_deps") or []) + matching_deps)
             package_edge["imports"] = [module for module in package_edge["imports"] if module not in declared_modules]
             package_edge["public_name_fallbacks"] = {module: dep for module, dep in package_edge["public_name_fallbacks"].items() if dep in spec["deps"] and modules_by_id.get(dep[2:]) != module}
-        candidates = spec.pop("_build_products_modulemap_flags", {})
+        candidates = spec.pop("_build_products_framework_paths", {})
         direct_imports = spec.pop("_direct_xcframework_imports", [])
-        if candidates and direct_imports and all(["./" + name in spec["deps"] for name in direct_imports]):
-            spec["attrs"]["swift_flags"] = _xcode_remap_xcframework_modulemaps(spec["attrs"]["swift_flags"], candidates, direct_imports, unique_imports)
+        if candidates:
+            pending_path_remaps.append((spec, candidates, direct_imports))
+
+    if pending_path_remaps:
+        products = _xcode_xcframework_products(unique_imports)
+        native_names = _xcode_native_framework_products(specs)
+        specs_by_name = {spec["name"]: spec for spec in specs} if native_names else {}
+        for spec, candidates, direct_imports in pending_path_remaps:
+            if any([name not in unique_imports or "./" + name not in spec["deps"] for name in direct_imports]):
+                continue
+            attrs = spec["attrs"]
+            platform = spec_platforms[spec["name"]]
+            may_have_native_product = any([(platform, path.split("/", 1)[0]) in native_names for paths in candidates.values() for path in paths.values()])
+            native_products = _xcode_native_framework_products(_xcode_reachable_specs(spec, specs_by_name)) if may_have_native_product else {}
+            unlinked_products = _xcode_unlinked_modulemap_products(spec, candidates, native_products, native_names, products, specs_by_name) if may_have_native_product else {}
+            _xcode_remap_products_paths(ctx, attrs, candidates, spec["name"], direct_imports, products, native_products, unlinked_products)
+            if attrs.get("_xcode_product_modulemaps"):
+                modulemap_products = _unique([ref for flags in attrs["_xcode_product_modulemaps"].values() for ref in flags.values()])
+                spec["dependencies"] = dict(spec.get("dependencies") or {}, modulemap_products = modulemap_products)
+                for ref in modulemap_products:
+                    specs_by_name[ref[2:]]["attrs"]["_xcode_provides_product_modulemap"] = True
+    for spec in specs:
+        spec.pop("_native_framework_product", None)
 
     _xcode_reuse_dependency_modulemaps(ctx, specs)
 
@@ -6788,6 +7489,86 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
     # bundles. Package targets remain reachable only through native dependencies.
     native_specs = [spec for spec in specs if spec["name"] in native_spec_names]
     return {"targets": specs, "roots": _xcode_roots(native_specs), "attrs": {"_default_test_roots": [spec["name"] for spec in native_specs if spec["kind"] == "apple_test_bundle"]}, "package_edges": package_edges, "package_scopes": package_scopes}
+
+def _xcode_workspace_platform_variants(records, instances, framework_specs, platform_count, configuration, import_deps, package_edges):
+    names = {name: True for name in records.keys() + instances.keys() + framework_specs.keys()}
+    contexts = {}
+    for instance in instances.values():
+        spec = instance["spec"]
+        contexts[(instance["record"]["name"], instance["configuration"], spec["attrs"]["platform"])] = spec["name"]
+
+    # Discover alternate destinations through lowered dependency edges so the
+    # same rules govern declared dependencies, linked products and Swift imports.
+    # The original label stays selectable at its ordinary destination.
+    frontier = list(instances.keys())
+    configurations = _unique([instance["configuration"] for instance in instances.values()] + [configuration])
+    package_edges_by_name = {edge["name"]: edge for edge in package_edges}
+    for _ in range(len(records) * len(configurations) * platform_count + 1):
+        if not frontier:
+            break
+        next_frontier = []
+        for name in frontier:
+            instance = instances[name]
+            spec = instance["spec"]
+            platform = spec["attrs"]["platform"]
+            rename = {}
+            for dep in spec["deps"]:
+                dep_name = dep[2:]
+                dependency = instances.get(dep_name)
+                record = dependency["record"] if dependency else records.get(dep_name)
+                if not record:
+                    continue
+                same_project = record["project"] == instance["record"]["project"]
+                target_configuration = dependency["configuration"] if dependency else configuration
+                if dependency and dependency["spec"]["attrs"]["platform"] == platform:
+                    # Preserve existing scheme edges unless a destination copy
+                    # exposes a dependency that the scheme could not see.
+                    if not instance["destination_copy"] or not same_project or target_configuration == instance["configuration"]:
+                        continue
+                if same_project:
+                    target_configuration = instance["configuration"]
+                key = (record["name"], target_configuration, platform)
+                if key not in contexts:
+                    contexts[key] = ""
+                    target = record["target"]
+                    if not record["supports"](target, target_configuration, platform):
+                        continue
+                    suffix = ("_" + _xcode_sanitized_target_name(target_configuration)) if target_configuration != configuration else ""
+                    variant_name = _xcode_available_variant_name(record["name"] + "_" + platform + suffix, names)
+                    variant = record["lower"](target, target_configuration, variant_name, platform)
+                    if variant == None:
+                        continue
+                    if variant["kind"] in ["apple_library", "apple_framework"] and not variant["attrs"].get("module_name"):
+                        variant["attrs"]["module_name"] = record["name"]
+                    variant["name"] = variant_name
+                    names[variant_name] = True
+                    contexts[key] = variant_name
+                    scheme_rename = instance["rename"] if same_project else {}
+                    source_specs = instance["source_specs"] if same_project else {}
+                    record["add"](target, variant, scheme_rename, source_specs, target_configuration, destination_copy = True)
+                    package_edges_by_name[variant_name] = package_edges[-1]
+                    next_frontier.append(variant_name)
+                if contexts[key]:
+                    rename[dep_name] = contexts[key]
+            if not rename:
+                continue
+            spec["deps"] = _unique(_xcode_renamed_deps(spec["deps"], rename))
+            for field in ["exported_deps", "_declared_deps", "watch_applications"]:
+                if field in spec["attrs"]:
+                    spec["attrs"][field] = _unique(_xcode_renamed_deps(spec["attrs"][field], rename))
+            if name in import_deps:
+                import_deps[name] = _xcode_renamed_deps(import_deps[name], rename)
+            edge = package_edges_by_name[name]
+            edge["public_name_fallbacks"] = {module: _xcode_renamed_deps([dep], rename)[0] for module, dep in edge["public_name_fallbacks"].items()}
+        frontier = next_frontier
+
+def _xcode_available_variant_name(preferred, names):
+    if preferred not in names:
+        return preferred
+    for index in range(2, len(names) + 3):
+        candidate = preferred + "_" + str(index)
+        if candidate not in names:
+            return candidate
 
 def _xcode_package_platforms(ctx, project, configuration):
     platforms = []
@@ -6924,7 +7705,7 @@ def _xcode_register_absolute_xcframework_refs(objects, xcframework_specs, xcfram
 def _xcode_transitive_deps(objects, target, name_to_id, native_by_name, platform, seen = None):
     seen = seen or {}
     out = []
-    for name in _unique(_xcode_target_dependencies(objects, target) + _xcode_framework_product_dependencies(objects, target, name_to_id, platform)):
+    for name in _unique(_xcode_target_dependencies(objects, target, platform) + _xcode_framework_product_dependencies(objects, target, name_to_id, platform)):
         dep_id = name_to_id.get(name) or _xcode_sanitized_target_name(name)
         if not dep_id or dep_id in seen:
             continue
@@ -6955,7 +7736,25 @@ def _xcode_roots(specs):
         return products
     return [spec["name"] for spec in specs]
 
-def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, native_by_name, configuration, file_paths, project_dir, path_maps, test_plan_settings = {}, group_walk_cache = None, project_name = "", output_name = ""):
+def _xcode_sdk_name(platform, sdk_variant):
+    return {
+        "ios": "iphonesimulator" if sdk_variant == "simulator" else "iphoneos",
+        "tvos": "appletvsimulator" if sdk_variant == "simulator" else "appletvos",
+        "watchos": "watchsimulator" if sdk_variant == "simulator" else "watchos",
+        "visionos": "xrsimulator" if sdk_variant == "simulator" else "xros",
+        "macos": "macosx",
+    }.get(platform) or ""
+
+def _xcode_target_parameters(ctx, platform, configuration, target_name, sdkroot = ""):
+    sdk_variant = ctx["attr"].get("sdk_variant") or "simulator"
+    return {
+        "arch": _apple_default_arch(platform, sdk_variant),
+        "config": configuration,
+        "sdk": _xcode_sdk_name(platform, sdk_variant) or sdkroot,
+        "target": target_name,
+    }
+
+def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, native_by_name, configuration, file_paths, project_dir, path_maps, test_plan_settings = {}, group_walk_cache = None, project_name = "", output_name = "", destination = ""):
     product_type = target.get("productType") or ""
     kind = _xcode_product_kind(product_type)
     if not kind:
@@ -6976,22 +7775,10 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     sanitized = _xcode_sanitized_target_name(target_name)
     sdkroot = _xcode_scalar(settings.get("SDKROOT")) or _xcode_scalar(project_settings["merged"].get("SDKROOT"))
     host_build = product_type == "com.apple.product-type.tool.host-build"
-    platform = "macos" if host_build else _xcode_effective_platform(settings, project_settings["merged"])
-    sdk_variant = ctx["attr"].get("sdk_variant") or "simulator"
-    sdk_name = {
-        "ios": "iphonesimulator" if sdk_variant == "simulator" else "iphoneos",
-        "tvos": "appletvsimulator" if sdk_variant == "simulator" else "appletvos",
-        "watchos": "watchsimulator" if sdk_variant == "simulator" else "watchos",
-        "visionos": "xrsimulator" if sdk_variant == "simulator" else "xros",
-        "macos": "macosx",
-    }.get(platform) or sdkroot
-    build_arch = _apple_default_arch(platform, sdk_variant)
-    parameters = {
-        "arch": build_arch,
-        "config": selected_configuration,
-        "sdk": sdk_name,
-        "target": target_name,
-    }
+    platform = "macos" if host_build else destination or _xcode_effective_platform(settings, project_settings["merged"])
+    parameters = _xcode_target_parameters(ctx, platform, selected_configuration, target_name, sdkroot)
+    sdk_name = parameters["sdk"]
+    build_arch = parameters["arch"]
     settings = _xcode_select_conditional_settings(settings, parameters)
     resolved_sdkroot = host_command([host_which("xcrun"), "--sdk", sdk_name, "--show-sdk-path"], env = _developer_env(ctx["attr"].get("xcode_developer_dir") or "")).strip() if sdk_name else sdkroot
     sdk_settings = _xcode_sdk_settings(resolved_sdkroot)
@@ -7056,7 +7843,7 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
     intents = _xcode_intent_sources(ctx, files["intent_definitions"], output_name)
     string_symbols = _xcode_string_catalog_sources(ctx, files["resources"], files["sources"] if kind != "bundle" else [], settings, output_name)
     files["sources"] = _unique(files["sources"] + data_models["sources"] + intents["sources"] + string_symbols["sources"])
-    direct_deps = _unique(_xcode_target_dependencies(objects, target) + _xcode_framework_product_dependencies(objects, target, name_to_id, platform))
+    direct_deps = _unique(_xcode_target_dependencies(objects, target, platform) + _xcode_framework_product_dependencies(objects, target, name_to_id, platform))
     is_test = kind == "test"
     dep_names = _xcode_transitive_deps(objects, target, name_to_id, native_by_name, platform) if is_test else direct_deps
     deps = [_xcode_dep_ref(name_to_id, name) for name in dep_names]
@@ -7162,9 +7949,38 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
 
     if attrs.get("resources"):
         attrs["_literal_resources"] = True
+    if spec_kind not in ["apple_library", "apple_resource_bundle"]:
+        runpaths = _xcode_runpath_flags(settings, subs, swift_list_settings)
+        if runpaths:
+            linkopts_key = "_local_linkopts" if spec_kind == "apple_framework" else "linkopts"
+            attrs[linkopts_key] = _apple_unique_linkopts(runpaths + (attrs.get(linkopts_key) or []))
+            response = attrs.get("_xcode_linker_response")
+            if response:
+                response["prefix"] = runpaths + response["prefix"]
+    if spec_kind in ["apple_application", "apple_executable"]:
+        attrs["_omit_default_runpath"] = True
     modulemaps = {}
+    header_candidates = {}
+    framework_candidates = {}
     if kind != "bundle":
-        swift_flags = _xcode_swift_flags(settings, subs, swift_list_settings, modulemaps) + _xcode_swift_language_flags(settings) + _xcode_swift_compilation_flags(settings)
+        _xcode_search_dirs(settings, subs, ["HEADER_SEARCH_PATHS", "USER_HEADER_SEARCH_PATHS"], candidates = header_candidates)
+        _xcode_search_dirs(settings, subs, ["FRAMEWORK_SEARCH_PATHS"], candidates = framework_candidates)
+        if any([not source.endswith(".swift") for source in files["sources"]]):
+            attrs["_xcode_clang_warning_flags"] = _xcode_clang_warning_flags(settings, subs, swift_list_settings)
+        swift_source_count = None
+        if spec_kind in ["apple_application", "apple_framework", "apple_library"] and _apple_execution_os() == "macos":
+            swift_source_count = len(_filter_swift_sources(files["sources"]))
+            if swift_source_count:
+                attrs["_xcode_batch_swift_framework"] = True
+        swift_flags = _xcode_swift_flags(settings, subs, swift_list_settings, modulemaps) + _xcode_swift_language_flags(settings)
+        compilation_flags = _xcode_swift_compilation_flags(settings, swift_source_count, swift_flags)
+        modulemaps = {index + len(compilation_flags): path for index, path in modulemaps.items()}
+        swift_flags = compilation_flags + swift_flags
+        swift_flags.extend(_xcode_swift_warning_flags(settings, subs))
+        if _apple_execution_os() == "macos" and _xcode_swift_debug_symbols(settings, subs):
+            swift_flags.extend(["-Xfrontend", "-g"])
+        if spec_kind == "apple_application" and _apple_execution_os() == "macos":
+            attrs["_xcode_swift_debug_default"] = "dwarf" if _xcode_swift_debug_symbols(settings, subs) else "none"
         if swift_flags:
             attrs["swift_flags"] = swift_flags
 
@@ -7202,8 +8018,16 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         "srcs": [_xcode_target_input_path(ctx, path) for path in files["sources"]],
         "attrs": attrs,
     }
-    if modulemaps:
-        spec["_build_products_modulemap_flags"] = modulemaps
+    if kind == "framework":
+        spec["_native_framework_product"] = product_name + ".framework"
+    clang_modulemaps = attrs.pop("_xcode_clang_modulemaps", {})
+    if modulemaps or clang_modulemaps or header_candidates or framework_candidates:
+        spec["_build_products_framework_paths"] = {
+            "swift_flags": modulemaps,
+            "clang_flags": clang_modulemaps,
+            "headers": header_candidates,
+            "frameworks": framework_candidates,
+        }
     return spec
 
 def _xcode_renamed_deps(deps, rename):

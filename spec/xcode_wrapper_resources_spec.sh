@@ -8,6 +8,46 @@ Describe 'Xcode wrapper resources'
     [ "$(uname -s)" != Darwin ] || ! xcrun --find swiftc >/dev/null 2>&1
   }
 
+  build_folder_reference_app() {
+    cp -R "$REPO_ROOT/fixtures/xcode_wrapper_resources/." "$WORKSPACE/" || return
+    mkdir -p "$WORKSPACE/Themes/Content/nested" "$WORKSPACE/.resources/Model.xcdatamodeld/Model.xcdatamodel" || return
+    printf '{"value":"root"}\n' > "$WORKSPACE/Themes/Content/data.json" || return
+    printf '{"value":"nested"}\n' > "$WORKSPACE/Themes/Content/nested/more.json" || return
+    printf '{"value":"loose"}\n' > "$WORKSPACE/loose.json" || return
+    printf '{}\n' > "$WORKSPACE/Themes/Gray.theme/unselected.json" || return
+    printf '%s\n' '<model type="com.apple.IDECoreDataModeler.DataModel" documentVersion="1.0" sourceLanguage="Swift"><entity name="Entry" representedClassName="NSManagedObject"><attribute name="value" optional="YES" attributeType="String"/></entity></model>' > "$WORKSPACE/.resources/Model.xcdatamodeld/Model.xcdatamodel/contents" || return
+    project="$WORKSPACE/ThemeApp.xcodeproj/project.pbxproj"
+    sed -e 's/path = Sepia.theme/path = Content/' \
+      -e 's/lastKnownFileType = folder; //' \
+      -e 's/SDKROOT = macosx/SDKROOT = iphonesimulator/' \
+      -e 's/MACOSX_DEPLOYMENT_TARGET = 13.0/IPHONEOS_DEPLOYMENT_TARGET = 17.0/' \
+      -e 's/MAIN, THEMES, CREDITS/MAIN, THEMES, CREDITS, MODEL, LOOSE/' \
+      -e '/^  MAIN =/i\
+  MODEL = {isa = PBXFileReference; path = .resources/Model.xcdatamodeld; sourceTree = "<group>"; };\
+  LOOSE = {isa = PBXFileReference; path = loose.json; sourceTree = "<group>"; };\
+  MODEL_RESOURCE = {isa = PBXBuildFile; fileRef = MODEL; };\
+  LOOSE_RESOURCE = {isa = PBXBuildFile; fileRef = LOOSE; };' \
+      -e 's/files = (GRAY_RESOURCE, PLUM_RESOURCE, SEPIA_RESOURCE, CREDITS_RESOURCE)/files = (SEPIA_RESOURCE, MODEL_RESOURCE, LOOSE_RESOURCE)/' \
+      "$project" > "$project.tmp" && mv "$project.tmp" "$project" || return
+    (close_shellspec_fds; STRUO_CHANGE_TRACKER=0 struo build ThemeApp --format json) > "$WORKSPACE/build.json" 2> "$WORKSPACE/build.err" || { cat "$WORKSPACE/build.err" >&2; return 1; }
+    app="$WORKSPACE/.struo/out/ThemeApp/ThemeApp.app"
+    (cd "$app" && find . -name '*.json' | LC_ALL=C sort) || return
+    cat "$app/Content/data.json" "$app/Content/nested/more.json" "$app/loose.json" || return
+    [ ! -e "$app/Model.xcdatamodeld" ] && [ -s "$app/Model.momd/Model.mom" ]
+  }
+
+  It 'preserves untyped classic folder references in an iOS app bundle'
+    Skip if 'requires Xcode' xcode_unavailable
+    When call build_folder_reference_app
+    The status should be success
+    The output should equal './Content/data.json
+./Content/nested/more.json
+./loose.json
+{"value":"root"}
+{"value":"nested"}
+{"value":"loose"}'
+  End
+
   build_theme_app() {
     cp -R "$REPO_ROOT/fixtures/xcode_wrapper_resources/." "$WORKSPACE/"
     (close_shellspec_fds; STRUO_CHANGE_TRACKER=0 "$STRUO_BIN" -C "$WORKSPACE" build ThemeApp --format json) > "$WORKSPACE/build.json" 2> "$WORKSPACE/build.err" || { cat "$WORKSPACE/build.err"; return 1; }

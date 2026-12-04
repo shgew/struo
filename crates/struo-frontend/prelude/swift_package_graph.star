@@ -76,10 +76,9 @@ def swift_package_lower_selected_graph(ctx):
     found = False
     for package in packages:
         if package["identity"] == identity:
-            if any([target.get("pluginUsages") for target in package["info"].get("targets") or []]):
-                fail("selected Swift package plugins require a resolution-free plugin planner; native SwiftPM planning is not permitted")
             source = args["sources"][_swiftpm_source_key(package["pin"])]
             package.update(_swiftpm_source_view(ctx, source))
+            package["info"] = _xcode_swift_package_with_conventional_paths(package["path"], package["info"], package["files"])
             package["info"] = _xcode_swift_package_with_implicit_resources(package["path"], "", package["info"], files = package["files"])
             found = True
     if not found:
@@ -99,4 +98,12 @@ def swift_package_lower_selected_graph(ctx):
             for key in ["explicit_modules", "dependency_check", "xcode_developer_dir"]:
                 if key in attrs:
                     spec["attrs"][key] = attrs[key]
-    return {"targets": graph["specs"]}
+    return {"targets": _swiftpm_literal_sources(graph["specs"])}
+
+def _swiftpm_literal_sources(specs):
+    # Lowered package targets list the files they found; a directory or file
+    # named with glob characters must not be read as a pattern.
+    for spec in specs:
+        if spec.get("srcs"):
+            spec["srcs"] = [_glob_literal(source) for source in spec["srcs"]]
+    return specs

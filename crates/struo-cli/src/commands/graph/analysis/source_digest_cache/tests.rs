@@ -152,8 +152,8 @@ async fn restoring_a_tree_preserves_a_matching_newer_child() {
         "old"
     );
     digests.with_known_changes(KnownChanges::Since {
-        sources: BTreeSet::new(),
-        outputs: BTreeSet::new(),
+        sources: Some(BTreeSet::new()),
+        outputs: Some(BTreeSet::new()),
     });
     digests
         .materialize_outputs(&updated, workspace.path(), &cache, None)
@@ -223,8 +223,8 @@ fn watcher_cannot_vouch_for_sources_behind_linked_directories() {
         .unwrap();
     let local = cache.digest(workspace.path(), "local.js").unwrap();
     cache.with_known_changes(KnownChanges::Since {
-        sources: BTreeSet::new(),
-        outputs: BTreeSet::new(),
+        sources: Some(BTreeSet::new()),
+        outputs: Some(BTreeSet::new()),
     });
 
     std::fs::write(elsewhere.path().join("index.js"), "two").unwrap();
@@ -293,8 +293,8 @@ async fn changed_outputs_do_not_reuse_the_recorded_digest() {
 
     assert!(!cache.output_matches(workspace.path(), relative, expected));
     cache.with_known_changes(KnownChanges::Since {
-        sources: BTreeSet::new(),
-        outputs: BTreeSet::new(),
+        sources: Some(BTreeSet::new()),
+        outputs: Some(BTreeSet::new()),
     });
     assert!(!cache.verify_output(workspace.path(), relative, expected));
 }
@@ -376,8 +376,8 @@ fn removed_outputs_do_not_reuse_watcher_trusted_digests() {
     let cache = SourceDigestCache::open(workspace.path());
     cache.record_output(workspace.path(), relative, expected);
     cache.with_known_changes(KnownChanges::Since {
-        sources: BTreeSet::new(),
-        outputs: BTreeSet::new(),
+        sources: Some(BTreeSet::new()),
+        outputs: Some(BTreeSet::new()),
     });
 
     std::fs::remove_file(workspace.path().join(relative)).unwrap();

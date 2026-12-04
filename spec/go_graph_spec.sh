@@ -10,7 +10,8 @@ Describe 'Go graph'
   }
 
   go_read_only_replay_unavailable() {
-    [ "$(uname -s)" != Linux ]
+    case "$(uname -s)" in Linux|Darwin) return 1 ;; esac
+    return 0
   }
 
   change_tracker_unavailable() {
@@ -69,7 +70,7 @@ Describe 'Go graph'
 
   It 'keeps native Go target hashes equal across checkout paths'
     Skip if 'Go toolchain unavailable on this host' go_toolchain_unavailable
-    Skip if 'Native Go read-only graph replay requires Linux bootstrap probes' go_read_only_replay_unavailable
+    Skip if 'Native Go read-only graph replay requires recorded bootstrap probes' go_read_only_replay_unavailable
     When call compare_native_go_target_hashes
     The status should be success
   End
@@ -97,7 +98,11 @@ EOF_GO
     export STRUO_CHANGE_TRACKER=1 STRUO_RESOLUTION_CACHE=1
     struo --quiet build go_release > /dev/null || return
     "$WORKSPACE/.struo/out/go_release/go_release" || return
-    test -s "$WORKSPACE/.struo/resolution.json" || return
+    if [ "$(uname -s)" = Darwin ]; then
+      test ! -e "$WORKSPACE/.struo/resolution.json" || return
+    else
+      test -s "$WORKSPACE/.struo/resolution.json" || return
+    fi
     printf 'second\n' > "$WORKSPACE/assets/b.txt"
     rm -rf "$WORKSPACE/.struo/build-receipts"
     struo --quiet build go_release > /dev/null || return
@@ -119,7 +124,11 @@ EOF_GO
     printf '//go:build windows\n\nNOT_AN_ASSEMBLY_INSTRUCTION\n' > "$WORKSPACE/extra.s"
     export STRUO_CHANGE_TRACKER=1 STRUO_RESOLUTION_CACHE=1
     struo --quiet build --sandbox inputs go_release > /dev/null || return
-    test -s "$WORKSPACE/.struo/resolution.json" || return
+    if [ "$(uname -s)" = Darwin ]; then
+      test ! -e "$WORKSPACE/.struo/resolution.json" || return
+    else
+      test -s "$WORKSPACE/.struo/resolution.json" || return
+    fi
     printf '//go:build !windows\n\nNOT_AN_ASSEMBLY_INSTRUCTION\n' > "$WORKSPACE/extra.s"
     rm -rf "$WORKSPACE/.struo/build-receipts"
     struo --quiet build --sandbox inputs go_release > /dev/null 2> "$SPEC_ROOT/build.err" && return 1

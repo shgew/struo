@@ -93,7 +93,7 @@ jobs:
       # checkout: Struo rejects resolver sources that resolve outside it.
       - name: Attach cache volume
         if: startsWith(matrix.runner, 'tuist-')
-        uses: tuist/cache-volume@45b3ecfc8e17971a9d839825e7d369f7db0aa32f # v1.13.2
+        uses: tuist/cache-volume@fc419583a6033b0e0eb3c39083e32248d2055966 # v1.13.3
         with:
           key: release-${{ matrix.target }}
           path: target
@@ -107,7 +107,7 @@ jobs:
       # Linux, whether or not sound is used at runtime.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y binutils build-essential libcap-ng-dev libasound2-dev bubblewrap
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
       - name: Cache Rust
@@ -191,7 +191,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Attach cache volume
-        uses: tuist/cache-volume@45b3ecfc8e17971a9d839825e7d369f7db0aa32f # v1.13.2
+        uses: tuist/cache-volume@fc419583a6033b0e0eb3c39083e32248d2055966 # v1.13.3
         with:
           key: release-${{ matrix.target }}
           path: target
@@ -199,7 +199,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: "rust jq"
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
       - name: Select Struo cache
@@ -304,7 +304,7 @@ jobs:
     if: needs.detect.outputs.should-release == 'true' && needs.publish.result == 'success' && needs.build-sdk-libs.result == 'success'
     # npm trusted publishing accepts OIDC tokens only from GitHub-hosted
     # runners, so this job cannot move to Tuist's runners.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       # npm and RubyGems authenticate through trusted publishing: each trades this workflow's

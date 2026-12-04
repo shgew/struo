@@ -1,3 +1,16 @@
+def _swiftpm_versioned_manifests(files):
+    # A versioned manifest counts next to a package manifest, for a Swift
+    # version of at most three numeric components.
+    manifests = []
+    for path in sorted(files):
+        directory, _, name = path.rpartition("/")
+        if not name.startswith("Package@swift-") or not name.endswith(".swift"):
+            continue
+        version = name[len("Package@swift-"):-len(".swift")].split(".")
+        if len(version) <= 3 and all([part.isdigit() for part in version]) and (directory + "/" if directory else "") + "Package.swift" in files:
+            manifests.append(path)
+    return manifests
+
 def _swift_package_workspace_resolver(ctx):
     attrs = ctx["attrs"]
     manifest = _swiftpm_manifest_file(attrs)
@@ -20,7 +33,7 @@ def _swift_package_workspace_resolver(ctx):
         "selection_name": prefix + "_Selection",
         "swift": swift,
         "toolchain_identity": compiler["identity"],
-        "current_tools_version": host_command([compiler["swiftc_path"], "--version"], env = compiler["env"]).strip().split("version ")[1].split(" ")[0],
+        "current_tools_version": _swiftpm_compiler_tools_version(compiler),
         "environment": native_context["environment"],
         "previous_lock": ctx["files"].get(_swiftpm_package_file(attrs, "Package.resolved")),
         "registry_configuration": _swiftpm_registry_configuration_at(absolute, native_context),
@@ -31,11 +44,12 @@ def _swift_package_workspace_resolver(ctx):
             "swift": swift, "toolchain_identity": compiler["identity"], "environment": native_context["environment"],
         }}],
         "roots": ["./" + prefix],
+        "owner_srcs": _swiftpm_versioned_manifests(ctx["files"]),
         "attrs": {"_default_test_roots": [prefix]},
         "deferred": [defer_graph(
             key = prefix + "_Start", after = ["./" + producer], implementation = "swift_package_workspace_start",
             promises = {prefix: "swift_package_catalog"}, args = state,
-            selectors = {prefix + "_Snippet_": "./" + prefix},
+            selectors = {prefix + "_": "./" + prefix},
             read = {"./" + producer: ["manifest.json"]},
         )],
     }
@@ -99,13 +113,12 @@ def swift_package_workspace_lower(ctx):
     packages = _swiftpm_selected_package_infos(selection, selection["sources"], state["catalog"])
     root = None
     for package in packages:
-        if any([target.get("pluginUsages") for target in package["info"].get("targets") or []]):
-            fail("selected Swift package plugins require a resolution-free plugin planner; native SwiftPM planning is not permitted")
         source = selection["sources"][_swiftpm_source_key(package["pin"])]
         if source.get("local"):
             package["files"] = walk_workspace_files(package["path"])
         else:
             package.update(_swiftpm_source_view(ctx, source))
+        package["info"] = _xcode_swift_package_with_conventional_paths(package["path"], package["info"], package["files"])
         package["info"] = _xcode_swift_package_with_implicit_resources(package["path"], "", package["info"], files = package["files"])
         if package["identity"] == state["root_identity"]:
             root = package
@@ -122,6 +135,7 @@ def swift_package_workspace_lower(ctx):
     tools = []
     products = []
     product_names = {product["name"]: True for product in root["info"]["products"]}
+    manifest = root["pin"]["manifest"]
     for target in root["info"]["targets"]:
         if target.get("type") != "executable":
             continue
@@ -130,8 +144,14 @@ def swift_package_workspace_lower(ctx):
         if spec.get("kind") != "apple_application" or not _filter_swift_sources(spec["srcs"]):
             continue
         tools.append("./" + name)
-        if target["name"] not in product_names:
-            products.append(name)
+        if target["name"] in product_names:
+            continue
+        if target["name"] == manifest["name"] + "PackageTests" and any([
+            _swiftpm_test_has_module(root, test, emitted)
+            for test in manifest["targets"] if test.get("type") == "test"
+        ]):
+            continue
+        products.append(name)
     for product in root["info"]["products"]:
         if "plugin" in (product.get("type") or {}):
             continue
@@ -162,7 +182,7 @@ def swift_package_workspace_lower(ctx):
             "name": target,
             "kind": "apple_executable",
             "deps": snippet_deps,
-            "srcs": [_glob_literal(_xcode_target_input_path(ctx, source))],
+            "srcs": [_xcode_target_input_path(ctx, source)],
             "attrs": {
                 "product_name": name,
                 "platform": platform,
@@ -185,7 +205,42 @@ def swift_package_workspace_lower(ctx):
             spec["dependencies"] = {"test_tools": tools}
     if attrs.get("coverage_per_test"):
         _apple_coverage_native_specs(graph["specs"])
-    return {"targets": graph["specs"] + [{"name": state["catalog"], "kind": "swift_package_catalog", "deps": ["./" + name for name in _unique(products)], "attrs": {"_default_test_roots": tests}}]}
+    return {"targets": _swiftpm_literal_sources(graph["specs"]) + [{"name": state["catalog"], "kind": "swift_package_catalog", "deps": ["./" + name for name in _unique(products)], "attrs": {"_default_test_roots": tests}}]}
+
+def _swiftpm_test_has_module(package, target, emitted):
+    if (emitted.get(package["target_names"][target["name"]]) or {}).get("kind") == "apple_test_bundle":
+        return True
+    # Native SwiftPM also constructs modules from resources or headers without compile sources.
+    path, files = package["path"], package["files"]
+    target_path = _xcode_swift_package_target_path(target)
+    target_root = _xcode_join(path, target_path)
+    excluded = target.get("exclude") or []
+    tools = _xcode_version_key((package["pin"]["manifest"].get("toolsVersion") or {}).get("_version") or "5.3")
+    resources = target.get("resources") or []
+    # Since 6.0 SwiftPM adds declarations the directory scan did not handle, including sibling resources.
+    if tools >= _xcode_version_key("6.0") and any([resource.get("path") for resource in resources]):
+        return True
+    declared = [_xcode_join(target_root, resource["path"]) for resource in resources if resource.get("path")]
+    for file in _xcode_package_files(target_root, files) + [
+        _xcode_join(target_root, resource["path"]) for resource in resources
+        if resource.get("path") and "copy" in (resource.get("rule") or {}) and
+        _xcode_package_is_directory(_xcode_join(target_root, resource["path"]), files)
+    ]:
+        if not _xcode_path_is_within(file, [target_root]):
+            continue
+        parts = file[len(target_root):].split("/")
+        if any([part.startswith(".") or part.endswith((".xcodeproj", ".playground", ".xcworkspace")) for part in parts]):
+            continue
+        if _xcode_swift_package_target_path_is_excluded(path, target_path, excluded, file):
+            continue
+        if _xcode_path_is_within(file, declared):
+            return True
+        basename = parts[-1].split(".")
+        if len(basename) > 1 and basename[-1] in ["h", "hh", "hpp", "h++", "hp", "hxx", "H", "ipp", "def"]:
+            return True
+        if tools >= _xcode_version_key("5.3") and len(parts) > 1 and parts[-2].endswith(".lproj"):
+            return True
+    return False
 
 def _swiftpm_catalog_impl(ctx):
     return {"swift_package_catalog": True, "targets": ctx["deps"]}

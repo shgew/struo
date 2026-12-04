@@ -132,14 +132,23 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
             "sha384" => <sha2::Sha384 as sha2::Digest>::digest(&bytes).to_vec(),
             "sha512" => <sha2::Sha512 as sha2::Digest>::digest(&bytes).to_vec(),
             "blake3" => blake3::hash(&bytes).as_bytes().to_vec(),
+            "xxh3_64" => {
+                let hash = xxhash_rust::xxh3::xxh3_64(&bytes);
+                if output_encoding == "decimal" {
+                    return Ok(hash.to_string());
+                }
+                hash.to_be_bytes().to_vec()
+            }
             _ => anyhow::bail!(
-                "content_digest algorithm must be sha1, sha256, sha384, sha512, or blake3"
+                "content_digest algorithm must be sha1, sha256, sha384, sha512, blake3, or xxh3_64"
             ),
         };
         match output_encoding {
             "hex" => Ok(hex::encode(digest)),
             "base64" => Ok(base64::engine::general_purpose::STANDARD.encode(digest)),
-            _ => anyhow::bail!("content_digest output_encoding must be hex or base64"),
+            _ => anyhow::bail!(
+                "content_digest output_encoding must be hex or base64, or decimal for xxh3_64"
+            ),
         }
     }
 
@@ -174,9 +183,10 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
     fn yaml_decode<'v>(
         src: &str,
         #[starlark(require = named, default = false)] capture_errors: bool,
+        #[starlark(require = named, default = false)] mapping_entries: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
-        let parsed = yaml_to_json(src);
+        let parsed = yaml_to_json(src, mapping_entries);
         if !capture_errors {
             return Ok(json_to_value(eval.heap(), &parsed?));
         }
@@ -286,16 +296,23 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
     }
 }
 
-fn yaml_to_json(src: &str) -> anyhow::Result<JsonValue> {
+fn yaml_to_json(src: &str, mapping_entries: bool) -> anyhow::Result<JsonValue> {
     let mut options = serde_saphyr::Options::default();
     options.strict_booleans = true;
     let value: serde_yaml::Value = serde_saphyr::from_str_with_options(src, options)
         .map_err(|_| anyhow::anyhow!("could not decode YAML as JSON-compatible data"))?;
-    yaml_value_to_json(value)
+    yaml_value_to_json(value, mapping_entries)
 }
 
-fn yaml_value_to_json(value: serde_yaml::Value) -> anyhow::Result<JsonValue> {
+fn yaml_value_to_json(
+    value: serde_yaml::Value,
+    mapping_entries: bool,
+) -> anyhow::Result<JsonValue> {
     use serde_yaml::Value as Yaml;
+    anyhow::ensure!(
+        !mapping_entries || matches!(&value, Yaml::Mapping(_) | Yaml::Tagged(_)),
+        "ordered YAML entries require a root mapping"
+    );
     Ok(match value {
         Yaml::Null => JsonValue::Null,
         Yaml::Bool(value) => JsonValue::Bool(value),
@@ -304,11 +321,12 @@ fn yaml_value_to_json(value: serde_yaml::Value) -> anyhow::Result<JsonValue> {
         Yaml::Sequence(items) => JsonValue::Array(
             items
                 .into_iter()
-                .map(yaml_value_to_json)
+                .map(|value| yaml_value_to_json(value, false))
                 .collect::<anyhow::Result<_>>()?,
         ),
         Yaml::Mapping(mapping) => {
             let mut object = serde_json::Map::with_capacity(mapping.len());
+            let mut order = Vec::new();
             for (key, value) in mapping {
                 let key = match key {
                     Yaml::String(key) => key,
@@ -318,15 +336,30 @@ fn yaml_value_to_json(value: serde_yaml::Value) -> anyhow::Result<JsonValue> {
                     other => anyhow::bail!("unsupported YAML mapping key: {other:?}"),
                 };
                 if object
-                    .insert(key.clone(), yaml_value_to_json(value)?)
+                    .insert(key.clone(), yaml_value_to_json(value, false)?)
                     .is_some()
                 {
                     anyhow::bail!("YAML mapping keys collide after scalar conversion: {key}");
                 }
+                if mapping_entries {
+                    order.push(key);
+                }
             }
-            JsonValue::Object(object)
+            if mapping_entries {
+                JsonValue::Array(
+                    order
+                        .into_iter()
+                        .map(|key| {
+                            let value = object.remove(&key).expect("decoded mapping key");
+                            serde_json::json!([key, value])
+                        })
+                        .collect(),
+                )
+            } else {
+                JsonValue::Object(object)
+            }
         }
-        Yaml::Tagged(tagged) => yaml_value_to_json(tagged.value)?,
+        Yaml::Tagged(tagged) => yaml_value_to_json(tagged.value, mapping_entries)?,
     })
 }
 
@@ -388,6 +421,7 @@ mod tests {
     fn yaml_keeps_version_like_scalars_and_stringifies_keys() {
         let value = yaml_to_json(
             "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      a: {specifier: ^1.0.0, version: 1.0.0}\n1: one\ntrue: yes\n",
+            false,
         )
         .unwrap();
         assert_eq!(value["lockfileVersion"], "9.0");

@@ -58,6 +58,83 @@ fn scan_rejects_incomplete_records() {
 }
 
 #[test]
+fn explicit_module_scan_overrides_compile_backend_threads() {
+    let (store, result) = evaluate(
+        r#"
+def _apple_module_toolchain_identity(swiftc):
+    return "toolchain"
+def declare_compile(mode):
+    _apple_swift_action(
+        {"label": {"id": "Numbers"}}, {"explicit_modules": True},
+        {"swiftc_path": "swiftc", "env": {}}, [],
+        argv = ["swiftc", "-c", mode, "-I", "-num-threads", "-D", "FEATURE",
+                "-j2", "-num-threads", "2",
+                "-Xfrontend", "-num-threads", "-Xfrontend", "2",
+                "-output-file-map", "objects.json", "A.swift", "B.swift"],
+        inputs = ["objects.json", "A.swift", "B.swift"],
+        outputs = ["A.o", "B.o"], identifier = mode, resources = {"cpu_slots": 2},
+    )
+declare_compile("-wmo")
+declare_compile("-enable-batch-mode")
+result = True
+"#,
+    );
+    result.unwrap();
+    assert_eq!(store.actions.len(), 4);
+    let compile_args = [
+        "-I",
+        "-num-threads",
+        "-D",
+        "FEATURE",
+        "-j2",
+        "-num-threads",
+        "2",
+        "-Xfrontend",
+        "-num-threads",
+        "-Xfrontend",
+        "2",
+    ];
+    for [scan, expansion] in store.actions.as_chunks::<2>().0 {
+        assert_eq!(scan.resources.cpu_slots, 1);
+        assert!(scan.argv.iter().any(|arg| arg == "A.swift"));
+        assert!(scan.argv.iter().any(|arg| arg == "B.swift"));
+        assert!(scan
+            .argv
+            .windows(compile_args.len())
+            .any(|args| args == compile_args));
+        let last_thread_option = scan
+            .argv
+            .windows(2)
+            .rfind(|args| args[0] == "-num-threads")
+            .unwrap();
+        assert_eq!(last_thread_option, ["-num-threads", "0"]);
+        let Some(DeclaredActionOperation::ExpandActions { args, .. }) = &expansion.operation else {
+            panic!("missing compilation expansion");
+        };
+        let (expanded, result) = evaluate(&format!(
+            r#"
+def host_file_read(path):
+    return '{{"mainModuleName":"Numbers","modules":[{{"swift":"Numbers"}},{{}}]}}'
+result = apple_explicit_module_plan({{"args": json_decode({})}})
+"#,
+            serde_json::to_string(&args.to_string()).unwrap(),
+        ));
+        result.unwrap();
+        let compile = expanded.actions.last().unwrap();
+        assert_eq!(compile.resources.cpu_slots, 2);
+        assert!(compile
+            .argv
+            .windows(compile_args.len())
+            .any(|args| args == compile_args));
+        assert!(!compile
+            .argv
+            .windows(2)
+            .any(|args| args == ["-num-threads", "0"]));
+        assert_eq!(compile.outputs, ["A.o", "B.o"]);
+    }
+}
+
+#[test]
 fn deferred_compilation_declares_scan_and_module_inputs_before_planning() {
     let (store, result) = evaluate(
         r#"
@@ -251,9 +328,11 @@ fn scan_fixture() -> serde_json::Value {
                 "details": {"clang": {
                     "moduleMapPath": "include/module.modulemap",
                     "commandLine": ["-frontend", "-emit-pcm", "include/module.modulemap",
+                        "-Xcc", "-fdebug-prefix-map=/workspace=.",
                         "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers/project.hmap",
                         "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers",
-                        "-o", ".struo/out/modules/test/Native.pcm"]
+                        "-o", ".struo/out/modules/test/Native.pcm",
+                        "-Xcc", "-working-directory", "-Xcc", "/workspace"]
                 }}
             }
         ]
@@ -311,10 +390,27 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
         ["project-headers/project.hmap", "project-headers"]
     );
     assert!(!native.depends_on_prior_actions);
+    assert!(native
+        .argv
+        .contains(&"-fdebug-prefix-map={{struo.execution_root}}=.".into()));
+    assert!(native
+        .argv
+        .windows(3)
+        .any(|args| args == ["-working-directory", "-Xcc", "."]));
+    assert!(native
+        .argv
+        .windows(2)
+        .any(|args| args == ["-Xcc", "-fmodule-file-home-is-cwd"]));
     let wrapper = &store.actions[1];
     assert!(wrapper.inputs.contains(&native.outputs[0]));
     assert!(wrapper.inputs.contains(&"Wrapper.swiftinterface".into()));
+    assert!(wrapper.inputs.contains(&"include/module.modulemap".into()));
     assert!(!wrapper.inputs.contains(&"include/Native.h".into()));
+    assert!(!wrapper.argv.contains(&"-fmodule-file-home-is-cwd".into()));
+    assert!(wrapper
+        .argv
+        .windows(2)
+        .any(|args| args == ["-Xcc", "-fmodule-map-file=include/module.modulemap"]));
     assert!(wrapper
         .argv
         .contains(&format!("-fmodule-file=Native={}", native.outputs[0])));
@@ -326,10 +422,42 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     let compile = store.actions.last().unwrap();
     assert!(compile.inputs.contains(&wrapper.outputs[0]));
     assert!(compile.inputs.contains(&store.actions[2].outputs[0]));
+    assert!(compile.inputs.contains(&"include/module.modulemap".into()));
+    assert!(compile
+        .argv
+        .windows(2)
+        .any(|args| args == ["-Xcc", "-fmodule-map-file=include/module.modulemap"]));
     assert!(compile
         .argv
         .contains(&"-disable-implicit-swift-modules".into()));
     assert!(compile.argv.contains(&"-fno-implicit-modules".into()));
+    let mut portable_scan = scan_fixture();
+    portable_scan["modules"][5]["details"]["clang"]["commandLine"][4] =
+        "-fdebug-prefix-map={{struo.execution_root}}=.".into();
+    let (portable, result) = plan(&portable_scan, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    assert_eq!(portable.actions[0].outputs, native.outputs);
+    portable_scan["modules"][5]["details"]["clang"]["commandLine"][4] =
+        "-fdebug-prefix-map=/workspace=mapped".into();
+    let (changed, result) = plan(&portable_scan, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    assert_ne!(changed.actions[0].outputs, native.outputs);
+    portable_scan["modules"][5]["details"]["clang"]["commandLine"][4] =
+        "-fdebug-prefix-map=/workspace-other=.".into();
+    let (external, result) = plan(&portable_scan, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    assert!(external.actions[0]
+        .argv
+        .contains(&"-fdebug-prefix-map=/workspace-other=.".into()));
+    let mut implicit_map = scan_fixture();
+    implicit_map["modules"][5]["sourceFiles"] = serde_json::json!(["include/Native.h"]);
+    let (store, result) = plan(&implicit_map, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    for index in [0, 1, 3] {
+        assert!(store.actions[index]
+            .inputs
+            .contains(&"include/module.modulemap".into()));
+    }
 }
 
 #[test]

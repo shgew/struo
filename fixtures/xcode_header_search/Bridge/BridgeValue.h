@@ -1,0 +1,1 @@
+#define BRIDGE_VALUE 0

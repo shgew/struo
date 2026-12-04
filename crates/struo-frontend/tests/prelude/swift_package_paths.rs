@@ -403,3 +403,84 @@ fn swift_package_warm_manifest_dump_invalidates_manifest_source_additions_and_re
         }
     }
 }
+
+#[test]
+fn swift_package_targets_use_the_first_conventional_directory() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+def paths(files):
+    info = _xcode_swift_package_with_conventional_paths("Packages/Layout", {{"targets": [
+        {{"name": "Lib", "type": "regular"}},
+        {{"name": "LibTests", "type": "test"}},
+        {{"name": "Pinned", "type": "regular", "path": "Custom"}},
+        {{"name": "Vendor", "type": "binary"}},
+    ]}}, ["Packages/Layout/" + file for file in files])
+    return [target.get("path") for target in info["targets"]]
+result = repr([
+    paths(["Sources/Lib/Lib.swift", "Tests/LibTests/Tests.swift"]),
+    paths(["Source/Lib/Lib.swift", "Tests/LibTests/Tests.swift"]),
+    paths(["src/Lib/Lib.swift", "src/LibTests/Tests.swift"]),
+    paths(["Sources/Other/Other.swift", "Source/Lib/Lib.swift"]),
+    paths(["Package.swift"]),
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[[None, None, "Custom", None], ["Source/Lib", None, "Custom", None], ["src/Lib", "src/LibTests", "Custom", None], [None, "Sources/LibTests", "Custom", None], [None, None, "Custom", None]]"#
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn swift_package_local_dependency_aliases_name_one_directory() {
+    let workspace = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let packages = workspace.path().join("Packages");
+    std::fs::create_dir_all(packages.join("Shared")).unwrap();
+    std::os::unix::fs::symlink("Shared", packages.join("Alias")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), packages.join("Outside")).unwrap();
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+def path(name):
+    manifest = {{"dependencies": [{{"fileSystem": [{{"identity": name, "path": workspace_root() + "/Packages/" + name}}]}}], "targets": []}}
+    edge = _swiftpm_resolution_manifest_edges(manifest, root = True)[0]
+    return edge["requirement"]["unversioned"][len(workspace_root()):]
+result = repr([path("Shared"), path("Alias"), path("Outside"), path("Missing")])
+"#
+    );
+    let (_, result) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(
+        result.unwrap(),
+        r#"["/Packages/Shared", "/Packages/Shared", "/Packages/Outside", "/Packages/Missing"]"#
+    );
+}
+
+#[test]
+fn swift_package_sources_with_glob_characters_are_matched_literally() {
+    let workspace = TempDir::new().unwrap();
+    let source = format!(
+        r#"{}
+def _xcode_local_swift_package_specs(ctx, packages, platform, minimum_os, variant, root_identities = None, owner_package = None, target_prefix = "", resolved_traits = None, module_aliases = {{}}, host_module_aliases = None):
+    return {{"products": {{}}, "modules": {{}}, "specs": [
+        {{"name": "Support", "kind": "apple_library", "srcs": ["Local[fixture]/Sources/Support/What?.swift", "Sources/Plain.swift"], "deps": [], "attrs": {{"resources": []}}}},
+    ]}}
+pin = {{"identity": "root", "root": True, "package_name": "Root", "path": workspace_root(), "manifest": {{"name": "Root", "targets": [], "products": []}}}}
+selection = {{"status": "resolved", "pins": [pin], "traits": {{"root": []}}, "sources": {{_swiftpm_source_key(pin): {{"path": "", "local": True}}}}}}
+graph = swift_package_workspace_lower({{"args": {{"attrs": {{}}, "selection": selection, "root_identity": "root", "catalog": "catalog", "tools_version": "6.0.0"}}, "label": {{"package": "", "name": "root", "id": "root"}}}})
+result = repr([target["srcs"] for target in graph["targets"] if target["name"] == "Support"])
+"#,
+        all_prelude_source()
+    );
+    let (_, result) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_prelude_source_to_repr(source)
+    });
+    assert_eq!(
+        result.unwrap(),
+        r#"[["Local[[]fixture[]]/Sources/Support/What[?].swift", "Sources/Plain.swift"]]"#
+    );
+}

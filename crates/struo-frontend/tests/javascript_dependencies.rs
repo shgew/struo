@@ -622,8 +622,8 @@ fn each_lockfile_yields_one_fetch_per_package_and_per_member_closures() {
         "is-number@7.0.0",
         "js-tokens@4.0.0",
         "loose-envify@1.4.0",
-        "react@18.2.0",
-        "use-sync-external-store@1.2.0",
+        "react@18.3.1",
+        "use-sync-external-store@1.7.0",
     ]);
     for manager in MANAGERS {
         let workspace = workspace(manager);
@@ -1066,7 +1066,7 @@ fn berry_does_not_take_a_peer_from_an_unrelated_workspace() {
         let mut manifest: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         if add {
-            manifest["dependencies"]["use-sync-external-store"] = serde_json::json!("1.2.0");
+            manifest["dependencies"]["use-sync-external-store"] = serde_json::json!("1.7.0");
         } else {
             manifest["dependencies"]
                 .as_object_mut()
@@ -1083,7 +1083,7 @@ fn berry_does_not_take_a_peer_from_an_unrelated_workspace() {
         .unwrap()
         .remove(serde_yaml::Value::String("use-sync-external-store".into()));
     lock["root@workspace:."]["dependencies"]["use-sync-external-store"] =
-        serde_yaml::Value::String("npm:1.2.0".into());
+        serde_yaml::Value::String("npm:1.7.0".into());
     fs::write(path, serde_yaml::to_string(&lock).unwrap()).unwrap();
     let graph = struo_frontend::load_graph_workspace(workspace.path()).unwrap();
     let owner = graph
@@ -1125,17 +1125,17 @@ fn berry_accepts_parent_self_and_peer_with_default_providers() {
             .unwrap()
             .remove(serde_yaml::Value::String(removed.into()));
         if parent_self {
-            lock["react@npm:18.2.0"]["dependencies"]["use-sync-external-store"] =
-                serde_yaml::Value::String("npm:1.2.0".into());
+            lock["react@npm:18.3.1"]["dependencies"]["use-sync-external-store"] =
+                serde_yaml::Value::String("npm:1.7.0".into());
         } else {
-            lock["use-sync-external-store@npm:1.2.0"]["dependencies"]["react"] =
-                serde_yaml::Value::String("npm:18.2.0".into());
+            lock["use-sync-external-store@npm:1.7.0"]["dependencies"]["react"] =
+                serde_yaml::Value::String("npm:18.3.1".into());
         }
         fs::write(path, serde_yaml::to_string(&lock).unwrap()).unwrap();
         let graph = load(&workspace);
         let closure = locked_closure(&graph, "packages+a.node_modules");
-        assert!(closure.contains("react@18.2.0"));
-        assert!(closure.contains("use-sync-external-store@1.2.0"));
+        assert!(closure.contains("react@18.3.1"));
+        assert!(closure.contains("use-sync-external-store@1.7.0"));
     }
 }
 
@@ -1220,5 +1220,458 @@ fn javascript_test_actions_exclude_installer_state_but_keep_package_code() {
             .unwrap()
             .iter()
             .any(|input| input == file));
+    }
+}
+
+fn analyze_pnpm_policy_layout(
+    root: &Path,
+) -> anyhow::Result<struo_frontend::analysis::AnalysisResult> {
+    let targets = struo_frontend::load_toml_str(
+        "struo.toml",
+        "[[target]]\nname = 'layout'\nkind = 'javascript_node_modules'\n[target.attrs]\npackage_manager = 'pnpm'\n",
+    )?;
+    let engine = struo_frontend::analysis::AnalysisEngine::for_workspace(root)?;
+    let graph = engine.load_graph_workspace_from_targets(root, targets)?;
+    engine.analyze_target_capability(&graph[0], root, &[], "build")
+}
+
+#[test]
+fn pnpm_layout_exposes_only_validated_regular_policy_files() {
+    let workspace = TempDir::new().unwrap();
+    let analyze = || analyze_pnpm_policy_layout(workspace.path());
+    assert_eq!(
+        analyze().unwrap().provider["javascript_sources"],
+        serde_json::json!([])
+    );
+    fs::write(
+        workspace.path().join("pnpm-workspace.yaml"),
+        "enablePrePostScripts: false\n",
+    )
+    .unwrap();
+    fs::write(
+        workspace.path().join(".npmrc"),
+        "enable-pre-post-scripts=true\n",
+    )
+    .unwrap();
+    assert_eq!(
+        analyze().unwrap().provider["javascript_sources"],
+        serde_json::json!(["pnpm-workspace.yaml", ".npmrc"])
+    );
+    fs::write(
+        workspace.path().join(".npmrc"),
+        "//registry.example/:_authToken=private\n",
+    )
+    .unwrap();
+    assert!(analyze()
+        .unwrap_err()
+        .to_string()
+        .contains("authentication tokens or passwords"));
+    fs::remove_file(workspace.path().join(".npmrc")).unwrap();
+    fs::create_dir(workspace.path().join(".npmrc")).unwrap();
+    assert!(analyze().unwrap_err().to_string().contains("regular file"));
+    fs::remove_dir(workspace.path().join(".npmrc")).unwrap();
+    #[cfg(unix)]
+    {
+        let outside = TempDir::new().unwrap();
+        let source = outside.path().join("policy");
+        fs::write(&source, "enable-pre-post-scripts=false\n").unwrap();
+        std::os::unix::fs::symlink(&source, workspace.path().join(".npmrc")).unwrap();
+        assert!(analyze().unwrap_err().to_string().contains("regular file"));
+        fs::remove_file(source).unwrap();
+        assert!(analyze().unwrap_err().to_string().contains("regular file"));
+    }
+}
+
+#[test]
+fn pnpm_policy_rejects_credential_url_authorities() {
+    let mut accepted = Vec::new();
+    for (path, contents) in [
+        (
+            ".npmrc",
+            "enable-pre-post-scripts=false\nhttps-proxy=http://alice:s3cret@proxy.example:8080\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "enablePrePostScripts: false\nhttpsProxy: 'http://alice:s3cret@proxy.example:8080'\n",
+        ),
+        (".npmrc", "proxy=//alice:s3cret@proxy.example:8080\n"),
+        (
+            "pnpm-workspace.yaml",
+            "{enablePrePostScripts: false, registry: 'https://registry.example', httpsProxy: 'https://alice:s3cret@proxy.example'}\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: \"http://alice:s3cret\\u0040proxy.example:8080\"\n",
+        ),
+        (
+            ".npmrc",
+            "https-proxy=\"http://alice:s3cret\\u0040proxy.example:8080\"\n",
+        ),
+        (".npmrc", "\"\\u005fpassword\"=\"s3cret\"\n"),
+        ("pnpm-workspace.yaml", "\"\\u005fpassword\": \"s3cret\"\n"),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: \"http:\\/\\/alice:s3cret\\u0040proxy.example\"\n",
+        ),
+        (
+            ".npmrc",
+            "https-proxy=\"http:\\/\\/alice:s3cret\\u0040proxy.example\"\n",
+        ),
+        (
+            ".npmrc",
+            "https-proxy=\"http://alice:two words@proxy.example\"\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: 'http://alice:two words@proxy.example'\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: 'http://ali\"ce:s3cret@proxy.example'\n",
+        ),
+        (
+            ".npmrc",
+            "https-proxy=alice:s3cret@proxy.example:8080\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: 'http:alice:s3cret@proxy.example'\n",
+        ),
+        (
+            ".npmrc",
+            "https-proxy=\"\\n//alice:s3cret@proxy.example\"\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: \"\\t//alice:s3cret@proxy.example\"\n",
+        ),
+        (
+            ".npmrc",
+            "https-proxy=socks5://alice:s3cret\\@proxy.example:1080\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: 'socks5://alice:s3cret\\@proxy.example:1080'\n",
+        ),
+        (".npmrc", "registry=//alice:s3cret@proxy.example\n"),
+        (
+            "pnpm-workspace.yaml",
+            "registry: '//alice:s3cret@proxy.example'\n",
+        ),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(workspace.path().join(path), contents).unwrap();
+        match analyze_pnpm_policy_layout(workspace.path()) {
+            Ok(_) => accepted.push(path),
+            Err(error) => {
+                let diagnostic = error.to_string();
+                assert!(diagnostic.contains("authentication tokens or passwords"));
+                assert!(!diagnostic.contains("s3cret"));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "credential URL accepted: {accepted:?}");
+}
+
+#[test]
+fn pnpm_policy_rejects_invalid_proxy_urls_without_leaking_values() {
+    for (path, contents) in [
+        (
+            ".npmrc",
+            "https-proxy=https://alice:s3cret@proxy.example:invalid\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: 'https://alice:s3cret@proxy.example:invalid'\n",
+        ),
+        (".npmrc", "https-proxy=//proxy.example/path://other\n"),
+        (
+            ".npmrc",
+            "https-proxy=http://alice:s3cret\\@proxy.example\n",
+        ),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(workspace.path().join(path), contents).unwrap();
+        let diagnostic = analyze_pnpm_policy_layout(workspace.path())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            diagnostic.contains("configuration URL is invalid"),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("s3cret"));
+        assert!(!diagnostic.contains("proxy.example"));
+        assert!(!diagnostic.contains("invalid port number"));
+        assert!(!diagnostic.contains("relative URL without a base"));
+    }
+}
+
+#[test]
+fn pnpm_policy_accepts_scoped_names_and_url_paths_and_queries() {
+    let mut rejected = Vec::new();
+    for (path, contents) in [
+        (".npmrc", "registry=https://registry.example/path/@scope\n"),
+        (
+            "pnpm-workspace.yaml",
+            "registry: 'https://registry.example/path/@scope'\nenablePrePostScripts: false\n",
+        ),
+        (
+            ".npmrc",
+            "registry=https://registry.npmjs.org\n@scope:registry=https://registry.example\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "registry: https://registry.npmjs.org\ncatalog:\n  '@types/node': ^22\n",
+        ),
+        (".npmrc", "registry=https://registry.example?user=@scope\n"),
+        (
+            "pnpm-workspace.yaml",
+            "registry: https://registry.example?user=@scope\n",
+        ),
+        (
+            ".npmrc",
+            "registry=\"https:\\/\\/registry.example\\u002f@scope\"\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "registry: \"https:\\/\\/registry.example\\u002f@scope\"\n",
+        ),
+        (".npmrc", "# example=\"C:\\company\\ca.pem\"\n"),
+        (".npmrc", "cafile=\"C:\\company\\ca.pem\"\n"),
+        (".npmrc", "https-proxy=http:/alice:s3cret@proxy.example\n"),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: 'http:/alice:s3cret@proxy.example'\n",
+        ),
+        (
+            ".npmrc",
+            "https-proxy=\"http:\\t//alice:s3cret@proxy.example\"\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: \"http:\\t//alice:s3cret@proxy.example\"\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "catalog:\n  proxy: npm:foo@1.0.0\n  '@types/node': ^22\n",
+        ),
+        (".npmrc", "https-proxy=http://alice\\@proxy.example\n"),
+        (
+            "pnpm-workspace.yaml",
+            "httpsProxy: 'http://alice\\@proxy.example'\n",
+        ),
+        (".npmrc", "https-proxy=\n"),
+        ("pnpm-workspace.yaml", "httpsProxy: ''\n"),
+        (".npmrc", "registry=//registry.example/path/@scope\n"),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(workspace.path().join(path), contents).unwrap();
+        if analyze_pnpm_policy_layout(workspace.path()).is_err() {
+            rejected.push(contents);
+        }
+    }
+    assert!(
+        rejected.is_empty(),
+        "credential-free URL rejected: {rejected:?}"
+    );
+}
+
+#[test]
+fn pnpm_policy_rejects_malformed_registry_urls_without_leaking_values() {
+    for (path, contents) in [
+        (
+            ".npmrc",
+            "registry=https://alice:s3cret@registry.example:invalid\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "registry: 'https://alice:s3cret@registry.example:invalid'\n",
+        ),
+        (
+            ".npmrc",
+            "@scope:registry=https://alice:s3cret@registry.example:invalid\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "'@scope:registry': 'https://alice:s3cret@registry.example:invalid'\n",
+        ),
+        (
+            ".npmrc",
+            "registry=\"https://alice:s3cret\\u0040registry.example:invalid\"\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "registry: \"https://alice:s3cret\\u0040registry.example:invalid\"\n",
+        ),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(workspace.path().join(path), contents).unwrap();
+        let diagnostic = analyze_pnpm_policy_layout(workspace.path())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            diagnostic.contains("configuration URL is invalid"),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("s3cret"));
+        assert!(!diagnostic.contains("registry.example"));
+        assert!(!diagnostic.contains("invalid port number"));
+    }
+}
+
+#[test]
+fn pnpm_policy_rejects_malformed_special_scheme_registry_values() {
+    for value in [
+        "http:alice:s3cret@registry.example:invalid",
+        "http:/alice:s3cret@registry.example:invalid",
+        "http:\t//alice:s3cret@registry.example:invalid",
+        "https:////alice:s3cret@registry.example:invalid",
+        r"https:\\alice:s3cret@registry.example:invalid",
+    ] {
+        for path in [".npmrc", "pnpm-workspace.yaml"] {
+            for (candidate, expected) in [
+                (value.to_owned(), "configuration URL is invalid"),
+                (
+                    value.replace(":invalid", ":8080"),
+                    "authentication tokens or passwords",
+                ),
+            ] {
+                let workspace = TempDir::new().unwrap();
+                let quoted = serde_json::to_string(&candidate).unwrap();
+                let contents = if path == ".npmrc" {
+                    format!("registry={quoted}\n")
+                } else {
+                    format!("registry: {quoted}\n")
+                };
+                fs::write(workspace.path().join(path), contents).unwrap();
+                let diagnostic = analyze_pnpm_policy_layout(workspace.path())
+                    .unwrap_err()
+                    .to_string();
+                assert!(diagnostic.contains(expected), "{diagnostic}");
+                assert!(!diagnostic.contains("s3cret"));
+                assert!(!diagnostic.contains("registry.example"));
+                assert!(!diagnostic.contains("invalid port number"));
+            }
+        }
+    }
+}
+
+#[test]
+fn pnpm_policy_preserves_inert_url_comments_but_rejects_commented_secrets() {
+    for contents in [
+        "# https-proxy=http://proxy.example:PORT\n",
+        "; https-proxy=http://proxy.example:PORT\n",
+        "# registry=https://registry.example:PORT\n",
+        "# https-proxy=proxy.example:PORT\n",
+        "# example=\"C:\\company\\ca.pem\"\n",
+        "# https-proxy=http://proxy.example:PORT/path/@scope\n",
+        "# registry=https://registry.example:PORT?user=@scope\n",
+        "# registry=https://registry.example:invalid\\path\\@scope\n",
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(workspace.path().join(".npmrc"), contents).unwrap();
+        analyze_pnpm_policy_layout(workspace.path()).unwrap();
+    }
+    for contents in [
+        "# https-proxy=http://alice:s3cret@proxy.example:8080\n",
+        "; https-proxy=alice:s3cret@proxy.example:8080\n",
+        "# registry=https://alice:s3cret@registry.example:8080\n",
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(workspace.path().join(".npmrc"), contents).unwrap();
+        let diagnostic = analyze_pnpm_policy_layout(workspace.path())
+            .unwrap_err()
+            .to_string();
+        assert!(diagnostic.contains("authentication tokens or passwords"));
+        assert!(!diagnostic.contains("s3cret"));
+    }
+}
+
+#[test]
+fn pnpm_policy_refuses_malformed_active_urls_but_preserves_catalogs_and_valid_paths() {
+    for (path, contents) in [
+        (".npmrc", "registry=https://registry.example:invalid\n"),
+        (
+            "pnpm-workspace.yaml",
+            "registry: 'https://registry.example:invalid'\n",
+        ),
+        (
+            ".npmrc",
+            "registry=https://registry.example:invalid/path/@scope\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "registry: 'https://registry.example:invalid?user=@scope'\n",
+        ),
+        (
+            ".npmrc",
+            "registry=https://registry.example:invalid\\path\\@scope\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "registry: {url: 'https://registry.example'}\n",
+        ),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(workspace.path().join(path), contents).unwrap();
+        let diagnostic = analyze_pnpm_policy_layout(workspace.path())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            diagnostic.contains("configuration URL is invalid"),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("registry.example"));
+        assert!(!diagnostic.contains("invalid port number"));
+    }
+    for (path, contents) in [
+        (
+            ".npmrc",
+            "registry=https://registry.example:8443\\path\\@scope\n",
+        ),
+        (
+            "pnpm-workspace.yaml",
+            "catalog:\n  registry: npm:foo@1.0.0\n  '@types/node': ^22\n",
+        ),
+        ("pnpm-workspace.yaml", "httpsProxy: false\n"),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        fs::write(workspace.path().join(path), contents).unwrap();
+        analyze_pnpm_policy_layout(workspace.path()).unwrap();
+    }
+}
+
+#[test]
+fn berry_policy_requires_valid_active_urls_and_preserves_auth_guards() {
+    for (setting, expected) in [
+        ("npmRegistryServer: 'http:alice:s3cret@registry.example:invalid'", "configuration URL is invalid"),
+        ("httpProxy: 'http://alice:s3cret@proxy.example:invalid'", "configuration URL is invalid"),
+        ("npmScopes:\n  scope:\n    npmRegistryServer: 'https://alice:s3cret@registry.example:invalid'", "configuration URL is invalid"),
+        ("networkSettings:\n  '*.example':\n    httpsProxy: 'http://alice:s3cret@proxy.example:invalid'", "configuration URL is invalid"),
+        ("npmAuthToken: s3cret", "authentication tokens or passwords"),
+        ("npmRegistries:\n  '//registry.example':\n    npmAuthIdent: s3cret", "authentication tokens or passwords"),
+    ] {
+        let workspace = workspace("berry");
+        fs::write(workspace.path().join(".yarnrc.yml"), format!("nodeLinker: node-modules\n{setting}\n")).unwrap();
+        let diagnostic = struo_frontend::load_graph_workspace(workspace.path())
+            .unwrap_err()
+            .to_string();
+        assert!(diagnostic.contains(expected), "{diagnostic}");
+        assert!(!diagnostic.contains("s3cret"));
+        assert!(!diagnostic.contains("invalid port number"));
+    }
+    for setting in [
+        "npmRegistryServer: 'https://registry.example:8443\\path\\@scope'",
+        "httpProxy: 'http://proxy.example:8080'",
+        "# httpProxy: 'http://proxy.example:PORT'",
+        "# npmRegistryServer: 'https://registry.example:PORT'",
+    ] {
+        let workspace = workspace("berry");
+        fs::write(
+            workspace.path().join(".yarnrc.yml"),
+            format!("nodeLinker: node-modules\n{setting}\n"),
+        )
+        .unwrap();
+        load(&workspace);
     }
 }

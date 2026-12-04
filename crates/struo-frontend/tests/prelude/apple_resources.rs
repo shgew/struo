@@ -1,5 +1,149 @@
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn asset_symbol_extensions_follow_native_settings_and_preserve_authored_defaults() {
+    let workspace = TempDir::new().unwrap();
+    std::fs::create_dir(workspace.path().join("Assets.xcassets")).unwrap();
+    std::fs::write(workspace.path().join("App.swift"), "").unwrap();
+    for (settings, authored, expected) in [
+        ("{}", "None", Some("NO")),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "YES"}"#,
+            "None",
+            Some("YES"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "yes"}"#,
+            "None",
+            Some("YES"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "1"}"#,
+            "None",
+            Some("YES"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "true"}"#,
+            "None",
+            Some("YES"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": "NO"}"#,
+            "None",
+            Some("NO"),
+        ),
+        (
+            r#"{"ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS": ""}"#,
+            "None",
+            Some("NO"),
+        ),
+        ("None", "{}", None),
+        ("None", r#"{"asset_symbol_extensions": False}"#, Some("NO")),
+        ("None", r#"{"asset_symbol_extensions": True}"#, Some("YES")),
+    ] {
+        let source = format!(
+            r#"{}
+def host_os():
+    return "macos"
+def host_which(name):
+    return "/usr/bin/" + name
+def host_command(argv, **kwargs):
+    if "--find" in argv:
+        return "/toolchain/" + argv[len(argv) - 1] + "\n"
+    if "--show-sdk-path" in argv:
+        return "/sdks/iPhoneSimulator.sdk\n"
+    if "--version" in argv:
+        return "Swift version test\n"
+    if "-print-resource-dir" in argv:
+        return "/toolchain/resource\n"
+    fail("unexpected host command: " + repr(argv))
+def check():
+    settings = {settings}
+    attrs = {authored}
+    if settings != None:
+        files = {{"sources": ["App.swift"], "headers": [], "resources": [], "structured_resources": [], "asset_catalogs": ["Assets.xcassets"], "frameworks": [], "source_flags": {{}}, "project_header_dirs": []}}
+        attrs, product = _xcode_application_attrs({{"attr": {{}}}}, {{"name": "App"}}, settings, {{}}, "ios", files)
+    attrs.update({{"platform": "ios", "bundle_id": "dev.struo.App", "sdk_variant": "simulator", "asset_catalogs": ["Assets.xcassets"]}})
+    ctx = {{"label": {{"package": "", "name": "App", "id": "App"}}, "attr": attrs, "deps": [], "srcs": ["App.swift"], "build_dir": ".struo/out/App", "capability": "build"}}
+    return _apple_application_impl(ctx)["app_path"]
+result = repr(check())
+"#,
+            xcode_prelude_source()
+        );
+        let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_prelude_source_to_repr(source)
+        });
+        result.unwrap();
+        let symbols = action_by_identifier(&store, "apple_application_asset_symbols_App");
+        let actual = symbols
+            .argv
+            .windows(2)
+            .find(|pair| pair[0] == "--generate-swift-asset-symbol-extensions")
+            .map(|pair| pair[1].as_str());
+        assert_eq!(actual, expected, "settings={settings}, authored={authored}");
+        let assets = action_by_identifier(&store, "apple_application_assets_App");
+        assert!(!assets
+            .argv
+            .iter()
+            .any(|arg| arg == "--generate-swift-asset-symbol-extensions"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_directory_classification_revalidates_without_following_final_symlinks() {
+    use std::os::unix::fs::symlink;
+    use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, UnchangedWorkspace};
+
+    let workspace = TempDir::new().unwrap();
+    let resource = workspace.path().join("View.nib");
+    let prelude = apple_prelude_source();
+    let evaluate = |expression: &str| {
+        let source = format!("{prelude}\nresult = repr({expression})");
+        let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_prelude_source_to_repr(source)
+        });
+        (store.observations, result.unwrap())
+    };
+    let classify = || evaluate("_apple_is_directory(\"View.nib\")");
+    let engine = AnalysisEngine::from_source("").unwrap();
+    let holds = |observations| {
+        engine.observations_hold(
+            workspace.path(),
+            observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        )
+    };
+
+    let (missing, result) = classify();
+    assert_eq!(result, "False");
+    std::fs::write(&resource, "flat").unwrap();
+    assert!(holds(&missing), "a regular file is still not a directory");
+    std::fs::remove_file(&resource).unwrap();
+    std::fs::create_dir(&resource).unwrap();
+    assert!(!holds(&missing));
+
+    let (directory, result) = classify();
+    assert_eq!(result, "True");
+    let target = workspace.path().join("Original.nib");
+    std::fs::rename(&resource, &target).unwrap();
+    symlink(&target, &resource).unwrap();
+    assert!(!holds(&directory));
+
+    let (link, result) = classify();
+    assert_eq!(result, "False");
+    let (followed, result) = evaluate("host_directory_exists(workspace_root() + \"/View.nib\")");
+    assert_eq!(result, "True");
+    std::fs::remove_dir(&target).unwrap();
+    assert!(
+        holds(&link),
+        "the symlink target does not affect the answer"
+    );
+    assert!(!holds(&followed));
+}
+
 #[test]
 fn swift_package_coverage_instruments_only_reachable_product_sources() {
     let workspace = TempDir::new().unwrap();
@@ -163,6 +307,71 @@ result = repr(_apple_resource_bundle_target_impl(ctx))
         .outputs
         .iter()
         .any(|output| output.ends_with("/message.txt"))));
+}
+
+#[test]
+fn resource_compiles_and_embedded_signs_use_their_own_inputs() {
+    let workspace = TempDir::new().unwrap();
+    std::fs::create_dir(workspace.path().join("fr.lproj")).unwrap();
+    for path in ["fr.lproj/First.xib", "fr.lproj/Second.storyboard"] {
+        std::fs::write(workspace.path().join(path), "").unwrap();
+    }
+    let source = format!(
+        r#"{}
+def _resolve_ibtool(developer):
+    return {{"path": "/ibtool", "env": {{}}, "identity": "ibtool"}}
+ctx = {{
+    "label": {{"package": "", "name": "App", "id": "App"}},
+    "attr": {{"platform": "ios"}},
+    "build_dir": _parent_dir(declare_output("App.app")),
+}}
+_apple_materialize_resources(ctx, ["fr.lproj/First.xib", "fr.lproj/Second.storyboard"],
+    "App.app", "ios", "17.0", "", "App", "resources")
+deps = [{{"transitive_framework_bundles": [
+    {{"path": ".struo/out/One/One.framework"}},
+    {{"path": ".struo/out/Two/Two.framework"}},
+]}}]
+codesign = {{"codesign_path": "/codesign", "env": {{}}, "identity": "codesign"}}
+result = repr(_apple_embed_framework_bundles(ctx, deps, "App.app", "Frameworks", codesign, "embed"))
+"#,
+        apple_prelude_source()
+    );
+    let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+        eval_prelude_source_to_repr(source)
+    });
+    result.unwrap();
+
+    for (source, output) in [
+        ("First.xib", "First.nib"),
+        ("Second.storyboard", "Second.storyboardc"),
+    ] {
+        let compile = action_by_identifier(&store, &format!("resources_interface_{source}"));
+        assert!(!compile.depends_on_prior_actions);
+        assert_eq!(compile.inputs, [format!("fr.lproj/{source}")]);
+        let [output_path] = compile.outputs.as_slice() else {
+            panic!("expected one compiled Interface Builder output");
+        };
+        assert!(output_path.ends_with(&format!("/App.app/fr.lproj/{output}")));
+    }
+
+    let index = |identifier: &str| {
+        store
+            .actions
+            .iter()
+            .position(|action| action.identifier.as_deref() == Some(identifier))
+            .unwrap()
+    };
+    for name in ["One", "Two"] {
+        let copy = &store.actions[index(&format!("embed_copy_{name}.framework"))];
+        let sign_index = index(&format!("embed_{name}.framework"));
+        let sign = &store.actions[sign_index];
+        assert!(!sign.depends_on_prior_actions);
+        assert_eq!(sign.inputs, copy.outputs);
+        assert_eq!(sign.outputs, copy.outputs);
+        for preceding in ["One", "Two"] {
+            assert!(index(&format!("embed_copy_{preceding}.framework")) < sign_index);
+        }
+    }
 }
 
 #[test]

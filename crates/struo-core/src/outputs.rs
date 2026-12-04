@@ -969,6 +969,73 @@ mod tests {
         );
     }
 
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    #[tokio::test]
+    async fn cached_file_output_replaces_a_retained_directory_on_exact_revert() {
+        let (_tmp, workspace, cache) = workspace_and_cache();
+        let parent = workspace.join("out");
+        std::fs::create_dir(&parent).unwrap();
+        let output_path = parent.join("resource");
+        std::fs::write(&output_path, b"original flat resource\n").unwrap();
+        std::fs::write(parent.join("sibling"), b"keep sibling\n").unwrap();
+        let outputs = capture(
+            &[WorkspacePath::try_from("out/resource").unwrap()],
+            &workspace,
+            &cache,
+            OutputSymlinkMode::default(),
+        )
+        .await
+        .unwrap();
+        let mut original = ActionResult {
+            exit_code: 0,
+            stdout: None,
+            stderr: None,
+            outputs,
+        };
+        let external = TempDir::new().unwrap();
+        std::fs::write(external.path().join("sentinel"), b"external bytes\n").unwrap();
+        let legacy = cache.put_blob(b"original flat resource\n").await.unwrap();
+        for digest in [original.outputs["out/resource"], legacy] {
+            std::fs::remove_file(&output_path).unwrap();
+            std::fs::create_dir(&output_path).unwrap();
+            std::fs::write(output_path.join("nested"), b"directory resource\n").unwrap();
+            std::os::unix::fs::symlink(external.path(), output_path.join("external")).unwrap();
+            original.outputs.insert("out/resource".to_string(), digest);
+
+            crate::materialize_outputs(&original, &workspace, &cache)
+                .await
+                .unwrap();
+
+            assert_eq!(
+                std::fs::read(&output_path).unwrap(),
+                b"original flat resource\n"
+            );
+            assert_eq!(
+                std::fs::read(parent.join("sibling")).unwrap(),
+                b"keep sibling\n"
+            );
+            assert_eq!(
+                std::fs::read(external.path().join("sentinel")).unwrap(),
+                b"external bytes\n"
+            );
+            assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 2);
+            assert!(existing_output_matches_digest(&output_path, digest));
+        }
+        std::fs::remove_file(&output_path).unwrap();
+        std::os::unix::fs::symlink(external.path(), &output_path).unwrap();
+        crate::materialize_outputs(&original, &workspace, &cache)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&output_path).unwrap(),
+            b"original flat resource\n"
+        );
+        assert_eq!(
+            std::fs::read(external.path().join("sentinel")).unwrap(),
+            b"external bytes\n"
+        );
+    }
+
     #[tokio::test]
     async fn restore_does_not_rewrite_an_unchanged_directory_output() {
         let (_tmp, workspace, cache) = workspace_and_cache();

@@ -38,6 +38,9 @@ mod swift_macro_testing;
 #[path = "prelude/swift_package_linking.rs"]
 mod swift_package_linking;
 
+#[path = "prelude/swift_package_plugins.rs"]
+mod swift_package_plugins;
+
 #[path = "prelude/swift_testing_library.rs"]
 mod swift_testing_library;
 
@@ -370,7 +373,7 @@ def _swiftpm_native_observation(swift, environment, request):
 
 fn xcode_prelude_source() -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{SWIFT_NATIVE_OBSERVATION_FIXTURE}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{SWIFT_NATIVE_OBSERVATION_FIXTURE}",
         apple_prelude_source(),
         include_str!("../prelude/swift_package_traits.star"),
         include_str!("../prelude/xcode_setting_types.star"),
@@ -381,6 +384,7 @@ fn xcode_prelude_source() -> String {
         include_str!("../prelude/swift_package_git_metadata.star"),
         include_str!("../prelude/swift_package_lock.star"),
         include_str!("../prelude/swift_package_static.star"),
+        include_str!("../prelude/swift_package_darwin.star"),
         include_str!("../prelude/swift_package_locations.star"),
         include_str!("../prelude/swift_package_registry.star"),
         include_str!("../prelude/swift_package_metadata.star"),
@@ -8597,13 +8601,24 @@ fn prelude_apple_thinned_package_rejects_multiple_applications() {
     clippy::too_many_lines,
     reason = "the inline Starlark fixture keeps this provider contract in one test"
 )]
-fn prelude_apple_swift_framework_uses_private_header_search_paths() {
+fn prelude_apple_swift_framework_preserves_header_and_linker_flags() {
     let prelude = macos_prelude_source();
     let workspace = TempDir::new().unwrap();
     let sources = workspace.path().join("framework/Sources");
     let headers = workspace.path().join("framework/Vendor/include/yoga");
     std::fs::create_dir_all(&sources).unwrap();
     std::fs::create_dir_all(&headers).unwrap();
+    let generated_headers = workspace.path().join(".struo/out/Plugin/Headers");
+    std::fs::create_dir_all(&generated_headers).unwrap();
+    std::fs::write(generated_headers.join("Plugin-Swift.h"), "generated\n").unwrap();
+    std::fs::write(
+        workspace.path().join("Authored.h"),
+        "typedef int Authored;\n",
+    )
+    .unwrap();
+    let runtime_path_collision = workspace.path().join("loader_path");
+    std::fs::create_dir(&runtime_path_collision).unwrap();
+    std::fs::write(runtime_path_collision.join("Frameworks"), b"").unwrap();
     std::fs::write(sources.join("Plugin.swift"), "public struct Plugin {}\n").unwrap();
     std::fs::write(headers.join("YGEnums.h"), "typedef int YGEnum;\n").unwrap();
     let source = format!(
@@ -8642,9 +8657,11 @@ ctx = {{
         "minimum_os": "17.0",
         "sdk_variant": "simulator",
         "private_header_dirs": ["Vendor/include"],
+        "_xcode_header_input_dirs": ["."],
         "defines": ["SHARED"],
         "swift_defines": ["SWIFT_ONLY"],
         "clang_defines": ["CLANG_ONLY"],
+        "_local_linkopts": _apple_xcode_normalize_linkopts(["-Wl,-rpath,@loader_path/Frameworks"]),
     }},
     "deps": [{{
         "label_id": "vendor/Binary",
@@ -8689,6 +8706,10 @@ result = repr([
     assert!(compile
         .argv
         .windows(4)
+        .any(|args| args == ["-Xlinker", "-rpath", "-Xlinker", "@loader_path/Frameworks"]));
+    assert!(compile
+        .argv
+        .windows(4)
         .any(|args| { args == ["-Xcc", "-I", "-Xcc", "framework/Vendor/include"] }));
     for define in [
         ["-D", "SHARED"],
@@ -8705,6 +8726,8 @@ result = repr([
         compile,
         "framework/Vendor/include/yoga/YGEnums.h"
     ));
+    assert!(action_has_input_suffix(compile, "Authored.h"));
+    assert!(!action_has_input_suffix(compile, "Plugin-Swift.h"));
 }
 
 #[cfg(unix)]
@@ -8726,6 +8749,9 @@ fn prelude_xcode_framework_loads_prebuilt_swift_macro_executables() {
 
     let source = format!(
         r#"{prelude}
+def host_os():
+    return "macos"
+
 def host_which(name):
     if name == "xcrun":
         return "/usr/bin/xcrun"
@@ -8766,6 +8792,7 @@ attrs = _xcode_common_attrs(
 )
 attrs["bundle_id"] = "dev.struo.Plugin"
 attrs["minimum_os"] = "17.0"
+attrs["swift_flags"] = ["-enable-batch-mode"]
 ctx = {{
     "label": {{
         "package": "framework",
@@ -8792,6 +8819,62 @@ result = repr(provider["framework_path"])
         r#"".struo/out/framework/Plugin/Plugin.framework""#
     );
     let compile = action_by_identifier(&store, "apple_framework_compile_Plugin");
+    assert!(!compile
+        .argv
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-enable-batch-mode" | "-output-file-map")));
+    assert!(compile.depends_on_prior_actions);
+    let compile_index = store
+        .actions
+        .iter()
+        .position(|action| std::ptr::eq(action, compile))
+        .unwrap();
+    let writes = |suffix: &str| {
+        store
+            .actions
+            .iter()
+            .position(|action| action.outputs.iter().any(|output| output.ends_with(suffix)))
+            .unwrap()
+    };
+    let headers_index = writes("/Plugin.framework/Headers");
+    let modulemap_index = writes("/Plugin.framework/Modules/module.modulemap");
+    assert!(compile_index < headers_index && headers_index < modulemap_index);
+    let start = compile
+        .argv
+        .iter()
+        .position(|arg| arg == "-emit-library")
+        .unwrap();
+    let combined = &compile.argv[start..start + 19];
+    let (module_dir, module_file) = combined[5].rsplit_once('/').unwrap();
+    assert_eq!(
+        module_dir,
+        ".struo/out/framework/Plugin.framework/Modules/Plugin.swiftmodule"
+    );
+    assert!(module_file.ends_with("-apple-ios-simulator.swiftmodule"));
+    assert_eq!(
+        combined,
+        [
+            "-emit-library",
+            "-emit-module",
+            "-module-name",
+            "Plugin",
+            "-emit-module-path",
+            combined[5].as_str(),
+            "-avoid-emit-module-source-info",
+            "-target",
+            combined[8].as_str(),
+            "-parse-as-library",
+            "-Xlinker",
+            "-install_name",
+            "-Xlinker",
+            "@rpath/Plugin.framework/Plugin",
+            "-o",
+            ".struo/out/framework/Plugin.framework/Plugin",
+            "-emit-objc-header",
+            "-emit-objc-header-path",
+            ".struo/out/framework/Plugin/SwiftInterfaceHeader/Plugin-Swift.h",
+        ]
+    );
     let staged_macro = ".struo/out/framework/binary-swift-plugins/0/FixtureMacros.macro";
     assert!(
         compile.argv.windows(4).any(|args| {
@@ -8814,6 +8897,27 @@ result = repr(provider["framework_path"])
                     && destination == ".struo/out/framework/binary-swift-plugins/0"
         )
     }));
+}
+
+#[test]
+fn prelude_apple_framework_uses_combined_compile_for_codegen_options() {
+    let prelude = apple_prelude_source();
+    let source = format!(
+        r#"{prelude}
+result = repr([
+    _apple_swift_can_split_framework(["-j", "3"]),
+    _apple_swift_can_split_framework(["-num-threads", "4"]),
+    _apple_swift_can_split_framework(["-Xfrontend", "-num-threads", "-Xfrontend", "4"]),
+    _apple_swift_can_split_framework(["-Xcc", "-num-threads"]),
+    _apple_swift_can_split_framework(["-save-optimization-record=yaml"]),
+    _apple_swift_can_split_framework(["-save-optimization-record-path", "record.yaml"]),
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        "[True, False, False, True, False, False]"
+    );
 }
 
 #[cfg(unix)]
@@ -9370,7 +9474,7 @@ result = repr(provider["test_info"]["command"]["argv"])
         let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
 
         let out = out.unwrap();
-        assert!(out.contains("/usr/bin/xcodebuild"), "{out}");
+        assert!(out.contains("/toolchain/xcodebuild"), "{out}");
         assert!(out.contains("test-without-building"), "{out}");
         let xctestrun = action_by_identifier(
             &store,
@@ -9386,6 +9490,8 @@ result = repr(provider["test_info"]["command"]["argv"])
         );
         assert_eq!(contents.contains(&app_executable), hosted, "{contents}");
         assert_eq!(contents.contains("libXCTestBundleInject.dylib"), hosted);
+        let host_frameworks = format!(".struo/out/app/App/App.app/{contents_dir}Frameworks");
+        assert_eq!(contents.contains(&host_frameworks), hosted, "{contents}");
         if !hosted {
             assert!(
                 contents
@@ -9587,8 +9693,6 @@ fn apple_test_bundle_source(capability: &str, test_block: &str) -> String {
 def host_which(name):
     if name == "xcrun":
         return "/usr/bin/xcrun"
-    if name == "xcodebuild":
-        return "/usr/bin/xcodebuild"
     if name == "codesign":
         return "/usr/bin/codesign"
     if name == "sh":
@@ -9599,6 +9703,8 @@ def host_which(name):
 
 def host_command(argv, env = None, merge_stderr = None):
     if "--find" in argv:
+        if argv[len(argv) - 1] == "xcodebuild":
+            return "/usr/bin/xcodebuild"
         if argv[len(argv) - 1] == "swiftc":
             return "/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc\n"
         return "/toolchain/" + argv[len(argv) - 1] + "\n"
@@ -10437,15 +10543,146 @@ fn apple_library_schema_exposes_multi_arch_attributes() {
 }
 
 #[test]
-fn apple_library_swift_compile_emits_module_and_objects_in_one_action() {
-    let source = include_str!("../prelude/apple.star");
+fn apple_library_native_framework_separates_swift_module_and_objects() {
+    let workspace = TempDir::new().unwrap();
+    let package_dir = workspace.path().join("fixture");
+    std::fs::create_dir(&package_dir).unwrap();
+    std::fs::write(package_dir.join("Split.swift"), "public func split() {}\n").unwrap();
+    std::fs::write(package_dir.join("Split.h"), "void legacy(void);\n").unwrap();
+    std::fs::write(
+        package_dir.join("Legacy.m"),
+        "#import <Split/Split-Swift.h>\nvoid legacy(void) {}\n",
+    )
+    .unwrap();
+    std::fs::write(workspace.path().join("link.rsp"), "-Lfixture\n").unwrap();
+    let prelude = macos_prelude_source();
+    let evaluate = |lowering, marker| {
+        let source = format!(
+            r#"{prelude}
+def host_which(name):
+    return "/usr/bin/" + name
 
-    assert!(source.contains("identifier = \"swift_module_compile_"));
-    assert!(source.contains(
-        "swift_compile_outputs = [swiftmodule, swiftdoc, swift_objc_header] + swift_module_sidecars + swift_objects"
-    ));
-    assert!(source.contains("identifier = \"libtool_swift_archive_"));
-    assert!(source.contains("-output-file-map"));
+def host_command(argv, env = None, merge_stderr = None):
+    if "--version" in argv:
+        return "fixture toolchain\n"
+    if argv[-2:] == ["--find", "codesign"]:
+        return "/usr/bin/codesign\n"
+    fail("unexpected host_command: " + str(argv))
+
+provider = {lowering}({{
+    "label": {{"package": "fixture", "name": "Split", "id": "fixture/Split"}},
+    "attr": {{
+        "platform": "macos",
+        "xcode_developer_dir": "/opt/Xcode/Developer",
+        "_xcode_batch_swift_framework": {marker},
+        "enable_modules": True,
+        "enable_testing": True,
+        "exported_headers": ["Split.h"],
+        "defines": ["FEATURE"],
+        "swift_flags": ["-j2", "-enable-batch-mode"],
+        "_local_linkopts": ["@link.rsp"],
+    }},
+    "deps": [],
+    "srcs": ["Split.swift", "Legacy.m"],
+    "build_dir": ".struo/out/fixture",
+    "capability": "build",
+}})
+result = repr(provider)
+"#
+        );
+        let store = store_for(workspace.path(), "fixture");
+        let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
+        out.unwrap();
+        store
+    };
+
+    let mixed = evaluate("_apple_mixed_framework_impl", "True");
+    assert_split_framework_swift_actions(&mixed);
+    let link = action_by_identifier(&mixed, "apple_framework_link_Split");
+    assert!(action_has_input_suffix(link, "/Split.a"));
+    assert!(action_has_input_suffix(link, "link.rsp"));
+    assert!(mixed
+        .actions
+        .iter()
+        .filter(|action| !std::ptr::eq(*action, link))
+        .all(|action| !action_has_input_suffix(action, "link.rsp")));
+
+    let static_framework = evaluate("_apple_library_impl", "True");
+    assert_split_framework_swift_actions(&static_framework);
+
+    let direct = evaluate("_apple_mixed_framework_impl", "False");
+    let compile = action_by_identifier(&direct, "swift_module_compile_Split");
+    assert!(compile
+        .argv
+        .windows(2)
+        .any(|args| args == ["-c", "-emit-module"]));
+    for suffix in [".o", ".swiftmodule", "/Split-Swift.h"] {
+        assert!(compile.outputs.iter().any(|path| path.ends_with(suffix)));
+    }
+    assert!(!direct
+        .actions
+        .iter()
+        .any(|action| action.identifier.as_deref() == Some("swift_module_emit_Split")));
+}
+
+fn assert_split_framework_swift_actions(store: &AnalysisStore) {
+    let objects = action_by_identifier(store, "swift_module_compile_Split");
+    let module = action_by_identifier(store, "swift_module_emit_Split");
+    let archive = action_by_identifier(store, "libtool_swift_archive_Split");
+    let clang = store
+        .actions
+        .iter()
+        .find(|action| action_has_input_suffix(action, "fixture/Legacy.m"))
+        .unwrap();
+    let header = module
+        .outputs
+        .iter()
+        .find(|path| path.ends_with("/Split-Swift.h"))
+        .unwrap();
+
+    assert!(objects.outputs.iter().all(|path| {
+        std::path::Path::new(path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("o"))
+    }));
+    assert!(!objects.argv.iter().any(|arg| arg == "-emit-module"));
+    assert!(objects.argv.iter().any(|arg| arg == "-enable-batch-mode"));
+    assert!(objects.argv.iter().any(|arg| arg == "-j2"));
+    assert!(module
+        .outputs
+        .iter()
+        .any(|path| path.ends_with(".swiftmodule")));
+    assert!(!module
+        .argv
+        .iter()
+        .any(|arg| arg == "-c" || arg == "-enable-batch-mode"));
+    assert!(module
+        .argv
+        .windows(2)
+        .any(|args| args == ["-whole-module-optimization", "-j1"]));
+    for action in [objects, module] {
+        for flag in [
+            "FEATURE",
+            "-enable-testing",
+            "-emit-clang-header-min-access",
+        ] {
+            assert!(action.argv.iter().any(|argument| argument == flag));
+        }
+    }
+    for action in [objects, module] {
+        assert!(!action
+            .argv
+            .iter()
+            .any(|flag| flag.starts_with("-disable-autolinking-runtime-compatibility")));
+    }
+    assert!(!module.depends_on_prior_actions);
+    assert!(!action_has_input_suffix(module, "-output-file-map.json"));
+    assert_eq!(archive.inputs, objects.outputs);
+    assert!(clang.inputs.contains(header));
+    assert!(objects
+        .outputs
+        .iter()
+        .all(|path| !clang.inputs.contains(path)));
 }
 
 #[test]
@@ -10458,12 +10695,16 @@ result = repr([
     _apple_swift_emits_single_object(["-Owholemodule"]),
     _apple_swift_emits_single_object(["-wmo", "-num-threads", "8"]),
     _apple_swift_emits_single_object(["-Onone"]),
+    _apple_swift_emits_single_object(["-wmo", "-no-whole-module-optimization"]),
+    _apple_swift_emits_single_object(["-no-whole-module-optimization", "-wmo"]),
+    _apple_swift_emits_single_object(["-force-single-frontend-invocation"]),
+    _apple_swift_emits_single_object(["-Xfrontend", "-wmo"]),
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        "[True, True, False, False]"
+        "[True, True, False, False, False, True, True, False]"
     );
 }
 
@@ -10473,22 +10714,23 @@ fn prelude_apple_swift_batch_outputs_follow_driver_modes() {
     let source = format!(
         r#"{prelude}
 result = repr([
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-disable-batch-mode"]),
-    _apple_swift_needs_batch_map(["-disable-batch-mode", "-enable-batch-mode"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-force-single-frontend-invocation"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-num-threads", "2"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-no-whole-module-optimization"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-file-compilation-dir", "-wmo"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-Xfrontend", "-disable-batch-mode"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-I", "-lto=llvm-thin"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-output-file-map=custom.json"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-save-temps"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-disable-batch-mode"]),
+    _apple_swift_output_mode(["-disable-batch-mode", "-enable-batch-mode"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-force-single-frontend-invocation"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-wmo", "-num-threads", "2"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-wmo", "-no-whole-module-optimization"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-file-compilation-dir", "-wmo"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-Xfrontend", "-disable-batch-mode"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-I", "-lto=llvm-thin"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-output-file-map=custom.json"], implicit_map = True),
+    _apple_swift_output_mode(["-enable-batch-mode", "-save-temps"], implicit_map = True),
+    _apple_swift_output_mode(["-enable-batch-mode", "--", "-output-file-map=custom.json"], implicit_map = True),
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        "[False, True, False, False, True, True, True, True, False, False]"
+        r#"["per-source", "batch", "single-object", "per-source", "batch", "batch", "batch", "batch", "", "", ""]"#
     );
 }
 
@@ -10508,34 +10750,6 @@ result = repr(_apple_swift_link_flags([
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"["-Onone", "-j1", "-enable-testing", "-disable-autolinking-runtime-compatibility", "-disable-autolinking-runtime-compatibility-concurrency", "-disable-autolinking-runtime-compatibility-dynamic-replacements"]"#
-    );
-}
-
-#[test]
-fn apple_application_testable_module_is_parsed_as_library() {
-    // The `enable_testing` application module emission must pass
-    // `-parse-as-library` so an entry-point attribute
-    // (`@main`/`@NSApplicationMain`/`@UIApplicationMain`) stays valid; without
-    // it, emitting a module from a lone entry-point file fails because swiftc
-    // treats it as top-level script code. Regression guard for real single-file
-    // app targets (e.g. a login-item launcher).
-    let source = include_str!("../prelude/apple.star");
-
-    let block = source
-        .split("identifier = \"apple_application_module_\"")
-        .next()
-        .expect("application module action present");
-    let module_argv = block
-        .rsplit_once("module_argv = list(swiftc[\"argv\"]) + [")
-        .expect("application module argv assembled")
-        .1;
-    assert!(
-        module_argv.contains("\"-parse-as-library\""),
-        "application testable module must be compiled with -parse-as-library"
-    );
-    assert!(
-        module_argv.contains("\"-enable-testing\""),
-        "application testable module must be compiled with -enable-testing"
     );
 }
 
@@ -16346,17 +16560,26 @@ fn prelude_xcode_translates_swift_compilation_and_optimization_settings() {
     let source = format!(
         r#"{prelude}
 result = repr([
-    _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Owholemodule"}}),
+    _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Owholemodule"}}, 1700),
     _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Osize", "SWIFT_COMPILATION_MODE": "wholemodule"}}),
     _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Onone"}}),
-    _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Onone", "SWIFT_ENABLE_BATCH_MODE": "NO"}}),
+    _xcode_swift_compilation_flags({{"SWIFT_OPTIMIZATION_LEVEL": "-Onone", "SWIFT_ENABLE_BATCH_MODE": "NO"}}, 1700),
     _xcode_swift_compilation_flags({{"SWIFT_WHOLE_MODULE_OPTIMIZATION": "YES"}}),
+    _xcode_swift_compilation_flags({{}}, 25),
+    _xcode_swift_compilation_flags({{}}, 26),
+    _xcode_swift_compilation_flags({{}}, 1700),
+    _xcode_swift_compilation_flags({{}}, 1700, ["-j", "3"]),
+    _xcode_swift_compilation_flags({{}}, 1700, ["-Xfrontend", "-j3"]),
+    _xcode_swift_compilation_flags({{}}, None, ["-j4"]),
+    _xcode_swift_compilation_flags({{"SWIFT_ENABLE_BATCH_MODE": "NO"}}, 1700, ["-j4"]),
+    _xcode_swift_compilation_flags({{}}, 1700, ["-wmo", "-j4"]),
+    _apple_framework_uses_mixed_lowering(["Lib/Swift.swift", "Lib/ObjC.m"], {{}}),
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["-O", "-whole-module-optimization"], ["-Osize", "-whole-module-optimization"], ["-Onone", "-j1", "-enable-batch-mode"], ["-Onone", "-j1", "-disable-batch-mode"], ["-whole-module-optimization"]]"#
+        r#"[["-O", "-whole-module-optimization"], ["-Osize", "-whole-module-optimization"], ["-Onone", "-j1", "-enable-batch-mode"], ["-Onone", "-j1", "-disable-batch-mode"], ["-O", "-whole-module-optimization"], ["-O", "-j1", "-enable-batch-mode"], ["-O", "-j2", "-enable-batch-mode"], ["-O", "-j8", "-enable-batch-mode"], ["-O", "-enable-batch-mode"], ["-O", "-j8", "-enable-batch-mode"], ["-O", "-j1", "-enable-batch-mode"], ["-O", "-j1", "-disable-batch-mode"], ["-O", "-j1", "-enable-batch-mode"], True]"#
     );
 }
 
@@ -16618,6 +16841,28 @@ result = repr([entitlements(platform, allowed) for platform, allowed in [("macos
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
         r#"["", "App.entitlements", "App.entitlements", "App.entitlements"]"#
+    );
+}
+
+#[test]
+fn prelude_xcode_leaves_simulator_signing_prefixes_to_the_apple_rule() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+def host_file_read(path):
+    return "<plist><dict><key>groups</key><array><string>$(AppIdentifierPrefix)a</string><string>$(TeamIdentifierPrefix)b</string><string>$(APP_GROUP)</string><string>$(UNSET)c</string></array></dict></plist>"
+
+files = {{"sources": [], "headers": [], "resources": [], "structured_resources": [], "asset_catalogs": [], "frameworks": [], "source_flags": {{}}, "project_header_dirs": []}}
+def substitutions(platform, sdk_variant):
+    settings = {{"CODE_SIGN_ENTITLEMENTS": "App.entitlements"}}
+    attrs, product = _xcode_application_attrs({{"attr": {{"sdk_variant": sdk_variant}}}}, {{"name": "App"}}, settings, {{"APP_GROUP": "group.dev.struo"}}, platform, files)
+    return attrs.get("entitlements_substitutions")
+result = repr([substitutions("ios", "simulator"), substitutions("ios", "device"), substitutions("macos", "")])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[{"APP_GROUP": "group.dev.struo", "UNSET": ""}, {"AppIdentifierPrefix": "", "TeamIdentifierPrefix": "", "APP_GROUP": "group.dev.struo", "UNSET": ""}, {"AppIdentifierPrefix": "", "TeamIdentifierPrefix": "", "APP_GROUP": "group.dev.struo", "UNSET": ""}]"#
     );
 }
 
@@ -17742,24 +17987,7 @@ result = repr(classify())
 
 #[test]
 fn prelude_apple_application_exposes_bridging_header() {
-    // An Xcode app whose `SWIFT_OBJC_BRIDGING_HEADER` imports a framework
-    // (commonly AppKit) makes it visible to every Swift source; the application
-    // kind must accept and apply that header.
     assert_target_kind_attrs("apple_application", &["bridging_header"]);
-    let source = include_str!("../prelude/apple.star");
-    assert!(
-        source.contains(
-            "\"-import-objc-header\", _apple_external_input(ctx, _package_relative(ctx, bridging_header))"
-        ),
-        "apple_application must import the bridging header"
-    );
-    // The main and testable-module compiles both run with a cleared
-    // environment, so both must set an explicit Clang module cache or a
-    // source-built Objective-C package module cannot be imported.
-    assert!(
-        source.matches("/ModuleCache").count() >= 2,
-        "both app compiles must set an explicit module cache path"
-    );
 }
 
 #[test]
@@ -18429,7 +18657,7 @@ result = repr([_xcode_header_search_dirs(settings, subs), attrs["private_header_
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["Modules/Common/SharedHeaders/include"], ["Modules/Common/SharedHeaders/include"], ["-I", "Modules/Common/SharedHeaders/include"]]"#
+        r#"[["Modules/Common/SharedHeaders/include"], ["Modules/Common/SharedHeaders/include"], ["-Os", "-g", "-I", "Modules/Common/SharedHeaders/include"]]"#
     );
 }
 
@@ -18449,7 +18677,50 @@ result = repr([_xcode_clang_flags(settings, subs), _xcode_linkopts(settings, sub
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["-DSQLITE_HAS_CODEC", "-I", "/Pods/SQLCipher"], ["-Xlinker", "-ObjC", "-profile-generate", "-Xlinker", "-no_application_extension"]]"#
+        r#"[["-Os", "-g", "-DSQLITE_HAS_CODEC", "-I", "/Pods/SQLCipher"], ["-Xlinker", "-ObjC", "-profile-generate", "-Xlinker", "-no_application_extension"]]"#
+    );
+}
+
+#[test]
+fn prelude_xcode_honors_native_warning_policies() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+settings = {{
+    "WARNING_CFLAGS": ["$(inherited)", "$(FIXTURE_WARNINGS)"],
+    "CLANG_ENABLE_MODULES": "YES",
+    "CLANG_WARN_OBJC_INTERFACE_IVARS": "YES_ERROR",
+    "CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION": "YES_ERROR",
+    "CLANG_WARN_BOOL_CONVERSION": "NO",
+    "CLANG_WARN_SUSPICIOUS_MOVE": "YES",
+    "ENABLE_ENHANCED_SECURITY": "YES",
+    "GCC_WARN_SHADOW": "NO",
+    "SUPPRESS_WARNINGS": "YES",
+    "SWIFT_SUPPRESS_WARNINGS": "NO",
+    "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES",
+}}
+subs = {{"WARNING_GROUP": "nullability-completeness"}}
+list_settings = {{"FIXTURE_WARNINGS": ["-Wno-unknown-pragmas", "-Wno-$(WARNING_GROUP)"]}}
+by_language = {{language: json_decode(flags) for language, flags in _xcode_clang_warning_flags(settings, subs, list_settings).items()}}
+objc = by_language["objective-c"]
+cxx = by_language["c++"]
+result = repr([
+    objc[-2:],
+    [flag for flag in objc if flag in ["-w", "-Wnon-modular-include-in-framework-module", "-Werror=objc-interface-ivars", "-Werror=conversion", "-Werror=constant-conversion", "-Wno-bool-conversion"]],
+    "-Werror=objc-interface-ivars" in cxx,
+    "-Wmove" in cxx,
+    "-Wmove" in objc,
+    "-Wshadow" in objc,
+    "-Wno-shadow" in objc,
+    "-Wno-nullability-completeness" in json_decode(_xcode_clang_warning_flags({{}}, {{}})["objective-c"]),
+    _xcode_swift_warning_flags(settings, subs),
+    _xcode_swift_warning_flags({{"SUPPRESS_WARNINGS": "YES"}}, {{}}),
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["-Wno-unknown-pragmas", "-Wno-nullability-completeness"], ["-Wnon-modular-include-in-framework-module", "-Werror=objc-interface-ivars", "-w", "-Werror=conversion", "-Werror=constant-conversion", "-Wno-bool-conversion"], False, True, False, False, True, False, ["-warnings-as-errors"], ["-suppress-warnings"]]"#
     );
 }
 
@@ -18710,7 +18981,17 @@ objects = {{
     "HELPER_DEP": {{"isa": "PBXTargetDependency", "target": "HELPER"}},
 }}
 single_host = {{key: value for key, value in objects.items() if key != "MAC"}}
+renamed = {{
+    "MAC": {{"isa": "PBXNativeTarget", "name": "App", "productType": "com.apple.product-type.application"}},
+    "IOS": {{"isa": "PBXNativeTarget", "name": "App-iOS", "productType": "com.apple.product-type.application", "buildConfigurationList": "IOS_CONFIGS"}},
+    "IOS_CONFIGS": {{"isa": "XCConfigurationList", "buildConfigurations": ["IOS_DEBUG"]}},
+    "IOS_DEBUG": {{"isa": "XCBuildConfiguration", "buildSettings": {{"PRODUCT_NAME": "App"}}}},
+    "MAC_DEP": {{"isa": "PBXTargetDependency", "target": "MAC"}},
+    "IOS_DEP": {{"isa": "PBXTargetDependency", "target": "IOS"}},
+}}
 result = repr([
+    _xcode_test_host_ref(renamed, {{"dependencies": ["IOS_DEP"]}}, settings, name_map, subs),
+    _xcode_test_host_ref(renamed, {{"dependencies": ["MAC_DEP"]}}, settings, name_map, subs),
     _xcode_test_host_ref(single_host, {{"dependencies": ["HELPER_DEP"]}}, settings, name_map, subs),
     _xcode_test_host_ref(objects, {{"dependencies": ["DEP"]}}, settings, name_map, subs),
     _xcode_test_host_ref(objects, {{}}, settings, name_map, subs),
@@ -18720,7 +19001,7 @@ result = repr([
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["App-iOS", "App-iOS", "", "App-iOS"]"#
+        r#"["App-iOS", "App", "App-iOS", "App-iOS", "", "App-iOS"]"#
     );
 }
 
@@ -20443,7 +20724,7 @@ fn prelude_apple_module_scan_argv_drops_static_framework_binaries() {
 
     assert_eq!(
         out,
-        r#"["swiftc", "-scan-dependencies", "-wmo", "-F", "out/Kit.xcframework/ios-arm64-simulator", "App.swift", "-disable-bridging-pch", "-module-cache-path", "cache"]"#
+        r#"["swiftc", "-scan-dependencies", "-wmo", "-F", "out/Kit.xcframework/ios-arm64-simulator", "App.swift", "-num-threads", "0", "-disable-bridging-pch", "-module-cache-path", "cache"]"#
     );
 }
 

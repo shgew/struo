@@ -2,7 +2,7 @@ def _apple_module_scan_argv(argv, cache_path):
     # Swift 6.3's swiftc rejects `-scan-dependencies ... -o file.json` when the
     # invocation carries more than one .swift source, because it wants one output
     # per file. Whole-module mode collapses the sources into a single scan output
-    # and is a no-op for single-file scans, so it is safe to add unconditionally.
+    # unless -num-threads makes the driver expect an output per source again.
     result = [argv[0], "-scan-dependencies", "-wmo"]
     skip = False
     remove_values = ["-o", "-emit-module-path", "-emit-module-doc-path", "-emit-objc-header-path", "-output-file-map", "-module-cache-path", "-emit-module-interface-path", "-emit-private-module-interface-path", "-Xlinker"]
@@ -18,7 +18,7 @@ def _apple_module_scan_argv(argv, cache_path):
             pass
         else:
             result.append(arg)
-    return result + ["-disable-bridging-pch", "-module-cache-path", cache_path]
+    return result + ["-num-threads", "0", "-disable-bridging-pch", "-module-cache-path", cache_path]
 
 def _apple_module_scan_skips_link_input(path):
     # The scanner rejects link inputs; a static framework binary has no extension.
@@ -112,11 +112,35 @@ _APPLE_SWIFT_DRIVER_ONE_OPERAND = {flag: True for flag in ("""
 -windows-sdk-version -working-directory
 """).replace("\n", " ").split(" ") if flag}
 
-def _apple_swift_driver_jobs(argv):
-    # SwiftDriver defines -j as joined-or-separate and reads its last value.
-    value = ""
+def _apple_swift_debug_level(flags):
+    levels = ["-g", "-gnone", "-gline-tables-only", "-gdwarf-types"]
+    driver = ""
+    frontend = ""
     skip = 0
-    for i in range(1, len(argv)):
+    for i in range(len(flags)):
+        flag = flags[i]
+        if skip:
+            skip -= 1
+        elif flag == "--":
+            break
+        elif flag == "-Xfrontend" and i + 1 < len(flags):
+            if flags[i + 1] in levels:
+                frontend = flags[i + 1]
+            skip = 1
+        elif flag == "-scanner-prefix-map-paths":
+            skip = 2
+        elif flag in _APPLE_SWIFT_DRIVER_ONE_OPERAND:
+            skip = 1
+        elif flag in levels:
+            driver = flag
+    # SwiftDriver forwards -Xfrontend options after its own debug level.
+    return frontend or driver
+
+def _apple_swift_driver_job_value(argv, start = 1):
+    # SwiftDriver defines -j as joined-or-separate and reads its last value.
+    value = None
+    skip = 0
+    for i in range(start, len(argv)):
         arg = argv[i]
         if skip:
             skip -= 1
@@ -131,6 +155,10 @@ def _apple_swift_driver_jobs(argv):
             skip = 1
         elif arg.startswith("-j"):
             value = arg[2:]
+    return value
+
+def _apple_swift_driver_jobs(argv):
+    value = _apple_swift_driver_job_value(argv) or ""
     if value.startswith("+"):
         value = value[1:]
     if not value or not all([digit in "0123456789" for digit in value.elems()]):
@@ -369,6 +397,7 @@ def apple_explicit_module_plan(ctx):
     remaining = dict(records)
     remaining.pop(main_key)
     completed = {}
+    completed_module_maps = {}
     module_identities = {}
     replacements = {}
     bridging_modules = (_apple_module_record_details(main).get("bridgingHeader") or {}).get("moduleDependencies") or []
@@ -394,16 +423,23 @@ def apple_explicit_module_plan(ctx):
                 fail("compiler dependency scan has no module path for " + key)
             inputs = []
             dependency_identities = []
+            dependency_maps = []
             for reference in record.get("directDependencies") or []:
                 inputs.extend(completed[_apple_scan_key(reference)])
                 dependency_identities.append(module_identities[_apple_scan_key(reference)])
+                dependency_maps.extend(completed_module_maps[_apple_scan_key(reference)])
+            dependency_maps = _unique(dependency_maps)
             dependency_modules = list(inputs)
+            modulemap = (details.get("moduleMapPath") or "") if kind == "clang" else ""
+            if modulemap:
+                modulemap = _apple_module_input(modulemap) or modulemap
             source_identities = []
-            for source in (record.get("sourceFiles") or []) + ([details["moduleInterfacePath"]] if details.get("moduleInterfacePath") else []):
+            for source in (record.get("sourceFiles") or []) + ([details["moduleInterfacePath"]] if details.get("moduleInterfacePath") else []) + ([modulemap] if modulemap else []):
                 local = _apple_module_input(source)
-                if local:
+                if local and local not in inputs:
                     inputs.append(local)
                     source_identities.append([local, host_file_sha256(workspace_root() + "/" + local)])
+            inputs.extend([path for path in dependency_maps if not path.startswith("/")])
             command = details.get("commandLine") or []
             if kind in ["swift", "clang"] and command:
                 command = list(command)
@@ -423,7 +459,11 @@ def apple_explicit_module_plan(ctx):
                 if not path.startswith(scan_cache + "/"):
                     fail("compiler module output escaped its declared cache directory: " + path)
                 normalized = []
-                for arg in command:
+                for index, arg in enumerate(command):
+                    if arg == workspace_root() and ((index > 0 and command[index - 1] == "-working-directory") or (index >= 2 and command[index - 2:index] == ["-working-directory", "-Xcc"])):
+                        arg = "."
+                    if arg.startswith("-fdebug-prefix-map=" + workspace_root() + "="):
+                        arg = "-fdebug-prefix-map=" + execution_path("") + arg[len("-fdebug-prefix-map=" + workspace_root()):]
                     if scan_cache in arg:
                         arg = arg.replace(absolute_scan_cache, scan_cache)
                         for old, new in replacements.items():
@@ -432,6 +472,13 @@ def apple_explicit_module_plan(ctx):
                         if scan_cache in arg:
                             return _apple_scan_artifact_diagnostic(ctx, arg)
                     normalized.append(arg)
+                if kind == "clang" and "-fmodule-file-home-is-cwd" not in normalized:
+                    normalized.extend(["-Xcc", "-fmodule-file-home-is-cwd"])
+                # Eager maps keep relocatable umbrella modules loadable on affected compilers.
+                for dependency_map in dependency_maps:
+                    flag = "-fmodule-map-file=" + dependency_map
+                    if flag not in normalized:
+                        normalized.extend(["-Xcc", flag])
                 module_identity = content_sha256(_json_encode([args["identity"], normalized, source_identities, dependency_identities, args["action"].get("env") or {}]))
                 module_dir = args["cache_path"] + "/" + module_identity
                 output = module_dir + "/" + name + (".pcm" if kind == "clang" else ".swiftmodule")
@@ -460,11 +507,11 @@ def apple_explicit_module_plan(ctx):
                 inputs.append(local)
                 module_inputs.append(local)
             completed[key] = _unique(dependency_modules + ([local] if local else []))
+            completed_module_maps[key] = _unique(dependency_maps + ([modulemap] if modulemap else []))
             description = {"moduleName": name, "isFramework": details.get("isFramework") or False}
             if kind == "clang":
                 description["clangModulePath"] = path
                 description["isBridgingHeaderDependency"] = details.get("isBridgingHeaderDependency") or name in bridging_modules or {"clang": name} in bridging_modules
-                modulemap = details.get("moduleMapPath") or ""
                 if _apple_module_input(modulemap):
                     description["clangModuleMapPath"] = _apple_module_input(modulemap)
             else:
@@ -483,6 +530,11 @@ def apple_explicit_module_plan(ctx):
         "-Xfrontend", "-disable-implicit-swift-modules",
         "-Xcc", "-fno-implicit-modules", "-Xcc", "-fno-implicit-module-maps",
     ]
-    action["inputs"] = _unique(action["inputs"] + module_inputs + [path for path in bridge_inputs if path] + [module_map])
+    eager_maps = _unique([path for paths in completed_module_maps.values() for path in paths])
+    for path in eager_maps:
+        flag = "-fmodule-map-file=" + path
+        if flag not in action["argv"]:
+            action["argv"] = action["argv"] + ["-Xcc", flag]
+    action["inputs"] = _unique(action["inputs"] + module_inputs + [path for path in bridge_inputs if path] + [path for path in eager_maps if not path.startswith("/")] + [module_map])
     action["toolchain_identity"] = args["identity"]
     run_action(**action)

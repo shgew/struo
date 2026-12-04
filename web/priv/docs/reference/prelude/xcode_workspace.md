@@ -13,6 +13,12 @@ settings, and file membership are read from it rather than restated in
 `PROJECT_NAME` expands to the owning project's name, including when a workspace
 contains several projects. Products using it retain their native module names.
 
+Shared frameworks and libraries with `SDKROOT = auto` are compiled separately
+for the consumer platforms listed in `SUPPORTED_PLATFORMS`. Each copy retains
+the framework's module and product names, evaluates SDK-specific settings, and
+uses separate generated-file and build-output directories. Direct builds of
+the original target keep its default platform.
+
 When resolving compiler settings such as `HEADER_SEARCH_PATHS`, `$(SRCROOT)`
 defaults to the directory containing the `.xcodeproj`. A relative `SRCROOT`
 override is resolved from that directory, while `$(PROJECT_DIR)` still names
@@ -42,6 +48,11 @@ shadowed or unrelated archive does not invalidate that link. Keep custom
 archives in the workspace for cache tracking, and list directories explicitly
 instead of using recursive `/**` search paths. For remote execution, use real
 search directories and relative archive symlinks that stay inside the workspace.
+
+Struo passes `LD_RUNPATH_SEARCH_PATHS` to the linker in order and leaves
+dyld-relative paths such as `@executable_path/../../Frameworks` unchanged.
+For Xcode applications, app extensions, and command-line tools, Struo
+does not add a framework runpath when the setting is unset.
 
 `build_settings` supplies native command-line overrides after project, target,
 and xcconfig settings. For example, `build_settings = { MACOSX_DEPLOYMENT_TARGET = "13.0" }`
@@ -122,6 +133,9 @@ depend on the matching variant, while package manifest parsing is shared.
 If a target explicitly links an XCFramework whose selected slice provides an
 imported module, Struo does not also infer a dependency on a same-named source
 target. Other targets can still infer their own dependency on that source module.
+If an import is the only dependency on a static XCFramework, it makes the
+module available to the compiler without adding an explicit archive argument
+to the link. Compiler autolinking still applies.
 
 Swift package traits requested by dependencies are combined across the package
 graph and applied to compilation, compiler settings, and optional target
