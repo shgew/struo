@@ -118,7 +118,8 @@ defmodule StruoSiteWeb.Docs.Sidebar do
         slug: "/docs/guide",
         items: [
           %Item{label: "Getting Started", slug: "/docs/guide/getting-started"},
-          %Item{label: "Why Struo", slug: "/docs/guide/why"}
+          %Item{label: "Why Struo", slug: "/docs/guide/why"},
+          %Item{label: "Bazel Alternatives", slug: "/docs/guide/bazel-alternatives"}
         ]
       },
       %Group{
