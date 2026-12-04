@@ -7878,7 +7878,7 @@ def _apple_test_bundle_impl(ctx):
         host_application = _apple_sandboxed_test_host(ctx, host_application, xcode_developer_dir)
     native_macos_xctest = platform in ["macos", "macosx"] and (not swift_testing or _apple_sources_import_xctest(swift_srcs + objc_srcs))
     if ctx["capability"] == "test" and (host_application or native_macos_xctest) and (platform in ["macos", "macosx"] or sdk_variant == "simulator"):
-        runner_xcodebuild = host_which("xcodebuild")
+        runner_xcodebuild = xcode_developer_dir + "/usr/bin/xcodebuild" if xcode_developer_dir else host_command([runner_xcrun, "--find", "xcodebuild"], env = swiftc["env"]).strip()
         xctestrun_file = declare_output("runner/tests.xctestrun")
         write_path(
             xctestrun_file,

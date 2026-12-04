@@ -9474,7 +9474,7 @@ result = repr(provider["test_info"]["command"]["argv"])
         let (store, out) = with_active_store(store, || eval_prelude_source_to_repr(source));
 
         let out = out.unwrap();
-        assert!(out.contains("/usr/bin/xcodebuild"), "{out}");
+        assert!(out.contains("/toolchain/xcodebuild"), "{out}");
         assert!(out.contains("test-without-building"), "{out}");
         let xctestrun = action_by_identifier(
             &store,
@@ -9693,8 +9693,6 @@ fn apple_test_bundle_source(capability: &str, test_block: &str) -> String {
 def host_which(name):
     if name == "xcrun":
         return "/usr/bin/xcrun"
-    if name == "xcodebuild":
-        return "/usr/bin/xcodebuild"
     if name == "codesign":
         return "/usr/bin/codesign"
     if name == "sh":
@@ -9705,6 +9703,8 @@ def host_which(name):
 
 def host_command(argv, env = None, merge_stderr = None):
     if "--find" in argv:
+        if argv[len(argv) - 1] == "xcodebuild":
+            return "/usr/bin/xcodebuild"
         if argv[len(argv) - 1] == "swiftc":
             return "/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc\n"
         return "/toolchain/" + argv[len(argv) - 1] + "\n"
