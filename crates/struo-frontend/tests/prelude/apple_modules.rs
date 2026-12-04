@@ -328,9 +328,11 @@ fn scan_fixture() -> serde_json::Value {
                 "details": {"clang": {
                     "moduleMapPath": "include/module.modulemap",
                     "commandLine": ["-frontend", "-emit-pcm", "include/module.modulemap",
+                        "-Xcc", "-fdebug-prefix-map=/workspace=.",
                         "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers/project.hmap",
                         "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers",
-                        "-o", ".struo/out/modules/test/Native.pcm"]
+                        "-o", ".struo/out/modules/test/Native.pcm",
+                        "-Xcc", "-working-directory", "-Xcc", "/workspace"]
                 }}
             }
         ]
@@ -388,10 +390,27 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
         ["project-headers/project.hmap", "project-headers"]
     );
     assert!(!native.depends_on_prior_actions);
+    assert!(native
+        .argv
+        .contains(&"-fdebug-prefix-map={{struo.execution_root}}=.".into()));
+    assert!(native
+        .argv
+        .windows(3)
+        .any(|args| args == ["-working-directory", "-Xcc", "."]));
+    assert!(native
+        .argv
+        .windows(2)
+        .any(|args| args == ["-Xcc", "-fmodule-file-home-is-cwd"]));
     let wrapper = &store.actions[1];
     assert!(wrapper.inputs.contains(&native.outputs[0]));
     assert!(wrapper.inputs.contains(&"Wrapper.swiftinterface".into()));
+    assert!(wrapper.inputs.contains(&"include/module.modulemap".into()));
     assert!(!wrapper.inputs.contains(&"include/Native.h".into()));
+    assert!(!wrapper.argv.contains(&"-fmodule-file-home-is-cwd".into()));
+    assert!(wrapper
+        .argv
+        .windows(2)
+        .any(|args| args == ["-Xcc", "-fmodule-map-file=include/module.modulemap"]));
     assert!(wrapper
         .argv
         .contains(&format!("-fmodule-file=Native={}", native.outputs[0])));
@@ -403,10 +422,42 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     let compile = store.actions.last().unwrap();
     assert!(compile.inputs.contains(&wrapper.outputs[0]));
     assert!(compile.inputs.contains(&store.actions[2].outputs[0]));
+    assert!(compile.inputs.contains(&"include/module.modulemap".into()));
+    assert!(compile
+        .argv
+        .windows(2)
+        .any(|args| args == ["-Xcc", "-fmodule-map-file=include/module.modulemap"]));
     assert!(compile
         .argv
         .contains(&"-disable-implicit-swift-modules".into()));
     assert!(compile.argv.contains(&"-fno-implicit-modules".into()));
+    let mut portable_scan = scan_fixture();
+    portable_scan["modules"][5]["details"]["clang"]["commandLine"][4] =
+        "-fdebug-prefix-map={{struo.execution_root}}=.".into();
+    let (portable, result) = plan(&portable_scan, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    assert_eq!(portable.actions[0].outputs, native.outputs);
+    portable_scan["modules"][5]["details"]["clang"]["commandLine"][4] =
+        "-fdebug-prefix-map=/workspace=mapped".into();
+    let (changed, result) = plan(&portable_scan, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    assert_ne!(changed.actions[0].outputs, native.outputs);
+    portable_scan["modules"][5]["details"]["clang"]["commandLine"][4] =
+        "-fdebug-prefix-map=/workspace-other=.".into();
+    let (external, result) = plan(&portable_scan, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    assert!(external.actions[0]
+        .argv
+        .contains(&"-fdebug-prefix-map=/workspace-other=.".into()));
+    let mut implicit_map = scan_fixture();
+    implicit_map["modules"][5]["sourceFiles"] = serde_json::json!(["include/Native.h"]);
+    let (store, result) = plan(&implicit_map, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    for index in [0, 1, 3] {
+        assert!(store.actions[index]
+            .inputs
+            .contains(&"include/module.modulemap".into()));
+    }
 }
 
 #[test]

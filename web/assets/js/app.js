@@ -25,6 +25,7 @@ import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/struo_site"
 import topbar from "../vendor/topbar"
 import {setupCodeCopy} from "../docs/shared/hooks/code-copy.js"
+import {initCampaignLinks} from "./campaign_links.js"
 import {setupCacheCalculator} from "./cache_calculator.js"
 import {setupCacheDemo} from "./cache_demo/index.js"
 import {setupGuideGlobe} from "./guide_globe.js"
@@ -58,6 +59,7 @@ window.addEventListener("pageshow", event => {
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
+initCampaignLinks()
 initPageviews()
 
 // expose liveSocket on window for web console debug logs and latency simulation:

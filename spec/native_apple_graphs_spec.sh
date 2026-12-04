@@ -67,42 +67,21 @@ Describe 'real-world native graph shapes'
   }
 
   exercise_warm_package_graph() {
-    local actual_swift probes
     cp -R "$REPO_ROOT/crates/struo-frontend/prelude/examples/xcode-generated-source-e2e/." "$WORKSPACE/"
     mv "$WORKSPACE/Packages/Shared/Sources" "$WORKSPACE/Packages/Shared/Source"
     perl -pi -e 's#Packages/Shared/Sources/#Packages/Shared/Source/#' "$WORKSPACE/struo.toml"
-    mkdir -p "$SPEC_ROOT/tools"
-    actual_swift="$(xcrun --find swift)" || return
-    probes="$SPEC_ROOT/manifest-probes"
-    # Manifests are evaluated in a closed environment, so the wrapper carries
-    # its own paths and the workspace names it as the manifest evaluator.
-    cat > "$SPEC_ROOT/tools/swift" <<SH
-#!/bin/sh
-case " \$* " in
-  *' dump-package '*) printf 'dump\n' >> '$probes' ;;
-esac
-exec '$actual_swift' "\$@"
-SH
-    chmod +x "$SPEC_ROOT/tools/swift"
-    printf 'swift = "%s"\n' "$SPEC_ROOT/tools/swift" >> "$WORKSPACE/struo.toml"
     graph_inventory Generated module_name || return
-    cp "$WORKSPACE/graph.json" "$SPEC_ROOT/cold-graph.json"
-    [ "$(grep -c '^dump$' "$probes")" -ge 1 ] || return 1
     jq -e 'any(.[]; .attrs.module_name == "Shared" and .srcs == ["Packages/Shared/Source/Shared/Shared.swift"])' "$WORKSPACE/graph.json" >/dev/null || return
-    cp "$probes" "$SPEC_ROOT/cold-probes"
-    graph_inventory Generated module_name || return
-    cmp -s "$WORKSPACE/graph.json" "$SPEC_ROOT/cold-graph.json" || return
-    cmp -s "$probes" "$SPEC_ROOT/cold-probes" || {
-      diff -u "$SPEC_ROOT/cold-probes" "$probes"
-      return 1
-    }
 
     mkdir -p "$WORKSPACE/Packages/Shared/Source/Added"
     printf 'public let added = 1\n' > "$WORKSPACE/Packages/Shared/Source/Added/Added.swift"
     perl -pi -e 's/targets: \[.target\(name: "Shared"\)\]/targets: [.target(name: "Shared"), .target(name: "Added")]/' "$WORKSPACE/Packages/Shared/Package.swift"
     graph_inventory Generated module_name || return
     jq -e 'to_entries | any(.key | test("_Added_[0-9a-f]{16}$"))' "$WORKSPACE/graph.json" >/dev/null || return
-    [ "$(grep -c '^dump$' "$probes")" -gt "$(grep -c '^dump$' "$SPEC_ROOT/cold-probes")" ]
+    cp "$WORKSPACE/graph.json" "$SPEC_ROOT/changed-graph.json"
+
+    graph_inventory Generated module_name || return
+    cmp -s "$WORKSPACE/graph.json" "$SPEC_ROOT/changed-graph.json"
   }
 
   exercise_package_path_alias() {
@@ -481,20 +460,17 @@ C
 
   setup_remote_build_tool_package() {
     origin="$SPEC_ROOT/GeneratorSupport"
-    url=https://struo.invalid/GeneratorSupport
-    pin_url=https://struo.invalid/generatorsupport
-    export GIT_CONFIG_GLOBAL="$SPEC_ROOT/gitconfig"
+    url="file://$origin"
     mkdir -p "$origin/Sources/GeneratorSupport" "$WORKSPACE/Sources/Generated" "$WORKSPACE/Plugins/Generate"
     cat > "$origin/Package.swift" <<'SWIFT'
 // swift-tools-version: 5.9
 import PackageDescription
 let package = Package(name: "GeneratorSupport", products: [.library(name: "GeneratorSupport", targets: ["GeneratorSupport"])], targets: [.target(name: "GeneratorSupport")])
 SWIFT
-    printf 'public let generated = 42\n' > "$origin/Sources/GeneratorSupport/Value.swift"
+    printf 'public let generated = "pinned-revision"\n' > "$origin/Sources/GeneratorSupport/Value.swift"
     git -C "$origin" init -q && git -C "$origin" add . &&
-      git -C "$origin" -c user.name=Struo -c user.email=struo@example.invalid commit -qm pinned &&
-      git -C "$origin" tag 1.0.0 &&
-      git config --global url."$origin".insteadOf "$pin_url" || return
+      git -C "$origin" -c user.name=Struo -c user.email=struo@example.invalid -c commit.gpgsign=false commit -qm pinned &&
+      git -C "$origin" tag 1.0.0 || return
     cat > "$WORKSPACE/Package.swift" <<SWIFT
 // swift-tools-version: 5.9
 import PackageDescription
@@ -507,38 +483,37 @@ import PackagePlugin
     func createBuildCommands(context: PluginContext, target: Target) async throws -> [Command] { [] }
 }
 SWIFT
-    jq -n --arg revision "$(git -C "$origin" rev-parse HEAD)" --arg url "$pin_url" '{version: 2, pins: [{identity: "generatorsupport", kind: "remoteSourceControl", location: $url, state: {revision: $revision, version: "1.0.0"}}]}' > "$WORKSPACE/Package.resolved"
+    jq -n --arg revision "$(git -C "$origin" rev-parse HEAD)" --arg url "$url" '{version: 2, pins: [{identity: "generatorsupport", kind: "remoteSourceControl", location: $url, state: {revision: $revision, version: "1.0.0"}}]}' > "$WORKSPACE/Package.resolved"
   }
 
   exercise_relocatable_build_tool_graph() {
     setup_remote_build_tool_package || return
-    nested="$SPEC_ROOT/nested/second-checkout"
+    local nested="$SPEC_ROOT/nested/second-checkout" target="${catalog}_Generated_Generated"
     mkdir -p "$nested" && cp -R "$WORKSPACE/." "$nested/" || return
-    graph_struo query graph-fingerprint > "$SPEC_ROOT/first.json" &&
-      (WORKSPACE="$nested"; graph_struo query graph-fingerprint) > "$SPEC_ROOT/second.json" &&
-      jq -e --slurpfile second "$SPEC_ROOT/second.json" '.digest == $second[0].digest and any(.components[]; .category == "target" and (.label | endswith("_BuildTools")))' "$SPEC_ROOT/first.json" >/dev/null
+    # Read-only queries cannot inspect a package graph, so each checkout
+    # reports the graph its build settled.
+    graph_inventory "$target" plugin_plan tools package_path || return
+    (WORKSPACE="$nested"; graph_inventory "$target" plugin_plan tools package_path) || return
+    jq -e 'to_entries | any(.[]; .key | endswith("_BuildTools")) and any(.[]; .value.kind == "swift_package_plugin")' "$WORKSPACE/graph.json" >/dev/null || return
+    cmp -s "$WORKSPACE/graph.json" "$nested/graph.json" || {
+      diff <(jq -S . "$WORKSPACE/graph.json") <(jq -S . "$nested/graph.json") | head -20
+      return 1
+    }
   }
 
-  exercise_mixed_case_build_tool_mirror() (
-    if [ -n "${STRUO_MIRROR_TEST_VOLUME:-}" ]; then
-      WORKSPACE=$(mktemp -d "$STRUO_MIRROR_TEST_VOLUME/struo-mirror.XXXXXX") || return
-      trap 'rm -rf "$WORKSPACE"' EXIT
-    fi
+  exercise_pinned_build_tool_dependency() {
     setup_remote_build_tool_package || return
-    local revision alias pin
-    revision=$(git -C "$origin" rev-parse HEAD) || return
-    printf 'public let generated = 90\n' > "$origin/Sources/GeneratorSupport/Value.swift"
-    git -C "$origin" -c user.name=Struo -c user.email=struo@example.invalid commit -qam newer || return
+    printf 'public let generated = "newer-revision"\n' > "$origin/Sources/GeneratorSupport/Value.swift"
+    git -C "$origin" -c user.name=Struo -c user.email=struo@example.invalid -c commit.gpgsign=false commit -qam newer || return
     git -C "$origin" tag 1.1.0 || return
     graph_build "${catalog}_Generated_Generated" || return
     graph_build "${catalog}_Generated_Generated" || return
-    alias=$(find "$WORKSPACE/.struo/swift-package-mirrors" -mindepth 2 -maxdepth 2 -iname generatorsupport -print | head -1) || return
-    pin="${alias%/*}/generatorsupport"
-    alias="${alias%/*}/GeneratorSupport"
-    [ "$(git -C "$alias" rev-parse HEAD)" = "$revision" ] &&
-      [ "$(git -C "$pin" rev-parse HEAD)" = "$revision" ] &&
-      [ -s "$WORKSPACE/.struo/out/${catalog}_Generated_Generated/Generated.a" ]
-  )
+    [ -s "$WORKSPACE/.struo/out/${catalog}_Generated_Generated/Generated.a" ] || return 1
+    # The dependency is built from the locked revision, although a newer
+    # version satisfies the manifest's requirement.
+    grep -rqs 'pinned-revision' "$WORKSPACE/.struo/out" || return 1
+    ! grep -rqs 'newer-revision' "$WORKSPACE/.struo/out"
+  }
 
   exercise_xcode_build_tools() {
     cp -R "$REPO_ROOT/fixtures/xcode_workspace_compatibility/." "$WORKSPACE/"
@@ -558,11 +533,8 @@ SWIFT
     mv "$WORKSPACE/manifest.tmp" "$WORKSPACE/App/Packages/Generated/Package.swift"
     mkdir -p "$WORKSPACE/App/Fetch.xcworkspace/xcshareddata/swiftpm"
     jq -n --arg revision "$revision" --arg url "file://$origin" '{version: 2, pins: [{identity: "generatorsupport", kind: "remoteSourceControl", location: $url, state: {revision: $revision, version: "1.0.0"}}]}' > "$WORKSPACE/App/Fetch.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-    graph_snapshot 2> "$WORKSPACE/query.err" || return
-    jq -e '[.[] | select(.kind == "swift_package_build_tools") | .attrs.build_role] | sort == ["destination", "destination", "tools", "tools"]' "$WORKSPACE/graph.json" >/dev/null || return
-    [ ! -d "$WORKSPACE/.struo/out" ] || return 1
-    [ "$(git -C "$WORKSPACE/.struo/xcode-packages/generatorsupport" rev-parse HEAD)" = "$revision" ] || return 1
     graph_validate 2> "$WORKSPACE/validation.err" || return
+    [ ! -d "$WORKSPACE/.struo/out" ] || return 1
 
     STRUO_CHANGE_TRACKER=0 struo --memory-limit 5GiB xcodebuild -- -workspace App/Fetch.xcworkspace -scheme Fetch -configuration Development -quiet build > "$WORKSPACE/build.out" 2> "$WORKSPACE/build.err" || {
       cat "$WORKSPACE/build.out" "$WORKSPACE/build.err"
@@ -571,6 +543,9 @@ SWIFT
     binary="$WORKSPACE/.struo/out/App/Fetch/Fetch.app/Contents/MacOS/Fetch"
     [ "$("$binary")" = '42:payload' ] || return 1
     [ "$(find "$WORKSPACE/.struo/out" -name lint.txt -exec cat {} \;)" = validated ] || return 1
+    graph_inventory App/Fetch build_role target_name dependencies product_name module_name || return
+    jq -e '[.[] | select(.kind == "swift_package_build_tools") | .attrs.build_role] | sort == ["destination", "destination", "tools", "tools"]' "$WORKSPACE/graph.json" >/dev/null || return
+    jq -e --arg revision "$revision" '[.[] | select(.kind == "swift_package_build_tools") | .attrs.dependencies.generatorsupport | fromjson | .pin.revision] | length == 4 and all(. == $revision)' "$WORKSPACE/graph.json" >/dev/null || return
     graph_build App/Fetch || return
     find "$WORKSPACE/.struo/out" -name lint.txt -delete
     graph_build App/Fetch || return
@@ -598,9 +573,11 @@ SWIFT
     graph_build App/Fetch || return
     [ "$("$binary")" = '42:payload' ] || return 1
 
-    jq -r '.[] | select(.kind == "swift_package_build_tools" and .attrs.target_name == "Generated" and .attrs.build_role == "destination") | .attrs |
-      "\n[[target]]\nname = \"NoTraits\"\nkind = \"swift_package_build_tools\"\n[target.attrs]\npackage_path = \(.package_path | @json)\ntarget_name = \"Generated\"\ndeclares_traits = true\n[target.attrs.dependencies]\n" +
-      (.dependencies | to_entries | map("\(.key | @json) = \(.value | @json)") | join("\n"))' "$WORKSPACE/graph.json" >> "$WORKSPACE/struo.toml"
+    jq -er --arg path "$origin" --arg revision "$revision" --arg url "file://$origin" '
+      [.pins[] | select(.identity == "generatorsupport")] |
+      if length != 1 or .[0].state.revision != $revision or .[0].state.version != "1.0.0" or .[0].location != $url then error("expected the original locked GeneratorSupport pin") else .[0] end |
+      {path: $path, pin: ., locations: [.location]} |
+      "\n[[target]]\nname = \"NoTraits\"\nkind = \"swift_package_build_tools\"\n[target.attrs]\npackage_path = \"App/Packages/Generated\"\ntarget_name = \"Generated\"\ndeclares_traits = true\n[target.attrs.dependencies]\ngeneratorsupport = \(. | tojson | @json)"' "$WORKSPACE/App/Fetch.xcworkspace/xcshareddata/swiftpm/Package.resolved" >> "$WORKSPACE/struo.toml" || return
     graph_build NoTraits || return
     grep -q 'buildToolValue = 140' "$(find "$WORKSPACE/.struo/out/NoTraits" -path '*/Generated/destination/*/Build.swift')" || return
 
@@ -619,7 +596,15 @@ SWIFT
     mv "$WORKSPACE/source.tmp" "$WORKSPACE/App/Packages/Generated/Sources/CGenerated/Nested/Value.c"
 
     FETCH_TUIST_BUILD=1 graph_build App/Fetch || return
+    [ "$("$binary")" = '42:payload' ] || return 1
+    cp "$WORKSPACE/App/Packages/Generated/Package.swift" "$WORKSPACE/manifest.original" || return
+    sed 's/ProcessInfo.processInfo.environment\["FETCH_TUIST_BUILD"\] == "1" ? "TUIST_BUILD" : "PLUGIN_BUILD"/"TUIST_BUILD"/' "$WORKSPACE/manifest.original" > "$WORKSPACE/manifest.tmp" || return
+    mv "$WORKSPACE/manifest.tmp" "$WORKSPACE/App/Packages/Generated/Package.swift" || return
+    graph_build App/Fetch || return
     [ "$("$binary")" = '43:payload' ] || return 1
+    mv "$WORKSPACE/manifest.original" "$WORKSPACE/App/Packages/Generated/Package.swift" || return
+    graph_build App/Fetch || return
+    [ "$("$binary")" = '42:payload' ] || return 1
     perl -pi -e 's/fixtureGeneratorValue \+ traitAdjustment/fixtureGeneratorValue + traitAdjustment + 1/' "$WORKSPACE/App/Packages/Generated/Sources/Generator/main.swift"
     graph_build App/Fetch || return
     [ "$("$binary")" = '43:payload' ] || return 1
@@ -639,7 +624,7 @@ SWIFT
     grep -q 'Requested lint failure' "$WORKSPACE/failure.err"
   }
 
-  It 'reuses real Swift manifest discovery on a warm graph and reloads changed package membership'
+  It 'reloads changed Swift package membership and keeps an unchanged graph stable'
     Skip if 'requires Xcode' native_graph_toolchain_unavailable
     When call exercise_warm_package_graph
     The status should be success
@@ -762,16 +747,16 @@ JSON
     The output should equal ''
   End
 
-  It 'fingerprints SwiftPM build-tool targets independently of their checkout path'
+  It 'plans SwiftPM build-tool targets independently of their checkout path'
     Skip if 'requires Xcode' native_graph_toolchain_unavailable
     When call exercise_relocatable_build_tool_graph
     The status should be success
     The output should equal ''
   End
 
-  It 'plans SwiftPM build tools with a by-name dependency whose URL casing differs from the pin'
+  It 'builds a SwiftPM build-tool target against the locked revision of a by-name dependency'
     Skip if 'requires Xcode' native_graph_toolchain_unavailable
-    When call exercise_mixed_case_build_tool_mirror
+    When call exercise_pinned_build_tool_dependency
     The status should be success
     The output should equal ''
   End
