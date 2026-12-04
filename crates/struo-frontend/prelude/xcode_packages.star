@@ -80,6 +80,7 @@ def _xcode_package_workspace_seed(ctx, entry_path, projects, native):
     state["wanted"] = wanted
     deferred = [defer_graph(
         key = catalog + "_Discover", after = [item["producer"] for item in discoveries], implementation = "xcode_package_workspace_discovered", promises = promises, build_deps = state["build_deps"], args = state,
+        selectors = {catalog + "_": "./" + catalog},
         read = {item["producer"]: ["manifest.json"] for item in discoveries},
     )] if discoveries else _xcode_package_workspace_requests(state)
     return {"targets": targets, "roots": ["./" + catalog], "attrs": native["attrs"], "deferred": deferred}
@@ -87,7 +88,7 @@ def _xcode_package_workspace_seed(ctx, entry_path, projects, native):
 def _xcode_package_workspace_requests(state):
     return [
         defer_graph(key = state["catalog"] + "_Resolve", after = [], implementation = "swift_package_resolution_round", promises = {state["selection_name"]: "swift_package_metadata"}, args = state),
-        defer_graph(key = state["catalog"] + "_SelectionReady", after = ["./" + state["selection_name"]], implementation = "xcode_package_workspace_selected", promises = state["promises"], build_deps = state["build_deps"], args = state, read = {"./" + state["selection_name"]: ["selection.json"]}),
+        defer_graph(key = state["catalog"] + "_SelectionReady", after = ["./" + state["selection_name"]], implementation = "xcode_package_workspace_selected", promises = state["promises"], build_deps = state["build_deps"], selectors = {state["catalog"] + "_": "./" + state["catalog"]}, args = state, read = {"./" + state["selection_name"]: ["selection.json"]}),
     ]
 
 def xcode_package_workspace_discovered(ctx):
@@ -145,6 +146,7 @@ def xcode_package_workspace_selected(ctx):
     return {"deferred": [defer_graph(
         key = state["catalog"] + "_Lower", after = producers,
         implementation = "xcode_package_workspace_lower", promises = state["promises"], build_deps = state["build_deps"], args = state,
+        selectors = {state["catalog"] + "_": "./" + state["catalog"]},
         read = {producer: ["**/*.swift", "*.swift", "**/*.modulemap", "*.modulemap", "**/.xccurrentversion", "**/*.xcdatamodel/contents", "**/Contents.json"] for producer in producers},
     )]}
 

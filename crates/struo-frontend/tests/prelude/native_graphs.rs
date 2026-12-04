@@ -1202,12 +1202,96 @@ result = repr([second["targets"][0]["attrs"]["location"], third["targets"][0]["a
 }
 
 #[test]
+fn xcode_package_generated_targets_select_their_deferred_catalog() {
+    let source = package_source(
+        r#"
+def workspace_root():
+    return "/repo"
+def swift_package_xcode_roots(*args):
+    return [{"identity": "local", "requirement": {"unversioned": "/repo/Local"}}]
+def _resolve_swiftc(*args):
+    return {"swiftc_path": "/swiftc", "identity": "swift", "env": {}}
+def _swiftpm_native_context(*args):
+    return {"environment": {}}
+def _swiftpm_compiler_tools_version(*args):
+    return "6.4.0"
+def _swiftpm_registry_configuration_at(*args):
+    return {}
+def host_file_exists(path):
+    return False
+def _swiftpm_metadata_contents(*args):
+    return _json_encode({"sources": {}})
+mode = {"discover": False}
+def glob(patterns):
+    return ["Local/Package.swift"] if mode["discover"] else []
+def requests_for(discover):
+    mode["discover"] = discover
+    native = {"targets": [{"name": "App", "kind": "apple_application"}], "roots": ["App"], "attrs": {}, "package_edges": [{"name": "App", "products": [{"name": "Local"}]}]}
+    ctx = {"label": {"id": "App/workspace", "name": "workspace", "package": "App"}, "attr": {}}
+    seed = _xcode_package_workspace_seed(ctx, "Project.xcodeproj", [{"objects": {}, "root_project": {}, "project_dir": ""}], native)
+    requests = seed["deferred"]
+    state = requests[-1]["args"]
+    requests += _xcode_package_workspace_requests(state)
+    requests += xcode_package_workspace_selected({"args": state})["deferred"]
+    return {"catalog": state["catalog"], "requests": [request for request in requests if state["catalog"] in request["promises"]]}
+result = _json_encode([requests_for(False), requests_for(True)])
+"#,
+    );
+    let results: serde_json::Value =
+        serde_json::from_str(&eval_prelude_source_to_repr(source).unwrap()).unwrap();
+    let results = results.as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for (index, result) in results.iter().enumerate() {
+        let catalog = result["catalog"].as_str().unwrap();
+        let requests = result["requests"].as_array().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request["key"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                format!(
+                    "{catalog}_{}",
+                    if index == 0 {
+                        "SelectionReady"
+                    } else {
+                        "Discover"
+                    }
+                ),
+                format!("{catalog}_SelectionReady"),
+                format!("{catalog}_Lower"),
+            ]
+        );
+        for request in requests {
+            let expansion = struo_frontend::deferred_graph::DeferredExpansion {
+                owner: struo_frontend::TargetLabel {
+                    package: "App".into(),
+                    name: "workspace".into(),
+                    id: "App/workspace".into(),
+                },
+                request: serde_json::from_value(request.clone()).unwrap(),
+            };
+            let select = |target: &str| {
+                struo_frontend::deferred_graph::selector_anchor([&expansion], target).unwrap()
+            };
+            assert_eq!(
+                select(&format!("App/{catalog}_package_HostProbe")),
+                Some(format!("App/{catalog}"))
+            );
+            assert_eq!(select(&format!("Other/{catalog}_package_HostProbe")), None);
+            assert_eq!(select(&format!("App/{catalog}Other_HostProbe")), None);
+        }
+    }
+}
+
+#[test]
 fn xcode_discovery_does_not_override_an_unrelated_remote_requirement() {
     let source = package_source(
         r#"
 def manifest(name, product):
     return _json_encode({"name": name, "products": [{"name": product, "targets": []}], "targets": [], "dependencies": []})
 state = {"catalog": "catalog", "selection_name": "selection", "promises": {}, "current_tools_version": "6.4.2", "wanted": ["Local"], "roots": [{"identity": "logging", "requirement": {"location": "https://example.invalid/logging.git", "exact": "1.0.0"}}], "native": {"package_edges": [{"products": [{"name": "Local"}]}]}, "discoveries": [{"producer": "./local", "identity": "local", "absolute": "/workspace/Local", "path": "Local"}, {"producer": "./logging", "identity": "logging", "absolute": "/workspace/examples/logging", "path": "examples/logging"}]}
+state["promises"]["catalog"] = "xcode_package_catalog"
 state["build_deps"] = {}
 graph = xcode_package_workspace_discovered({"label": {"package": ""}, "args": state, "after": ["./local", "./logging"], "inputs": {"local": [{"files": {"manifest.json": manifest("Local", "Local")}}], "logging": [{"files": {"manifest.json": manifest("Logging", "Other")}}]}})
 state = graph["deferred"][0]["args"]
@@ -1227,6 +1311,7 @@ fn xcode_discovery_preserves_the_selected_product_owner() {
         r#"
 manifest = _json_encode({"name": "Local", "products": [{"name": "Shared", "targets": []}], "targets": [], "dependencies": []})
 state = {"catalog": "catalog", "selection_name": "selection", "promises": {}, "current_tools_version": "6.4.2", "wanted": ["Shared"], "roots": [], "native": {"package_edges": [{"products": [{"name": "Shared"}, {"name": "Shared", "package_identity": "remote"}]}]}, "discoveries": [{"producer": "./local", "identity": "local", "absolute": "/workspace/Local", "path": "Local"}]}
+state["promises"]["catalog"] = "xcode_package_catalog"
 state["build_deps"] = {}
 graph = xcode_package_workspace_discovered({"label": {"package": ""}, "args": state, "after": ["./local"], "inputs": {"local": [{"files": {"manifest.json": manifest}}]}})
 result = repr([product.get("package_identity") for product in graph["deferred"][0]["args"]["native"]["package_edges"][0]["products"]])
@@ -1250,6 +1335,7 @@ def select(consumer):
     if consumer:
         state["discoveries"].append({"producer": "./consumer", "identity": "consumer", "absolute": "/workspace/Examples/Consumer", "path": "Examples/Consumer"})
         inputs["consumer"] = [{"files": {"manifest.json": manifest("Consumer", [{"fileSystem": [{"identity": "other", "path": "/workspace/Examples/Other"}]}])}}]
+    state["promises"]["catalog"] = "xcode_package_catalog"
     state["build_deps"] = {}
     graph = xcode_package_workspace_discovered({"label": {"package": ""}, "args": state, "after": [], "inputs": inputs})
     return [edge["products"][0].get("package_identity") for edge in graph["deferred"][0]["args"]["native"]["package_edges"]]

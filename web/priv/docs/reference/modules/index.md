@@ -1912,6 +1912,11 @@ optional leading `./` is normalized away. Each request allows 64 mappings,
 1,024 bytes per prefix or anchor, and 16 KiB of mapping text combined. The
 lookup catalog allows 1,024 distinct package/prefix claims.
 
+Xcode package workspaces claim their generated package-target prefix through
+the package catalog promise. You can build an inventoried package target in a
+fresh invocation; Struo resolves that catalog before selecting the target.
+This does not enable discovery in read-only queries.
+
 The callback receives `args`, canonical `after` references, owner `label`,
 `configuration`, `execution`, producer `outputs` and output `digests`.
 `ctx["inputs"][producer]` is a sorted list of output records, each containing
