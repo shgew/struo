@@ -1,0 +1,60 @@
+{
+  "utc": "2026-12-03T09:12:30.836957+00:00",
+  "generator_sha256": "3c8c1dbc1763ccc30ad0b5f0c04ff7eca7eee9a7739693d721a9dbe4e4cfed1f",
+  "runner_sha256": "26ccff2b6b4a424091744ef0ade4d5231eb919a1b3cdde9017bcacba2ec96406",
+  "struo": {
+    "version": "struo 2.59.2",
+    "source_revision": "4d14338272a7dc627158e8ccb58ec17431f31cc7",
+    "sha256": "b2287ceb6d463195e891a705eb4e43eafdfecf514caecb73df86f289389ee859",
+    "origin": "https://github.com/tuist/struo/releases/download/2.59.2/struo-2.59.2-aarch64-apple-darwin.tar.gz"
+  },
+  "xcode": "Xcode 27.2\nBuild version 27B52",
+  "swift": "Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)\nTarget: arm64-apple-macosx27.2.0",
+  "clang": [
+    "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "Target: arm64-apple-darwin27.2.0",
+    "Thread model: posix"
+  ],
+  "simulator_sdk": "27.2",
+  "macos": "ProductName:\t\tmacOS\nProductVersion:\t\t27.2.1\nBuildVersion:\t\t26B131",
+  "host": {
+    "cpu": "Apple M4 Max",
+    "arch": "arm64",
+    "logical_cpus": 16,
+    "memory_bytes": 51539607552
+  },
+  "python": "3.14.10",
+  "tier": "extra-large",
+  "framework_count": 600,
+  "warm_pairs": 3,
+  "cold_pairs": 1,
+  "timeout_s_per_build": 600,
+  "commands": {
+    "xcodebuild": [
+      "/usr/bin/xcodebuild",
+      "-workspace",
+      "BenchmarkApp.xcworkspace",
+      "-scheme",
+      "BenchmarkApp",
+      "-configuration",
+      "Debug",
+      "-destination",
+      "generic/platform=iOS Simulator",
+      "-derivedDataPath",
+      "$STATE/xcodebuild/DerivedData",
+      "SYMROOT=$STATE/xcodebuild/DerivedData/Build/Products",
+      "OBJROOT=$STATE/xcodebuild/DerivedData/Build/Intermediates.noindex",
+      "build"
+    ],
+    "struo": [
+      "$STRUO_BINARY",
+      "build"
+    ]
+  },
+  "edits": {
+    "leaf": "BenchmarkApp/Caption.swift",
+    "core": "Module000/Value.swift"
+  },
+  "external_dependencies": [],
+  "cache_policy": "see README.md"
+}

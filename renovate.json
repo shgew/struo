@@ -6,6 +6,11 @@
   "timezone": "Europe/Berlin",
   "packageRules": [
     {
+      "description": "Keep the historical Bazel coverage fixture pinned to its native toolchain contract.",
+      "matchFileNames": ["fixtures/test_selection/bazel_coverage/**"],
+      "enabled": false
+    },
+    {
       "description": "Batch non-major Rust crate updates into one weekly pull request.",
       "matchManagers": ["cargo"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
@@ -26,6 +31,11 @@
       "matchManagers": ["mise"],
       "matchDepNames": ["java"],
       "allowedVersions": "/^\\d+\\.\\d+\\.\\d+\\+\\d{1,2}$/"
+    },
+    {
+      "description": "Preserve captured native graph reproduction manifests instead of updating their historical dependencies.",
+      "matchFileNames": ["fixtures/native_graphs/**"],
+      "enabled": false
     }
   ]
 }

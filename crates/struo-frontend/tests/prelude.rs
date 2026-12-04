@@ -10698,22 +10698,23 @@ fn prelude_apple_swift_batch_outputs_follow_driver_modes() {
     let source = format!(
         r#"{prelude}
 result = repr([
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-disable-batch-mode"]),
-    _apple_swift_needs_batch_map(["-disable-batch-mode", "-enable-batch-mode"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-force-single-frontend-invocation"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-num-threads", "2"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-wmo", "-no-whole-module-optimization"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-file-compilation-dir", "-wmo"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-Xfrontend", "-disable-batch-mode"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-I", "-lto=llvm-thin"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-output-file-map=custom.json"]),
-    _apple_swift_needs_batch_map(["-enable-batch-mode", "-save-temps"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-disable-batch-mode"]),
+    _apple_swift_output_mode(["-disable-batch-mode", "-enable-batch-mode"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-force-single-frontend-invocation"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-wmo", "-num-threads", "2"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-wmo", "-no-whole-module-optimization"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-file-compilation-dir", "-wmo"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-Xfrontend", "-disable-batch-mode"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-I", "-lto=llvm-thin"]),
+    _apple_swift_output_mode(["-enable-batch-mode", "-output-file-map=custom.json"], implicit_map = True),
+    _apple_swift_output_mode(["-enable-batch-mode", "-save-temps"], implicit_map = True),
+    _apple_swift_output_mode(["-enable-batch-mode", "--", "-output-file-map=custom.json"], implicit_map = True),
 ])
 "#
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        "[False, True, False, False, True, True, True, True, False, False]"
+        r#"["per-source", "batch", "single-object", "per-source", "batch", "batch", "batch", "batch", "", "", ""]"#
     );
 }
 
@@ -16562,7 +16563,7 @@ result = repr([
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["-O", "-whole-module-optimization"], ["-Osize", "-whole-module-optimization"], ["-Onone", "-j1", "-enable-batch-mode"], ["-Onone", "-j1", "-disable-batch-mode"], ["-whole-module-optimization"], ["-j1", "-enable-batch-mode"], ["-j2", "-enable-batch-mode"], ["-j8", "-enable-batch-mode"], ["-enable-batch-mode"], ["-j8", "-enable-batch-mode"], ["-j1", "-enable-batch-mode"], ["-j1", "-disable-batch-mode"], ["-j1", "-enable-batch-mode"], True]"#
+        r#"[["-O", "-whole-module-optimization"], ["-Osize", "-whole-module-optimization"], ["-Onone", "-j1", "-enable-batch-mode"], ["-Onone", "-j1", "-disable-batch-mode"], ["-O", "-whole-module-optimization"], ["-O", "-j1", "-enable-batch-mode"], ["-O", "-j2", "-enable-batch-mode"], ["-O", "-j8", "-enable-batch-mode"], ["-O", "-enable-batch-mode"], ["-O", "-j8", "-enable-batch-mode"], ["-O", "-j1", "-enable-batch-mode"], ["-O", "-j1", "-disable-batch-mode"], ["-O", "-j1", "-enable-batch-mode"], True]"#
     );
 }
 
@@ -18640,7 +18641,7 @@ result = repr([_xcode_header_search_dirs(settings, subs), attrs["private_header_
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["Modules/Common/SharedHeaders/include"], ["Modules/Common/SharedHeaders/include"], ["-I", "Modules/Common/SharedHeaders/include"]]"#
+        r#"[["Modules/Common/SharedHeaders/include"], ["Modules/Common/SharedHeaders/include"], ["-Os", "-g", "-I", "Modules/Common/SharedHeaders/include"]]"#
     );
 }
 
@@ -18660,7 +18661,7 @@ result = repr([_xcode_clang_flags(settings, subs), _xcode_linkopts(settings, sub
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"[["-DSQLITE_HAS_CODEC", "-I", "/Pods/SQLCipher"], ["-Xlinker", "-ObjC", "-profile-generate", "-Xlinker", "-no_application_extension"]]"#
+        r#"[["-Os", "-g", "-DSQLITE_HAS_CODEC", "-I", "/Pods/SQLCipher"], ["-Xlinker", "-ObjC", "-profile-generate", "-Xlinker", "-no_application_extension"]]"#
     );
 }
 
@@ -18964,7 +18965,17 @@ objects = {{
     "HELPER_DEP": {{"isa": "PBXTargetDependency", "target": "HELPER"}},
 }}
 single_host = {{key: value for key, value in objects.items() if key != "MAC"}}
+renamed = {{
+    "MAC": {{"isa": "PBXNativeTarget", "name": "App", "productType": "com.apple.product-type.application"}},
+    "IOS": {{"isa": "PBXNativeTarget", "name": "App-iOS", "productType": "com.apple.product-type.application", "buildConfigurationList": "IOS_CONFIGS"}},
+    "IOS_CONFIGS": {{"isa": "XCConfigurationList", "buildConfigurations": ["IOS_DEBUG"]}},
+    "IOS_DEBUG": {{"isa": "XCBuildConfiguration", "buildSettings": {{"PRODUCT_NAME": "App"}}}},
+    "MAC_DEP": {{"isa": "PBXTargetDependency", "target": "MAC"}},
+    "IOS_DEP": {{"isa": "PBXTargetDependency", "target": "IOS"}},
+}}
 result = repr([
+    _xcode_test_host_ref(renamed, {{"dependencies": ["IOS_DEP"]}}, settings, name_map, subs),
+    _xcode_test_host_ref(renamed, {{"dependencies": ["MAC_DEP"]}}, settings, name_map, subs),
     _xcode_test_host_ref(single_host, {{"dependencies": ["HELPER_DEP"]}}, settings, name_map, subs),
     _xcode_test_host_ref(objects, {{"dependencies": ["DEP"]}}, settings, name_map, subs),
     _xcode_test_host_ref(objects, {{}}, settings, name_map, subs),
@@ -18974,7 +18985,7 @@ result = repr([
     );
     assert_eq!(
         eval_prelude_source_to_repr(source).unwrap(),
-        r#"["App-iOS", "App-iOS", "", "App-iOS"]"#
+        r#"["App-iOS", "App", "App-iOS", "App-iOS", "", "App-iOS"]"#
     );
 }
 
