@@ -397,6 +397,7 @@ def apple_explicit_module_plan(ctx):
     remaining = dict(records)
     remaining.pop(main_key)
     completed = {}
+    completed_module_maps = {}
     module_identities = {}
     replacements = {}
     bridging_modules = (_apple_module_record_details(main).get("bridgingHeader") or {}).get("moduleDependencies") or []
@@ -422,16 +423,23 @@ def apple_explicit_module_plan(ctx):
                 fail("compiler dependency scan has no module path for " + key)
             inputs = []
             dependency_identities = []
+            dependency_maps = []
             for reference in record.get("directDependencies") or []:
                 inputs.extend(completed[_apple_scan_key(reference)])
                 dependency_identities.append(module_identities[_apple_scan_key(reference)])
+                dependency_maps.extend(completed_module_maps[_apple_scan_key(reference)])
+            dependency_maps = _unique(dependency_maps)
             dependency_modules = list(inputs)
+            modulemap = (details.get("moduleMapPath") or "") if kind == "clang" else ""
+            if modulemap:
+                modulemap = _apple_module_input(modulemap) or modulemap
             source_identities = []
-            for source in (record.get("sourceFiles") or []) + ([details["moduleInterfacePath"]] if details.get("moduleInterfacePath") else []):
+            for source in (record.get("sourceFiles") or []) + ([details["moduleInterfacePath"]] if details.get("moduleInterfacePath") else []) + ([modulemap] if modulemap else []):
                 local = _apple_module_input(source)
-                if local:
+                if local and local not in inputs:
                     inputs.append(local)
                     source_identities.append([local, host_file_sha256(workspace_root() + "/" + local)])
+            inputs.extend([path for path in dependency_maps if not path.startswith("/")])
             command = details.get("commandLine") or []
             if kind in ["swift", "clang"] and command:
                 command = list(command)
@@ -466,6 +474,11 @@ def apple_explicit_module_plan(ctx):
                     normalized.append(arg)
                 if kind == "clang" and "-fmodule-file-home-is-cwd" not in normalized:
                     normalized.extend(["-Xcc", "-fmodule-file-home-is-cwd"])
+                # Eager maps keep relocatable umbrella modules loadable on affected compilers.
+                for dependency_map in dependency_maps:
+                    flag = "-fmodule-map-file=" + dependency_map
+                    if flag not in normalized:
+                        normalized.extend(["-Xcc", flag])
                 module_identity = content_sha256(_json_encode([args["identity"], normalized, source_identities, dependency_identities, args["action"].get("env") or {}]))
                 module_dir = args["cache_path"] + "/" + module_identity
                 output = module_dir + "/" + name + (".pcm" if kind == "clang" else ".swiftmodule")
@@ -494,11 +507,11 @@ def apple_explicit_module_plan(ctx):
                 inputs.append(local)
                 module_inputs.append(local)
             completed[key] = _unique(dependency_modules + ([local] if local else []))
+            completed_module_maps[key] = _unique(dependency_maps + ([modulemap] if modulemap else []))
             description = {"moduleName": name, "isFramework": details.get("isFramework") or False}
             if kind == "clang":
                 description["clangModulePath"] = path
                 description["isBridgingHeaderDependency"] = details.get("isBridgingHeaderDependency") or name in bridging_modules or {"clang": name} in bridging_modules
-                modulemap = details.get("moduleMapPath") or ""
                 if _apple_module_input(modulemap):
                     description["clangModuleMapPath"] = _apple_module_input(modulemap)
             else:
@@ -517,6 +530,11 @@ def apple_explicit_module_plan(ctx):
         "-Xfrontend", "-disable-implicit-swift-modules",
         "-Xcc", "-fno-implicit-modules", "-Xcc", "-fno-implicit-module-maps",
     ]
-    action["inputs"] = _unique(action["inputs"] + module_inputs + [path for path in bridge_inputs if path] + [module_map])
+    eager_maps = _unique([path for paths in completed_module_maps.values() for path in paths])
+    for path in eager_maps:
+        flag = "-fmodule-map-file=" + path
+        if flag not in action["argv"]:
+            action["argv"] = action["argv"] + ["-Xcc", flag]
+    action["inputs"] = _unique(action["inputs"] + module_inputs + [path for path in bridge_inputs if path] + [path for path in eager_maps if not path.startswith("/")] + [module_map])
     action["toolchain_identity"] = args["identity"]
     run_action(**action)

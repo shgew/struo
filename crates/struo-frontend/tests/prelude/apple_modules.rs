@@ -404,8 +404,13 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     let wrapper = &store.actions[1];
     assert!(wrapper.inputs.contains(&native.outputs[0]));
     assert!(wrapper.inputs.contains(&"Wrapper.swiftinterface".into()));
+    assert!(wrapper.inputs.contains(&"include/module.modulemap".into()));
     assert!(!wrapper.inputs.contains(&"include/Native.h".into()));
     assert!(!wrapper.argv.contains(&"-fmodule-file-home-is-cwd".into()));
+    assert!(wrapper
+        .argv
+        .windows(2)
+        .any(|args| args == ["-Xcc", "-fmodule-map-file=include/module.modulemap"]));
     assert!(wrapper
         .argv
         .contains(&format!("-fmodule-file=Native={}", native.outputs[0])));
@@ -417,6 +422,11 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     let compile = store.actions.last().unwrap();
     assert!(compile.inputs.contains(&wrapper.outputs[0]));
     assert!(compile.inputs.contains(&store.actions[2].outputs[0]));
+    assert!(compile.inputs.contains(&"include/module.modulemap".into()));
+    assert!(compile
+        .argv
+        .windows(2)
+        .any(|args| args == ["-Xcc", "-fmodule-map-file=include/module.modulemap"]));
     assert!(compile
         .argv
         .contains(&"-disable-implicit-swift-modules".into()));
@@ -439,6 +449,15 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     assert!(external.actions[0]
         .argv
         .contains(&"-fdebug-prefix-map=/workspace-other=.".into()));
+    let mut implicit_map = scan_fixture();
+    implicit_map["modules"][5]["sourceFiles"] = serde_json::json!(["include/Native.h"]);
+    let (store, result) = plan(&implicit_map, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    for index in [0, 1, 3] {
+        assert!(store.actions[index]
+            .inputs
+            .contains(&"include/module.modulemap".into()));
+    }
 }
 
 #[test]
