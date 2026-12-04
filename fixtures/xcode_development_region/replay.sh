@@ -12,6 +12,8 @@ build_variant() {
   cp -R "$fixture/App.xcodeproj" "$fixture/main.swift" "$fixture/"*.plist "$fixture/"*.xcconfig "$workspace/"
   if [[ $name == absent ]]; then
     sed -i '' 's/ developmentRegion = fr;//' "$workspace/App.xcodeproj/project.pbxproj"
+  elif [[ $name == *-target-inherited ]]; then
+    printf 'DEVELOPMENT_LANGUAGE = $(inherited)\n' > "$workspace/Override.xcconfig"
   elif [[ $name == *-inherited ]]; then
     printf 'DEVELOPMENT_LANGUAGE = $(inherited)\n' >> "$workspace/Project.xcconfig"
   fi
@@ -46,3 +48,5 @@ build_variant literal Control
 build_variant absent Debug
 build_variant authored-inherited Debug
 build_variant generated-inherited Generated
+build_variant authored-target-inherited Override
+build_variant generated-target-inherited GeneratedOverride

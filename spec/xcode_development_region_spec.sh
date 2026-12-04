@@ -24,5 +24,7 @@ Describe 'Xcode Info.plist development region'
     The line 6 of output should equal 'absent: en (com.example.demo)'
     The line 7 of output should equal 'authored-inherited: fr (com.example.demo)'
     The line 8 of output should equal 'generated-inherited: fr (com.example.demo)'
+    The line 9 of output should equal 'authored-target-inherited: fr (com.example.demo)'
+    The line 10 of output should equal 'generated-target-inherited: fr (com.example.demo)'
   End
 End

@@ -4838,7 +4838,7 @@ def _xcode_spm_min_os(ctx, objects, native_targets, platform, configuration, pro
     best = _xcode_scalar(project_settings.get(key))
     for target in native_targets:
         config_list = objects.get(target.get("buildConfigurationList")) or {}
-        layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+        layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps, lower = project_settings)
         xcconfig, inline = layers["settings"]
         settings = _xcode_merge_setting_layers(xcconfig, [inline])
         value = _xcode_scalar(settings.get(key))
@@ -4947,7 +4947,7 @@ def _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, 
         if candidate == target or candidate.get("productReference") not in product_refs or _xcode_product_kind(candidate.get("productType") or "") not in ["application", "watch_app"]:
             continue
         config_list = objects.get(candidate.get("buildConfigurationList")) or {}
-        target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+        target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps, lower = project_settings)
         settings = _xcode_merge_setting_layers(project_settings, target_layers["settings"], ctx["attr"].get("build_settings") or {})
         if _xcode_effective_platform(settings, project_settings) == "watchos":
             names.append(name)
@@ -7202,7 +7202,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                 return False
             project_configuration_settings = project_configuration(target_configuration)
             project_settings = project_configuration_settings["merged"]
-            layers = _xcode_config_setting_layers(ctx, objects, objects.get(target.get("buildConfigurationList")) or {}, target_configuration, path_maps)
+            layers = _xcode_config_setting_layers(ctx, objects, objects.get(target.get("buildConfigurationList")) or {}, target_configuration, path_maps, lower = project_settings)
             overrides = ctx["attr"].get("build_settings") or {}
             settings = _xcode_merge_setting_layers(project_settings, layers["settings"], overrides)
             target_name = target.get("name") or ""
@@ -7583,7 +7583,7 @@ def _xcode_package_platforms(ctx, project, configuration):
         if not _xcode_product_kind(target.get("productType") or ""):
             continue
         config_list = project["objects"].get(target.get("buildConfigurationList")) or {}
-        layers = _xcode_config_setting_layers(ctx, project["objects"], config_list, wanted, project["path_maps"])
+        layers = _xcode_config_setting_layers(ctx, project["objects"], config_list, wanted, project["path_maps"], lower = project_settings)
         settings = _xcode_merge_setting_layers(project_settings, layers["settings"], overrides)
         platform = "macos" if target.get("productType") == "com.apple.product-type.tool.host-build" else _xcode_effective_platform(settings, project_settings)
         if platform not in platforms:
@@ -7770,7 +7770,7 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         )
 
     config_list = objects.get(target.get("buildConfigurationList")) or {}
-    target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+    target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps, lower = project_settings["merged"])
     selected_configuration = target_layers["configuration"]
     overrides = ctx["attr"].get("build_settings") or {}
     settings = _xcode_merge_setting_layers(project_settings["merged"], target_layers["settings"], overrides)
