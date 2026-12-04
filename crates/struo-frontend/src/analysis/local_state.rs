@@ -204,6 +204,10 @@ pub(super) fn validate(action: &DeclaredAction) -> Result<()> {
                 action.outputs.contains(output),
                 "local_state outputs must name declared action outputs: `{output}`"
             );
+            ensure!(
+                !action.ready_outputs.iter().any(|ready| &ready.path == output),
+                "local_state outputs are published after the command exits and cannot be ready outputs: `{output}`"
+            );
         }
         validate_paths(&state.path, action)?;
     }

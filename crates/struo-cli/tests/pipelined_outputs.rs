@@ -54,8 +54,12 @@ if [ "$1" = mutate ]; then printf changed > artifacts/metadata; fi
 printf linked > artifacts/full
 printf finished > producer-finished
 """
+    state = None
+    if ctx["attr"].get("private", False):
+        state = local_execution_state("fixture.pipeline.v1", [ctx["label"]["id"]], "v1", 1024)
     run_action(
         argv = ["/bin/sh", "-c", script, "sh", mode],
+        local_state = state,
         inputs = ["seed"],
         outputs = ["artifacts/metadata", "artifacts/full", "producer-finished"],
         create_dirs = ["artifacts"],
@@ -89,7 +93,7 @@ def _ordinary(ctx):
     return {}
 
 ancestor = target_kind(capabilities = [capability("build", ["default"])], impl = _ancestor)
-producer = target_kind(attrs = [attr("mode", "string", required = True)], providers = ["artifact"], capabilities = [capability("build", ["default"])], impl = _producer)
+producer = target_kind(attrs = [attr("mode", "string", required = True), attr("private", "bool")], providers = ["artifact"], capabilities = [capability("build", ["default"])], impl = _producer)
 consumer = target_kind(accepts_ready_dependencies = True, capabilities = [capability("build", ["default"])], impl = _consumer)
 link = target_kind(accepts_ready_dependencies = True, capabilities = [capability("build", ["default"])], impl = _link)
 ordinary = target_kind(capabilities = [capability("build", ["default"])], impl = _ordinary)
@@ -103,6 +107,10 @@ struct Workspace {
 
 impl Workspace {
     fn new(mode: &str) -> Self {
+        Self::with_state(mode, false)
+    }
+
+    fn with_state(mode: &str, private: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("modules")).unwrap();
         std::fs::write(root.path().join("modules/kinds.star"), MODULE).unwrap();
@@ -112,6 +120,7 @@ impl Workspace {
             format!(
                 r#"[modules]
 paths = ["modules/*.star"]
+{state}
 [[target]]
 name = "ancestor"
 kind = "ancestor"
@@ -121,6 +130,7 @@ kind = "producer"
 deps = ["ancestor"]
 [target.attrs]
 mode = "{mode}"
+private = {private}
 [[target]]
 name = "consumer"
 kind = "consumer"
@@ -137,7 +147,12 @@ deps = ["producer"]
 name = "root"
 kind = "root"
 deps = ["consumer", "link", "ordinary"]
-"#
+"#,
+                state = if private {
+                    "[local_execution_state]\nenabled = true\nmax_size = \"8MiB\""
+                } else {
+                    ""
+                },
             ),
         )
         .unwrap();
@@ -265,10 +280,26 @@ fn later_actions_cannot_rewrite_announced_outputs() {
     assert!(!workspace.root.path().join("artifacts/metadata").exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn private_state_producer_releases_metadata_before_it_exits() {
+    let workspace = Workspace::with_state("overlap", true);
+    success(&workspace.build(&[]));
+    assert_eq!(workspace.read("consumer-mode"), "overlap");
+    assert_eq!(workspace.read("linked"), "linked");
+}
+
 #[test]
 fn producer_failure_or_changed_announced_bytes_cannot_succeed() {
-    for mode in ["fail", "completed-fail", "mutate"] {
-        let workspace = Workspace::new(mode);
+    let modes = [
+        ("fail", false),
+        ("completed-fail", false),
+        ("mutate", false),
+    ];
+    #[cfg(target_os = "linux")]
+    let modes = [modes.as_slice(), &[("fail", true), ("mutate", true)]].concat();
+    for (mode, private) in modes {
+        let workspace = Workspace::with_state(mode, private);
         let output = workspace.build(&[]);
         assert!(!output.status.success(), "{mode}");
         assert_eq!(workspace.read("consumer-mode"), "overlap");

@@ -31,6 +31,7 @@ mod prefetch;
 mod streams;
 pub(crate) use streams::restore as restore_streams;
 mod reuse;
+mod small;
 mod worker_slots;
 use worker_slots::{WorkerSlot, WorkerSlots};
 
@@ -612,23 +613,39 @@ async fn capture_scoped(
     let cache = &local;
     let header_len = if remote { REMOTE_OUTPUT_MAGIC.len() } else { 0 };
     let mut captured = BTreeMap::new();
-    for rel in outputs {
+    let mut remaining = outputs;
+    while let Some(rel) = remaining.first() {
         let started = std::time::Instant::now();
         let abs = rel.resolve(workspace_root);
-        let metadata = match tokio::fs::metadata(&abs).await {
-            Ok(metadata) => metadata,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(Error::MissingOutput {
-                    path: rel.as_str().to_string(),
-                });
-            }
-            Err(source) => {
-                return Err(Error::ReadOutput {
-                    path: rel.as_str().to_string(),
-                    source,
-                });
-            }
-        };
+        let metadata = tokio::fs::metadata(&abs)
+            .await
+            .map_err(|source| output_metadata_error(rel, source))?;
+        if !atomic && prefix.is_empty() && small::eligible(&metadata) {
+            let digests = small::capture(
+                cache,
+                workspace_root,
+                remaining,
+                (abs, metadata),
+                remote,
+                owner.clone(),
+            )
+            .await?;
+            let (batch, rest) = remaining.split_at(digests.len());
+            tracing::debug!(
+                outputs = batch.len(),
+                duration_ms = started.elapsed().as_millis(),
+                "captured action output locally"
+            );
+            captured.extend(
+                batch
+                    .iter()
+                    .zip(digests)
+                    .map(|(path, digest)| (path.as_str().to_string(), digest)),
+            );
+            remaining = rest;
+            continue;
+        }
+        remaining = &remaining[1..];
         if atomic && !metadata.is_dir() {
             return Err(Error::InvalidDirectoryOutput {
                 path: rel.as_str().to_string(),
@@ -777,6 +794,15 @@ async fn capture_scoped(
         "published action output blobs"
     );
     Ok(captured)
+}
+
+fn output_metadata_error(path: &WorkspacePath, source: std::io::Error) -> Error {
+    let path = path.as_str().to_string();
+    if source.kind() == std::io::ErrorKind::NotFound {
+        Error::MissingOutput { path }
+    } else {
+        Error::ReadOutput { path, source }
+    }
 }
 
 pub(crate) async fn capture_remote(
