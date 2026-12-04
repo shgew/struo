@@ -24,6 +24,17 @@ defmodule StruoSiteWeb.PageController do
     |> render(:productivity)
   end
 
+  def privacy(conn, _params) do
+    conn
+    |> assign(:page_title, "Privacy policy")
+    |> assign(
+      :meta_description,
+      "What struo.run collects when you read it: page views counted without cookies or " <>
+        "any identifier stored on your device."
+    )
+    |> render(:privacy)
+  end
+
   @moved_pages %{
     "/docs/guide/infrastructure/connect" =>
       "/docs/guide/infrastructure/tuist#create-and-connect-a-project"
