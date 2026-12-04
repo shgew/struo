@@ -1,3 +1,16 @@
+def _swiftpm_versioned_manifests(files):
+    # A versioned manifest counts next to a package manifest, for a Swift
+    # version of at most three numeric components.
+    manifests = []
+    for path in sorted(files):
+        directory, _, name = path.rpartition("/")
+        if not name.startswith("Package@swift-") or not name.endswith(".swift"):
+            continue
+        version = name[len("Package@swift-"):-len(".swift")].split(".")
+        if len(version) <= 3 and all([part.isdigit() for part in version]) and (directory + "/" if directory else "") + "Package.swift" in files:
+            manifests.append(path)
+    return manifests
+
 def _swift_package_workspace_resolver(ctx):
     attrs = ctx["attrs"]
     manifest = _swiftpm_manifest_file(attrs)
@@ -31,6 +44,7 @@ def _swift_package_workspace_resolver(ctx):
             "swift": swift, "toolchain_identity": compiler["identity"], "environment": native_context["environment"],
         }}],
         "roots": ["./" + prefix],
+        "owner_srcs": _swiftpm_versioned_manifests(ctx["files"]),
         "attrs": {"_default_test_roots": [prefix]},
         "deferred": [defer_graph(
             key = prefix + "_Start", after = ["./" + producer], implementation = "swift_package_workspace_start",
@@ -99,8 +113,6 @@ def swift_package_workspace_lower(ctx):
     packages = _swiftpm_selected_package_infos(selection, selection["sources"], state["catalog"])
     root = None
     for package in packages:
-        if any([target.get("pluginUsages") for target in package["info"].get("targets") or []]):
-            fail("selected Swift package plugins require a resolution-free plugin planner; native SwiftPM planning is not permitted")
         source = selection["sources"][_swiftpm_source_key(package["pin"])]
         if source.get("local"):
             package["files"] = walk_workspace_files(package["path"])
@@ -170,7 +182,7 @@ def swift_package_workspace_lower(ctx):
             "name": target,
             "kind": "apple_executable",
             "deps": snippet_deps,
-            "srcs": [_glob_literal(_xcode_target_input_path(ctx, source))],
+            "srcs": [_xcode_target_input_path(ctx, source)],
             "attrs": {
                 "product_name": name,
                 "platform": platform,
@@ -193,7 +205,7 @@ def swift_package_workspace_lower(ctx):
             spec["dependencies"] = {"test_tools": tools}
     if attrs.get("coverage_per_test"):
         _apple_coverage_native_specs(graph["specs"])
-    return {"targets": graph["specs"] + [{"name": state["catalog"], "kind": "swift_package_catalog", "deps": ["./" + name for name in _unique(products)], "attrs": {"_default_test_roots": tests}}]}
+    return {"targets": _swiftpm_literal_sources(graph["specs"]) + [{"name": state["catalog"], "kind": "swift_package_catalog", "deps": ["./" + name for name in _unique(products)], "attrs": {"_default_test_roots": tests}}]}
 
 def _swiftpm_test_has_module(package, target, emitted):
     if (emitted.get(package["target_names"][target["name"]]) or {}).get("kind") == "apple_test_bundle":

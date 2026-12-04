@@ -45,6 +45,7 @@ defmodule StruoSiteWeb.Router do
 
     get "/", PageController, :home
     get "/productivity", PageController, :productivity
+    get "/privacy", PageController, :privacy
 
     get "/changelog", ChangelogController, :index
     get "/changelog/:slug", ChangelogController, :show

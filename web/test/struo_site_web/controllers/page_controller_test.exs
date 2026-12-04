@@ -40,6 +40,7 @@ defmodule StruoSiteWeb.PageControllerTest do
           {"Blog", "/blog"},
           {"Changelog", "/changelog"},
           {"Productivity guide", "/productivity"},
+          {"Privacy policy", "/privacy"},
           {"GitHub", "https://github.com/tuist/struo"},
           {"Issues", "https://github.com/tuist/struo/issues"},
           {"Discord", "https://discord.gg/fTpB5e3rRp"},
@@ -67,6 +68,14 @@ defmodule StruoSiteWeb.PageControllerTest do
 
     refute graph["BlogPosting"]
     assert response =~ ~s(<meta name="author" content="Tuist">)
+  end
+
+  test "GET /privacy describes the site's own analytics", %{conn: conn} do
+    response = conn |> get(~p"/privacy") |> html_response(200)
+
+    assert response =~ "Privacy policy"
+    assert response =~ "one-way hash"
+    assert response =~ "mailto:contact@tuist.dev"
   end
 
   test "GET /productivity describes the guide as an article for search and answer engines",

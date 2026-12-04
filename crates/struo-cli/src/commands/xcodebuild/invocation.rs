@@ -210,9 +210,19 @@ fn reachable_target_ids(workspace: &GraphTarget, graph: &[GraphTarget]) -> BTree
     let dependencies = graph
         .iter()
         .map(|target| {
+            let build_deps = target
+                .deferred
+                .as_deref()
+                .and_then(|expansion| expansion.request.build_deps.get(&target.label.name))
+                .into_iter()
+                .flatten();
             (
                 target.label.id.as_str(),
-                target.dependency_ids().cloned().collect::<Vec<_>>(),
+                target
+                    .dependency_ids()
+                    .chain(build_deps)
+                    .cloned()
+                    .collect::<Vec<_>>(),
             )
         })
         .collect::<BTreeMap<_, _>>();
@@ -345,6 +355,57 @@ mod tests {
         .unwrap();
 
         assert_eq!(invocation.target(&graph).as_deref(), Some("Client"));
+    }
+
+    #[test]
+    fn routes_a_promised_build_only_through_its_committed_dependencies() {
+        let mut catalog = target("catalog", "catalog", &[], &[]);
+        catalog.deferred = Some(std::sync::Arc::new(
+            struo_frontend::deferred_graph::DeferredExpansion {
+                owner: TargetLabel {
+                    package: "App".into(),
+                    name: "xcode".into(),
+                    id: "App/xcode".into(),
+                },
+                request: serde_json::from_value(serde_json::json!({
+                    "key": "resolve",
+                    "after": [],
+                    "implementation": "resolve",
+                    "promises": {"catalog": "catalog", "sibling": "catalog", "Client": "apple_application"},
+                    "build_deps": {"catalog": ["App/Client"], "sibling": ["App/Client"]}
+                }))
+                .unwrap(),
+            },
+        ));
+        let mut graph = vec![
+            target("xcode", "xcode_workspace", &["App/catalog"], &["build"]),
+            catalog,
+            target("Client", "apple_application", &[], &["build"]),
+        ];
+        for target in &mut graph {
+            target.label.package = "App".into();
+            target.label.id = format!("App/{}", target.label.name);
+        }
+        let invocation = Invocation::parse(&arguments(&[
+            "-scheme",
+            "Client",
+            "-configuration",
+            "Debug",
+        ]))
+        .unwrap();
+
+        assert_eq!(invocation.target(&graph).as_deref(), Some("App/Client"));
+        std::sync::Arc::make_mut(graph[1].deferred.as_mut().unwrap())
+            .request
+            .build_deps
+            .remove("catalog");
+        assert_eq!(invocation.target(&graph), None);
+        std::sync::Arc::make_mut(graph[1].deferred.as_mut().unwrap())
+            .request
+            .build_deps
+            .insert("catalog".into(), vec!["App/Client".into()]);
+        graph[2].capabilities.clear();
+        assert_eq!(invocation.target(&graph), None);
     }
 
     #[test]
