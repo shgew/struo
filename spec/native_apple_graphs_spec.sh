@@ -533,11 +533,8 @@ SWIFT
     mv "$WORKSPACE/manifest.tmp" "$WORKSPACE/App/Packages/Generated/Package.swift"
     mkdir -p "$WORKSPACE/App/Fetch.xcworkspace/xcshareddata/swiftpm"
     jq -n --arg revision "$revision" --arg url "file://$origin" '{version: 2, pins: [{identity: "generatorsupport", kind: "remoteSourceControl", location: $url, state: {revision: $revision, version: "1.0.0"}}]}' > "$WORKSPACE/App/Fetch.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-    graph_snapshot 2> "$WORKSPACE/query.err" || return
-    jq -e '[.[] | select(.kind == "swift_package_build_tools") | .attrs.build_role] | sort == ["destination", "destination", "tools", "tools"]' "$WORKSPACE/graph.json" >/dev/null || return
-    [ ! -d "$WORKSPACE/.struo/out" ] || return 1
-    [ "$(git -C "$WORKSPACE/.struo/xcode-packages/generatorsupport" rev-parse HEAD)" = "$revision" ] || return 1
     graph_validate 2> "$WORKSPACE/validation.err" || return
+    [ ! -d "$WORKSPACE/.struo/out" ] || return 1
 
     STRUO_CHANGE_TRACKER=0 struo --memory-limit 5GiB xcodebuild -- -workspace App/Fetch.xcworkspace -scheme Fetch -configuration Development -quiet build > "$WORKSPACE/build.out" 2> "$WORKSPACE/build.err" || {
       cat "$WORKSPACE/build.out" "$WORKSPACE/build.err"
@@ -546,6 +543,9 @@ SWIFT
     binary="$WORKSPACE/.struo/out/App/Fetch/Fetch.app/Contents/MacOS/Fetch"
     [ "$("$binary")" = '42:payload' ] || return 1
     [ "$(find "$WORKSPACE/.struo/out" -name lint.txt -exec cat {} \;)" = validated ] || return 1
+    graph_inventory App/Fetch build_role target_name dependencies product_name module_name || return
+    jq -e '[.[] | select(.kind == "swift_package_build_tools") | .attrs.build_role] | sort == ["destination", "destination", "tools", "tools"]' "$WORKSPACE/graph.json" >/dev/null || return
+    jq -e --arg revision "$revision" '[.[] | select(.kind == "swift_package_build_tools") | .attrs.dependencies.generatorsupport | fromjson | .pin.revision] | length == 4 and all(. == $revision)' "$WORKSPACE/graph.json" >/dev/null || return
     graph_build App/Fetch || return
     find "$WORKSPACE/.struo/out" -name lint.txt -delete
     graph_build App/Fetch || return
