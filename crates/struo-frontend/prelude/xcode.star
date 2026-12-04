@@ -7463,11 +7463,12 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
         native_names = _xcode_native_framework_products(specs)
         specs_by_name = {spec["name"]: spec for spec in specs} if native_names else {}
         for spec, candidates, direct_imports in pending_path_remaps:
+            if any([name not in unique_imports or "./" + name not in spec["deps"] for name in direct_imports]):
+                continue
             attrs = spec["attrs"]
             platform = spec_platforms[spec["name"]]
             may_have_native_product = any([(platform, path.split("/", 1)[0]) in native_names for paths in candidates.values() for path in paths.values()])
             native_products = _xcode_native_framework_products(_xcode_reachable_specs(spec, specs_by_name)) if may_have_native_product else {}
-            direct_imports = [name for name in direct_imports if "./" + name in spec["deps"]]
             unlinked_products = _xcode_unlinked_modulemap_products(spec, candidates, native_products, native_names, products, specs_by_name) if may_have_native_product else {}
             _xcode_remap_products_paths(ctx, attrs, candidates, spec["name"], direct_imports, products, native_products, unlinked_products)
             if attrs.get("_xcode_product_modulemaps"):
