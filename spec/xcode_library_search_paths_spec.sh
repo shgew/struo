@@ -225,7 +225,7 @@ Describe 'Xcode library search paths'
       any(.[] | select(.kind == "action_result" and .subject.id == "Kit"); sees_archive) and
       all(.[] | select(.kind == "action_result" and .subject.id == "Consumer"); sees_archive | not)
     ' "$SPEC_ROOT/evidence.json" >/dev/null || return
-    "$WORKSPACE/.struo/out/Consumer/Consumer"
+    DYLD_FRAMEWORK_PATH="$WORKSPACE/.struo/out/Kit" "$WORKSPACE/.struo/out/Consumer/Consumer"
   }
 
   It 'does not forward an Xcode framework’s library flags to its consumer'

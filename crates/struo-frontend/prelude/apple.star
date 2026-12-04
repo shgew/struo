@@ -1032,7 +1032,7 @@ def _apple_header_inputs(ctx, header_dirs):
             materialize_host_tree(absolute_header_dir, snapshot, display_name = "Snapshot " + _basename(header_dir))
             inputs.append(snapshot)
             continue
-        for candidate in walk_workspace_files(header_dir):
+        for candidate in walk_workspace_files(header_dir, excluded_paths = [".struo"]):
             is_header = False
             for extension in extensions:
                 if candidate.endswith("." + extension):
@@ -4462,7 +4462,7 @@ def _apple_sandboxed_test_host(ctx, host_application, xcode_developer_dir):
     )
     return dict(host_application, app_path = copy, app_executable = executable, app_files = _unique(copied + [executable, signature]))
 
-def _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env = {}, test_arguments = [], skipped_tests = []):
+def _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env = {}, test_arguments = [], skipped_tests = [], framework_bundle_dir = "Frameworks"):
     host_path = workspace_root() + "/" + host_application["app_path"] if host_application else xctest_framework_dir[:-len("/Frameworks")] + "/Xcode/Agents/xctest"
     bundle_path = workspace_root() + "/" + test_bundle_path
     values = {
@@ -4477,6 +4477,7 @@ def _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_fra
     }
     test_env = dict(test_env)
     if host_application:
+        values["frameworks"] = _xml_escape(workspace_root() + "/" + host_application["app_path"] + "/" + framework_bundle_dir + ":" + xctest_framework_dir)
         values["host_settings"] = "<key>IsAppHostedTestBundle</key><true/><key>TestHostBundleIdentifier</key><string>" + _xml_escape(host_application.get("bundle_id") or "") + "</string>"
         test_env["DYLD_INSERT_LIBRARIES"] = xctest_usr_lib_dir + "/libXCTestBundleInject.dylib" + ((":" + test_env["DYLD_INSERT_LIBRARIES"]) if test_env.get("DYLD_INSERT_LIBRARIES") else "")
         values["host_environment"] = "<key>XCInjectBundleInto</key><string>" + _xml_escape(workspace_root() + "/" + host_application["app_executable"]) + "</string>"
@@ -7877,11 +7878,11 @@ def _apple_test_bundle_impl(ctx):
         host_application = _apple_sandboxed_test_host(ctx, host_application, xcode_developer_dir)
     native_macos_xctest = platform in ["macos", "macosx"] and (not swift_testing or _apple_sources_import_xctest(swift_srcs + objc_srcs))
     if ctx["capability"] == "test" and (host_application or native_macos_xctest) and (platform in ["macos", "macosx"] or sdk_variant == "simulator"):
-        runner_xcodebuild = host_which("xcodebuild")
+        runner_xcodebuild = xcode_developer_dir + "/usr/bin/xcodebuild" if xcode_developer_dir else host_command([runner_xcrun, "--find", "xcodebuild"], env = swiftc["env"]).strip()
         xctestrun_file = declare_output("runner/tests.xctestrun")
         write_path(
             xctestrun_file,
-            _apple_ui_xctestrun(module_name, test_bundle_path, runner_application_path, runner_bundle_id, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env, test_arguments, skipped_tests) if ui_testing else _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env, test_arguments, skipped_tests),
+            _apple_ui_xctestrun(module_name, test_bundle_path, runner_application_path, runner_bundle_id, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env, test_arguments, skipped_tests) if ui_testing else _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env, test_arguments, skipped_tests, framework_bundle_dir = framework_bundle_dir),
         )
         command_argv = [runner_xcodebuild, "test-without-building", "-xctestrun", xctestrun_file]
     affected_inputs = list(all_srcs)
@@ -10131,12 +10132,34 @@ apple_test_bundle = target_kind(
 )
 
 
+swift_package_plugin = target_kind(
+    docs = "Compiles one Swift package build-tool plugin against the selected toolchain's plugin library, once for every target that applies it, and names the host tools its commands run.",
+    impl = _apple_package_plugin_impl,
+    attrs = [
+        attr("package_path", "string", required = True, docs = "Workspace-relative path of the package declaring the plugin.", configurable = False),
+        attr("plugin_name", "string", required = True, docs = "Plugin target to compile.", configurable = False),
+        attr("tools_version", "string", default = "5.9.0", docs = "Swift tools version of the declaring package, which selects the plugin API and language version.", configurable = False),
+        attr("tools", "string", default = "[]", docs = "Resolver-owned JSON list of the tools the plugin's commands run: a name with the dependencies that may build it, or the path of an executable artifact bundle.", configurable = False),
+        attr("xcode_developer_dir", "string", docs = "Xcode Developer directory used to select the host Swift toolchain.", configurable = False),
+    ],
+    deps = [
+        dep("deps", ["apple_application", "apple_executable", "artifact"], "Host tools the plugin's commands run and extracted artifact bundles"),
+    ],
+    providers = ["swift_package_plugin"],
+    capabilities = [capability("build", ["default"])],
+    source_references = [
+        source_reference("swift-package-manager", "DefaultPluginScriptRunner", "https://github.com/swiftlang/swift-package-manager/blob/main/Sources/SPMBuildCore/Plugins/DefaultPluginScriptRunner.swift", "Compiles a plugin against the plugin library and exchanges framed messages with it."),
+    ],
+    examples = [example("swift-package-build-tools", name = "Swift package source generator", use_when = "A package target uses a build-tool plugin to generate Swift sources.", platforms = ["macos"], entrypoint = "swift_package_workspace")],
+)
+
 swift_package_build_tools = target_kind(
-    docs = "Plans Swift package build-tool plugins with the selected Swift toolchain, runs their declared commands, and provides generated sources, headers, and resources to native Apple targets.",
+    docs = "Runs Swift package build-tool plugins on a target that applies them, runs the commands they declare, and provides generated sources, headers, and resources to native Apple targets.",
     impl = _apple_build_tools_impl,
     attrs = [
         attr("package_path", "string", required = True, docs = "Workspace-relative path of the package declaring the target. Absolute paths are accepted for compatibility.", configurable = False),
         attr("target_name", "string", required = True, docs = "Native package target whose build-tool plugins run.", configurable = False),
+        attr("plugin_plan", "string", docs = "Resolver-owned JSON plan for the target: its plugins in order and the package graph they are told about. Without it the Swift toolchain plans the plugins.", configurable = False),
         attr("build_role", "string", default = "destination", docs = "Plugin output role, tools for host consumers or destination for application consumers.", configurable = False, allowed_values = ["tools", "destination"]),
         attr("dependencies", "map<string,string>", default = "{}", docs = "Resolver-owned JSON dependency records keyed by package identity, containing path, authoritative pin, and manifest locations for isolated planning.", configurable = False),
         attr("per_language_clang_flags", "map<string,string>", default = "{}", docs = "Resolver-owned JSON flag arrays keyed by c or cxx, applied to generated native sources.", configurable = False),
@@ -10147,6 +10170,9 @@ swift_package_build_tools = target_kind(
         attr("sdk_variant", "string", default = "simulator", docs = "Destination SDK variant, simulator or device.", configurable = False),
         attr("configuration", "string", default = "Debug", docs = "Package configuration; names containing debug or development select debug, other names select release.", configurable = False),
         attr("xcode_developer_dir", "string", docs = "Xcode Developer directory used to select the host Swift toolchain.", configurable = False),
+    ],
+    deps = [
+        dep("deps", ["swift_package_plugin"], "Compiled build-tool plugins the target applies"),
     ],
     providers = ["apple_generated_files"],
     capabilities = [capability("build", ["default"])],

@@ -9,6 +9,7 @@ use crate::filesystem::{
 use crate::integrity::{self, CorruptBlob};
 use crate::{blob, ActionResult, Digest, Error, Result};
 
+mod batch;
 mod copy;
 mod producer;
 mod staged;

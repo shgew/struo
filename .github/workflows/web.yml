@@ -60,6 +60,9 @@ jobs:
           cache-on-failure: true
           cache-bin: false
 
+      - name: Test the site's JavaScript
+        run: mise exec -- node --test web/assets/js/*.test.js
+
       - name: Bootstrap Struo from source
         run: mise exec -- cargo build --locked --package struo-cli
 
