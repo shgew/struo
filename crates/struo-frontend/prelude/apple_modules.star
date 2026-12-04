@@ -453,7 +453,7 @@ def apple_explicit_module_plan(ctx):
                 normalized = []
                 for index, arg in enumerate(command):
                     if arg == workspace_root() and ((index > 0 and command[index - 1] == "-working-directory") or (index >= 2 and command[index - 2:index] == ["-working-directory", "-Xcc"])):
-                        arg = execution_path("")
+                        arg = "."
                     if arg.startswith("-fdebug-prefix-map=" + workspace_root() + "="):
                         arg = "-fdebug-prefix-map=" + execution_path("") + arg[len("-fdebug-prefix-map=" + workspace_root()):]
                     if scan_cache in arg:
@@ -464,6 +464,8 @@ def apple_explicit_module_plan(ctx):
                         if scan_cache in arg:
                             return _apple_scan_artifact_diagnostic(ctx, arg)
                     normalized.append(arg)
+                if kind == "clang" and "-fmodule-file-home-is-cwd" not in normalized:
+                    normalized.extend(["-Xcc", "-fmodule-file-home-is-cwd"])
                 module_identity = content_sha256(_json_encode([args["identity"], normalized, source_identities, dependency_identities, args["action"].get("env") or {}]))
                 module_dir = args["cache_path"] + "/" + module_identity
                 output = module_dir + "/" + name + (".pcm" if kind == "clang" else ".swiftmodule")

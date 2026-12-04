@@ -396,11 +396,16 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
     assert!(native
         .argv
         .windows(3)
-        .any(|args| args == ["-working-directory", "-Xcc", "{{struo.execution_root}}"]));
+        .any(|args| args == ["-working-directory", "-Xcc", "."]));
+    assert!(native
+        .argv
+        .windows(2)
+        .any(|args| args == ["-Xcc", "-fmodule-file-home-is-cwd"]));
     let wrapper = &store.actions[1];
     assert!(wrapper.inputs.contains(&native.outputs[0]));
     assert!(wrapper.inputs.contains(&"Wrapper.swiftinterface".into()));
     assert!(!wrapper.inputs.contains(&"include/Native.h".into()));
+    assert!(!wrapper.argv.contains(&"-fmodule-file-home-is-cwd".into()));
     assert!(wrapper
         .argv
         .contains(&format!("-fmodule-file=Native={}", native.outputs[0])));
