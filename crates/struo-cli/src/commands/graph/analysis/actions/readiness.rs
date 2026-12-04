@@ -171,7 +171,6 @@ pub(super) async fn execute(
 ) -> Result<ActionResult> {
     let local = struo_core::Executor::resolve(action)? == struo_core::Executor::Local;
     let enabled = context.pipeline.is_some()
-        && !context.producers.workspace_target(context.target_id)
         && !declared.ready_outputs.is_empty()
         && local
         && matches!(
