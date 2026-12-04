@@ -573,9 +573,11 @@ SWIFT
     graph_build App/Fetch || return
     [ "$("$binary")" = '42:payload' ] || return 1
 
-    jq -r '.[] | select(.kind == "swift_package_build_tools" and .attrs.target_name == "Generated" and .attrs.build_role == "destination") | .attrs |
-      "\n[[target]]\nname = \"NoTraits\"\nkind = \"swift_package_build_tools\"\n[target.attrs]\npackage_path = \(.package_path | @json)\ntarget_name = \"Generated\"\ndeclares_traits = true\n[target.attrs.dependencies]\n" +
-      (.dependencies | to_entries | map("\(.key | @json) = \(.value | @json)") | join("\n"))' "$WORKSPACE/graph.json" >> "$WORKSPACE/struo.toml"
+    jq -er --arg path "$origin" --arg revision "$revision" --arg url "file://$origin" '
+      [.pins[] | select(.identity == "generatorsupport")] |
+      if length != 1 or .[0].state.revision != $revision or .[0].state.version != "1.0.0" or .[0].location != $url then error("expected the original locked GeneratorSupport pin") else .[0] end |
+      {path: $path, pin: ., locations: [.location]} |
+      "\n[[target]]\nname = \"NoTraits\"\nkind = \"swift_package_build_tools\"\n[target.attrs]\npackage_path = \"App/Packages/Generated\"\ntarget_name = \"Generated\"\ndeclares_traits = true\n[target.attrs.dependencies]\ngeneratorsupport = \(. | tojson | @json)"' "$WORKSPACE/App/Fetch.xcworkspace/xcshareddata/swiftpm/Package.resolved" >> "$WORKSPACE/struo.toml" || return
     graph_build NoTraits || return
     grep -q 'buildToolValue = 140' "$(find "$WORKSPACE/.struo/out/NoTraits" -path '*/Generated/destination/*/Build.swift')" || return
 
@@ -594,7 +596,15 @@ SWIFT
     mv "$WORKSPACE/source.tmp" "$WORKSPACE/App/Packages/Generated/Sources/CGenerated/Nested/Value.c"
 
     FETCH_TUIST_BUILD=1 graph_build App/Fetch || return
+    [ "$("$binary")" = '42:payload' ] || return 1
+    cp "$WORKSPACE/App/Packages/Generated/Package.swift" "$WORKSPACE/manifest.original" || return
+    sed 's/ProcessInfo.processInfo.environment\["FETCH_TUIST_BUILD"\] == "1" ? "TUIST_BUILD" : "PLUGIN_BUILD"/"TUIST_BUILD"/' "$WORKSPACE/manifest.original" > "$WORKSPACE/manifest.tmp" || return
+    mv "$WORKSPACE/manifest.tmp" "$WORKSPACE/App/Packages/Generated/Package.swift" || return
+    graph_build App/Fetch || return
     [ "$("$binary")" = '43:payload' ] || return 1
+    mv "$WORKSPACE/manifest.original" "$WORKSPACE/App/Packages/Generated/Package.swift" || return
+    graph_build App/Fetch || return
+    [ "$("$binary")" = '42:payload' ] || return 1
     perl -pi -e 's/fixtureGeneratorValue \+ traitAdjustment/fixtureGeneratorValue + traitAdjustment + 1/' "$WORKSPACE/App/Packages/Generated/Sources/Generator/main.swift"
     graph_build App/Fetch || return
     [ "$("$binary")" = '43:payload' ] || return 1
