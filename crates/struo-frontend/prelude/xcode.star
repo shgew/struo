@@ -978,6 +978,7 @@ _XCODE_LIST_SETTINGS = {
     "OTHER_LDFLAGS": True,
     "OTHER_CFLAGS": True,
     "OTHER_CPLUSPLUSFLAGS": True,
+    "WARNING_CFLAGS": True,
     "FRAMEWORK_SEARCH_PATHS": True,
     "HEADER_SEARCH_PATHS": True,
     "LD_RUNPATH_SEARCH_PATHS": True,
@@ -1020,7 +1021,7 @@ def _xcode_split_setting(value, subs = None, settings = {}, expanding = (), budg
     if budget != None:
         budget[0] -= len(stripped) + 1
         if budget[0] < 0:
-            fail("OTHER_SWIFT_FLAGS expansion exceeds the build-setting size limit")
+            fail("Xcode flag list expansion exceeds the build-setting size limit")
     parts = []
     current = [prefix] if prefix != None else []
     quote = ""
@@ -1061,7 +1062,7 @@ def _xcode_split_setting(value, subs = None, settings = {}, expanding = (), budg
                 items = [reference]
                 if inherits or (name not in expanding and len([entry for entry in expanding if entry != None]) < 16):
                     if len(expanding) >= 18:
-                        fail("OTHER_SWIFT_FLAGS expansion exceeds the build-setting inheritance depth limit")
+                        fail("Xcode flag list expansion exceeds the build-setting inheritance depth limit")
                     lower = inherited if inherited != None else (outer[0] if inherits else None)
                     remaining = (outer if inherited != None else outer[1:]) if inherits else ()
                     items = _xcode_swift_flag_items(lower if inherits else settings[name], subs, settings, expanding + (None if inherits else name,), budget = budget, as_string = as_string or bool(quote), probe_subs = probe_subs, outer = remaining, assignment = assignment if inherits else name)
@@ -2549,6 +2550,7 @@ def _xcode_lowered_attrs(ctx, attrs, kind, absolute_resource_bundles = {}):
         "exported_header_dirs",
         "exported_headers",
         "private_header_dirs",
+        "_xcode_header_input_dirs",
         "modulemap_headers",
         "auxiliary_modulemaps",
         "asset_catalogs",
@@ -3451,18 +3453,20 @@ def _xcode_fail_outside_workspace_package(package, raw_path):
     path = _xcode_normalize_path(raw_path)
     if not path.startswith("/") or path == root or not host_file_exists(path + "/Package.swift"):
         return
+    _diagnostic_fail(
+        "swift_package_path_outside_workspace",
+        "srcs",
+        "Swift package `" + (package.get("identity") or "") + "` depends on .package(path:) `" + path + "`, which is outside the workspace root `" + root + "`",
+        _xcode_common_parent_repair(root, path),
+    )
+
+def _xcode_common_parent_repair(root, path):
     common = []
     for left, right in zip(root.split("/"), path.split("/")):
         if left != right:
             break
         common.append(left)
-    common = "/".join(common) or "/"
-    _diagnostic_fail(
-        "swift_package_path_outside_workspace",
-        "srcs",
-        "Swift package `" + (package.get("identity") or "") + "` depends on .package(path:) `" + path + "`, which is outside the workspace root `" + root + "`",
-        "Run Struo from a directory that contains both packages, such as `struo -C " + common + "`",
-    )
+    return "Run Struo from a directory that contains both packages, such as `struo -C " + ("/".join(common) or "/") + "`"
 
 def _xcode_swift_package_target_id(identity, target_name, target_prefix = "SwiftPackage"):
     return target_prefix + "_" + _xcode_sanitized_target_name(identity) + "_" + _xcode_sanitized_target_name(target_name)
@@ -3491,6 +3495,28 @@ def _xcode_swift_package_target_path(target):
         return path
     directory = "Tests" if (target.get("type") or "") == "test" else "Sources"
     return directory + "/" + (target.get("name") or "")
+
+def _xcode_swift_package_with_conventional_paths(package_dir, info, files):
+    # A target without `path` lives in the first conventional directory the
+    # package has, which is not always `Sources`.
+    found = {}
+    for tests in [False, True]:
+        for directory in (["Tests"] if tests else []) + ["Sources", "Source", "src", "srcs"]:
+            if _xcode_package_is_directory(_xcode_join(package_dir, directory), files):
+                found[tests] = directory
+                break
+    targets = []
+    changed = False
+    for target in info.get("targets") or []:
+        kind = target.get("type") or ""
+        directory = found.get(kind == "test")
+        if directory and not target.get("path") and kind in ["regular", "executable", "test", "macro", "system"]:
+            candidate = directory + "/" + (target.get("name") or "")
+            if candidate != _xcode_swift_package_target_path(target):
+                target = dict(target, path = candidate)
+                changed = True
+        targets.append(target)
+    return dict(info, targets = targets) if changed else info
 
 def _xcode_package_files(path, files = None):
     if files != None:
@@ -5639,9 +5665,16 @@ def _xcode_swift_language_flags(settings):
     flags.extend(_xcode_swift_feature_flags(settings))
     return flags
 
+def _xcode_swift_debug_symbols(settings, subs):
+    generate = _xcode_resolve_vars(_xcode_scalar(settings.get("GCC_GENERATE_DEBUGGING_SYMBOLS")), subs).upper()
+    if generate in ["NO", "FALSE", "0"]:
+        return False
+    format = settings.get("SWIFT_DEBUG_INFORMATION_FORMAT", settings.get("DEBUG_INFORMATION_FORMAT", "dwarf"))
+    return _xcode_resolve_vars(_xcode_scalar(format), subs) in ["dwarf", "dwarf-with-dsym"]
+
 def _xcode_swift_compilation_flags(settings, swift_source_count = None, swift_flags = []):
     flags = []
-    optimization = _xcode_scalar(settings.get("SWIFT_OPTIMIZATION_LEVEL"))
+    optimization = _xcode_scalar(settings.get("SWIFT_OPTIMIZATION_LEVEL", "-O"))
     if optimization == "-Owholemodule":
         flags.append("-O")
     elif optimization in ["-Onone", "-O", "-Osize", "-Ounchecked"]:
@@ -5666,9 +5699,149 @@ def _xcode_swift_compilation_flags(settings, swift_source_count = None, swift_fl
         flags.append("-enable-batch-mode" if batch else "-disable-batch-mode")
     return flags
 
+def _xcode_warning_value(settings, subs, name, default = "NO"):
+    return _xcode_resolve_vars(_xcode_scalar(settings.get(name, default)), subs).upper()
+
+# Clang.xcspec options in command-line order. Blank dialects apply to every
+# C-family compile; aliases name a previously resolved build-setting default.
+_XCODE_CLANG_WARNING_OPTIONS = [
+    ("CLANG_MODULES_DISABLE_PRIVATE_WARNING", "NO", "modules", {"YES": ["-Wno-private-module"]}),
+    ("CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES", "NO", "modules", {"NO": ["-Wnon-modular-include-in-framework-module", "-Werror=non-modular-include-in-framework-module"]}),
+    ("GCC_ENABLE_TRIGRAPHS", "NO", "", {"YES": ["-trigraphs"], "NO": ["-Wno-trigraphs"]}),
+    ("CLANG_WARN_UNSAFE_BUFFER_USAGE", "$_UNSAFE_BUFFER_USAGE_DEFAULT", "cxx", {"NO": ["-Wno-unsafe-buffer-usage"], "YES": ["-Wunsafe-buffer-usage"], "YES_ERROR": ["-Werror=unsafe-buffer-usage"]}),
+    ("GCC_TREAT_WARNINGS_AS_ERRORS", "NO", "", {"YES": ["-Werror"]}),
+    ("CLANG_ENABLE_SECURITY_COMPILER_WARNINGS", "$ENABLE_SECURITY_COMPILER_WARNINGS", "", {"YES": ["-Wbuiltin-memcpy-chk-size", "-Wformat-nonliteral", "-Warray-bounds", "-Warray-bounds-pointer-arithmetic", "-Wsuspicious-memaccess", "-Wsizeof-array-div", "-Wsizeof-pointer-div", "-Wreturn-stack-address"]}),
+    ("GCC_TREAT_IMPLICIT_FUNCTION_DECLARATIONS_AS_ERRORS", "NO", "c", {"YES": ["-Werror=implicit-function-declaration"]}),
+    ("GCC_TREAT_INCOMPATIBLE_POINTER_TYPE_WARNINGS_AS_ERRORS", "NO", "", {"YES": ["-Werror=incompatible-pointer-types"]}),
+    ("GCC_WARN_ABOUT_MISSING_FIELD_INITIALIZERS", "NO", "", {"YES": ["-Wmissing-field-initializers"], "NO": ["-Wno-missing-field-initializers"]}),
+    ("GCC_WARN_ABOUT_MISSING_PROTOTYPES", "NO", "", {"YES": ["-Wmissing-prototypes"], "NO": ["-Wno-missing-prototypes"]}),
+    ("GCC_WARN_ABOUT_RETURN_TYPE", "NO", "", {"NO": ["-Wno-return-type"], "YES_ERROR": ["-Werror=return-type"]}),
+    ("CLANG_WARN_DOCUMENTATION_COMMENTS", "NO", "", {"YES": ["-Wdocumentation"]}),
+    ("CLANG_WARN_UNREACHABLE_CODE", "NO", "", {"YES": ["-Wunreachable-code"], "YES_AGGRESSIVE": ["-Wunreachable-code-aggressive"]}),
+    ("CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER", "NO", "", {"YES": ["-Wquoted-include-in-framework-header"], "YES_ERROR": ["-Wquoted-include-in-framework-header", "-Werror=quoted-include-in-framework-header"]}),
+    ("CLANG_WARN_FRAMEWORK_INCLUDE_PRIVATE_FROM_PUBLIC", "NO", "", {"YES": ["-Wframework-include-private-from-public"]}),
+    ("CLANG_WARN_NULLABLE_TO_NONNULL_CONVERSION", "NO", "", {"YES": ["-Wnullable-to-nonnull-conversion"]}),
+    ("CLANG_WARN_OBJC_IMPLICIT_ATOMIC_PROPERTIES", "NO", "objc", {"YES": ["-Wimplicit-atomic-properties"], "NO": ["-Wno-implicit-atomic-properties"]}),
+    ("CLANG_WARN_DIRECT_OBJC_ISA_USAGE", "YES", "", {"NO": ["-Wno-deprecated-objc-isa-usage"], "YES_ERROR": ["-Werror=deprecated-objc-isa-usage"]}),
+    ("CLANG_WARN_OBJC_INTERFACE_IVARS", "NO", "objc", {"YES": ["-Wobjc-interface-ivars"], "NO": ["-Wno-objc-interface-ivars"], "YES_ERROR": ["-Werror=objc-interface-ivars"]}),
+    ("CLANG_WARN_OBJC_MISSING_PROPERTY_SYNTHESIS", "NO", "objc", {"YES": ["-Wobjc-missing-property-synthesis"]}),
+    ("CLANG_WARN_OBJC_ROOT_CLASS", "YES", "", {"NO": ["-Wno-objc-root-class"], "YES_ERROR": ["-Werror=objc-root-class"]}),
+    ("CLANG_WARN_OBJC_REPEATED_USE_OF_WEAK", "NO", "objc", {"NO": ["-Wno-arc-repeated-use-of-weak"], "YES": ["-Warc-repeated-use-of-weak", "-Wno-arc-maybe-repeated-use-of-weak"], "YES_AGGRESSIVE": ["-Warc-repeated-use-of-weak", "-Warc-maybe-repeated-use-of-weak"]}),
+    ("CLANG_WARN_OBJC_EXPLICIT_OWNERSHIP_TYPE", "NO", "objc", {"YES": ["-Wexplicit-ownership-type"]}),
+    ("CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF", "NO", "objc", {"YES": ["-Wimplicit-retain-self"]}),
+    ("GCC_WARN_NON_VIRTUAL_DESTRUCTOR", "NO", "cxx", {"YES": ["-Wnon-virtual-dtor"], "NO": ["-Wno-non-virtual-dtor"]}),
+    ("GCC_WARN_HIDDEN_VIRTUAL_FUNCTIONS", "NO", "cxx", {"YES": ["-Woverloaded-virtual"], "NO": ["-Wno-overloaded-virtual"]}),
+    ("CLANG_WARN__EXIT_TIME_DESTRUCTORS", "NO", "cxx", {"YES": ["-Wexit-time-destructors"], "NO": ["-Wno-exit-time-destructors"]}),
+    ("CLANG_WARN__ARC_BRIDGE_CAST_NONARC", "YES", "objc", {"NO": ["-Wno-arc-bridge-casts-disallowed-in-nonarc"]}),
+    ("CLANG_WARN__DUPLICATE_METHOD_MATCH", "NO", "objc", {"YES": ["-Wduplicate-method-match"]}),
+    ("GCC_WARN_TYPECHECK_CALLS_TO_PRINTF", "YES", "", {"NO": ["-Wno-format"]}),
+    ("GCC_WARN_INITIALIZER_NOT_FULLY_BRACKETED", "NO", "", {"YES": ["-Wmissing-braces"], "NO": ["-Wno-missing-braces"]}),
+    ("GCC_WARN_MISSING_PARENTHESES", "YES", "", {"YES": ["-Wparentheses"], "NO": ["-Wno-parentheses"]}),
+    ("GCC_WARN_CHECK_SWITCH_STATEMENTS", "YES", "", {"YES": ["-Wswitch"], "NO": ["-Wno-switch"]}),
+    ("CLANG_WARN_COMPLETION_HANDLER_MISUSE", "NO", "", {"YES": ["-Wcompletion-handler"]}),
+    ("GCC_WARN_UNUSED_FUNCTION", "NO", "", {"YES": ["-Wunused-function"], "NO": ["-Wno-unused-function"]}),
+    ("GCC_WARN_UNUSED_LABEL", "NO", "", {"YES": ["-Wunused-label"], "NO": ["-Wno-unused-label"]}),
+    ("CLANG_WARN_EMPTY_BODY", "$CLANG_ENABLE_SECURITY_COMPILER_WARNINGS", "", {"YES": ["-Wempty-body"], "NO": ["-Wno-empty-body"]}),
+    ("GCC_WARN_UNINITIALIZED_AUTOS", "NO", "", {"YES": ["-Wuninitialized"], "NO": ["-Wno-uninitialized"], "YES_AGGRESSIVE": ["-Wuninitialized", "-Wconditional-uninitialized"]}),
+    ("GCC_WARN_UNKNOWN_PRAGMAS", "NO", "", {"YES": ["-Wunknown-pragmas"], "NO": ["-Wno-unknown-pragmas"]}),
+    ("GCC_WARN_INHIBIT_ALL_WARNINGS", "$SUPPRESS_WARNINGS", "", {"YES": ["-w"]}),
+    ("GCC_WARN_PEDANTIC", "NO", "", {"YES": ["-pedantic"]}),
+    ("GCC_WARN_SHADOW", "$CLANG_ENABLE_SECURITY_COMPILER_WARNINGS", "", {"YES": ["-Wshadow"], "NO": ["-Wno-shadow"]}),
+    ("GCC_WARN_FOUR_CHARACTER_CONSTANTS", "NO", "", {"YES": ["-Wfour-char-constants"], "NO": ["-Wno-four-char-constants"]}),
+    ("CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "NO", "", {"YES": ["-Wconversion"], "NO": ["-Wno-conversion"], "YES_ERROR": ["-Werror=conversion"]}),
+    ("CLANG_WARN_CONSTANT_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wconstant-conversion"], "NO": ["-Wno-constant-conversion"], "YES_ERROR": ["-Werror=constant-conversion"]}),
+    ("CLANG_WARN_INT_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wint-conversion"], "NO": ["-Wno-int-conversion"], "YES_ERROR": ["-Werror=int-conversion"]}),
+    ("CLANG_WARN_BOOL_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wbool-conversion"], "NO": ["-Wno-bool-conversion"], "YES_ERROR": ["-Werror=bool-conversion"]}),
+    ("CLANG_WARN_ENUM_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wenum-conversion"], "NO": ["-Wno-enum-conversion"], "YES_ERROR": ["-Werror=enum-conversion"]}),
+    ("CLANG_WARN_FLOAT_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wfloat-conversion"], "NO": ["-Wno-float-conversion"], "YES_ERROR": ["-Werror=float-conversion"]}),
+    ("CLANG_WARN_NON_LITERAL_NULL_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wnon-literal-null-conversion"], "NO": ["-Wno-non-literal-null-conversion"], "YES_ERROR": ["-Werror=non-literal-null-conversion"]}),
+    ("CLANG_WARN_OBJC_LITERAL_CONVERSION", "$CLANG_WARN_SUSPICIOUS_IMPLICIT_CONVERSION", "", {"YES": ["-Wobjc-literal-conversion"], "NO": ["-Wno-objc-literal-conversion"], "YES_ERROR": ["-Werror=objc-literal-conversion"]}),
+    ("CLANG_WARN_MISSING_NOESCAPE", "YES", "", {"NO": ["-Wno-missing-noescape"], "YES_ERROR": ["-Werror=missing-noescape"]}),
+    ("CLANG_WARN_PRAGMA_PACK", "YES", "", {"NO": ["-Wno-pragma-pack"], "YES_ERROR": ["-Werror=pragma-pack"]}),
+    ("CLANG_WARN_PRIVATE_MODULE", "YES", "", {"NO": ["-Wno-private-module"]}),
+    ("CLANG_WARN_VEXING_PARSE", "YES", "", {"NO": ["-Wno-vexing-parse"], "YES_ERROR": ["-Werror=vexing-parse"]}),
+    ("CLANG_WARN_DELETE_NON_VIRTUAL_DTOR", "YES", "", {"NO": ["-Wno-delete-non-virtual-dtor"], "YES_ERROR": ["-Werror=delete-non-virtual-dtor"]}),
+    ("CLANG_WARN_ASSIGN_ENUM", "NO", "", {"YES": ["-Wassign-enum"]}),
+    ("GCC_WARN_SIGN_COMPARE", "NO", "", {"YES": ["-Wsign-compare"]}),
+    ("GCC_WARN_MULTIPLE_DEFINITION_TYPES_FOR_SELECTOR", "NO", "objc", {"YES": ["-Wselector"], "NO": ["-Wno-selector"]}),
+    ("GCC_WARN_STRICT_SELECTOR_MATCH", "NO", "objc", {"YES": ["-Wstrict-selector-match"], "NO": ["-Wno-strict-selector-match"]}),
+    ("GCC_WARN_UNDECLARED_SELECTOR", "NO", "objc", {"YES": ["-Wundeclared-selector"], "NO": ["-Wno-undeclared-selector"]}),
+    ("CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS", "NO", "objc", {"YES": ["-Wdeprecated-implementations"], "NO": ["-Wno-deprecated-implementations"]}),
+    ("CLANG_WARN_CXX0X_EXTENSIONS", "NO", "cxx", {"YES": ["-Wc++11-extensions"], "NO": ["-Wno-c++11-extensions"]}),
+    ("CLANG_WARN_ATOMIC_IMPLICIT_SEQ_CST", "NO", "", {"YES": ["-Watomic-implicit-seq-cst"]}),
+    ("CLANG_WARN_IMPLICIT_FALLTHROUGH", "NO", "", {"YES": ["-Wimplicit-fallthrough"], "NO": ["-Wno-implicit-fallthrough"], "YES_ERROR": ["-Werror=implicit-fallthrough"]}),
+    ("GCC_WARN_UNUSED_PARAMETER", "NO", "", {"YES": ["-Wunused-parameter"], "NO": ["-Wno-unused-parameter"]}),
+    ("GCC_WARN_UNUSED_VARIABLE", "NO", "", {"YES": ["-Wunused-variable"], "NO": ["-Wno-unused-variable"]}),
+    ("GCC_WARN_UNUSED_VALUE", "YES", "", {"YES": ["-Wunused-value"], "NO": ["-Wno-unused-value"]}),
+    ("CLANG_WARN_XNU_TYPED_ALLOCATORS", "DEFAULT", "", {"NO": ["-Wno-xnu-typed-allocators"], "YES": ["-Wxnu-typed-allocators"], "YES_ERROR": ["-Werror=xnu-typed-allocators"]}),
+    ("GCC_WARN_ALLOW_INCOMPLETE_PROTOCOL", "YES", "objc", {"YES": ["-Wprotocol"], "NO": ["-Wno-protocol"]}),
+    ("GCC_WARN_ABOUT_DEPRECATED_FUNCTIONS", "YES", "", {"YES": ["-Wdeprecated-declarations"], "NO": ["-Wno-deprecated-declarations"]}),
+    ("GCC_WARN_ABOUT_INVALID_OFFSETOF_MACRO", "YES", "cxx", {"YES": ["-Winvalid-offsetof"], "NO": ["-Wno-invalid-offsetof"]}),
+    ("GCC_WARN_ABOUT_POINTER_SIGNEDNESS", "YES", "c", {"YES": ["-Wpointer-sign"], "NO": ["-Wno-pointer-sign"]}),
+    ("GCC_WARN_ABOUT_MISSING_NEWLINE", "NO", "", {"YES": ["-Wnewline-eof"], "NO": ["-Wno-newline-eof"]}),
+    ("CLANG_WARN_IMPLICIT_SIGN_CONVERSION", "NO", "", {"YES": ["-Wsign-conversion"], "NO": ["-Wno-sign-conversion"], "YES_ERROR": ["-Werror=sign-conversion"]}),
+    ("GCC_WARN_64_TO_32_BIT_CONVERSION", "NO", "", {"YES": ["-Wshorten-64-to-32"], "NO": ["-Wno-shorten-64-to-32"], "YES_ERROR": ["-Werror=shorten-64-to-32"]}),
+    ("CLANG_WARN_INFINITE_RECURSION", "NO", "", {"YES": ["-Winfinite-recursion"], "NO": ["-Wno-infinite-recursion"]}),
+    ("CLANG_WARN_SUSPICIOUS_MOVE", "NO", "cxx", {"YES": ["-Wmove"], "NO": ["-Wno-move"]}),
+    ("CLANG_WARN_COMMA", "NO", "", {"YES": ["-Wcomma"], "NO": ["-Wno-comma"], "YES_ERROR": ["-Werror=comma"]}),
+    ("CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING", "NO", "", {"YES": ["-Wblock-capture-autoreleasing"], "NO": ["-Wno-block-capture-autoreleasing"], "YES_ERROR": ["-Werror=block-capture-autoreleasing"]}),
+    ("CLANG_WARN_STRICT_PROTOTYPES", "NO", "", {"YES": ["-Wstrict-prototypes"], "NO": ["-Wno-strict-prototypes"], "YES_ERROR": ["-Werror=strict-prototypes"]}),
+    ("CLANG_WARN_RANGE_LOOP_ANALYSIS", "NO", "cxx", {"YES": ["-Wrange-loop-analysis"], "NO": ["-Wno-range-loop-analysis"]}),
+    ("CLANG_WARN_SEMICOLON_BEFORE_METHOD_BODY", "NO", "", {"YES": ["-Wsemicolon-before-method-body"], "NO": ["-Wno-semicolon-before-method-body"]}),
+    ("CLANG_WARN_UNGUARDED_AVAILABILITY", "YES", "", {"NO": ["-Wno-unguarded-availability"], "YES_AGGRESSIVE": ["-Wunguarded-availability"]}),
+]
+
+def _xcode_clang_warning_flags(settings, subs, list_settings = {}):
+    authored = _xcode_clean_flags(_xcode_swift_flag_items(
+        settings.get("WARNING_CFLAGS"),
+        subs,
+        list_settings,
+        budget = [1024 * 1024],
+        assignment = "WARNING_CFLAGS",
+    ))
+    dialects = {
+        "c": ["c"],
+        "objective-c": ["c", "objc"],
+        "c++": ["cxx"],
+        "objective-c++": ["cxx", "objc"],
+    }
+    if _xcode_warning_value(settings, subs, "CLANG_ENABLE_MODULES") == "YES":
+        dialects = {language: features + ["modules"] for language, features in dialects.items()}
+    flags = {language: [] for language in dialects}
+    defaults = {
+        "ENABLE_SECURITY_COMPILER_WARNINGS": _xcode_warning_value(settings, subs, "ENABLE_SECURITY_COMPILER_WARNINGS", _xcode_warning_value(settings, subs, "ENABLE_ENHANCED_SECURITY")),
+        "SUPPRESS_WARNINGS": _xcode_warning_value(settings, subs, "SUPPRESS_WARNINGS"),
+        "_UNSAFE_BUFFER_USAGE_DEFAULT": "YES_ERROR" if _xcode_warning_value(settings, subs, "ENABLE_CPLUSPLUS_BOUNDS_SAFE_BUFFERS") == "YES" else "DEFAULT",
+    }
+    for name, default, feature, choices in _XCODE_CLANG_WARNING_OPTIONS:
+        value = _xcode_warning_value(settings, subs, name, defaults[default[1:]] if default.startswith("$") else default)
+        defaults[name] = value
+        args = choices.get(value)
+        if args:
+            for language, features in dialects.items():
+                if not feature or feature in features:
+                    flags[language].extend(args)
+    if authored:
+        flags["assembler-with-cpp"] = []
+    return {language: _json_encode(args + authored) for language, args in flags.items()}
+
+def _xcode_swift_warning_flags(settings, subs):
+    flags = []
+    if _xcode_warning_value(settings, subs, "SWIFT_SUPPRESS_WARNINGS", _xcode_warning_value(settings, subs, "SUPPRESS_WARNINGS")) == "YES":
+        flags.append("-suppress-warnings")
+    if _xcode_warning_value(settings, subs, "SWIFT_TREAT_WARNINGS_AS_ERRORS") == "YES":
+        flags.append("-warnings-as-errors")
+    return flags
+
+def _xcode_clang_optimization_flag(settings, subs):
+    return "-O" + _xcode_resolve_vars(_xcode_scalar(settings.get("GCC_OPTIMIZATION_LEVEL", "s")), subs)
+
 def _xcode_clang_flags(settings, subs, include_cxx = True, modulemaps = None):
     probe_subs = dict(subs, BUILT_PRODUCTS_DIR = _XCODE_PRODUCTS_DIR_PROBE) if modulemaps != None else None
-    flags = []
+    flags = [_xcode_clang_optimization_flag(settings, subs)]
+    generate = _xcode_resolve_vars(_xcode_scalar(settings.get("GCC_GENERATE_DEBUGGING_SYMBOLS", "YES")), subs).upper()
+    format = _xcode_resolve_vars(_xcode_scalar(settings.get("DEBUG_INFORMATION_FORMAT", "dwarf")), subs)
+    flags.append("-g" if generate not in ["NO", "FALSE", "0"] and format in ["dwarf", "dwarf-with-dsym"] else "-g0")
     for key in ["OTHER_CFLAGS"] + (["OTHER_CPLUSPLUSFLAGS"] if include_cxx else []):
         for flag in _xcode_setting_to_list(settings.get(key)):
             resolved = _xcode_resolve_vars(flag, subs)
@@ -5875,6 +6048,14 @@ def _xcode_library_search_flags(settings, subs):
             flags.append("-L" + (directory or "."))
     return flags
 
+def _xcode_runpath_flags(settings, subs, list_settings):
+    setting = "LD_RUNPATH_SEARCH_PATHS"
+    flags = []
+    for path in _xcode_swift_flag_items(settings.get(setting), subs, list_settings, budget = [1024 * 1024], assignment = setting):
+        if path and "$(" not in path and "${" not in path:
+            flags.extend(["-Xlinker", "-rpath", "-Xlinker", path])
+    return flags
+
 def _xcode_resolved_linkopts(settings, subs, resolve_response_paths = False):
     resolved_flags = []
     for flag in _xcode_setting_to_list(settings.get("OTHER_LDFLAGS")):
@@ -5962,6 +6143,10 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
         attrs["per_source_language"] = source_languages
     product_type = target.get("productType") or ""
     kind = _xcode_product_kind(product_type)
+    if kind in ["tool", "application", "extension", "watch_app", "system_extension"]:
+        optimization = _xcode_clang_optimization_flag(settings, subs)
+        if optimization != "-O":
+            attrs["_xcode_clang_link_flags"] = [optimization]
     dynamic_framework = kind == "framework" and not _xcode_framework_is_static(settings, product_type)
     resolved_linkopts = _xcode_resolved_linkopts(settings, subs)
     search_flags = _xcode_library_search_flags(settings, subs) if dynamic_framework or kind not in ["framework", "library"] else []
@@ -6012,12 +6197,25 @@ def _xcode_common_attrs(ctx, target, settings, subs, platform, files, include_cx
         if _xcode_resolve_vars(_xcode_scalar(settings.get("SWIFT_DISABLE_HEADERMAPS")), subs).upper() in ["YES", "1", "TRUE"]:
             attrs["project_quote_headers_clang_only"] = True
     private_header_dirs = []
-    for header_dir in [_parent_dir(path) for path in files["sources"] + files["headers"] if _parent_dir(path)] + files["project_header_dirs"] + _xcode_header_search_dirs(settings, subs):
+    # Swift source membership does not make its parent a Clang header search
+    # path. Actual header directories and authored search paths still apply.
+    clang_sources = [path for path in files["sources"] if not path.endswith(".swift")]
+    for header_dir in [_parent_dir(path) for path in clang_sources + files["headers"] if _parent_dir(path)] + files["project_header_dirs"] + _xcode_header_search_dirs(settings, subs):
         header_dir = _xcode_workspace_input_path(header_dir)
         if header_dir and "*" not in header_dir and header_dir not in private_header_dirs:
             private_header_dirs.append(header_dir)
     if private_header_dirs:
         attrs["private_header_dirs"] = private_header_dirs
+    # Removing a search directory must not remove inputs reached through
+    # relative includes, such as a bridging header's unlisted siblings.
+    search_dirs = {path: True for path in private_header_dirs}
+    header_input_dirs = []
+    for source_dir in _unique([_parent_dir(path) or "." for path in files["sources"] + files["headers"]]):
+        header_dir = _xcode_workspace_input_path(source_dir)
+        if header_dir and "*" not in header_dir and header_dir not in search_dirs:
+            header_input_dirs.append(header_dir)
+    if header_input_dirs:
+        attrs["_xcode_header_input_dirs"] = header_input_dirs
     sdk_frameworks = _xcode_sdk_frameworks(settings, files["frameworks"])
     if sdk_frameworks:
         attrs["sdk_frameworks"] = sdk_frameworks
@@ -6059,7 +6257,7 @@ def _xcode_library_attrs(ctx, target, settings, subs, platform, files):
         if private_umbrella:
             attrs["exported_headers"] = _unique((files.get("exported_headers") or []) + private_umbrella[:1])
             attrs["enable_modules"] = True
-    attrs["emit_dsym"] = True
+    attrs["emit_dsym"] = _xcode_swift_debug_symbols(settings, subs)
     if _xcode_scalar(settings.get("ENABLE_TESTABILITY")).upper() == "YES" or _xcode_scalar(settings.get("SWIFT_ENABLE_TESTABILITY")).upper() == "YES":
         attrs["enable_testing"] = True
     xctest_flavor = _xcode_detect_xctest_usage(files["sources"])
@@ -6203,6 +6401,7 @@ def _xcode_application_attrs(ctx, target, settings, subs, platform, files):
             attrs["accent_color"] = accent_color
         if _xcode_scalar(settings.get("ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS")) == "NO":
             attrs["asset_symbols"] = False
+        attrs["asset_symbol_extensions"] = _xcode_scalar(settings.get("ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS")).upper() in ["YES", "1", "TRUE"]
     if files["resources"]:
         attrs["resources"] = files["resources"]
     if files["structured_resources"]:
@@ -6492,7 +6691,12 @@ def _xcode_test_host_ref(objects, target, settings, name_map, subs):
             continue
         name = app.get("name") or ""
         product = (objects.get(app.get("productReference")) or {}).get("path") or ((app.get("productName") or name) + ".app")
-        if name and product.endswith(".app") and _basename(product) in components:
+        # A configuration can rename the bundle away from the target name.
+        declared = [
+            _xcode_scalar((objects.get(configuration) or {}).get("buildSettings", {}).get("PRODUCT_NAME")) + ".app"
+            for configuration in (objects.get(app.get("buildConfigurationList")) or {}).get("buildConfigurations") or []
+        ]
+        if name and any([bundle.endswith(".app") and _basename(bundle) in components for bundle in [product] + declared]):
             matches.append(name)
     if len(matches) == 1:
         return matches[0]
@@ -7531,19 +7735,38 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
 
     if attrs.get("resources"):
         attrs["_literal_resources"] = True
+    if spec_kind not in ["apple_library", "apple_resource_bundle"]:
+        runpaths = _xcode_runpath_flags(settings, subs, swift_list_settings)
+        if runpaths:
+            linkopts_key = "_local_linkopts" if spec_kind == "apple_framework" else "linkopts"
+            attrs[linkopts_key] = _apple_unique_linkopts(runpaths + (attrs.get(linkopts_key) or []))
+            response = attrs.get("_xcode_linker_response")
+            if response:
+                response["prefix"] = runpaths + response["prefix"]
+    if spec_kind in ["apple_application", "apple_executable"]:
+        attrs["_omit_default_runpath"] = True
     modulemaps = {}
     header_candidates = {}
     framework_candidates = {}
     if kind != "bundle":
         _xcode_search_dirs(settings, subs, ["HEADER_SEARCH_PATHS", "USER_HEADER_SEARCH_PATHS"], candidates = header_candidates)
         _xcode_search_dirs(settings, subs, ["FRAMEWORK_SEARCH_PATHS"], candidates = framework_candidates)
+        if any([not source.endswith(".swift") for source in files["sources"]]):
+            attrs["_xcode_clang_warning_flags"] = _xcode_clang_warning_flags(settings, subs, swift_list_settings)
         swift_source_count = None
         if spec_kind in ["apple_application", "apple_framework", "apple_library"] and _apple_execution_os() == "macos":
             swift_source_count = len(_filter_swift_sources(files["sources"]))
             if swift_source_count:
                 attrs["_xcode_batch_swift_framework"] = True
         swift_flags = _xcode_swift_flags(settings, subs, swift_list_settings, modulemaps) + _xcode_swift_language_flags(settings)
-        swift_flags.extend(_xcode_swift_compilation_flags(settings, swift_source_count, swift_flags))
+        compilation_flags = _xcode_swift_compilation_flags(settings, swift_source_count, swift_flags)
+        modulemaps = {index + len(compilation_flags): path for index, path in modulemaps.items()}
+        swift_flags = compilation_flags + swift_flags
+        swift_flags.extend(_xcode_swift_warning_flags(settings, subs))
+        if _apple_execution_os() == "macos" and _xcode_swift_debug_symbols(settings, subs):
+            swift_flags.extend(["-Xfrontend", "-g"])
+        if spec_kind == "apple_application" and _apple_execution_os() == "macos":
+            attrs["_xcode_swift_debug_default"] = "dwarf" if _xcode_swift_debug_symbols(settings, subs) else "none"
         if swift_flags:
             attrs["swift_flags"] = swift_flags
 

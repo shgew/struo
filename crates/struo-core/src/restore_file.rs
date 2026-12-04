@@ -16,6 +16,20 @@ pub(crate) fn restore(
     }
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     write_content(temporary.as_file_mut(), reader, mode, expected_len)?;
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        let staging = tempfile::tempdir_in(parent)?;
+        let source = staging.path().join("file");
+        temporary.persist(&source).map_err(|error| error.error)?;
+        rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &source,
+            rustix::fs::CWD,
+            path,
+            rustix::fs::RenameFlags::EXCHANGE,
+        )?;
+        return Ok(());
+    }
     match temporary.persist(path) {
         Ok(_) => Ok(()),
         Err(error) => {
@@ -127,12 +141,20 @@ mod tests {
 
     #[test]
     fn truncated_content_preserves_existing_output_and_cleans_temporary_file() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("output");
-        std::fs::write(&path, b"original").unwrap();
-        assert!(restore(&path, Cursor::new(b"short"), 0o644, Some(10)).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"original");
-        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
+        for directory in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("output");
+            let original = if directory {
+                std::fs::create_dir(&path).unwrap();
+                path.join("nested")
+            } else {
+                path.clone()
+            };
+            std::fs::write(&original, b"original").unwrap();
+            assert!(restore(&path, Cursor::new(b"short"), 0o644, Some(10)).is_err());
+            assert_eq!(std::fs::read(&original).unwrap(), b"original");
+            assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]
