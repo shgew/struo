@@ -4462,7 +4462,7 @@ def _apple_sandboxed_test_host(ctx, host_application, xcode_developer_dir):
     )
     return dict(host_application, app_path = copy, app_executable = executable, app_files = _unique(copied + [executable, signature]))
 
-def _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env = {}, test_arguments = [], skipped_tests = []):
+def _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env = {}, test_arguments = [], skipped_tests = [], framework_bundle_dir = "Frameworks"):
     host_path = workspace_root() + "/" + host_application["app_path"] if host_application else xctest_framework_dir[:-len("/Frameworks")] + "/Xcode/Agents/xctest"
     bundle_path = workspace_root() + "/" + test_bundle_path
     values = {
@@ -4477,6 +4477,7 @@ def _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_fra
     }
     test_env = dict(test_env)
     if host_application:
+        values["frameworks"] = _xml_escape(workspace_root() + "/" + host_application["app_path"] + "/" + framework_bundle_dir + ":" + xctest_framework_dir)
         values["host_settings"] = "<key>IsAppHostedTestBundle</key><true/><key>TestHostBundleIdentifier</key><string>" + _xml_escape(host_application.get("bundle_id") or "") + "</string>"
         test_env["DYLD_INSERT_LIBRARIES"] = xctest_usr_lib_dir + "/libXCTestBundleInject.dylib" + ((":" + test_env["DYLD_INSERT_LIBRARIES"]) if test_env.get("DYLD_INSERT_LIBRARIES") else "")
         values["host_environment"] = "<key>XCInjectBundleInto</key><string>" + _xml_escape(workspace_root() + "/" + host_application["app_executable"]) + "</string>"
@@ -7881,7 +7882,7 @@ def _apple_test_bundle_impl(ctx):
         xctestrun_file = declare_output("runner/tests.xctestrun")
         write_path(
             xctestrun_file,
-            _apple_ui_xctestrun(module_name, test_bundle_path, runner_application_path, runner_bundle_id, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env, test_arguments, skipped_tests) if ui_testing else _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env, test_arguments, skipped_tests),
+            _apple_ui_xctestrun(module_name, test_bundle_path, runner_application_path, runner_bundle_id, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env, test_arguments, skipped_tests) if ui_testing else _apple_xctestrun(module_name, test_bundle_path, host_application, xctest_framework_dir, xctest_usr_lib_dir, test_env, test_arguments, skipped_tests, framework_bundle_dir = framework_bundle_dir),
         )
         command_argv = [runner_xcodebuild, "test-without-building", "-xctestrun", xctestrun_file]
     affected_inputs = list(all_srcs)

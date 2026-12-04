@@ -9490,6 +9490,8 @@ result = repr(provider["test_info"]["command"]["argv"])
         );
         assert_eq!(contents.contains(&app_executable), hosted, "{contents}");
         assert_eq!(contents.contains("libXCTestBundleInject.dylib"), hosted);
+        let host_frameworks = format!(".struo/out/app/App/App.app/{contents_dir}Frameworks");
+        assert_eq!(contents.contains(&host_frameworks), hosted, "{contents}");
         if !hosted {
             assert!(
                 contents
