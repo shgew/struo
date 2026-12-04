@@ -844,6 +844,24 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
         Ok(exists)
     }
 
+    /// Return whether one host path currently exists as a directory.
+    fn host_directory_exists(
+        path: &str,
+        #[starlark(require = named, default = false)] no_follow: bool,
+    ) -> anyhow::Result<bool> {
+        if !analysis_active() {
+            return Ok(false);
+        }
+        observe_host_path(Path::new(path))?;
+        let exists = super::observation::host_is_directory(path, no_follow);
+        observe(Observation::DirectoryExists {
+            path: path.to_string(),
+            exists,
+            no_follow,
+        });
+        Ok(exists)
+    }
+
     /// Return whether one host path currently exists, including directories
     /// and symbolic links. Use this when a resolver needs to probe a source
     /// tree rather than read a regular file.

@@ -396,6 +396,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
             ),
             entry("host_file_exists(path)", "Test whether a host file exists."),
             entry(
+                "host_directory_exists(path, no_follow = False)",
+                "Test whether a host path is a directory and record the result for replay validation. With no_follow = True, a symbolic link at the final path component does not count as a directory.",
+            ),
+            entry(
                 "host_path_exists(path)",
                 "Test whether a host file or directory exists.",
             ),
@@ -845,6 +849,10 @@ mod tests {
             .declaration_source
             .contains("def source_reference("));
         assert!(contract.declaration_source.contains("def native_project("));
+        assert!(contract
+            .analysis_primitives
+            .iter()
+            .any(|entry| entry.signature == "host_directory_exists(path, no_follow = False)"));
         assert!(contract
             .action_primitives
             .iter()

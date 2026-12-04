@@ -1,0 +1,50 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	objectVersion = 56;
+	objects = {
+		A00000000000000000000001 = {isa = PBXProject; buildConfigurationList = A00000000000000000000002; compatibilityVersion = "Xcode 14.0"; mainGroup = A00000000000000000000006; productRefGroup = A00000000000000000000007; targets = (A0000000000000000000000F, A00000000000000000000020); };
+		A00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000003); defaultConfigurationName = Debug; };
+		A00000000000000000000003 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; }; };
+		A00000000000000000000004 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000005); defaultConfigurationName = Debug; };
+		A00000000000000000000005 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			PRODUCT_NAME = Consumer;
+			PRODUCT_BUNDLE_IDENTIFIER = com.example.Consumer;
+			SWIFT_VERSION = 5.0;
+			SWIFT_ENABLE_EXPLICIT_MODULES = NO;
+			CODE_SIGNING_ALLOWED = NO;
+			GENERATE_INFOPLIST_FILE = YES;
+			HEADER_SEARCH_PATHS = ("$(BUILT_PRODUCTS_DIR)/Core.framework/PrivateHeaders/Includes");
+			CLANG_ENABLE_MODULES = YES;
+			/* MODULE_MAP_FLAGS */
+		}; };
+		A00000000000000000000006 = {isa = PBXGroup; children = (A00000000000000000000009, A0000000000000000000000A, A00000000000000000000011, A00000000000000000000013, A00000000000000000000015, A00000000000000000000016, A00000000000000000000007); sourceTree = "<group>"; };
+		A00000000000000000000007 = {isa = PBXGroup; name = Products; children = (A00000000000000000000008, A00000000000000000000019); sourceTree = "<group>"; };
+		A00000000000000000000008 = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = Consumer.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Consumer.swift; sourceTree = "<group>"; };
+		A0000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = "VENDOR_PATH/Facade.xcframework"; sourceTree = "<absolute>"; };
+		A0000000000000000000000B = {isa = PBXBuildFile; fileRef = A00000000000000000000009; };
+		A0000000000000000000000C = {isa = PBXBuildFile; fileRef = A0000000000000000000000A; };
+		A0000000000000000000000D = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000000B, A00000000000000000000014); runOnlyForDeploymentPostprocessing = 0; };
+		A0000000000000000000000E = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A0000000000000000000000C, A00000000000000000000012, A0000000000000000000001A); runOnlyForDeploymentPostprocessing = 0; };
+		A0000000000000000000000F = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000004; buildPhases = (A0000000000000000000000D, A0000000000000000000000E); buildRules = (); dependencies = (A00000000000000000000022); name = Consumer; productName = Consumer; productReference = A00000000000000000000008; productType = "com.apple.product-type.framework"; };
+		A00000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = "VENDOR_PATH/Core.xcframework"; sourceTree = "<absolute>"; };
+		A00000000000000000000012 = {isa = PBXBuildFile; fileRef = A00000000000000000000011; };
+		A00000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MapReader.m; sourceTree = "<group>"; };
+		A00000000000000000000014 = {isa = PBXBuildFile; fileRef = A00000000000000000000013; };
+		A00000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = SourceCore.c; sourceTree = "<group>"; };
+		A00000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SourceCore.h; sourceTree = "<group>"; };
+		A00000000000000000000017 = {isa = PBXBuildFile; fileRef = A00000000000000000000015; };
+		A00000000000000000000018 = {isa = PBXBuildFile; fileRef = A00000000000000000000016; settings = {ATTRIBUTES = (Public); }; };
+		A00000000000000000000019 = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = SourceCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		A0000000000000000000001A = {isa = PBXBuildFile; fileRef = A00000000000000000000019; };
+		A0000000000000000000001B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000017); runOnlyForDeploymentPostprocessing = 0; };
+		A0000000000000000000001C = {isa = PBXHeadersBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000018); runOnlyForDeploymentPostprocessing = 0; };
+		A0000000000000000000001D = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = SourceCore; MACH_O_TYPE = staticlib; CODE_SIGNING_ALLOWED = NO; CLANG_ENABLE_MODULES = YES; DEFINES_MODULE = YES; GENERATE_INFOPLIST_FILE = YES; }; };
+		A0000000000000000000001E = {isa = XCConfigurationList; buildConfigurations = (A0000000000000000000001D); defaultConfigurationName = Debug; };
+		A00000000000000000000020 = {isa = PBXNativeTarget; buildConfigurationList = A0000000000000000000001E; buildPhases = (A0000000000000000000001B, A0000000000000000000001C); buildRules = (); dependencies = (); name = LocalCore; productName = SourceCore; productReference = A00000000000000000000019; productType = "com.apple.product-type.framework"; };
+		A00000000000000000000021 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = A00000000000000000000020; remoteInfo = LocalCore; };
+		A00000000000000000000022 = {isa = PBXTargetDependency; target = A00000000000000000000020; targetProxy = A00000000000000000000021; };
+	};
+	rootObject = A00000000000000000000001;
+}

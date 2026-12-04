@@ -104,15 +104,15 @@ Describe 'Xcode Swift DWARF'
     The output should equal "$(printf '1\n1')"
   End
 
-  disable_debug_with_response_file() {
+  native_debug_with_response_file() {
     set_response_flags '-gnone' || return
     inspect_app_and_extension
   }
 
-  It 'leaves Swift breakpoints unresolved with an explicit format overridden by a response file'
+  It 'preserves native final debug precedence over a response file'
     Skip if 'requires an iOS Simulator SDK and LLDB' xcode_unavailable
-    When call with_project disable_debug_with_response_file
+    When call with_project native_debug_with_response_file
     The status should be success
-    The output should equal "$(printf '0\n0')"
+    The output should equal "$(printf '1\n1')"
   End
 End

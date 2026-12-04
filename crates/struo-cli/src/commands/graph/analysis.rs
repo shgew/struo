@@ -26,6 +26,7 @@ mod materialization;
 mod output_state;
 mod pipeline;
 mod resolution_cache;
+mod roots;
 mod scheduler;
 mod source_digest_cache;
 mod target_outcomes;
@@ -87,15 +88,15 @@ pub(super) fn known_changes(
     if snapshot.position.instance_id != recorded_at.instance_id {
         return KnownChanges::Unknown;
     }
-    let (Some(sources), Some(outputs)) = (
-        snapshot.source_changes.as_ref(),
-        snapshot.output_changes.as_ref(),
-    ) else {
-        return KnownChanges::Unknown;
-    };
     KnownChanges::Since {
-        sources: sources.iter().cloned().collect(),
-        outputs: outputs.iter().cloned().collect(),
+        sources: snapshot
+            .source_changes
+            .as_ref()
+            .map(|paths| paths.iter().cloned().collect()),
+        outputs: snapshot
+            .output_changes
+            .as_ref()
+            .map(|paths| paths.iter().cloned().collect()),
     }
 }
 
@@ -249,6 +250,9 @@ struct Resolution {
     /// What deriving the graph read, or `None` when it was reused rather than
     /// derived and so is already recorded.
     derivation: Option<struo_frontend::ResolutionRecord>,
+    /// The derived graph, when the session runs on the graph it settled into
+    /// instead.
+    seed: Option<Vec<GraphTarget>>,
 }
 
 impl BuildSession {
@@ -405,6 +409,21 @@ impl BuildSession {
                 &loading,
             )?;
         analyzer.retain_resolver_observations(&resolution_observations);
+        // A build whose manifests, lockfiles, and observed host state are the
+        // ones the graph last settled under needs none of the rounds that
+        // settled it. Bare builds rewrite targets before they resolve, so they
+        // keep the derived graph.
+        let (graph, seed) = match bare_builds
+            .is_empty()
+            .then(|| deferred_replay::settled(&analyzer, workspace, &graph))
+            .flatten()
+        {
+            Some(settled) => {
+                tracing::debug!(targets = settled.len(), "reused the settled graph");
+                (settled, Some(graph))
+            }
+            None => (graph, None),
+        };
         let resolved_tools = resolve_graph_tools(workspace, &graph).await?;
         let analyzer = analyzer.with_tool_cache(
             resolved_tools.paths.clone(),
@@ -429,6 +448,7 @@ impl BuildSession {
             cache: resolution_cache,
             key: resolution_key,
             derivation,
+            seed,
         });
         session.configure_local_reuse(local_state).await?;
         Ok(session)
@@ -834,11 +854,12 @@ impl BuildSession {
         else {
             return;
         };
-        let graph = self
-            .targets
-            .values()
-            .map(|target| target.as_ref().clone())
-            .collect::<Vec<_>>();
+        let graph = resolution.seed.clone().unwrap_or_else(|| {
+            self.targets
+                .values()
+                .map(|target| target.as_ref().clone())
+                .collect()
+        });
         resolution.cache.store(key, position, &graph, record);
     }
 
@@ -2062,7 +2083,7 @@ mod handoff_tests {
             &cache,
             SandboxMode::default(),
             &child_resolved,
-            &KnownChanges::Unknown,
+            &KnownChanges::default(),
         )
         .await
         .is_err());
