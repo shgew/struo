@@ -328,6 +328,7 @@ fn scan_fixture() -> serde_json::Value {
                 "details": {"clang": {
                     "moduleMapPath": "include/module.modulemap",
                     "commandLine": ["-frontend", "-emit-pcm", "include/module.modulemap",
+                        "-Xcc", "-fdebug-prefix-map=/workspace=.",
                         "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers/project.hmap",
                         "-Xcc", "-iquote", "-Xcc", "/workspace/project-headers",
                         "-o", ".struo/out/modules/test/Native.pcm"]
@@ -388,6 +389,9 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
         ["project-headers/project.hmap", "project-headers"]
     );
     assert!(!native.depends_on_prior_actions);
+    assert!(native
+        .argv
+        .contains(&"-fdebug-prefix-map={{struo.execution_root}}=.".into()));
     let wrapper = &store.actions[1];
     assert!(wrapper.inputs.contains(&native.outputs[0]));
     assert!(wrapper.inputs.contains(&"Wrapper.swiftinterface".into()));
@@ -407,6 +411,24 @@ fn planner_orders_modules_and_declares_headers_interfaces_and_module_map() {
         .argv
         .contains(&"-disable-implicit-swift-modules".into()));
     assert!(compile.argv.contains(&"-fno-implicit-modules".into()));
+    let mut portable_scan = scan_fixture();
+    portable_scan["modules"][5]["details"]["clang"]["commandLine"][4] =
+        "-fdebug-prefix-map={{struo.execution_root}}=.".into();
+    let (portable, result) = plan(&portable_scan, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    assert_eq!(portable.actions[0].outputs, native.outputs);
+    portable_scan["modules"][5]["details"]["clang"]["commandLine"][4] =
+        "-fdebug-prefix-map=/workspace=mapped".into();
+    let (changed, result) = plan(&portable_scan, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    assert_ne!(changed.actions[0].outputs, native.outputs);
+    portable_scan["modules"][5]["details"]["clang"]["commandLine"][4] =
+        "-fdebug-prefix-map=/workspace-other=.".into();
+    let (external, result) = plan(&portable_scan, "error", r#"{"Native": "Native"}"#);
+    result.unwrap();
+    assert!(external.actions[0]
+        .argv
+        .contains(&"-fdebug-prefix-map=/workspace-other=.".into()));
 }
 
 #[test]
