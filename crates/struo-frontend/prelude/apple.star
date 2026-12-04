@@ -1032,7 +1032,7 @@ def _apple_header_inputs(ctx, header_dirs):
             materialize_host_tree(absolute_header_dir, snapshot, display_name = "Snapshot " + _basename(header_dir))
             inputs.append(snapshot)
             continue
-        for candidate in walk_workspace_files(header_dir):
+        for candidate in walk_workspace_files(header_dir, excluded_paths = [".struo"]):
             is_header = False
             for extension in extensions:
                 if candidate.endswith("." + extension):

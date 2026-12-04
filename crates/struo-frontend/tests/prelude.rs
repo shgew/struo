@@ -8608,6 +8608,14 @@ fn prelude_apple_swift_framework_preserves_header_and_linker_flags() {
     let headers = workspace.path().join("framework/Vendor/include/yoga");
     std::fs::create_dir_all(&sources).unwrap();
     std::fs::create_dir_all(&headers).unwrap();
+    let generated_headers = workspace.path().join(".struo/out/Plugin/Headers");
+    std::fs::create_dir_all(&generated_headers).unwrap();
+    std::fs::write(generated_headers.join("Plugin-Swift.h"), "generated\n").unwrap();
+    std::fs::write(
+        workspace.path().join("Authored.h"),
+        "typedef int Authored;\n",
+    )
+    .unwrap();
     let runtime_path_collision = workspace.path().join("loader_path");
     std::fs::create_dir(&runtime_path_collision).unwrap();
     std::fs::write(runtime_path_collision.join("Frameworks"), b"").unwrap();
@@ -8649,6 +8657,7 @@ ctx = {{
         "minimum_os": "17.0",
         "sdk_variant": "simulator",
         "private_header_dirs": ["Vendor/include"],
+        "_xcode_header_input_dirs": ["."],
         "defines": ["SHARED"],
         "swift_defines": ["SWIFT_ONLY"],
         "clang_defines": ["CLANG_ONLY"],
@@ -8717,6 +8726,8 @@ result = repr([
         compile,
         "framework/Vendor/include/yoga/YGEnums.h"
     ));
+    assert!(action_has_input_suffix(compile, "Authored.h"));
+    assert!(!action_has_input_suffix(compile, "Plugin-Swift.h"));
 }
 
 #[cfg(unix)]
