@@ -90,11 +90,7 @@ impl<'a> BuildScheduler<'a> {
         let eligible = self
             .targets
             .iter()
-            .filter(|(_, target)| {
-                self.context
-                    .analyzer
-                    .target_kind_accepts_ready_dependencies(&target.kind)
-            })
+            .filter(|(_, target)| self.accepts_ready_dependencies(target))
             .map(|(id, _)| id.clone())
             .collect::<HashSet<_>>();
         let completed_producers = eligible
@@ -152,6 +148,14 @@ impl<'a> BuildScheduler<'a> {
         }
 
         Ok(state.outcomes)
+    }
+
+    fn accepts_ready_dependencies(&self, target: &GraphTarget) -> bool {
+        target.deferred.is_none()
+            && self
+                .context
+                .analyzer
+                .target_kind_accepts_ready_dependencies(&target.kind)
     }
 
     fn spawn_ready(

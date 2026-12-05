@@ -85,7 +85,7 @@ impl Registry {
 pub(super) struct Pipeline {
     registry: Mutex<Registry>,
     events: mpsc::Sender<EarlyTarget>,
-    completed_producers: HashSet<String>,
+    completed_producers: Mutex<HashSet<String>>,
 }
 
 impl Pipeline {
@@ -98,7 +98,7 @@ impl Pipeline {
             Self {
                 registry: Mutex::default(),
                 events,
-                completed_producers,
+                completed_producers: Mutex::new(completed_producers),
             },
             receiver,
         )
@@ -177,7 +177,7 @@ impl Pipeline {
                 }
             }
         }
-        let completed_outputs = if self.completed_producers.contains(id) {
+        let completed_outputs = if self.completed_producers.lock().unwrap().contains(id) {
             completion_outputs(actions, workspace_local, &completion_paths)
         } else {
             HashSet::new()
@@ -198,6 +198,12 @@ impl Pipeline {
             },
         );
         Ok(())
+    }
+
+    /// Lets targets a deferred expansion adds release their completed outputs
+    /// to ready dependents before capture, as the initial producers do.
+    pub fn add_completed_producers(&self, ids: impl IntoIterator<Item = String>) {
+        self.completed_producers.lock().unwrap().extend(ids);
     }
 
     pub fn can_publish_completed(&self, id: &str, path: &str) -> bool {

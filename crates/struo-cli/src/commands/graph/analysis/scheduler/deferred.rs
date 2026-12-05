@@ -35,6 +35,10 @@ struct DeferredState {
     active: HashSet<String>,
     expanded: HashMap<String, Digest>,
     expanding: HashSet<String>,
+    /// Targets that may start once their dependencies' ready outputs exist.
+    /// Deferred promises never qualify: their expansions read completed
+    /// producer outcomes.
+    eligible: HashSet<String>,
     /// Whether every reachable target has passed validation against `targets`.
     validated: bool,
 }
@@ -58,6 +62,20 @@ impl BuildScheduler<'_> {
             Arc::clone(&self.context.resources),
         )?;
         let mut running = JoinSet::<Result<Completion>>::new();
+        let eligible = targets
+            .iter()
+            .filter(|(_, target)| self.accepts_ready_dependencies(target))
+            .map(|(id, _)| id.clone())
+            .collect::<HashSet<_>>();
+        let completed_producers = eligible
+            .iter()
+            .filter(|id| reachable.contains(*id))
+            .flat_map(|id| targets[id].dependency_ids())
+            .cloned()
+            .collect();
+        let (pipeline, mut ready_outputs) =
+            super::super::pipeline::Pipeline::new(targets.len(), completed_producers);
+        self.context.pipeline = Some(Arc::new(pipeline));
         let mut state = DeferredState {
             partial_requests: PartialReadiness::new(&targets, &reachable, &builds.outcomes),
             targets,
@@ -71,6 +89,7 @@ impl BuildScheduler<'_> {
                 .expect("completed expansions lock")
                 .clone(),
             expanding: HashSet::new(),
+            eligible,
             validated: false,
         };
         validate_keys(&state.targets)?;
@@ -87,10 +106,16 @@ impl BuildScheduler<'_> {
             if state.builds.completed == state.reachable.len() {
                 return Ok(state.builds.outcomes);
             }
-            let joined = running
-                .join_next()
-                .await
-                .context("cyclic or unresolved deferred graph promises")?;
+            let joined = tokio::select! {
+                event = ready_outputs.recv() => {
+                    let event = event.context("output readiness channel closed")?;
+                    state.builds.record_early(event, &state.eligible)?;
+                    continue;
+                }
+                joined = running.join_next() => {
+                    joined.context("cyclic or unresolved deferred graph promises")?
+                }
+            };
             match joined.context("joining deferred graph task")?? {
                 Completion::Built(id, outcome) => {
                     state.active.remove(&id);
@@ -164,6 +189,9 @@ impl DeferredState {
             running.spawn(async move {
                 let (id, outcome) = build_one(context.clone(), target, inputs).await?;
                 materialize_completed(&context, &id, &outcome).await?;
+                if let Some(pipeline) = &context.pipeline {
+                    pipeline.complete(&id, &outcome, true)?;
+                }
                 Ok(Completion::Built(id, Box::new(outcome)))
             });
         }
@@ -324,6 +352,18 @@ impl DeferredState {
             &changed,
             &replaced,
         )?;
+        let mut producers = Vec::new();
+        for id in &changed {
+            if scheduler.accepts_ready_dependencies(&self.targets[id]) {
+                self.eligible.insert(id.clone());
+                producers.extend(self.targets[id].dependency_ids().cloned());
+            } else {
+                self.eligible.remove(id);
+            }
+        }
+        if let Some(pipeline) = &scheduler.context.pipeline {
+            pipeline.add_completed_producers(producers);
+        }
         self.reachable = next_reachable;
         self.partial_requests =
             PartialReadiness::new(&self.targets, &self.reachable, &self.builds.outcomes);
@@ -663,6 +703,7 @@ project = target_kind(resolver = _seed)
             active: HashSet::from(["right".into()]),
             expanded: HashMap::new(),
             expanding: HashSet::new(),
+            eligible: HashSet::new(),
             validated: false,
         };
         let mut scheduler = BuildScheduler::new(

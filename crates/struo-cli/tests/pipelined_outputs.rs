@@ -92,12 +92,21 @@ def _ordinary(ctx):
         fail("ordinary analysis ran before producer completion")
     return {}
 
-ancestor = target_kind(capabilities = [capability("build", ["default"])], impl = _ancestor)
-producer = target_kind(attrs = [attr("mode", "string", required = True), attr("private", "bool")], providers = ["artifact"], capabilities = [capability("build", ["default"])], impl = _producer)
-consumer = target_kind(accepts_ready_dependencies = True, capabilities = [capability("build", ["default"])], impl = _consumer)
-link = target_kind(accepts_ready_dependencies = True, capabilities = [capability("build", ["default"])], impl = _link)
-ordinary = target_kind(capabilities = [capability("build", ["default"])], impl = _ordinary)
-root = target_kind(capabilities = [capability("build", ["default"])], impl = lambda ctx: {})
+ancestor = target_kind(providers = ["inherited"], capabilities = [capability("build", ["default"])], impl = _ancestor)
+producer = target_kind(attrs = [attr("mode", "string", required = True), attr("private", "bool")], deps = [dep("deps", ["inherited"])], providers = ["artifact"], capabilities = [capability("build", ["default"])], impl = _producer)
+consumer = target_kind(accepts_ready_dependencies = True, deps = [dep("deps", ["artifact"])], providers = ["leaf"], capabilities = [capability("build", ["default"])], impl = _consumer)
+link = target_kind(accepts_ready_dependencies = True, deps = [dep("deps", ["artifact"])], providers = ["leaf"], capabilities = [capability("build", ["default"])], impl = _link)
+ordinary = target_kind(deps = [dep("deps", ["artifact"])], providers = ["leaf"], capabilities = [capability("build", ["default"])], impl = _ordinary)
+root = target_kind(deps = [dep("deps", ["leaf", "deferring"])], capabilities = [capability("build", ["default"])], impl = lambda ctx: {})
+
+def _deferring(ctx):
+    return {"roots": ["./late"], "deferred": [defer_graph(key = "late", after = [], implementation = "expand_late", promises = {"late": "late"})]}
+
+def expand_late(ctx):
+    return {"targets": [{"name": "late", "kind": "late"}]}
+
+late = target_kind(providers = ["late"], capabilities = [capability("build", ["default"])], impl = lambda ctx: {})
+deferring = target_kind(deps = [dep("deps", ["late"])], providers = ["deferring"], capabilities = [capability("build", ["default"])], resolver = _deferring, impl = lambda ctx: {})
 "#;
 
 struct Workspace {
@@ -111,6 +120,10 @@ impl Workspace {
     }
 
     fn with_state(mode: &str, private: bool) -> Self {
+        Self::with_options(mode, private, false)
+    }
+
+    fn with_options(mode: &str, private: bool, deferred: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("modules")).unwrap();
         std::fs::write(root.path().join("modules/kinds.star"), MODULE).unwrap();
@@ -146,13 +159,17 @@ deps = ["producer"]
 [[target]]
 name = "root"
 kind = "root"
-deps = ["consumer", "link", "ordinary"]
+deps = ["consumer", "link", "ordinary"{deferring}]
+[[target]]
+name = "deferring"
+kind = "deferring"
 "#,
                 state = if private {
                     "[local_execution_state]\nenabled = true\nmax_size = \"8MiB\""
                 } else {
                     ""
                 },
+                deferring = if deferred { ", \"deferring\"" } else { "" },
             ),
         )
         .unwrap();
@@ -218,6 +235,16 @@ fn metadata_overlaps_but_link_and_ordinary_analysis_wait_and_cache_restores() {
     assert_eq!(workspace.read("consumer-mode"), "overlap");
     assert_eq!(workspace.read("artifacts/metadata"), "metadata");
     assert_eq!(workspace.read("linked"), "linked");
+}
+
+#[test]
+fn a_graph_with_deferred_targets_still_releases_metadata_early() {
+    for private in [false, true] {
+        let workspace = Workspace::with_options("overlap", private, true);
+        success(&workspace.build(&[]));
+        assert_eq!(workspace.read("consumer-mode"), "overlap");
+        assert_eq!(workspace.read("linked"), "linked");
+    }
 }
 
 #[test]
