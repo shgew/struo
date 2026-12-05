@@ -108,6 +108,123 @@ impl BuildState {
         })
     }
 
+    /// Bring the state up to date after a deferred expansion, instead of
+    /// rebuilding it for the whole graph. `changed` names the targets the
+    /// expansion added or replaced that are now reachable, and the targets it
+    /// made reachable; every new edge into a newly reachable target starts at
+    /// one of them. `replaced` holds the earlier declarations of the changed
+    /// targets that were already reachable. Critical depths only grow here,
+    /// so an edge a replacement drops can leave a producer ranked higher than a
+    /// rebuild would; ranking orders work and does not gate it.
+    pub(super) fn apply_expansion(
+        &mut self,
+        targets: &HashMap<String, Arc<GraphTarget>>,
+        reachable: &HashSet<String>,
+        previously_reachable: &HashSet<String>,
+        changed: &[String],
+        replaced: &[Arc<GraphTarget>],
+    ) -> Result<()> {
+        let replaced_ids = replaced
+            .iter()
+            .map(|target| target.label.id.as_str())
+            .collect::<HashSet<_>>();
+        let mut stale = HashSet::new();
+        for previous in replaced {
+            anyhow::ensure!(
+                !self.outcomes.contains_key(&previous.label.id),
+                "replaced target `{}` already completed",
+                previous.label.id
+            );
+            self.remaining_deps.remove(&previous.label.id);
+            stale.extend(previous.dependency_ids().map(String::as_str));
+        }
+        for dep_id in stale {
+            let Some(dependents) = self.dependents.get_mut(dep_id) else {
+                continue;
+            };
+            let before = dependents.len();
+            dependents.retain(|id| !replaced_ids.contains(&**id));
+            let removed = before - dependents.len();
+            if removed > 0 {
+                let readers = self
+                    .remaining_readers
+                    .get_mut(dep_id)
+                    .with_context(|| format!("missing reader count for `{dep_id}`"))?;
+                *readers = readers
+                    .checked_sub(removed)
+                    .with_context(|| format!("dependency `{dep_id}` was already read"))?;
+            }
+        }
+
+        for target_id in changed {
+            let target = targets
+                .get(target_id)
+                .with_context(|| format!("target `{target_id}` vanished from graph"))?;
+            let label: Arc<str> = Arc::from(target_id.as_str());
+            self.dependents.entry(target_id.clone()).or_default();
+            self.remaining_readers.entry(target_id.clone()).or_default();
+            let mut dep_count = 0;
+            for dep_id in target
+                .dependency_ids()
+                .filter(|dep_id| reachable.contains(*dep_id))
+            {
+                dep_count += usize::from(!self.outcomes.contains_key(dep_id));
+                self.dependents
+                    .entry(dep_id.clone())
+                    .or_default()
+                    .push(Arc::clone(&label));
+                *self.remaining_readers.entry(dep_id.clone()).or_default() += 1;
+            }
+            self.remaining_deps.insert(target_id.clone(), dep_count);
+            if !previously_reachable.contains(target_id) {
+                *self.remaining_readers.entry(target_id.clone()).or_default() += 1;
+            }
+        }
+
+        let mut pending = Vec::with_capacity(changed.len());
+        for target_id in changed {
+            let from_dependents = self
+                .dependents
+                .get(target_id)
+                .into_iter()
+                .flatten()
+                .filter_map(|id| self.critical_depths.get(&**id))
+                .max()
+                .map_or(1, |depth| depth.saturating_add(1));
+            let depth = self.critical_depths.entry(target_id.clone()).or_insert(1);
+            *depth = (*depth).max(from_dependents);
+            pending.push(target_id.as_str());
+        }
+        while let Some(target_id) = pending.pop() {
+            let next = self.critical_depths[target_id].saturating_add(1);
+            for dep_id in targets[target_id]
+                .dependency_ids()
+                .filter(|dep_id| reachable.contains(*dep_id))
+            {
+                let depth = self.critical_depths.entry(dep_id.clone()).or_insert(0);
+                if *depth < next {
+                    *depth = next;
+                    pending.push(dep_id);
+                }
+            }
+        }
+
+        self.ready = self
+            .remaining_deps
+            .iter()
+            .filter(|(id, count)| **count == 0 && !self.outcomes.contains_key(*id))
+            .map(|(target_id, _)| {
+                (
+                    self.critical_depths.get(target_id).copied().unwrap_or(1),
+                    Reverse(target_id.clone()),
+                )
+            })
+            .collect();
+        self.definition_inputs =
+            definition_inputs::DefinitionInputs::new(targets.keys(), Arc::clone(&self.resources));
+        Ok(())
+    }
+
     pub(super) fn record_completion(
         &mut self,
         target_id: &str,

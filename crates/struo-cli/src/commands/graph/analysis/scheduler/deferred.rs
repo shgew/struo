@@ -46,6 +46,7 @@ impl BuildScheduler<'_> {
         extend_reachable(
             &targets,
             &mut reachable,
+            self.reachable.iter().cloned().collect(),
             &self.context.analyzer,
             !self.resolve_only,
         )?;
@@ -281,13 +282,73 @@ impl DeferredState {
         let mut candidate = self.targets.clone();
         let additions =
             self.expansion_additions(target, result.targets, producers, &mut candidate)?;
+        // A target becomes reachable only through a target this expansion
+        // added or replaced: every other reachable target already had each of
+        // its dependencies resolved, and a replaced target was a reachable
+        // deferred promise.
         let mut next_reachable = self.reachable.clone();
         extend_reachable(
             &candidate,
             &mut next_reachable,
+            additions
+                .keys()
+                .filter(|id| self.reachable.contains(*id))
+                .cloned()
+                .collect(),
             &scheduler.context.analyzer,
             !scheduler.resolve_only,
         )?;
+        self.validate_expansion(scheduler, &candidate, &additions, &next_reachable)?;
+        self.validated = true;
+        let previous_targets = std::mem::replace(&mut self.targets, candidate);
+        self.expanded.insert(key.clone(), fingerprint);
+        anyhow::ensure!(
+            self.targets.len() <= 100_000,
+            "deferred graph exceeds 100000 targets"
+        );
+        validate_keys(&self.targets)?;
+        let changed = next_reachable
+            .iter()
+            .filter(|id| additions.contains_key(*id) || !self.reachable.contains(*id))
+            .cloned()
+            .collect::<Vec<_>>();
+        let replaced = additions
+            .keys()
+            .filter(|id| self.reachable.contains(*id))
+            .filter_map(|id| previous_targets.get(id).cloned())
+            .collect::<Vec<_>>();
+        self.builds.apply_expansion(
+            &self.targets,
+            &next_reachable,
+            &self.reachable,
+            &changed,
+            &replaced,
+        )?;
+        self.reachable = next_reachable;
+        self.partial_requests =
+            PartialReadiness::new(&self.targets, &self.reachable, &self.builds.outcomes);
+        scheduler
+            .context
+            .resolved_targets
+            .lock()
+            .expect("resolved graph lock")
+            .extend(additions);
+        scheduler
+            .context
+            .completed_expansions
+            .lock()
+            .expect("completed expansions lock")
+            .insert(key, fingerprint);
+        Ok(())
+    }
+
+    fn validate_expansion(
+        &self,
+        scheduler: &BuildScheduler<'_>,
+        candidate: &HashMap<String, Arc<GraphTarget>>,
+        additions: &HashMap<String, Arc<GraphTarget>>,
+        next_reachable: &HashSet<String>,
+    ) -> Result<()> {
         let graph = candidate
             .values()
             .map(|target| (target.label.id.as_str(), target.as_ref()))
@@ -323,39 +384,6 @@ impl DeferredState {
         {
             return Err(struo_frontend::analysis::AnalysisFailure { diagnostic }.into());
         }
-        drop(checked);
-        drop(graph);
-        self.validated = true;
-        self.targets = candidate;
-        self.expanded.insert(key.clone(), fingerprint);
-        anyhow::ensure!(
-            self.targets.len() <= 100_000,
-            "deferred graph exceeds 100000 targets"
-        );
-        validate_keys(&self.targets)?;
-        self.reachable = next_reachable;
-        let previous = std::mem::take(&mut self.builds.outcomes);
-        self.builds = BuildState::new(
-            &self.targets,
-            &self.reachable,
-            &self.reachable,
-            previous,
-            Arc::clone(&self.builds.resources),
-        )?;
-        self.partial_requests =
-            PartialReadiness::new(&self.targets, &self.reachable, &self.builds.outcomes);
-        scheduler
-            .context
-            .resolved_targets
-            .lock()
-            .expect("resolved graph lock")
-            .extend(additions);
-        scheduler
-            .context
-            .completed_expansions
-            .lock()
-            .expect("completed expansions lock")
-            .insert(key, fingerprint);
         Ok(())
     }
 
@@ -413,11 +441,20 @@ impl DeferredState {
                     "deferred expansion `{key}` cannot change started target `{id}`"
                 );
             }
-            for dependency in target.definition_deps.iter().chain(producers) {
-                if !emitted.dependency_ids().any(|id| id == dependency) {
-                    emitted.definition_deps.push(dependency.clone());
-                }
-            }
+            let direct = emitted
+                .deps
+                .iter()
+                .chain(emitted.dependency_edges.values().flatten())
+                .map(String::as_str)
+                .collect::<HashSet<_>>();
+            let inherited = target
+                .definition_deps
+                .iter()
+                .chain(producers)
+                .filter(|dependency| !direct.contains(dependency.as_str()))
+                .cloned()
+                .collect::<Vec<_>>();
+            emitted.definition_deps.extend(inherited);
             emitted.definition_deps.sort();
             emitted.definition_deps.dedup();
             let emitted = Arc::new(emitted);
@@ -519,13 +556,14 @@ fn validate_keys(targets: &HashMap<String, Arc<GraphTarget>>) -> Result<()> {
     Ok(())
 }
 
+/// Add to `reachable` every target reachable from `pending` that has work.
 fn extend_reachable(
     targets: &HashMap<String, Arc<GraphTarget>>,
     reachable: &mut HashSet<String>,
+    mut pending: Vec<String>,
     analyzer: &struo_frontend::analysis::AnalysisEngine,
     include_build_deps: bool,
 ) -> Result<()> {
-    let mut pending = reachable.iter().cloned().collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
         let target = targets
             .get(&id)

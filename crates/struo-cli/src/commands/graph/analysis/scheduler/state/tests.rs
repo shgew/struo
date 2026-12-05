@@ -484,3 +484,76 @@ fn partial_definition_inputs_do_not_replace_completed_outputs() {
         assert!(state.outcomes.is_empty());
     }
 }
+
+#[test]
+fn an_expansion_updates_state_as_a_rebuild_would() {
+    let before = HashMap::from([
+        (
+            "root".to_string(),
+            target("root", &["promised", "base"], &[]),
+        ),
+        ("promised".to_string(), target("promised", &["base"], &[])),
+        ("base".to_string(), target("base", &[], &[])),
+    ]);
+    let reachable_before = before.keys().cloned().collect::<HashSet<_>>();
+    let mut state = BuildState::new(
+        &before,
+        &reachable_before,
+        &reachable_before,
+        HashMap::new(),
+        struo_frontend::analysis::analysis_resource_pool(),
+    )
+    .unwrap();
+    state.record_completion("base", outcome()).unwrap();
+
+    // The expansion replaces a ready promise with a target that waits on a
+    // new one, which lengthens the chain above the completed `base`.
+    let mut after = before.clone();
+    after.insert(
+        "promised".to_string(),
+        target("promised", &["fresh"], &[("tools", vec!["base"])]),
+    );
+    after.insert("fresh".to_string(), target("fresh", &["base"], &[]));
+    let reachable_after = after.keys().cloned().collect::<HashSet<_>>();
+    state
+        .apply_expansion(
+            &after,
+            &reachable_after,
+            &reachable_before,
+            &["promised".to_string(), "fresh".to_string()],
+            &[Arc::clone(&before["promised"])],
+        )
+        .unwrap();
+
+    let rebuilt = BuildState::new(
+        &after,
+        &reachable_after,
+        &reachable_after,
+        HashMap::from([("base".to_string(), outcome())]),
+        struo_frontend::analysis::analysis_resource_pool(),
+    )
+    .unwrap();
+    let sorted = |dependents: &FxHashMap<String, Vec<Arc<str>>>| {
+        dependents
+            .iter()
+            .map(|(id, ids)| {
+                let mut ids = ids.clone();
+                ids.sort();
+                (id.clone(), ids)
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let ready = |state: &BuildState| {
+        state
+            .ready
+            .iter()
+            .map(|(depth, Reverse(id))| (*depth, id.clone()))
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(state.remaining_deps, rebuilt.remaining_deps);
+    assert_eq!(sorted(&state.dependents), sorted(&rebuilt.dependents));
+    assert_eq!(state.remaining_readers, rebuilt.remaining_readers);
+    assert_eq!(state.critical_depths, rebuilt.critical_depths);
+    assert_eq!(ready(&state), BTreeSet::from([(3, "fresh".to_string())]));
+    assert_eq!(ready(&state), ready(&rebuilt));
+}
