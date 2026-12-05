@@ -16778,6 +16778,77 @@ result = repr([product_name, attrs["bundle_id"], attrs["info_plist"], attrs["inf
 }
 
 #[test]
+fn prelude_xcode_info_plists_share_the_effective_development_language() {
+    let prelude = xcode_prelude_source();
+    let source = format!(
+        r#"{prelude}
+def workspace_root():
+    return "/workspace"
+
+def host_file_exists(path):
+    return path in ["/workspace/App/Info.plist", "/workspace/Override.xcconfig", "/workspace/Inherited.xcconfig", "/workspace/Project.xcconfig"]
+
+def host_file_read(path):
+    if path == "/workspace/Override.xcconfig":
+        return "APP_LANGUAGE = ja\nDEVELOPMENT_LANGUAGE = $(APP_LANGUAGE)\n"
+    if path == "/workspace/Inherited.xcconfig":
+        return "DEVELOPMENT_LANGUAGE = $(inherited)\n"
+    if path == "/workspace/Project.xcconfig":
+        return '#include "Inherited.xcconfig"\n'
+    return "<plist>$(DEVELOPMENT_LANGUAGE)|$(PRODUCT_BUNDLE_IDENTIFIER)</plist>"
+
+def _xcode_toolchain_version(ctx):
+    return None
+
+ctx = {{"attr": {{}}, "_xcconfig_cache": {{}}}}
+
+def development_language(project, inline, xcconfig = "Override.xcconfig"):
+    objects = {{
+        "ROOT": project,
+        "CONFIG": {{"buildConfigurations": ["DEBUG"]}},
+        "DEBUG": {{"name": "Debug", "baseConfigurationReference": "OVERRIDE", "buildSettings": inline}},
+    }}
+    paths = {{"files": {{"OVERRIDE": xcconfig}}}}
+    project_settings = _xcode_project_settings(ctx, objects, "ROOT", "Debug", paths)
+    settings = _xcode_merge_setting_layers(project_settings["merged"], [{{
+        "INFOPLIST_FILE": "App/Info.plist",
+        "GENERATE_INFOPLIST_FILE": "YES",
+    }}])
+    subs = _xcode_setting_subs(ctx, "App", "App", "", settings, sdk_settings = {{}})
+    authored = {{}}
+    _xcode_add_info_plist_attrs(authored, settings, subs, "App", "com.example.demo")
+    generated = _xcode_generated_info_plist_attrs(settings, subs, "macos", "application")
+    return [
+        authored["info_plist_substitutions"],
+        generated["info_plist_entries"]["CFBundleDevelopmentRegion"],
+    ]
+
+result = repr([
+    development_language({{"developmentRegion": "fr"}}, {{}}),
+    development_language({{}}, {{}}),
+    development_language({{"developmentRegion": "fr", "buildConfigurationList": "CONFIG"}}, {{}}),
+    development_language({{"developmentRegion": "fr", "buildConfigurationList": "CONFIG"}}, {{"DEVELOPMENT_LANGUAGE": "it"}}),
+    development_language({{"developmentRegion": "fr", "buildConfigurationList": "CONFIG"}}, {{}}, "Inherited.xcconfig"),
+    development_language({{"developmentRegion": "it", "buildConfigurationList": "CONFIG"}}, {{}}, "Inherited.xcconfig"),
+    development_language({{"developmentRegion": "fr", "buildConfigurationList": "CONFIG"}}, {{}}, "Project.xcconfig"),
+])
+"#
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        concat!(
+            r#"[[{"DEVELOPMENT_LANGUAGE": "fr", "PRODUCT_BUNDLE_IDENTIFIER": "com.example.demo"}, "\"fr\""], "#,
+            r#"[{"DEVELOPMENT_LANGUAGE": "en", "PRODUCT_BUNDLE_IDENTIFIER": "com.example.demo"}, "\"en\""], "#,
+            r#"[{"DEVELOPMENT_LANGUAGE": "ja", "PRODUCT_BUNDLE_IDENTIFIER": "com.example.demo"}, "\"ja\""], "#,
+            r#"[{"DEVELOPMENT_LANGUAGE": "it", "PRODUCT_BUNDLE_IDENTIFIER": "com.example.demo"}, "\"it\""], "#,
+            r#"[{"DEVELOPMENT_LANGUAGE": "fr", "PRODUCT_BUNDLE_IDENTIFIER": "com.example.demo"}, "\"fr\""], "#,
+            r#"[{"DEVELOPMENT_LANGUAGE": "it", "PRODUCT_BUNDLE_IDENTIFIER": "com.example.demo"}, "\"it\""], "#,
+            r#"[{"DEVELOPMENT_LANGUAGE": "fr", "PRODUCT_BUNDLE_IDENTIFIER": "com.example.demo"}, "\"fr\""]]"#,
+        )
+    );
+}
+
+#[test]
 fn prelude_xcode_generated_info_plist_follows_settings_platform_and_product_type() {
     let prelude = xcode_prelude_source();
     let source = format!(

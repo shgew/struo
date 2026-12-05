@@ -1201,20 +1201,20 @@ def _xcode_inherited_swift_flag_syntax(value, lower, assignment):
             parts.append(part)
     return parts
 
-def _xcode_read_xcconfig(ctx, path, visited = None):
+def _xcode_read_xcconfig(ctx, path, visited = None, lower = {}):
     # An included file can flatten differently depending on its ancestors.
     cache = ctx.get("_xcconfig_cache") if visited == None else None
-    if cache != None and cache.get("path") == path:
+    if cache != None and cache.get("path") == path and cache.get("lower") == lower:
         return cache["config"]
     if not path or not host_file_exists(_xcode_abs(path)):
-        return {"settings": {}, "ordered": []}
+        return {"settings": lower, "ordered": []}
     visited = visited or []
     if path in visited:
-        return {"settings": {}, "ordered": []}
+        return {"settings": lower, "ordered": []}
     visited = visited + [path]
     base_dir = _parent_dir(path)
     content = host_file_read(_xcode_abs(path))
-    flattened = {}
+    flattened = dict(lower)
     ordered = []
     for raw_line in content.split("\n"):
         line = raw_line.strip()
@@ -1223,7 +1223,8 @@ def _xcode_read_xcconfig(ctx, path, visited = None):
         include = _xcode_parse_include(line)
         if include != None:
             resolved = include if include.startswith("/") else _xcode_join(base_dir, include)
-            included = _xcode_read_xcconfig(ctx, resolved, visited)
+            included_lower = {key: flattened[key] for key in lower} if lower else lower
+            included = _xcode_read_xcconfig(ctx, resolved, visited, lower = included_lower)
             for key, value in included["settings"].items():
                 _xcode_apply_setting(flattened, key, value)
             ordered.extend(included["ordered"])
@@ -1238,6 +1239,7 @@ def _xcode_read_xcconfig(ctx, path, visited = None):
     config = {"settings": flattened, "ordered": ordered}
     if cache != None:
         cache["path"] = path
+        cache["lower"] = lower
         cache["config"] = config
     return config
 
@@ -1380,22 +1382,22 @@ def _xcode_apply_ordered_setting(settings, key, value):
             "list_syntax": _xcode_inherited_swift_flag_syntax(value, lower, name),
         }
 
-def _xcode_base_config_xcconfig(ctx, objects, config, path_maps):
+def _xcode_base_config_xcconfig(ctx, objects, config, path_maps, lower):
     # Classic form: a direct file reference to the `.xcconfig`.
     ref = config.get("baseConfigurationReference")
     if ref:
         file_ref = objects.get(ref) or {}
         path = path_maps["files"].get(ref) or _xcode_file_ref_path(ctx, file_ref)
         if path:
-            return _xcode_read_xcconfig(ctx, path)
+            return _xcode_read_xcconfig(ctx, path, lower = lower)
     # Newer form (Xcode 16): an anchor group plus a path relative to it.
     anchor = config.get("baseConfigurationReferenceAnchor")
     relative = config.get("baseConfigurationReferenceRelativePath")
     if anchor and relative:
         anchor_dir = path_maps["groups"].get(anchor)
         if anchor_dir != None:
-            return _xcode_read_xcconfig(ctx, _xcode_join(anchor_dir, relative))
-    return {"settings": {}, "ordered": []}
+            return _xcode_read_xcconfig(ctx, _xcode_join(anchor_dir, relative), lower = lower)
+    return {"settings": lower, "ordered": []}
 
 def _xcode_apply_setting(settings, key, value):
     if key == "OTHER_SWIFT_FLAGS" or key in _XCODE_LIST_SETTINGS:
@@ -1824,13 +1826,13 @@ def _xcode_variable_names(text):
             names.append(name)
     return names
 
-def _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps):
+def _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps, lower = {}):
     configs = (config_list or {}).get("buildConfigurations") or []
     default_name = config_list.get("defaultConfigurationName") or "Release"
     config_id = _xcode_choose_config(objects, configs, default_name, configuration)
     config = objects.get(config_id) or {}
     selected_configuration = config.get("name") or configuration
-    xcconfig = _xcode_base_config_xcconfig(ctx, objects, config, path_maps)
+    xcconfig = _xcode_base_config_xcconfig(ctx, objects, config, path_maps, lower)
     settings = config.get("buildSettings") or {}
     return {
         "configuration": selected_configuration,
@@ -1867,8 +1869,10 @@ def _xcode_choose_config(objects, configs, default_name, wanted):
     return ids[0] if ids else None
 
 def _xcode_project_settings(ctx, objects, root, configuration, path_maps):
-    config_list = objects.get((objects.get(root) or {}).get("buildConfigurationList")) or {}
-    layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+    project = objects.get(root) or {}
+    config_list = objects.get(project.get("buildConfigurationList")) or {}
+    defaults = {"DEVELOPMENT_LANGUAGE": project.get("developmentRegion", "en")}
+    layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps, lower = defaults)
     xcconfig, inline = layers["settings"]
     return {"ordered": layers["ordered"], "merged": _xcode_merge_setting_layers(xcconfig, [inline])}
 
@@ -4834,7 +4838,7 @@ def _xcode_spm_min_os(ctx, objects, native_targets, platform, configuration, pro
     best = _xcode_scalar(project_settings.get(key))
     for target in native_targets:
         config_list = objects.get(target.get("buildConfigurationList")) or {}
-        layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+        layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps, lower = project_settings)
         xcconfig, inline = layers["settings"]
         settings = _xcode_merge_setting_layers(xcconfig, [inline])
         value = _xcode_scalar(settings.get(key))
@@ -4943,7 +4947,7 @@ def _xcode_watch_application_dependencies(ctx, objects, target, native_by_name, 
         if candidate == target or candidate.get("productReference") not in product_refs or _xcode_product_kind(candidate.get("productType") or "") not in ["application", "watch_app"]:
             continue
         config_list = objects.get(candidate.get("buildConfigurationList")) or {}
-        target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+        target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps, lower = project_settings)
         settings = _xcode_merge_setting_layers(project_settings, target_layers["settings"], ctx["attr"].get("build_settings") or {})
         if _xcode_effective_platform(settings, project_settings) == "watchos":
             names.append(name)
@@ -7198,7 +7202,7 @@ def _xcode_workspace_native_specs(ctx, projects, name_to_id, configuration):
                 return False
             project_configuration_settings = project_configuration(target_configuration)
             project_settings = project_configuration_settings["merged"]
-            layers = _xcode_config_setting_layers(ctx, objects, objects.get(target.get("buildConfigurationList")) or {}, target_configuration, path_maps)
+            layers = _xcode_config_setting_layers(ctx, objects, objects.get(target.get("buildConfigurationList")) or {}, target_configuration, path_maps, lower = project_settings)
             overrides = ctx["attr"].get("build_settings") or {}
             settings = _xcode_merge_setting_layers(project_settings, layers["settings"], overrides)
             target_name = target.get("name") or ""
@@ -7579,7 +7583,7 @@ def _xcode_package_platforms(ctx, project, configuration):
         if not _xcode_product_kind(target.get("productType") or ""):
             continue
         config_list = project["objects"].get(target.get("buildConfigurationList")) or {}
-        layers = _xcode_config_setting_layers(ctx, project["objects"], config_list, wanted, project["path_maps"])
+        layers = _xcode_config_setting_layers(ctx, project["objects"], config_list, wanted, project["path_maps"], lower = project_settings)
         settings = _xcode_merge_setting_layers(project_settings, layers["settings"], overrides)
         platform = "macos" if target.get("productType") == "com.apple.product-type.tool.host-build" else _xcode_effective_platform(settings, project_settings)
         if platform not in platforms:
@@ -7766,7 +7770,7 @@ def _xcode_lower_target(ctx, objects, target, project_settings, name_to_id, nati
         )
 
     config_list = objects.get(target.get("buildConfigurationList")) or {}
-    target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps)
+    target_layers = _xcode_config_setting_layers(ctx, objects, config_list, configuration, path_maps, lower = project_settings["merged"])
     selected_configuration = target_layers["configuration"]
     overrides = ctx["attr"].get("build_settings") or {}
     settings = _xcode_merge_setting_layers(project_settings["merged"], target_layers["settings"], overrides)

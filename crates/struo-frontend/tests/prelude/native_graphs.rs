@@ -4045,6 +4045,59 @@ result = repr([[spec["name"], spec["attrs"]["platform"]] for spec in _xcode_work
     }
 }
 
+#[test]
+fn xcode_inherits_project_development_language_through_target_xcconfigs() {
+    let mut objects = native_target(
+        "APP",
+        "ReproApp",
+        "com.apple.product-type.application",
+        &[],
+        &[],
+    );
+    objects.insert(
+        "ROOT".into(),
+        serde_json::json!({"isa": "PBXProject", "developmentRegion": "fr", "targets": ["APP"]}),
+    );
+    objects.insert(
+        "XCCONFIG".into(),
+        serde_json::json!({"isa": "PBXFileReference", "path": "Target.xcconfig"}),
+    );
+    objects["APP_DEBUG"]["baseConfigurationReference"] = "XCCONFIG".into();
+    objects["APP_DEBUG"]["buildSettings"]["SDKROOT"] = "macosx".into();
+    objects["APP_DEBUG"]["buildSettings"]["INFOPLIST_FILE"] = "Info.plist".into();
+    let objects = serde_json::Value::Object(objects).to_string();
+    let source = package_source(&format!(
+        r#"
+def workspace_root():
+    return "/repo"
+objects = json_decode({objects:?})
+def host_command(argv, **kwargs):
+    return _json_encode({{"rootObject": "ROOT", "objects": objects}})
+def host_file_exists(path):
+    return path.endswith(".swift") or path.endswith(".xcconfig") or path.endswith("/Info.plist")
+def host_file_read(path):
+    if path.endswith("/Target.xcconfig"):
+        return '#include "Inherited.xcconfig"\n'
+    if path.endswith("/Inherited.xcconfig"):
+        return "DEVELOPMENT_LANGUAGE = $(inherited)\n"
+    return "<plist>$(DEVELOPMENT_LANGUAGE)</plist>"
+ctx = {{"label": {{"package": "app", "name": "xcode", "id": "app/xcode"}}, "attr": {{"project": "Repro.xcodeproj"}}}}
+def development_language(region):
+    objects["ROOT"]["developmentRegion"] = region
+    app = [spec for spec in _xcode_workspace_resolver(ctx)["targets"] if spec["name"] == "ReproApp"][0]
+    return [
+        app["attrs"]["info_plist_substitutions"]["DEVELOPMENT_LANGUAGE"],
+        json_decode(app["attrs"]["info_plist_entries"]["CFBundleDevelopmentRegion"]),
+    ]
+result = repr([development_language(region) for region in ["fr", "it"]])
+"#,
+    ));
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        r#"[["fr", "fr"], ["it", "it"]]"#,
+    );
+}
+
 fn quoted_swift_flag_project() -> String {
     let kind = "com.apple.product-type.application";
     let mut objects = native_target("APP", "ReproApp", kind, &[], &[]);
