@@ -4132,8 +4132,10 @@ def _xcode_swift_imports(sources, public_only = False):
 
 def _xcode_collect_swift_source_imports(contents, modules, public_only = False):
     modifiers = []
+    pending = []
     for line in contents.split("\n"):
-        words = [word for word in line.strip().replace("\t", " ").split(" ") if word]
+        words = pending + [word for word in line.strip().replace("\t", " ").split(" ") if word]
+        pending = []
         if public_only and all([word in ["public", "package", "internal", "fileprivate", "private", "@_exported", "@_implementationOnly", "@preconcurrency", "@testable"] for word in words]):
             modifiers.extend(words)
             continue
@@ -4147,8 +4149,11 @@ def _xcode_collect_swift_source_imports(contents, modules, public_only = False):
         module_index = index + 1
         if module_index < len(words) and words[module_index] in ["typealias", "struct", "class", "enum", "protocol", "let", "var", "func"]:
             module_index += 1
+        if module_index == len(words):
+            pending = prefix + words
+            continue
         if module_index < len(words):
-            module = words[module_index].split(".")[0]
+            module = words[module_index].split(".")[0].strip("`")
             if module and module not in modules:
                 modules.append(module)
 
