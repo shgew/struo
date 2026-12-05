@@ -224,6 +224,67 @@ fn cargo_contexts_inactive_optional_entries_do_not_activate_active_alias_feature
 }
 
 #[test]
+fn cargo_contexts_reactivate_a_package_with_a_large_feature_table_like_native_cargo() {
+    let features = (0..400)
+        .map(|index| format!("generated_feature_with_a_long_name_{index:03} = []\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let users = (0..16)
+        .map(|index| format!("user{index}"))
+        .collect::<Vec<_>>();
+    let app = users
+        .iter()
+        .map(|user| format!("{user} = {{ path = '../{user}' }}\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let mut manifests = vec![
+        ("app".to_owned(), format!("[dependencies]\n{app}")),
+        ("wide".to_owned(), format!("[features]\n{features}")),
+    ];
+    for (index, user) in users.iter().enumerate() {
+        manifests.push((
+            user.clone(),
+            format!(
+                "[dependencies]\nwide = {{ path = '../wide', features = ['generated_feature_with_a_long_name_{index:03}'] }}\n"
+            ),
+        ));
+    }
+    let manifests = manifests
+        .iter()
+        .map(|(name, body)| (name.as_str(), body.as_str()))
+        .collect::<Vec<_>>();
+    let fixture = ContextFixture::new("2", &["app"], &manifests);
+    let native = fixture.native(&[
+        "tree",
+        "-p",
+        "wide",
+        "--format",
+        "{f}",
+        "--depth",
+        "0",
+        "--target",
+        "x86_64-unknown-linux-gnu",
+    ]);
+    let mut expected = String::from_utf8(native.stdout)
+        .unwrap()
+        .trim()
+        .split(',')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(expected.len(), users.len());
+    let answer = fixture.resolve("2", &["app"], false);
+    assert_eq!(answer["status"], "resolved", "{answer}");
+    let wide = answer["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["package"][0] == "wide")
+        .unwrap();
+    assert_eq!(wide["features"], json!(expected));
+}
+
+#[test]
 fn cargo_contexts_only_activate_development_dependencies_of_selected_members() {
     for resolver in ["1", "2", "3"] {
         for dev in [false, true] {

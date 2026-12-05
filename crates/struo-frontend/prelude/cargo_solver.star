@@ -48,7 +48,7 @@ def _cargo_solver_candidates(request, parent, packages, state, locks, budget):
         candidates.append(package)
     return None if budget[0] < 0 else sorted(candidates, key = lambda p: p["order"], reverse = True)
 
-def _cargo_solver_activate(state, request, package, budget, activate_features):
+def _cargo_solver_activate(state, request, package, budget, activate_features, definitions):
     if not _cargo_solver_spend(budget, 1 + (len(package["dependencies"]) if package["identity"] not in state["selected"] else 0)):
         return "limit"
     state["edges"].append((request[0], request[1], package["identity"], request[2].get("cargo_kind")))
@@ -71,7 +71,7 @@ def _cargo_solver_activate(state, request, package, budget, activate_features):
         defaults = previous["defaults"] or request[2].get("default_features", True)
         if not first and requested == previous["requested"] and defaults == previous["defaults"]:
             return "activated"
-        closure = _cargo_feature_closure(package, requested, default_features = defaults, budget = budget)
+        closure = _cargo_feature_closure(package, requested, default_features = defaults, budget = budget, definitions = definitions)
         if closure["status"] != "resolved":
             return closure["status"]
         state["features"][package["identity"]] = {"requested": requested, "defaults": defaults, "enabled": closure["features"]}
@@ -189,6 +189,7 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
     if locks == None:
         return _cargo_solver_failure("limit", {}, "Cargo lock retention exhausted max_work=" + str(max_work))
     state = _cargo_solver_state(initial)
+    definitions = {}
     frames = []
     bindings = {}
     last_request = {}
@@ -255,7 +256,7 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
             if budget[0] < 0:
                 return dependencies
             package["dependencies"] = dependencies
-        activation = _cargo_solver_activate(state, request, package, budget, activate_features)
+        activation = _cargo_solver_activate(state, request, package, budget, activate_features, definitions)
         if activation == "limit":
             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
         if activation == "conflict":

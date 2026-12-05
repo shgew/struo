@@ -19,7 +19,7 @@ def _cargo_feature_definitions(features, optional, budget):
             definitions[alias] = ["dep:" + alias]
     return definitions
 
-def _cargo_feature_closure(package, requested, default_features = True, budget = None, active_slots = None):
+def _cargo_feature_closure(package, requested, default_features = True, budget = None, active_slots = None, definitions = None):
     budget = [100000] if budget == None else budget
     dependencies = package.get("dependencies") or []
     optional = {}
@@ -46,9 +46,15 @@ def _cargo_feature_closure(package, requested, default_features = True, budget =
             optional[alias] = True
             if active_slots == None or dependency.get("slot") in active_slots:
                 active_optional[alias] = True
-    features = _cargo_feature_definitions(package.get("features") or {}, optional, budget)
+    # Definitions depend only on the package, so a package reactivated with more features reuses them.
+    key = _cargo_solver_identity(package) if definitions != None else None
+    features = definitions.get(key) if key != None else None
     if features == None:
-        return _cargo_solver_failure("limit", package, "Cargo feature activation exhausted its work budget")
+        features = _cargo_feature_definitions(package.get("features") or {}, optional, budget)
+        if features == None:
+            return _cargo_solver_failure("limit", package, "Cargo feature activation exhausted its work budget")
+        if key != None:
+            definitions[key] = features
     pending = list(requested) + (["default"] if default_features and "default" in features else [])
     visited = {}
     enabled = {}

@@ -69,6 +69,7 @@ def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, 
         edges[identity] = {edge["slot"]: tuple(edge["package"]) for edge in package["dependency_edges"]}
     states = {}
     features = {}
+    definitions = {}
     pending = []
     unified = resolver == "1"
     selected_roots = {}
@@ -110,7 +111,7 @@ def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, 
                 feature_slots[slot] = True
             if active and (kind != "dev" or context == "target" or package.get("proc_macro", False)):
                 active_slots[slot] = True
-        closure = _cargo_feature_closure(dict(package, dependencies = [dict(dep, slot = slot) for slot, dep in enumerate(package["dependencies"])]), pool["requested"], default_features = pool["defaults"], budget = budget, active_slots = feature_slots)
+        closure = _cargo_feature_closure(dict(package, dependencies = [dict(dep, slot = slot) for slot, dep in enumerate(package["dependencies"])]), pool["requested"], default_features = pool["defaults"], budget = budget, active_slots = feature_slots, definitions = definitions)
         if closure["status"] != "resolved":
             if closure["status"] == "limit":
                 return None
